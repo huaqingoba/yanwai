@@ -202,6 +202,53 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         roleRow.addView(rolePicker, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
         roleRow.addView(historyPicker, LinearLayout.LayoutParams(0, -2, 1.2f))
         results.addView(roleRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
+        // 思考强度 / 生成条数：旧面板里的一行两个按钮，点击弹菜单，选完即生效。
+        val prefs = activity.getSharedPreferences(dev.jev.wechatmood.core.ModulePrefs.FILE_NAME, android.content.Context.MODE_PRIVATE)
+        val effortButton = action("思考：" + dev.jev.wechatmood.reply.ThinkingEffort.resolve(
+            prefs.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, null)).label + " ▾")
+        fun variantCount(): Int = (prefs.getInt("reply_variant_count", 1)).coerceIn(1, 3)
+        val variantButton = action("条数：" + variantCount() + " ▾")
+        listOf(effortButton, variantButton).forEach { it.textSize = 13f; it.setPadding(dp(8), dp(6), dp(8), dp(6)) }
+        val preferenceRow = LinearLayout(activity)
+        preferenceRow.addView(effortButton, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        preferenceRow.addView(variantButton, LinearLayout.LayoutParams(0, -2, 1f))
+        results.addView(preferenceRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
+        effortButton.setOnClickListener {
+            val current = dev.jev.wechatmood.reply.ThinkingEffort.resolve(
+                prefs.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, null))
+            PopupMenu(activity, effortButton).apply {
+                dev.jev.wechatmood.reply.ThinkingEffort.entries.forEach { effort ->
+                    menu.add(0, effort.ordinal, effort.ordinal, effort.label).isChecked = effort == current
+                }
+                menu.setGroupCheckable(0, true, true)
+                setOnMenuItemClickListener { item ->
+                    val picked = dev.jev.wechatmood.reply.ThinkingEffort.entries.getOrNull(item.itemId)
+                        ?: return@setOnMenuItemClickListener false
+                    prefs.edit().putString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, picked.name).apply()
+                    dev.jev.wechatmood.core.ModulePrefs.reload(force = true)
+                    effortButton.text = "思考：" + picked.label + " ▾"
+                    true
+                }
+                show()
+            }
+        }
+        variantButton.setOnClickListener {
+            PopupMenu(activity, variantButton).apply {
+                listOf(1, 2, 3).forEach { count ->
+                    menu.add(0, count, count, count.toString() + " 条").isChecked = count == variantCount()
+                }
+                menu.setGroupCheckable(0, true, true)
+                setOnMenuItemClickListener { item ->
+                    prefs.edit().putInt("reply_variant_count", item.itemId).apply()
+                    dev.jev.wechatmood.core.ModulePrefs.reload(force = true)
+                    variantButton.text = "条数：" + item.itemId + " ▾"
+                    true
+                }
+                show()
+            }
+        }
         var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
         var instructionExpanded = false
         val roleToggle = action("角色背景 ▾", quiet = true)
