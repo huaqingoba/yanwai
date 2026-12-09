@@ -51,6 +51,8 @@ class SettingsProvider : ContentProvider() {
                     }
                     result
                 }
+                "memory_read" -> dev.jev.wechatmood.memory.MemoryStorage.dispatch(ctx, caller, method, arg, extras)
+                "conversation_state", "conversation_collect" -> dev.jev.wechatmood.memory.ContactLearning.dispatch(ctx, caller, method, arg, extras)
                 "cache_get", "cache_put" -> AnalysisCacheProvider.call(ctx, caller, method, arg, extras)
                 "config" -> snapshot(ctx)
                 "report" -> {
@@ -72,6 +74,8 @@ class SettingsProvider : ContentProvider() {
         const val RUNTIME_FILE = "wechat_runtime"
         const val KEY_REVISION = "settings_revision"
         const val KEY_GENERATION = "settings_generation"
+        /** 对话记忆学习的总开关；默认关闭（只有 opt-in 后 since>0 才算开启）。 */
+        const val CONVERSATION_LEARNING = "conversation_learning"
 
         @Synchronized fun snapshot(context: Context): Bundle {
             val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
@@ -80,6 +84,7 @@ class SettingsProvider : ContentProvider() {
             }
             return Bundle().apply {
                 putString(KEY_GENERATION, generation)
+                putBoolean(CONVERSATION_LEARNING, dev.jev.wechatmood.memory.MemoryStorage.enabled(context))
                 putLong(KEY_REVISION, prefs.getLong(KEY_REVISION, 0L))
                 putLong(ReplyIdentityProvider.KEY_ROLE_REVISION, ReplyIdentityProvider.rolesRevision(context))
                 putBoolean(ModulePrefs.KEY_EXPLORE, prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false))

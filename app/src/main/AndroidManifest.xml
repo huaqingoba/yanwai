@@ -20,6 +20,8 @@
             android:exported="true" />
 
         <service android:name=".core.SettingsConnectionService" android:exported="true" />
+        <service android:name=".memory.ContactRecoveryJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- 旧的 Xposed API 用这三个 meta-data；现代 Module API 改用 META-INF/xposed/ -->
         <meta-data

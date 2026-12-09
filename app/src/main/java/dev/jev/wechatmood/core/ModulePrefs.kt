@@ -58,6 +58,8 @@ object ModulePrefs {
         val app = context.applicationContext ?: context
         this.context = app
         AnalysisResultCache.init(app)
+        // 记忆子系统只在被显式开启后才会读写；这里仅缓存 applicationContext，不触发任何整理。
+        dev.jev.wechatmood.memory.HostMemory.init(app)
         if (app.packageName == "com.tencent.mm" && conversations == null) {
             val local = app.getSharedPreferences("yanwai_conversations", Context.MODE_PRIVATE)
             conversations = ConversationSwitches(local.getStringSet("enabled_chats", emptySet()).orEmpty()) {
