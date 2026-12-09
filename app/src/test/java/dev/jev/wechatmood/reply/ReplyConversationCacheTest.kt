@@ -1,0 +1,158 @@
+package dev.jev.wechatmood.reply
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+/** 同会话复用：命中只追加新消息，任何不确定都必须退回与无缓存时一致的完整请求。 */
+class ReplyConversationCacheTest {
+    private val settings = ReplySettings.fromInput("https://example.com/v1", "key", "m")
+    private val relationship = ReplyRelationship.FRIEND
+
+    private fun context(vararg texts: String, talker: String = "wxid_a") = ReplyContext(talker,
+        texts.mapIndexed { index, text ->
+            ReplyMessage(100L + index, if (index % 2 == 0) "对方" else "我",
+                1_700_000_000_000L + index * 60_000L, text)
+        })
+
+    private fun assistant(replies: List<String>) = JSONObject().put("replies", replies).toString()
+
+    private fun recorded(cache: ReplyConversationCache, first: ReplyContext): Pair<ReplyConversationCache.Key, JSONObject> {
+        val payload = ReplyProtocol.payload(settings, first, "", "", "", relationship = relationship)
+        val key = cache.keyFor(settings, first, relationship, "")
+        cache.recordInitial(key, payload, first, assistant(listOf("嗯好")))
+        return key to payload
+    }
+
+    @Test fun `added messages reuse the stored prefix and append one follow up turn`() {
+        val cache = ReplyConversationCache()
+        val first = context("在吗", "在")
+        val (key, payload) = recorded(cache, first)
+        val continuation = requireNotNull(cache.tryContinuation(key, settings, context("在吗", "在", "周末有空吗"),
+            "想约", "自然一点", ""))
+        val messages = continuation.payload.getJSONArray("messages")
+        assertEquals(4, messages.length())
+        assertEquals(payload.getJSONArray("messages").getJSONObject(0).getString("content"),
+            messages.getJSONObject(0).getString("content"))
+        assertEquals(payload.getJSONArray("messages").getJSONObject(1).getString("content"),
+            messages.getJSONObject(1).getString("content"))
+        assertEquals(assistant(listOf("嗯好")), messages.getJSONObject(2).getString("content"))
+        val followUp = JSONObject(messages.getJSONObject(3).getString("content"))
+        assertEquals("continue", followUp.getString("action"))
+        assertEquals(1, followUp.getJSONArray("new_messages").length())
+        assertEquals("周末有空吗", followUp.getJSONArray("new_messages").getJSONObject(0).getString("text"))
+        assertEquals("想约", followUp.getString("draft"))
+        assertEquals("自然一点", followUp.getString("direction"))
+        assertFalse(continuation.payload.has("max_tokens"))
+    }
+
+    @Test fun `regenerating without new messages asks for a fresh answer`() {
+        val cache = ReplyConversationCache()
+        val first = context("在吗", "在")
+        val (key, _) = recorded(cache, first)
+        val continuation = requireNotNull(cache.tryContinuation(key, settings, first, "", "", "",
+            previous = "上次给的候选"))
+        val followUp = JSONObject(continuation.payload.getJSONArray("messages").getJSONObject(3).getString("content"))
+        assertEquals("regenerate", followUp.getString("action"))
+        assertFalse(followUp.has("new_messages"))
+        assertEquals("上次给的候选", followUp.getString("previous_suggestion"))
+        assertEquals(4, cache.tryContinuation(key, settings, first, "", "", "")!!.payload.getJSONArray("messages").length())
+    }
+
+    @Test fun `disabled cache expired sessions history jumps and turn limits all fall back`() {
+        val cache = ReplyConversationCache()
+        val first = context("在吗", "在")
+        val (key, _) = recorded(cache, first)
+        assertNotNull(cache.tryContinuation(key, settings, context("在吗", "在", "新的"), "", "", ""))
+        cache.enabled = false
+        assertNull(cache.tryContinuation(key, settings, context("在吗", "在", "新的"), "", "", ""))
+        cache.enabled = true
+
+        // 过期
+        assertNull(cache.tryContinuation(key, settings, context("在吗", "在", "新的"), "", "", "",
+            nowMs = System.currentTimeMillis() + ReplyConversationCache.SESSION_TTL_MS + 1))
+        // 历史跳跃：完全不重叠（另一段对话的消息 id 段）
+        val elsewhere = ReplyContext("wxid_a", listOf(ReplyMessage(200L, "对方", 1_700_000_000_000L, "不在同一段"),
+            ReplyMessage(201L, "我", 1_700_000_060_000L, "新的")))
+        assertNull(cache.tryContinuation(key, settings, elsewhere, "", "", ""))
+        // 历史跳跃：新增消息 id 比已发送的最后一条更旧
+        val jumped = ReplyContext("wxid_a", listOf(ReplyMessage(100L, "对方", 1_700_000_000_000L, "在吗"),
+            ReplyMessage(99L, "我", 1_699_999_000_000L, "旧消息")))
+        assertNull(cache.tryContinuation(key, settings, jumped, "", "", ""))
+        // 会话 id 不可用时不复用
+        val anonymous = ReplyContext("wxid_a", listOf(ReplyMessage(0L, "对方", 0L, "在吗"),
+            ReplyMessage(0L, "我", 0L, "在")))
+        assertNull(cache.tryContinuation(key, settings, anonymous, "", "", ""))
+
+        // 轮次上限
+        val turns = ReplyConversationCache()
+        var current = first
+        val (turnKey, _) = recorded(turns, current)
+        repeat(ReplyConversationCache.MAX_TURNS - 1) { index ->
+            current = context("在吗", "在", "新消息$index")
+            val next = requireNotNull(turns.tryContinuation(turnKey, settings, current, "", "", ""))
+            turns.recordContinuation(turnKey, next, assistant(listOf("好")))
+        }
+        assertNull(turns.tryContinuation(turnKey, settings, context("在吗", "在", "又一条"), "", "", ""))
+    }
+
+    @Test fun `keys separate chats roles models backgrounds limits and variant counts`() {
+        val cache = ReplyConversationCache()
+        val base = context("在吗")
+        val key = cache.keyFor(settings, base, relationship, "")
+        val louder = ReplySettings.fromInput("https://example.com/v1", "key", "m", variants = 3)
+        assertNotEquals(key, cache.keyFor(louder, base, relationship, ""))
+        assertNotEquals(key, cache.keyFor(settings, base, ReplyRelationship.OTHER, "同事"))
+        assertNotEquals(key, cache.keyFor(settings, base.copy(talker = "wxid_b"), relationship, ""))
+        assertNotEquals(key, cache.keyFor(settings, base.copy(requestedMessages = 30), relationship, ""))
+        assertNotEquals(key, cache.keyFor(settings, base.copy(background = ContactBackground("新背景", "v2")), relationship, ""))
+        assertEquals(key, cache.keyFor(settings, base, relationship, ""))
+        assertEquals("同事", cache.keyFor(settings, base, ReplyRelationship.OTHER, "  同事 ").customRelationship)
+        cache.invalidateConversation("wxid_a")
+        assertNull(cache.tryContinuation(key, settings, context("在吗", "在", "新"), "", "", ""))
+    }
+
+    @Test fun `client reuses the prefix over http and a failed continuation only fails that attempt`() = runBlocking {
+        MockWebServer().use { server ->
+            fun envelope(reply: String) = JSONObject().put("choices", org.json.JSONArray().put(
+                JSONObject().put("finish_reason", "stop").put("message",
+                    JSONObject().put("content", JSONObject().put("replies", org.json.JSONArray().put(reply))
+                        .put("reason", "理由").toString())))).toString()
+            server.enqueue(MockResponse().setBody(envelope("嗯好")))
+            server.enqueue(MockResponse().setBody(envelope("周六下午可以")))
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "secret", "m")
+            val cache = ReplyConversationCache()
+            val client = ReplyHttpClient(sessionCache = cache)
+            val first = context("周末想去哪？")
+            assertEquals("嗯好", client.generate(config, first, "", "", "").text)
+            val firstBody = JSONObject(server.takeRequest().body.readUtf8())
+            val second = context("周末想去哪？", "还没想好")
+            assertEquals("周六下午可以", client.generate(config, second, "", "", "").text)
+            val secondBody = JSONObject(server.takeRequest().body.readUtf8())
+            val firstMessages = firstBody.getJSONArray("messages")
+            val secondMessages = secondBody.getJSONArray("messages")
+            assertEquals(firstMessages.length() + 2, secondMessages.length())
+            assertEquals(firstMessages.getJSONObject(0).toString(), secondMessages.getJSONObject(0).toString())
+            assertEquals(firstMessages.getJSONObject(1).toString(), secondMessages.getJSONObject(1).toString())
+            assertTrue(secondMessages.getJSONObject(2).getString("content").contains("replies"))
+            assertEquals("continue", JSONObject(secondMessages.getJSONObject(3).getString("content")).getString("action"))
+
+            // 续写被拒：本次报错并作废前缀，下一次仍然是一次干净的完整请求。
+            val third = context("周末想去哪？", "还没想好", "那去哪")
+            server.enqueue(MockResponse().setResponseCode(401).setBody("denied"))
+            val failure = runCatching { client.generate(config, third, "", "", "") }.exceptionOrNull()
+            assertNotNull(failure)
+            // 被拒的那次是续写请求：前缀加上追问，共 6 条。
+            assertEquals(6, JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages").length())
+            server.enqueue(MockResponse().setBody(envelope("都可以")))
+            assertEquals("都可以", client.generate(config, third, "", "", "").text)
+            val fourthBody = JSONObject(server.takeRequest().body.readUtf8())
+            // 完整请求永远只有 system + user 两条，与没有缓存时完全一致。
+            assertEquals(2, fourthBody.getJSONArray("messages").length())
+            assertEquals(4, server.requestCount)
+        }
+    }
+}

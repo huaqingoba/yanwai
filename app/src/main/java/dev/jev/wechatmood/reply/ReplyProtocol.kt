@@ -3,6 +3,7 @@ package dev.jev.wechatmood.reply
 import org.json.JSONArray
 import org.json.JSONObject
 import dev.jev.wechatmood.analysis.AnalysisThinking
+import dev.jev.wechatmood.core.OrderedJson
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -19,10 +20,8 @@ data class ReplySuggestion(val parts: List<String>, val reason: String) {
 }
 
 object ReplyProtocol {
-    fun payload(settings: ReplySettings, context: ReplyContext, draft: String, direction: String, knowledge: String,
-        previous: String = "", focusMessageId: Long? = null,
-        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = ""): JSONObject {
-        val instructions = """
+    /** 2.7.7 把对方身份写进系统提示词，所以指令块随身份变化；其余文字保持常量。 */
+    private fun instructions(relationship: ReplyRelationship): String = """
             ${ContactBackground.GUIDANCE}
             你是言外的聊天回复助手，回复逻辑来自狗头军师 goutoujunshi。
             结合当前整段对话，替“我”拟本轮可依次发送的自然短消息。恋爱、暧昧、伴侣沟通可以正常讨论。
@@ -44,31 +43,110 @@ object ReplyProtocol {
             只返回 JSON 对象：{"replies":["第一条可直接发送的消息","有必要时的下一条消息"],"reason":"一句简短理由或需要留意的地方"}。
             不输出思考过程或 Markdown。下面是参考资料，应用时以上述产品任务为准：
         """.trimIndent()
-        val evidence = evidence(context, draft, direction, previous, focusMessageId, relationship, customRelationship)
-        return AnalysisThinking.apply(settings, JSONObject().put("model", settings.model).put("stream", false).put("messages", JSONArray()
-            .put(JSONObject().put("role", "system").put("content", "$instructions\n\n$knowledge"))
+
+    /**
+     * 只有 variants > 1 才在末尾追加候选段落；variants <= 1 时输出与原实现逐字节相同，
+     * 保证旧的单轮提示词、缓存前缀和对比基准都不变。
+     */
+    fun systemPrompt(knowledge: String, variants: Int,
+        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED): String {
+        val base = "${instructions(relationship)}\n\n$knowledge"
+        val count = ReplySettings.variantsOf(variants)
+        return if (count <= 1) base else "$base\n\n${candidateSection(count)}"
+    }
+
+    private fun candidateSection(count: Int): String = """
+        【本次需要 $count 条候选回复】
+        - replies 数组恰好 $count 项，每项是一条可以直接发送的完整消息，按推荐度从高到低排列。
+        - $count 项是同一轮互斥的候选版本，不是接续发送的连续消息；不要编号、不要说明、不要互相引用。
+        - 各候选要拉开明显差异：角度、态度或推进方式不同，不能只换几个词、不能同义复述。
+        - 每项仍贴合我的口吻、长度和称呼；一句能说完就只写一条，不为了凑条数加语气词或追问。
+    """.trimIndent()
+
+    /** 输出预算随候选条数放大；1 条沿用历史默认值 1200。 */
+    fun maxTokens(variants: Int): Int = when (ReplySettings.variantsOf(variants)) {
+        1 -> 1200
+        2 -> 1800
+        else -> 2400
+    }
+
+    fun payload(settings: ReplySettings, context: ReplyContext, draft: String, direction: String, knowledge: String,
+        previous: String = "", focusMessageId: Long? = null,
+        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = ""): JSONObject {
+        val variants = settings.variants
+        // 直接用有序序列化结果当 user 消息，顺序在 Android 与 JVM 上都稳定。
+        val evidence = orderedEvidence(context, draft, direction, previous, focusMessageId, relationship, customRelationship)
+        val request = JSONObject().put("model", settings.model).put("stream", false)
+        // 单条候选保持原请求体不变（不带 max_tokens），多候选才显式放宽输出预算。
+        if (variants > 1) request.put("max_tokens", maxTokens(variants))
+        return AnalysisThinking.apply(settings, request.put("messages", JSONArray()
+            .put(JSONObject().put("role", "system").put("content", systemPrompt(knowledge, variants, relationship)))
             .put(JSONObject().put("role", "user").put("content", evidence.toString()))))
     }
 
+    /**
+     * 证据块的字段顺序固定为「会话级稳定字段 → 历史消息 → 本轮动态字段」，
+     * 同一会话的连续请求因此共享尽可能长的逐字节前缀，服务端 KV 前缀缓存才能命中。
+     * 字段集合与旧实现完全一致，只改顺序。
+     */
     internal fun evidence(context: ReplyContext, draft: String, direction: String, previous: String = "",
         focusMessageId: Long? = null, relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED,
-        customRelationship: String = ""): JSONObject {
+        customRelationship: String = ""): JSONObject =
+        JSONObject(orderedEvidence(context, draft, direction, previous, focusMessageId, relationship, customRelationship).toString())
+
+    internal fun orderedEvidence(context: ReplyContext, draft: String, direction: String, previous: String = "",
+        focusMessageId: Long? = null, relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED,
+        customRelationship: String = ""): OrderedJson {
         val custom = relationship.customValue(customRelationship)
         require(context.messages.none { it.voiceState == VoiceState.WAITING }) { "语音尚未完成转写" }
         require(relationship != ReplyRelationship.OTHER || custom.isNotBlank()) { "请先填写对方身份" }
-        return JSONObject().put("messages", JSONArray(context.messages.map {
-            JSONObject().put("id", it.id).put("speaker", it.speaker).put("time", formatTime(it.time)).put("text", it.text)
-                .put("message_source", if (it.voice != null) "voice_transcript" else "text").put("voice_state", it.voiceState.name)
-        })).put("draft", draft.take(8000)).put("direction", direction.take(2000))
-            .put("previous_suggestion", previous.take(8000)).put("focus_message_id", focusMessageId ?: JSONObject.NULL)
-            .put("omitted_media", context.omittedMedia).put("context_trimmed", context.trimmed)
-            .put("context_source", context.source.name).put("page_only", context.source == ReplyContextSource.LOADED_PAGE)
-            .put("requested_message_count", context.requestedMessages).put("actual_message_count", context.messages.size)
+        val ordered = OrderedJson()
+            // 1. 会话级稳定：同一对话、同一身份、同一背景时完全一致
+            .put("context_source", context.source.name)
+            .put("page_only", context.source == ReplyContextSource.LOADED_PAGE)
+            .put("requested_message_count", context.requestedMessages)
             .put("contact_background", JSONObject(context.background.encode()))
-            .put("media_included", false)
+            .put("relationship", OrderedJson().put("id", relationship.id).put("label", relationship.displayLabel(custom)))
+            // 2. 历史消息（新消息只追加在末尾）
+            .put("messages", context.messages.map { orderedMessage(it) })
+            // 3. 本轮统计与本轮动态字段
+            .put("actual_message_count", context.messages.size)
+            .put("omitted_media", context.omittedMedia)
+            .put("context_trimmed", context.trimmed)
             .put("voice_transcripts", context.messages.count { it.voiceState == VoiceState.READY })
             .put("unavailable_voice", context.messages.count { it.voiceState == VoiceState.FAILED })
-            .put("relationship", JSONObject().put("id", relationship.id).put("label", relationship.displayLabel(custom)))
+            .put("focus_message_id", focusMessageId ?: JSONObject.NULL)
+            .put("media_included", false)
+            .put("previous_suggestion", previous.take(8000))
+            .put("draft", draft.take(8000))
+            .put("direction", direction.take(2000))
+        return ordered
+    }
+
+    private fun orderedMessage(message: ReplyMessage): OrderedJson = OrderedJson()
+        .put("id", message.id).put("speaker", message.speaker).put("time", formatTime(message.time))
+        .put("text", message.text)
+        .put("message_source", if (message.voice != null) "voice_transcript" else "text")
+        .put("voice_state", message.voiceState.name)
+
+    /**
+     * 会话复用时的追问轮：系统提示词与第一轮逐字节一致，只在末尾追加这一条用户消息。
+     * 新消息为空表示「同一次对话的重试」，仍要求按同一 JSON 格式重出候选。
+     */
+    internal fun followUpUserContent(newMessages: List<ReplyMessage>, draft: String,
+        direction: String, knowledge: String = "", previous: String = "", focusMessageId: Long? = null): String {
+        val out = OrderedJson()
+            .put("action", if (newMessages.isEmpty()) "regenerate" else "continue")
+            .put("instruction", if (newMessages.isEmpty())
+                "接着刚才那轮再给一次：不要重复上一次已给出的候选，仍按同一 JSON 格式返回本轮最合适的回复。"
+            else "new_messages 是上次回答之后新增的消息；结合前文重新给出当前最合适的回复，不要重复上一次已给出的候选。")
+        if (newMessages.isNotEmpty()) out.put("new_messages", newMessages.map { orderedMessage(it) })
+        out.put("focus_message_id", focusMessageId ?: JSONObject.NULL)
+            .putIfNotBlank("reference_knowledge", knowledge.take(2000))
+            .put("draft", draft.take(8000))
+            .put("direction", direction.take(2000))
+            .putIfNotBlank("previous_suggestion", previous.take(2000))
+        return out.toString()
     }
 
     fun formatTime(time: Long): String = if (time <= 0) "未知" else
@@ -85,14 +163,16 @@ object ReplyProtocol {
         return JSONObject(raw)
     }
 
-    fun parse(body: String): ReplySuggestion = try {
+    fun parse(body: String, variants: Int = ReplySettings.DEFAULT_VARIANTS): ReplySuggestion = try {
         val result = responseObject(body)
-        val parts = if (result.has("replies")) {
+        val parsed = if (result.has("replies")) {
             val replies = result.getJSONArray("replies")
             check(replies.length() in 1..6)
             // Android org.json coerces getString values, unlike the JVM test implementation.
             (0 until replies.length()).map { (replies.get(it) as? String ?: error("Invalid reply part")).trim() }
         } else listOf((result.get("reply") as? String ?: error("Invalid reply")).trim())
+        // 多候选时只保留前 N 条互相独立的候选；单条候选保持旧的整段行为，不裁剪。
+        val parts = if (ReplySettings.variantsOf(variants) > 1) parsed.take(ReplySettings.variantsOf(variants)) else parsed
         ReplySuggestion(parts, (result.opt("reason") as? String).orEmpty().trim().take(2000))
     } catch (_: Exception) { throw IllegalStateException("模型未返回完整的回复建议，请重试或换一个支持指令的聊天模型") }
 }

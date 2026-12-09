@@ -37,6 +37,10 @@ object SettingsSync {
             ModulePrefs.KEY_API_BASE, ModulePrefs.KEY_API_KEY).all(bundle::containsKey))
         val generation = bundle.getString(SettingsProvider.KEY_GENERATION).orEmpty()
         require(generation.isNotBlank())
+        val variants = runCatching {
+            bundle.getInt(dev.jev.wechatmood.reply.ReplySettings.KEY_VARIANT_COUNT,
+                dev.jev.wechatmood.reply.ReplySettings.DEFAULT_VARIANTS)
+        }.getOrDefault(dev.jev.wechatmood.reply.ReplySettings.DEFAULT_VARIANTS)
         val emotion = EmotionSettings.load { bundle.getString(it) }
         val api = runCatching { ApiSettings.fromInput(
             bundle.getString(ModulePrefs.KEY_API_BASE).orEmpty(), bundle.getString(ModulePrefs.KEY_API_KEY).orEmpty(),
@@ -48,9 +52,9 @@ object SettingsSync {
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_ENDPOINT).orEmpty(),
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_API_KEY).orEmpty(),
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_MODEL).orEmpty(),
-                dev.jev.wechatmood.reply.ReplySettings.readEffort { bundle.getString(it) }) }
+                dev.jev.wechatmood.reply.ReplySettings.readEffort { bundle.getString(it) }, variants) }
                 .getOrElse { dev.jev.wechatmood.reply.ReplySettings.empty(
-                    dev.jev.wechatmood.reply.ReplySettings.readEffort { bundle.getString(it) }) },
+                    dev.jev.wechatmood.reply.ReplySettings.readEffort { bundle.getString(it) }, variants) },
             bundle.getBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT, false),
             IntentSettings.load { bundle.getString(it) },
             CardDisplaySettings.load { bundle.getBoolean(it, true) }, emotion,

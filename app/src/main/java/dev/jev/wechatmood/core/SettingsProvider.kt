@@ -98,6 +98,12 @@ class SettingsProvider : ContentProvider() {
                     dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT).forEach { putString(it, prefs.getString(it, "")) }
                 putBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT,
                     prefs.getBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT, false))
+                // 面板用一个 Int 写「生成条数」；越界或类型不符一律回落到默认值。
+                putInt(dev.jev.wechatmood.reply.ReplySettings.KEY_VARIANT_COUNT,
+                    dev.jev.wechatmood.reply.ReplySettings.variantsOf(runCatching {
+                        prefs.getInt(dev.jev.wechatmood.reply.ReplySettings.KEY_VARIANT_COUNT,
+                            dev.jev.wechatmood.reply.ReplySettings.DEFAULT_VARIANTS)
+                    }.getOrNull()))
             }
         }
 

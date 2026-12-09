@@ -13,6 +13,16 @@ class RuntimeSettings(val revision: Long,
     val cardOpacity = CardOpacity.normalize(cardOpacity)
     val emotionLlm get() = if (emotion.reuseReply) reply else intent.llm
     val canGenerateReply get() = reply.isConfigured
+    /**
+     * 面板里的「条数」直接写在微信进程的本地 prefs 上，不经过 Provider 快照，
+     * 所以由 ModulePrefs 在读快照后叠加，这里只负责换掉 reply 里的 variants。
+     */
+    fun withReplyVariants(variants: Int): RuntimeSettings {
+        val normalized = dev.jev.wechatmood.reply.ReplySettings.variantsOf(variants)
+        if (normalized == reply.variants) return this
+        return RuntimeSettings(revision, exploreMode, api, generation, reply.withVariants(normalized), replyConsent,
+            intent, cardDisplay, emotion, rolesRevision, cardOpacity, cardPalette)
+    }
     val canAnalyze get() = if (emotion.source == EmotionSource.LLM) emotionLlm.isConfigured else api.isConfigured
     private val fingerprint: String by lazy { if (emotion.source == EmotionSource.LLM)
         AnalysisCacheKey.digest("llm-emotion-v1", generation, emotionLlm.endpoint, emotionLlm.apiKey, emotionLlm.model, emotionLlm.effort.name)

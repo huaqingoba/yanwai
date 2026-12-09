@@ -70,7 +70,7 @@ object ModulePrefs {
         if (app.packageName == "com.tencent.mm") requestReload(force = true) else reload(force = true)
     }
     private fun receiveSettings(bundle: Bundle) {
-        val snapshot = SettingsSync.decode(bundle)
+        val snapshot = SettingsSync.decode(bundle)?.let(::withLocalVariants)
         if (snapshot == null) { MoodLog.w("SYNC_INVALID 广播配置不完整"); return }
         // Invalidate a changed installation immediately, without waiting for Provider I/O.
         bridge.receive(snapshot)
@@ -89,13 +89,34 @@ object ModulePrefs {
     private fun readSettings(): RuntimeSettings? = runCatching {
         val result = SettingsTransport.call(requireNotNull(context), "config", null, null)
             ?: error("设置服务无响应或不可见；检查隐藏应用列表规则及微信分身所在空间")
-        requireNotNull(SettingsSync.decode(result)) { "设置服务返回的配置不完整" }
+        requireNotNull(SettingsSync.decode(result)?.let(::withLocalVariants)) { "设置服务返回的配置不完整" }
             .also { MoodLog.protect(it.api.apiKey); MoodLog.protect(it.reply.apiKey); MoodLog.protect(it.intent.llm.apiKey); connected() }
     }.onFailure { failure("BRIDGE_READ_FAILED", it) }.getOrNull()
+
+    /**
+     * 面板的「生成条数」直接写微信进程本地 prefs（不经过 Provider 快照）。
+     * 有本地值就以它为准，没写过才沿用 Provider 快照里的条数。
+     */
+    private fun localVariants(): Int? {
+        val ctx = context ?: return null
+        val prefs = ctx.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(dev.jev.wechatmood.reply.ReplySettings.KEY_VARIANT_COUNT)) return null
+        return runCatching {
+            prefs.getInt(dev.jev.wechatmood.reply.ReplySettings.KEY_VARIANT_COUNT,
+                dev.jev.wechatmood.reply.ReplySettings.DEFAULT_VARIANTS)
+        }.getOrNull()
+    }
+
+    private fun withLocalVariants(snapshot: RuntimeSettings): RuntimeSettings =
+        localVariants()?.let(snapshot::withReplyVariants) ?: snapshot
     // No verified snapshot means disabled; a lost connection preserves the last explicit choice.
     val bridgeAvailable get() = session.current != null
     fun analysisSettings() = session.current
-    fun replySettings() = session.current?.reply ?: dev.jev.wechatmood.reply.ReplySettings.empty()
+    fun replySettings(): dev.jev.wechatmood.reply.ReplySettings {
+        val current = session.current?.reply ?: return dev.jev.wechatmood.reply.ReplySettings.empty()
+        // 生成前再叠加一次本地条数，避免面板刚写完就点生成、快照还没刷新的竞态。
+        return localVariants()?.let(current::withVariants) ?: current
+    }
     val canGenerateReply get() = session.current?.canGenerateReply == true
     val exploreMode get() = session.current?.exploreMode == true
     val apiKey get() = session.current?.api?.apiKey.orEmpty()

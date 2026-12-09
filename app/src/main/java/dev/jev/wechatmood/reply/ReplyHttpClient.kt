@@ -14,13 +14,45 @@ import org.json.JSONObject
 
 class ReplyHttpClient(private val client: Call.Factory = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS)
-    .followRedirects(false).followSslRedirects(false).build()) {
+    .followRedirects(false).followSslRedirects(false).build(),
+    private val sessionCache: ReplyConversationCache? = ReplyConversationCache.shared) {
     suspend fun generate(settings: ReplySettings, context: ReplyContext, draft: String, direction: String,
         knowledge: String, previous: String = "", focusMessageId: Long? = null,
         relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = ""): ReplySuggestion {
         check(settings.isConfigured) { "请先在言外的「回复建议」中保存地址、API Key 和模型名" }
+        // 先看同会话前缀能不能复用；任何不确定都退回下面的一次性完整请求。
+        val cache = sessionCache
+        val key = cache?.keyFor(settings, context, relationship, customRelationship)
+        if (cache != null && key != null) {
+            val continuation = cache.tryContinuation(key, settings, context, draft, direction, knowledge, previous, focusMessageId)
+            if (continuation != null) {
+                var assistantContent = ""
+                try {
+                    val result = request(settings, continuation.payload) { body ->
+                        assistantContent = runCatching { ReplyProtocol.responseObject(body).toString() }.getOrDefault("")
+                        ReplyProtocol.parse(body, settings.variants)
+                    }
+                    cache.recordContinuation(key, continuation, assistantContent)
+                    return result
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    // 续写失败就作废这段前缀，本次按续写请求的错误返回；下一次自动回到完整请求。
+                    // 2.7.7 没有类型化失败，无法区分“多轮格式被拒”和 Key/额度/网络问题，
+                    // 因此不做原地重试，避免把同一段聊天重复上传两次。
+                    cache.invalidate(key)
+                    throw error
+                }
+            }
+        }
         val payload = ReplyProtocol.payload(settings, context, draft, direction, knowledge, previous, focusMessageId, relationship, customRelationship)
-        return request(settings, payload, ReplyProtocol::parse)
+        var assistantContent = ""
+        val result = request(settings, payload) { body ->
+            assistantContent = runCatching { ReplyProtocol.responseObject(body).toString() }.getOrDefault("")
+            ReplyProtocol.parse(body, settings.variants)
+        }
+        if (cache != null && key != null) cache.recordInitial(key, payload, context, assistantContent)
+        return result
     }
 
     suspend fun findTopics(settings: ReplySettings, context: ReplyContext, draft: String, notes: String,
