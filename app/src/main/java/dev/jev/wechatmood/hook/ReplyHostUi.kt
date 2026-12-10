@@ -189,7 +189,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val title = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             addView(theme.label("帮我回", 18f, bold = true))
-            addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师", 11f, theme.muted))
+            addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 11f, theme.muted))
         }
         heading.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         heading.addView(action("关闭", quiet = true) { window.dismiss() }, LinearLayout.LayoutParams(dp(56), dp(48)))
