@@ -789,7 +789,13 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             job = scope.launch {
                 try {
                     if (!verifyAccount()) { window.dismiss(); return@launch }
-                    val knowledge = withContext(Dispatchers.IO) { ReplyKnowledge.load(activity, relationship) }
+                    // 知识库裁剪：开关关闭 / 提不出关键词 / 没有命中段落时，注入内容与旧实现逐字节相同。
+                    val knowledge = withContext(Dispatchers.IO) {
+                        val sample = current.messages.takeLast(24).joinToString("\n") { it.text } +
+                            "\n" + baselineDraft + "\n" + notes
+                        ReplyKnowledge.loadFor(activity, relationship, sample,
+                            dev.jev.wechatmood.core.ModulePrefs.knowledgeSelection)
+                    }
                     // Upload only the prepared evidence, after rechecking configuration, conversation and settings.
                     ensureActive()
                     if (!session.accepts(ticket, MessageSniffer.currentReplyTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply || current.background != composition.background) return@launch
@@ -797,12 +803,16 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     if (beforeSend.endpoint != config.endpoint || beforeSend.model != config.model || beforeSend.apiKey != config.apiKey || beforeSend.effort != config.effort) {
                         state.text = "配置已改变，请重试"; return@launch
                     }
-                    val client = ReplyHttpClient()
                     // 口吻只在这里接一次：没有数据时 personalStyle 为空串，请求体与本改动之前逐字节相同。
-                    val styled = withContext(Dispatchers.IO) {
+                    // 用量记账同样只接数据：动作名区分「生成」与「找话题」，联系人标签在微信进程里解析。
+                    // 两件事都要读本地 DB / 设置，统一放到 IO 线程，避免生成前的最后一次主线程读盘。
+                    val (styled, usageRecorder) = withContext(Dispatchers.IO) {
                         current.copy(personalStyle = dev.jev.wechatmood.memory.HostVoiceStyle.read(activity,
-                            owner.account, current.talker))
+                            owner.account, current.talker)) to
+                            dev.jev.wechatmood.usage.UsageScope.host(owner.account, current.talker,
+                                if (findTopics) "找话题" else "帮我回").recorder()
                     }
+                    val client = ReplyHttpClient(recordUsage = usageRecorder)
                     val topics = if (findTopics) client.findTopics(config, styled, baselineDraft, notes, knowledge, relationship,
                         requireNotNull(time), previousTopics, customRelationship) else null
                     val suggestion = if (findTopics) null else client.generate(config, styled, baselineDraft, direction, knowledge, previous, focusId, relationship, customRelationship)

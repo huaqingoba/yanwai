@@ -30,7 +30,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONObject
@@ -45,9 +44,9 @@ object ReplyEnvironment {
     private const val FILE = "reply_environment"
     private const val WEATHER_INTERVAL = 15 * 60_000L
     private val refreshLock = Mutex()
-    /** 2.7.7 没有 core/HttpClients：天气是每 15 分钟一次的小 GET，单独建一个短超时客户端就够，不走共享池。 */
+    /** 天气是每 15 分钟一次的小 GET，超时单独收紧，连接池与线程池与其它接口共用。 */
     private val client by lazy {
-        OkHttpClient.Builder().retryOnConnectionFailure(false)
+        dev.jev.wechatmood.core.HttpClients.shared.newBuilder()
             .connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
             .callTimeout(8, TimeUnit.SECONDS).build()
     }

@@ -4,6 +4,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import dev.jev.wechatmood.analysis.AnalysisThinking
+import dev.jev.wechatmood.usage.TokenUsage
+import dev.jev.wechatmood.usage.UsageScope
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -12,9 +14,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 import org.json.JSONObject
 
-class ReplyHttpClient(private val client: Call.Factory = OkHttpClient.Builder()
-    .connectTimeout(15, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS)
-    .followRedirects(false).followSslRedirects(false).build(),
+class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core.HttpClients.shared.newBuilder()
+    .connectTimeout(15, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build(),
+    private val recordUsage: (String, TokenUsage) -> Unit = UsageScope.app("模型检测").recorder(),
     private val sessionCache: ReplyConversationCache? = ReplyConversationCache.shared) {
     suspend fun generate(settings: ReplySettings, context: ReplyContext, draft: String, direction: String,
         knowledge: String, previous: String = "", focusMessageId: Long? = null,
@@ -38,8 +40,8 @@ class ReplyHttpClient(private val client: Call.Factory = OkHttpClient.Builder()
                     throw error
                 } catch (error: Exception) {
                     // 续写失败就作废这段前缀，本次按续写请求的错误返回；下一次自动回到完整请求。
-                    // 2.7.7 没有类型化失败，无法区分“多轮格式被拒”和 Key/额度/网络问题，
-                    // 因此不做原地重试，避免把同一段聊天重复上传两次。
+                    // 现在已有 ReplyRequestFailure 区分类型，但本机仍不做原地重试：
+                    // 非流式重发会把同一段聊天再上传一次并再计一次费，宁可让用户看到类型化提示后手动重试。
                     cache.invalidate(key)
                     throw error
                 }
@@ -75,23 +77,26 @@ class ReplyHttpClient(private val client: Call.Factory = OkHttpClient.Builder()
             response = exchange(settings, fallback)
         }
         currentCoroutineContext().ensureActive()
-        check(response.code in 200..299) { statusMessage(response.code) }
-        return runCatching { parse(response.body) }.getOrElse { error ->
-            if (error is IllegalStateException) throw error
-            throw IllegalStateException("读取回复失败，请检查网络后重试")
+        if (response.code !in 200..299) throw ReplyRequestFailure.ofBody(response.code, response.body)
+        // finish_reason=length 说明输出被截断：不许当成解析失败，也不重发（非流式重发等于再付一次钱）。
+        if (finishReason(response.body) == "length") throw ReplyRequestFailure(ReplyFailureKind.TRUNCATED)
+        return try {
+            parse(response.body)
+        } catch (e: ReplyRequestFailure) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw ReplyRequestFailure(ReplyFailureKind.MODEL_OUTPUT)
         }
     }
 
     private data class HttpResult(val code: Int, val body: String)
 
-    private fun statusMessage(code: Int): String = when (code) {
-        401, 403 -> "API Key 或模型权限不可用，请检查模型配置"
-        402 -> "模型账户额度不足"
-        429 -> "请求过于频繁，请稍后重试"
-        400, 404, 422 -> "接口地址、模型或上下文长度不受支持，请检查配置"
-        in 300..399 -> "接口发生重定向，请填写最终地址"
-        else -> "模型服务暂不可用（HTTP $code）"
-    }
+    private fun finishReason(body: String): String? = runCatching {
+        val choice = JSONObject(body).getJSONArray("choices").getJSONObject(0)
+        if (choice.isNull("finish_reason")) null else choice.optString("finish_reason")
+    }.getOrNull()
 
     private suspend fun exchange(settings: ReplySettings, payload: JSONObject): HttpResult =
         suspendCancellableCoroutine { continuation ->
@@ -100,27 +105,50 @@ class ReplyHttpClient(private val client: Call.Factory = OkHttpClient.Builder()
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resumeWithException(IllegalStateException("连接超时或网络不可用，请重试"))
+                    if (continuation.isActive) continuation.resumeWithException(ReplyRequestFailure(ReplyFailureKind.NETWORK))
                 }
                 override fun onResponse(call: Call, response: Response) {
                     val result = runCatching { response.use {
                         // Other HTTP failures keep their existing fast failure path; no downgrade is possible.
-                        if (!it.isSuccessful && it.code != 400 && it.code != 422) return@use HttpResult(it.code, "")
+                        if (!it.isSuccessful && it.code != 400 && it.code != 422) {
+                            runCatching { it.peekBody(8192).string() }.getOrNull()?.let { raw -> record(settings, raw) }
+                            return@use HttpResult(it.code, "")
+                        }
                         val source = it.body?.source()
                         val limit = if (it.isSuccessful) 1024 * 1024L else 64 * 1024L
                         source?.request(limit + 1)
                         if (it.isSuccessful) {
-                            check(source != null) { "读取回复失败，请检查网络后重试" }
-                            check(source.buffer.size <= limit) { "模型响应过长，请换一个模型后重试" }
+                            if (source == null) throw ReplyRequestFailure(ReplyFailureKind.MODEL_OUTPUT)
+                            if (source.buffer.size > limit) throw ReplyRequestFailure(ReplyFailureKind.MODEL_OUTPUT)
                         }
                         // Error bodies are bounded and only inspected for compatibility, never exposed in UI/logs.
-                        HttpResult(it.code, source?.readUtf8(minOf(source.buffer.size, limit)).orEmpty())
+                        val body = source?.readUtf8(minOf(source.buffer.size, limit)).orEmpty()
+                        record(settings, body)
+                        HttpResult(it.code, body)
                     } }.recoverCatching { error ->
-                        if (error is IllegalStateException) throw error
-                        throw IllegalStateException("读取回复失败，请检查网络后重试")
+                        throw when (error) {
+                            is ReplyRequestFailure -> error
+                            is IOException -> ReplyRequestFailure(ReplyFailureKind.NETWORK)
+                            else -> ReplyRequestFailure(ReplyFailureKind.MODEL_OUTPUT)
+                        }
                     }
                     if (continuation.isActive) continuation.resumeWith(result)
                 }
             })
         }
+
+    /** 记账失败绝不能改变这次请求的结果，所以单层 runCatching。 */
+    private fun record(settings: ReplySettings, body: String) {
+        runCatching { recordUsage(settings.model, usageOf(body)) }
+    }
+
+    /**
+     * 只读响应体里的 `usage`：非流式 chat/completions 会带顶层 usage，
+     * DeepSeek 用 prompt_cache_hit_tokens、OpenAI 用 prompt_tokens_details.cached_tokens，[TokenUsage.update] 两者都认。
+     * 没有任何 usage 字段（部分代理不返回）时记一条空计数的调用，至少让「调用次数」可查。
+     */
+    private fun usageOf(body: String): TokenUsage {
+        val usage = runCatching { JSONObject(body).optJSONObject("usage") }.getOrNull()
+        return TokenUsage().update(usage)
+    }
 }

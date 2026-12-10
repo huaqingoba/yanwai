@@ -53,10 +53,40 @@ object ModulePrefs {
         if (lastBridgeError != null) MoodLog.i("BRIDGE_RECOVERED 设置服务连接恢复")
         lastBridgeError = null
         lastFailureSignature = ""
+        warmReplySnapshot()
+    }
+
+    @Volatile private var warmScheduled = false
+
+    /**
+     * 连上一次成功就把角色列表留在微信进程里。
+     * 否则「帮我回」要等用户主动打开抽屉才写缓存，冷启动时就没得回退。
+     */
+    private fun warmReplySnapshot() {
+        val ctx = context ?: return
+        if (ctx.packageName != "com.tencent.mm") return
+        if (warmScheduled) return
+        val current = session.current ?: return
+        val generation = current.generation
+        val version = "${current.generation}:${current.rolesRevision}"
+        warmScheduled = true
+        bridgeWorker.execute {
+            runCatching {
+                val response = SettingsTransport.call(ctx, "reply_role_list", null,
+                    Bundle().apply { putString(SettingsProvider.KEY_GENERATION, generation) })
+                val roles = response?.getStringArrayList("roles") ?: return@runCatching
+                ReplySnapshotCache.saveRoles(ctx, roles, version)
+                MoodLog.i("REPLY_ROLES_WARMED count=${roles.size}")
+            }.onFailure {
+                warmScheduled = false
+                MoodLog.w("REPLY_ROLES_WARM_FAILED ${it.javaClass.simpleName}")
+            }
+        }
     }
     fun init(context: Context) {
         val app = context.applicationContext ?: context
         this.context = app
+        dev.jev.wechatmood.usage.TokenUsageMonitor.init(app)
         AnalysisResultCache.init(app)
         // 记忆子系统只在被显式开启后才会读写；这里仅缓存 applicationContext，不触发任何整理。
         dev.jev.wechatmood.memory.HostMemory.init(app)
@@ -69,13 +99,29 @@ object ModulePrefs {
         // Register before reading so a save racing with initial loading cannot be missed.
         runCatching { SettingsSync.register(app, ::receiveSettings) }
             .onFailure { MoodLog.e("SYNC_REGISTER_FAILED", it) }
-        if (app.packageName == "com.tencent.mm") requestReload(force = true) else reload(force = true)
+        if (app.packageName == "com.tencent.mm") {
+            // 主进程可能被厂商后台策略挡住：先用上次成功的加密快照让功能立刻可用，
+            // 再异步刷新真实配置（广播或 Provider 成功后会覆盖）。
+            cachedSnapshot()?.let { snapshot ->
+                session.accept(snapshot, fromProvider = false)
+                MoodLog.i("SNAPSHOT_RESTORED revision=${snapshot.revision}")
+            }
+            requestReload(force = true)
+        } else reload(force = true)
     }
+
+    private fun cachedSnapshot(): RuntimeSettings? = runCatching {
+        SettingsSnapshotCache.load(requireNotNull(context))?.let(SettingsSync::decode)?.let(::withLocalVariants)
+    }.getOrNull()
+
     private fun receiveSettings(bundle: Bundle) {
         val snapshot = SettingsSync.decode(bundle)?.let(::withLocalVariants)
         if (snapshot == null) { MoodLog.w("SYNC_INVALID 广播配置不完整"); return }
         // Invalidate a changed installation immediately, without waiting for Provider I/O.
         bridge.receive(snapshot)
+        // 被拒绝的广播（未验证的重置、已退休的 generation、较旧的 revision）不能覆盖磁盘回落，
+        // 否则下次冷启动会拿会话从未采纳过的凭据恢复。
+        if (analysisSettings()?.revision == snapshot.revision) context?.let { SettingsSnapshotCache.save(it, bundle) }
         MoodLog.protect(snapshot.api.apiKey)
         MoodLog.protect(snapshot.reply.apiKey)
         MoodLog.protect(snapshot.intent.llm.apiKey)
@@ -91,8 +137,10 @@ object ModulePrefs {
     private fun readSettings(): RuntimeSettings? = runCatching {
         val result = SettingsTransport.call(requireNotNull(context), "config", null, null)
             ?: error("设置服务无响应或不可见；检查隐藏应用列表规则及微信分身所在空间")
-        requireNotNull(SettingsSync.decode(result)?.let(::withLocalVariants)) { "设置服务返回的配置不完整" }
-            .also { MoodLog.protect(it.api.apiKey); MoodLog.protect(it.reply.apiKey); MoodLog.protect(it.intent.llm.apiKey); connected() }
+        val decoded = requireNotNull(SettingsSync.decode(result)?.let(::withLocalVariants)) { "设置服务返回的配置不完整" }
+        // 拿到一次就落一份加密快照，供下次微信冷启动时立刻可用。
+        context?.let { SettingsSnapshotCache.save(it, result) }
+        decoded.also { MoodLog.protect(it.api.apiKey); MoodLog.protect(it.reply.apiKey); MoodLog.protect(it.intent.llm.apiKey); connected() }
     }.onFailure { failure("BRIDGE_READ_FAILED", it) }.getOrNull()
 
     /**
@@ -122,6 +170,8 @@ object ModulePrefs {
     val canGenerateReply get() = session.current?.canGenerateReply == true
     /** 口吻/档案总开关：没连上设置服务时按关闭处理，宿主因此不采集、不注入。 */
     val conversationLearning get() = session.current?.conversationLearning == true
+    /** 知识库裁剪：没连上设置服务时按关闭处理，宿主注入整份知识库。 */
+    val knowledgeSelection get() = session.current?.knowledgeSelection == true
     val exploreMode get() = session.current?.exploreMode == true
     val apiKey get() = session.current?.api?.apiKey.orEmpty()
     fun apiSettings(): ApiSettings = session.current?.api ?: ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "")

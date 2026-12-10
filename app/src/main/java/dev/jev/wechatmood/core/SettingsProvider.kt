@@ -57,6 +57,8 @@ class SettingsProvider : ContentProvider() {
                     extras?.getString("talker"))
                 "conversation_state", "conversation_collect" -> dev.jev.wechatmood.memory.ContactLearning.dispatch(ctx, caller, method, arg, extras)
                 "cache_get", "cache_put" -> AnalysisCacheProvider.call(ctx, caller, method, arg, extras)
+                // 用量投递：微信进程写完本地行后经这里落到本应用账本，回执 saved 才删本地行。
+                "token_usage_record" -> dev.jev.wechatmood.usage.TokenUsageMonitor.receive(ctx, arg, requireNotNull(extras))
                 "config" -> snapshot(ctx)
                 "report" -> {
                     ctx.getSharedPreferences(RUNTIME_FILE, 0).edit()
@@ -106,6 +108,9 @@ class SettingsProvider : ContentProvider() {
                     dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT).forEach { putString(it, prefs.getString(it, "")) }
                 putBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT,
                     prefs.getBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT, false))
+                // 知识库裁剪开关；默认 false，宿主注入整份知识库。
+                putBoolean(dev.jev.wechatmood.reply.ReplyKnowledge.KEY_SELECT,
+                    prefs.getBoolean(dev.jev.wechatmood.reply.ReplyKnowledge.KEY_SELECT, false))
                 // 面板用一个 Int 写「生成条数」；越界或类型不符一律回落到默认值。
                 putInt(dev.jev.wechatmood.reply.ReplySettings.KEY_VARIANT_COUNT,
                     dev.jev.wechatmood.reply.ReplySettings.variantsOf(runCatching {

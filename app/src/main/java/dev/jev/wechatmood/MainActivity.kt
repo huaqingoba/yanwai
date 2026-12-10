@@ -51,12 +51,17 @@ class MainActivity : AppCompatActivity() {
     private var roleManagerUi: dev.jev.wechatmood.ui.ReplyRoleManagerUi? = null
     private var voiceProfileUi: dev.jev.wechatmood.ui.VoiceProfileUi? = null
     private var intentSettingsUi: dev.jev.wechatmood.ui.IntentSettingsUi? = null
+    private var usageStatsUi: dev.jev.wechatmood.ui.UsageStatsUi? = null
     private val backToHome = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            if (currentPage == R.id.modelsPanel) showPage(modelsReturnPage)
-            else binding.navigation.selectedItemId = R.id.tabHome
+            when (currentPage) {
+                R.id.modelsPanel -> showPage(modelsReturnPage)
+                R.id.usageStats -> showPage(R.id.tabHome)
+                else -> binding.navigation.selectedItemId = R.id.tabHome
+            }
         }
     }
+
     private val refreshAfterSettings = Runnable { if (!isFinishing && !isDestroyed) refresh() }
     private val stateListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         // Saving one profile updates several keys. Render once after the entire edit.
@@ -89,6 +94,7 @@ class MainActivity : AppCompatActivity() {
             binding.navigation.selectedItemId = R.id.tabAbout
             scrollTo(binding.showIntent)
         }
+        binding.entryUsage.setOnClickListener { openUsage() }
         binding.entryGuide.setOnClickListener { showSetupGuide(true); scrollTo(binding.setupGuidePanel) }
         bindDisplaySettings()
         binding.toggleContact.setOnClickListener {
@@ -138,6 +144,7 @@ class MainActivity : AppCompatActivity() {
         intentSettingsUi = dev.jev.wechatmood.ui.IntentSettingsUi(this, binding.intentSettings,
             binding.analysisModelSettings, uiScope, ::openHelp,
             { openModels(R.id.modelReply) }, { openModels(R.id.modelJev) }) { renderOverview() }
+        usageStatsUi = dev.jev.wechatmood.ui.UsageStatsUi(this, binding.usageStats, uiScope)
         binding.modelTabs.addOnButtonCheckedListener { _, id, checked -> if (checked) showModelTab(id) }
         binding.openReplyModel.setOnClickListener { openModels(R.id.modelReply) }
         binding.openAllModels.setOnClickListener { openModels(R.id.modelJev) }
@@ -328,6 +335,11 @@ class MainActivity : AppCompatActivity() {
         val evidence = if (last == 0L) "尚未收到运行记录，可查看启用指南。" else
             "最近记录（${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last))}）：\n${runtime.getString("status", "")}"
         binding.textFrameworkStatus.text = "$wechat\n$evidence\n运行记录不代表微信当前在线。"
+        // 预算超支只在首页入口上做一行文字提示，不弹通知、不加角标。
+        val budget = dev.jev.wechatmood.usage.BudgetNotifier.lastAlert
+        binding.entryUsageDetail.text = budget ?: "token 用量 · 费用估算 · 预算提示"
+        binding.entryUsageDetail.setTextColor(androidx.core.content.ContextCompat.getColor(this,
+            if (budget == null) R.color.text_secondary else R.color.status_error))
         val host = SetupPresenter.resolve(false, false, ProbeState.UNTESTED, last, System.currentTimeMillis())
         binding.textHostBadge.text = host.hostLabel
         tintStatus(binding.textHostBadge, host.hostTone)
@@ -441,6 +453,7 @@ class MainActivity : AppCompatActivity() {
         (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
             .hideSoftInputFromWindow(binding.root.windowToken, 0)
         currentPage = id
+        val fullScreen = id == R.id.modelsPanel || id == R.id.usageStats
         backToHome.isEnabled = id != R.id.tabHome
         if (id == R.id.tabEmotion) intentSettingsUi?.onShown()
         if (id == R.id.tabReply) { roleManagerUi?.onShown(); voiceProfileUi?.onShown() }
@@ -448,10 +461,12 @@ class MainActivity : AppCompatActivity() {
         binding.emotionPanel.visibility = if (id == R.id.tabEmotion) View.VISIBLE else View.GONE
         binding.replyPanel.visibility = if (id == R.id.tabReply) View.VISIBLE else View.GONE
         binding.modelsPanel.visibility = if (id == R.id.modelsPanel) View.VISIBLE else View.GONE
-        binding.navigation.visibility = if (id == R.id.modelsPanel) View.GONE else View.VISIBLE
-        binding.toolbar.navigationIcon = if (id == R.id.modelsPanel) androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_back) else null
+        binding.usageStats.root.visibility = if (id == R.id.usageStats) View.VISIBLE else View.GONE
+        binding.navigation.visibility = if (fullScreen) View.GONE else View.VISIBLE
+        binding.toolbar.navigationIcon = if (fullScreen) androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_back) else null
         binding.toolbar.navigationContentDescription = "返回上一页"
         if (id == R.id.modelsPanel) intentSettingsUi?.onShown()
+        if (id == R.id.usageStats) usageStatsUi?.onShown()
         binding.aboutPanel.visibility = if (id == R.id.tabAbout) View.VISIBLE else View.GONE
         binding.pageScroll.post { if (currentPage == id) binding.pageScroll.scrollTo(0, pagePositions[id] ?: 0) }
     }
@@ -538,6 +553,11 @@ class MainActivity : AppCompatActivity() {
             content.offsetDescendantRectToMyCoords(view, bounds)
             binding.pageScroll.smoothScrollTo(0, bounds.top)
         }
+    }
+
+    private fun openUsage() {
+        pagePositions[R.id.usageStats] = 0
+        showPage(R.id.usageStats)
     }
 
     private fun openModels(tab: Int) {

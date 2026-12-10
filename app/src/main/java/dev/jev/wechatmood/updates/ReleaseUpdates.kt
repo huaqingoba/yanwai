@@ -1,7 +1,6 @@
 package dev.jev.wechatmood.updates
 
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
@@ -57,9 +56,9 @@ class UpdateCheckException(message: String, val retryAfterMs: Long = 0) : IOExce
 /** Separate anonymous client: no model settings, keys, cookies or chat data are used. */
 class ReleaseClient(version: String, private val endpoint: String = API_URL) {
     private val userAgent = "Yanwai/$version"
-    private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS)
-        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+    private val client = dev.jev.wechatmood.core.HttpClients.shared.newBuilder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS).callTimeout(12, TimeUnit.SECONDS).build()
 
     fun fetch(etag: String?): ReleaseReply {
         val request = Request.Builder().url(endpoint).header("User-Agent", userAgent)

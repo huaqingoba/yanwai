@@ -58,6 +58,31 @@ class ReplySettingsUi(private val activity: AppCompatActivity, private val bindi
             }
         }
         binding.testReply.setOnClickListener { test() }
+        // 知识库裁剪开关：只改这一个布尔，关掉即回到「注入整份知识库」。
+        binding.knowledgeSelect.isChecked = prefs.getBoolean(ReplyKnowledge.KEY_SELECT, false)
+        view_syncDescription()
+        binding.knowledgeSelect.setOnCheckedChangeListener { _, enabled ->
+            if (!rendering) {
+                val saved = SettingsProvider.save(activity) { putBoolean(ReplyKnowledge.KEY_SELECT, enabled) }
+                if (saved) {
+                    ModulePrefs.reload(force = true)
+                    SettingsStatus.show(binding.knowledgeSelectStatus,
+                        if (enabled) "已开启：下次生成只注入相关段落。" else "已关闭：下次生成注入整份知识库，与旧版一致。",
+                        R.color.status_success)
+                } else {
+                    rendering = true
+                    binding.knowledgeSelect.isChecked = prefs.getBoolean(ReplyKnowledge.KEY_SELECT, false)
+                    rendering = false
+                    SettingsStatus.show(binding.knowledgeSelectStatus, "保存失败，请重试。", R.color.status_error)
+                }
+                view_syncDescription()
+            }
+        }
+    }
+
+    private fun view_syncDescription() {
+        androidx.core.view.ViewCompat.setStateDescription(binding.knowledgeSelect,
+            if (binding.knowledgeSelect.isChecked) "开启" else "关闭")
     }
 
     private fun showProvider() {
