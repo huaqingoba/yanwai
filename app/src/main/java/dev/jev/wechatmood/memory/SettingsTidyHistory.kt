@@ -34,16 +34,22 @@ internal object SettingsTidyHistory {
                 val limit = intent.getIntExtra("limit", 0)
                 if (limit !in 1..ManualTidy.ALL_HISTORY_LIMIT || !ModulePrefs.conversationLearning) return
                 val reserved = intent.getLongArrayExtra("reserved")?.toSet().orEmpty()
-                val idsOnly = intent.getBooleanExtra("idsOnly", false)
+                val sizesOnly = intent.getBooleanExtra("sizesOnly", false)
+                val after = intent.getLongExtra("after", 0)
+                val through = intent.getLongExtra("through", Long.MAX_VALUE)
                 resultCode = Activity.RESULT_OK
                 // Acknowledge the broadcast immediately. Deliver the read-only FD directly to this request.
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        val history = ReplyDatabaseHistory.loadForContact(ctx, key, talker, track, limit, reserved)
+                        val history = ReplyDatabaseHistory.loadForContact(ctx, key, talker, track, limit, reserved, after, through)
                         val data = Bundle().apply { putBoolean("available", history.available) }
                         when {
                             !ModulePrefs.conversationLearning -> reply.send(Activity.RESULT_CANCELED, null)
-                            idsOnly -> {
+                            sizesOnly -> {
+                                TidySize.put(data, history.rows.map { TidySize.of(it.sent, track) })
+                                reply.send(Activity.RESULT_OK, data)
+                            }
+                            intent.getBooleanExtra("idsOnly", false) -> {
                                 data.putLongArray("ids", history.rows.map { it.sent.id }.toLongArray())
                                 reply.send(Activity.RESULT_OK, data)
                             }
@@ -59,18 +65,20 @@ internal object SettingsTidyHistory {
             ContextCompat.RECEIVER_EXPORTED)
     }
 
-    suspend fun read(ctx: Context, contact: MemoryStorage.Contact, track: LearningTrack, limit: Int,
-        reserved: Set<Long>) = request(ctx, contact, track, limit, reserved, idsOnly = false, unavailable) { data, region ->
+    suspend fun read(ctx: Context, key: String, talker: String, track: LearningTrack, limit: Int,
+        reserved: Set<Long>, after: Long, through: Long) =
+        request(ctx, key, talker, track, limit, reserved, after, through, false, unavailable) { data, region ->
         TidyHistoryReader.Result(TidyHistoryTransfer.read(region, data), data.getBoolean("available"))
     }
 
-    suspend fun ids(ctx: Context, contact: MemoryStorage.Contact, track: LearningTrack, reserved: Set<Long>): List<Long>? =
-        request(ctx, contact, track, ManualTidy.ALL_HISTORY_LIMIT, reserved, idsOnly = true, null) { data, _ ->
-            data.getLongArray("ids")?.toList()?.takeIf { data.getBoolean("available") }
+    suspend fun sizes(ctx: Context, contact: MemoryStorage.Contact, track: LearningTrack, reserved: Set<Long>,
+        through: Long) = request(ctx, contact.key, contact.talker, track, TidySize.PAGE, reserved, 0, through, true,
+            TidySizePage(emptyList(), false)) { data, _ ->
+            TidySizePage(TidySize.get(data), data.getBoolean("available"))
         }
 
-    private suspend fun <T> request(ctx: Context, contact: MemoryStorage.Contact, track: LearningTrack, limit: Int,
-        reserved: Set<Long>, idsOnly: Boolean, fallback: T, decode: (Bundle, SharedMemory?) -> T): T {
+    private suspend fun <T> request(ctx: Context, key: String, talker: String, track: LearningTrack, limit: Int,
+        reserved: Set<Long>, after: Long, through: Long, sizesOnly: Boolean, fallback: T, decode: (Bundle, SharedMemory?) -> T): T {
         val result = CompletableDeferred<T>()
         val reply = object : ResultReceiver(null) {
             override fun onReceiveResult(code: Int, data: Bundle?) {
@@ -84,9 +92,9 @@ internal object SettingsTidyHistory {
         }
         val intent = Intent(ACTION).setPackage("com.tencent.mm")
             .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY or Intent.FLAG_RECEIVER_FOREGROUND)
-            .putExtra("key", contact.key).putExtra("talker", contact.talker).putExtra("track", track.name)
+            .putExtra("key", key).putExtra("talker", talker).putExtra("track", track.name)
             .putExtra("limit", limit).putExtra("reserved", reserved.toLongArray()).putExtra("reply", reply)
-            .putExtra("idsOnly", idsOnly)
+            .putExtra("sizesOnly", sizesOnly).putExtra("after", after).putExtra("through", through)
         try {
             ctx.sendOrderedBroadcast(intent, null, object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {

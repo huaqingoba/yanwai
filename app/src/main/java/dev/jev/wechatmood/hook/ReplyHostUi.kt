@@ -353,13 +353,13 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             if (!ownsDrawer()) return
             val account = owner.account ?: run { toast("账号尚未确认，请重新打开面板"); return }
             tidyMenu?.dismiss()
-            tidyMenu = ManualTidyMenu(activity, drawerScope, ::ownsDrawer, dispatch = { args, rows ->
+            tidyMenu = ManualTidyMenu(activity, drawerScope, ::ownsDrawer, track, dispatch = { args, rows ->
                 args.putAll(memoryArgs(track))
                 TidyHistoryTransfer.send(rows, args) { memoryCall("memory_flush", it) }
-            }, read = { limit, reserved ->
+            }, read = { limit, reserved, through ->
                 val page = MessageSniffer.replyPage(requireBottom = false)
                 check(ownsDrawer() && page.context.talker == owner.talker) { "当前聊天已变化" }
-                ReplyDatabaseHistory.loadForTidy(activity, page, account, track, limit, reserved)
+                ReplyDatabaseHistory.loadForTidy(activity, page, account, track, limit, reserved, through)
             }, verify = ::verifyAccount).also { it.show(button, label) }
         }
         fun wipe(track: LearningTrack, label: String) {

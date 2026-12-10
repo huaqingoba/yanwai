@@ -13,23 +13,24 @@ internal object TidyHistoryReader {
     }
 
     fun read(talker: String, track: LearningTrack, limit: Int, reserved: Set<Long>, source: ReplyHistoryQuery,
-        fills: FilledReplyEvidence, voiceText: (VoiceSource) -> String?, checkActive: () -> Unit = {}): Result {
+        fills: FilledReplyEvidence, voiceText: (VoiceSource) -> String?, after: Long = 0, through: Long = Long.MAX_VALUE,
+        checkActive: () -> Unit = {}): Result {
         require(limit in 1..ManualTidy.ALL_HISTORY_LIMIT)
         val pageSize = minOf(100, limit)
         val eligible = if (track == LearningTrack.STYLE) "type = 1 AND isSend = 1 AND msgSvrId != 0"
             else "type IN (1, 34) AND (isSend = 0 OR (isSend = 1 AND msgSvrId != 0))"
         val sql = "SELECT msgId, type, isSend, content, talker, createTime, imgPath, msgSvrId FROM message " +
-            "WHERE talker = ? AND msgId > 0 AND msgId <= ? AND createTime > 0 AND $eligible " +
+            "WHERE talker = ? AND msgId > ? AND msgId <= ? AND createTime > 0 AND $eligible " +
             "AND (type = 34 OR length(trim(content)) > 0) ORDER BY msgId DESC LIMIT $pageSize"
         val selected = linkedMapOf<Long, ContactSample>()
-        var upper = Long.MAX_VALUE
-        while (selected.size < limit && upper > 0) {
+        var upper = through
+        while (selected.size < limit && upper > after) {
             checkActive()
-            val page = try { source.query(sql, arrayOf(talker, upper.toString())) }
+            val page = try { source.query(sql, arrayOf(talker, after.toString(), upper.toString())) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { return Result(selected.values.toList(), false) }
             if (page.isEmpty()) break
-            if (page.any { it.talker != talker || it.messageId !in 1..upper }) return Result(selected.values.toList(), false)
+            if (page.any { it.talker != talker || it.messageId <= after || it.messageId > upper }) return Result(selected.values.toList(), false)
             for (row in samples(talker, track, page, reserved, fills, voiceText)) {
                 selected.putIfAbsent(row.sent.id, row)
                 if (selected.size == limit) break

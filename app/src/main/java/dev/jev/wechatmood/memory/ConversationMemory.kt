@@ -61,7 +61,8 @@ internal data class FactEdit(val expected: MemoryFact, val text: String?) {
 
 /** One document per verified contact. A fresh copy is read inside the store lock for every write. */
 class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
-    val retired: MutableMap<String, Long> = mutableMapOf(), val seen: MutableSet<Long> = linkedSetOf()) {
+    val retired: MutableMap<String, Long> = mutableMapOf(), val processed: ProcessedMessages = ProcessedMessages()) {
+    val seen get() = processed.seenRecent
     fun forget(key: String, now: Long = System.currentTimeMillis()) {
         val fact = facts.remove(key) ?: return
         retired[key] = maxOf(now, retired[key] ?: 0, fact.time)
@@ -85,23 +86,25 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
         return true
     }
 
-    fun apply(changes: List<MemoryChange>, checked: List<Long>) {
+    fun apply(changes: List<MemoryChange>, checked: List<Long>): List<MemoryChange> {
         // Multiple facts may come from the same message. Mark it processed only after the entire batch.
-        for ((fact, remove) in changes.sortedBy { it.fact.time }) {
+        val applied = mutableListOf<MemoryChange>()
+        for (change in changes.sortedBy { it.fact.time }) {
+            val (fact, remove) = change
             val previous = facts[fact.key]
-            if (fact.messageId in seen || previous?.manual == true ||
+            if (fact.messageId in processed || previous?.manual == true ||
                 (retired[fact.key] ?: 0) >= fact.time || evidenceKey(fact) in retired) continue
             if (previous != null && (previous.time > fact.time ||
                 (previous.time == fact.time && previous.messageId >= fact.messageId))) continue
             if (remove) {
-                if (previous != null) {
-                    facts.remove(fact.key)
-                    retired[fact.key] = fact.time
-                }
+                if (previous == null) continue
+                facts.remove(fact.key)
+                retired[fact.key] = fact.time
             } else facts[fact.key] = fact
+            applied += change
         }
-        seen.addAll(checked)
-        while (seen.size > 256) seen.remove(seen.first())
+        processed.record(checked)
+        return applied
     }
 
     /**
@@ -144,8 +147,10 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
         }
     }
 
-    fun json() = JSONObject().put("facts", JSONArray(facts.values.map { it.json() }))
-        .put("retired", JSONObject(retired.toMap())).put("seen", JSONArray(seen.toList())).toString()
+    internal fun contents() = JSONObject().put("facts", JSONArray(facts.values.map { it.json() }))
+        .put("retired", JSONObject(retired.toMap()))
+
+    fun json() = contents().also(processed::write).toString()
 
     companion object {
         const val SHARED_TTL_MS = 30L * 24 * 60 * 60_000L
@@ -153,15 +158,16 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
         const val MAX_AUTO_GROUP_MEMBER_FACTS = 10
         const val MAX_AUTO_GROUP_FACTS = 36
 
-        fun read(raw: String?): MemoryBook {
-            if (raw == null) return MemoryBook()
-            val j = JSONObject(raw)
+        fun read(raw: String?, contact: JSONObject? = null): MemoryBook {
+            val j = raw?.let(::JSONObject)
+            val source = contact?.takeIf { it.has("processedUpTo") || it.has("seenRecent") } ?: j
+            val processed = source?.let(ProcessedMessages::read) ?: ProcessedMessages()
+            if (j == null) return MemoryBook(processed = processed)
             val array = j.getJSONArray("facts")
             val facts = (0 until array.length()).map { MemoryFact.read(array.getJSONObject(it)) }
             val retired = j.getJSONObject("retired")
             return MemoryBook(facts.associateBy { it.key }.toMutableMap(),
-                retired.keys().asSequence().associateWith { retired.getLong(it) }.toMutableMap(),
-                j.getJSONArray("seen").ids().toCollection(linkedSetOf()))
+                retired.keys().asSequence().associateWith { retired.getLong(it) }.toMutableMap(), processed)
         }
     }
 }
