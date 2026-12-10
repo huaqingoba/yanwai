@@ -23,7 +23,7 @@ class ReplySettings private constructor(val endpoint: String, val apiKey: String
         // Written by the in-chat panel as an Int; read back as an Int, never as a string.
         const val KEY_VARIANT_COUNT = "reply_variant_count"
         const val MIN_VARIANTS = 1
-        const val MAX_VARIANTS = 3
+        const val MAX_VARIANTS = 5
         const val DEFAULT_VARIANTS = 1
         /** 越界或缺失一律收敛到合法区间，绝不把非法条数写进提示词。 */
         fun variantsOf(value: Int?): Int = (value ?: DEFAULT_VARIANTS).coerceIn(MIN_VARIANTS, MAX_VARIANTS)

@@ -236,7 +236,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         variantButton.setOnClickListener {
             PopupMenu(activity, variantButton).apply {
-                listOf(1, 2, 3).forEach { count ->
+                listOf(1, 2, 3, 5).forEach { count ->
                     menu.add(0, count, count, count.toString() + " 条").isChecked = count == variantCount()
                 }
                 menu.setGroupCheckable(0, true, true)

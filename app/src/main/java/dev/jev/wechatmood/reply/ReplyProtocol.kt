@@ -79,7 +79,8 @@ object ReplyProtocol {
     fun maxTokens(variants: Int): Int = when (ReplySettings.variantsOf(variants)) {
         1 -> 1200
         2 -> 1800
-        else -> 2400
+        3 -> 2400
+        else -> 3600
     }
 
     fun payload(settings: ReplySettings, context: ReplyContext, draft: String, direction: String, knowledge: String,
