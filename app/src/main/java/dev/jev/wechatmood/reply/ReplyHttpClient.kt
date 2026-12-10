@@ -71,13 +71,17 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         return request(settings, TopicProtocol.payload(settings, context, draft, notes, knowledge, relationship, time, previous, customRelationship), TopicProtocol::parse)
     }
 
-    internal suspend fun <T> request(settings: ReplySettings, payload: JSONObject, parse: (String) -> T): T {
+    internal suspend fun <T> request(settings: ReplySettings, payload: JSONObject, parse: (String) -> T): T =
+        request(settings, payload, singleAttempt = false, parse)
+
+    internal suspend fun <T> request(settings: ReplySettings, payload: JSONObject, singleAttempt: Boolean, parse: (String) -> T): T {
         currentCoroutineContext().ensureActive()
-        // Work on a deep copy: callers may retain the original or construct it before a rejection was cached.
-        val initial = AnalysisThinking.apply(settings, JSONObject(payload.toString()))
-        var response = exchange(settings, initial)
+        // A single-attempt caller hands off its fresh payload, which can contain the full loaded page.
+        // Reply callers retain their payload for cache continuations and compatibility retries.
+        val initial = AnalysisThinking.apply(settings, if (singleAttempt) payload else JSONObject(payload.toString()))
+        var response = exchange(settings, initial, singleAttempt)
         currentCoroutineContext().ensureActive()
-        val fallback = AnalysisThinking.fallbackPayload(settings, initial, response.code, response.body)
+        val fallback = AnalysisThinking.fallbackPayload(settings, initial, response.code, response.body, allowRetry = !singleAttempt)
         if (fallback != null) {
             currentCoroutineContext().ensureActive()
             // Exactly one downgrade attempt; don't reapply controls or retry the second response.
@@ -105,10 +109,18 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         if (choice.isNull("finish_reason")) null else choice.optString("finish_reason")
     }.getOrNull()
 
-    private suspend fun exchange(settings: ReplySettings, payload: JSONObject): HttpResult =
+    private suspend fun exchange(settings: ReplySettings, payload: JSONObject, singleAttempt: Boolean = false): HttpResult =
         suspendCancellableCoroutine { continuation ->
+            val json = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            // OkHttp can otherwise repeat a POST, e.g. on HTTP 503 with Retry-After: 0.
+            val body = if (!singleAttempt) json else object : RequestBody() {
+                override fun contentType() = json.contentType()
+                override fun contentLength() = json.contentLength()
+                override fun isOneShot() = true
+                override fun writeTo(sink: okio.BufferedSink) = json.writeTo(sink)
+            }
             val call = client.newCall(Request.Builder().url(settings.endpoint).header("Authorization", "Bearer ${settings.apiKey}")
-                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build())
+                .post(body).build())
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {

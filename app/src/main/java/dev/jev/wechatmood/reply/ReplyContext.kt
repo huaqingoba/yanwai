@@ -4,7 +4,6 @@ import dev.jev.wechatmood.hook.MessageMetadata
 import java.security.MessageDigest
 import dev.jev.wechatmood.voice.VoiceSource
 import dev.jev.wechatmood.voice.VoiceState
-import dev.jev.wechatmood.voice.VoiceText
 
 data class ReplyMessage(val id: Long, val speaker: String, val time: Long, val text: String,
     val voice: VoiceSource? = null, val voiceState: VoiceState = if (voice == null) VoiceState.NONE else VoiceState.WAITING)
@@ -43,22 +42,20 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
             targetImage: ReplyImage? = null): ReplyContext {
             require(maxMessages in 1..MAX_MESSAGES)
             val same = records.filter { it.talker == talker }.distinctBy { if (it.messageId > 0) "id:${it.messageId}" else "${it.createdAt}:${it.isSend}:${it.content}" }
-            val eligible = same.filter { it.isSend in 0..1 && (it.type == 1 && it.content.isNotBlank() || it.voiceSource() != null) }
+            val eligible = same.mapNotNull(ReplyHistory::message)
             val text = eligible.takeLast(maxMessages)
             var budget = MAX_CHARACTERS
             var trimmed = eligible.size > maxMessages
-            val selected = text.asReversed().mapNotNull { record ->
+            val selected = text.asReversed().mapNotNull { message ->
                 if (budget <= 0) { trimmed = true; return@mapNotNull null }
-                val body = if (record.type == 34) VoiceText.WAITING
-                    else if (record.isSend == 0 && talker.endsWith("@chatroom") && record.content.contains(":\n"))
-                    record.content.substringAfter(":\n") else record.content
+                val body = message.text
                 val end = minOf(body.length, budget).let {
                     if (it < body.length && it > 0 && body[it - 1].isHighSurrogate() && body[it].isLowSurrogate()) it - 1 else it
                 }
                 val cut = body.take(end)
                 if (cut.length != body.length) trimmed = true
                 budget -= cut.length
-                ReplyMessage(record.messageId, record.speaker(), record.createdAt, cut, record.voiceSource())
+                if (cut.length == body.length) message else message.copy(text = cut)
             }.asReversed()
             val omitted = same.count { it.type !in setOf(1, 34) && it.messageId != targetImage?.messageId }
             return ReplyContext(talker, selected, omitted, trimmed, same.lastOrNull()?.messageId ?: 0,

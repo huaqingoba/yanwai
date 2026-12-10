@@ -1,0 +1,213 @@
+package dev.jev.wechatmood.report
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.text.InputType
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.widget.doAfterTextChanged
+import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.hook.MessageSniffer
+import dev.jev.wechatmood.hook.ReplyDatabaseHistory
+import dev.jev.wechatmood.reply.ReplyContext
+import dev.jev.wechatmood.reply.ReplyHttpClient
+import dev.jev.wechatmood.reply.ReplyRequestFailure
+import dev.jev.wechatmood.usage.UsageScope
+import dev.jev.wechatmood.voice.VoiceState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class ReportRangeDialog(private val activity: Activity, private val talker: String, parent: CoroutineScope) {
+    private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
+    private val epoch = ReplyDatabaseHistory.pendingAccountScope()
+    private val builder = AlertDialog.Builder(activity)
+    private val context = builder.context
+    private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
+    private val group = RadioGroup(context)
+    private val field = EditText(context)
+    private val status = TextView(context)
+    private val buttons = (ReportRange.fixed.map { it.key } + "custom").associateWith {
+        RadioButton(context).apply { id = View.generateViewId(); group.addView(this) }
+    }
+    private var key = prefs.getString("report_range", null)?.takeIf { it in buttons } ?: ReportRange.fixed.first().key
+    private var page: ReplyContext? = null
+    private var busy = false
+    private var pendingSave: ReportResult? = null
+    private lateinit var dialog: AlertDialog
+
+    fun show(): AlertDialog {
+        val padding = (context.resources.displayMetrics.density * 20 + .5f).toInt()
+        val form = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, padding / 2, padding, padding / 2)
+            isFocusableInTouchMode = true
+            addView(group)
+            addView(field)
+            addView(status)
+        }
+        field.apply {
+            // Keep the pasted text intact for validation, including a minus sign or decimal point.
+            inputType = InputType.TYPE_CLASS_TEXT
+            setRawInputType(InputType.TYPE_CLASS_NUMBER)
+            setSingleLine()
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            hint = "输入 1–5000 的整数"
+            contentDescription = "自定义消息条数，1 到 5000"
+            setText(prefs.getInt("report_range_custom", 100).takeIf { it in 1..5000 }?.toString() ?: "100")
+            setSelectAllOnFocus(true)
+        }
+        group.check(buttons.getValue(key).id)
+        status.text = "正在读取本屏消息…"
+        dialog = builder.setTitle("关系分析报告 · 选择范围").setView(ScrollView(context).apply { addView(form) })
+            .setNegativeButton("取消", null).setPositiveButton("开始生成", null).create()
+        dialog.setOnDismissListener {
+            scope.cancel()
+            page = null
+            pendingSave = null
+        }
+        dialog.show()
+        dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { generate() }
+        group.setOnCheckedChangeListener { _, id ->
+            key = buttons.entries.first { it.value.id == id }.key
+            selectionChanged()
+        }
+        field.doAfterTextChanged { selectionChanged() }
+        updateControls()
+        scope.launch {
+            try {
+                page = MessageSniffer.reportPage(talker)
+                if (!stillOpen()) return@launch
+                updateControls()
+                selectionHint()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status.text = "无法读取当前聊天，请关闭后重新选择范围。" }
+        }
+        return dialog
+    }
+
+    private fun custom() = ReportRange.custom(field.text.toString())
+    private fun selected() = ReportRange.fixed.firstOrNull { it.key == key } ?: custom()
+
+    private fun selectionChanged() {
+        selected()?.let { range ->
+            prefs.edit().apply {
+                putString("report_range", key)
+                if (key == "custom") putInt("report_range_custom", requireNotNull(range.requested))
+            }.apply()
+        }
+        updateControls()
+        selectionHint()
+    }
+
+    private fun selectionHint() {
+        val available = page?.messages?.size ?: return
+        val range = selected()
+        status.text = when {
+            range == null -> "请输入 1–5000 的整数。"
+            range.actual(available) < ReportAnalyzer.MIN_MESSAGES ->
+                "本次可用 ${range.actual(available)} 条。少于 ${ReportAnalyzer.MIN_MESSAGES} 条时将保存数据不足说明。"
+            else -> "本次使用 ${range.actual(available)} 条文字或语音。语音只读取已有转写。"
+        }
+    }
+
+    private fun updateControls() {
+        val available = page?.messages?.size
+        val editable = available != null && !busy && pendingSave == null
+        for ((buttonKey, button) in buttons) {
+            val range = ReportRange.fixed.firstOrNull { it.key == buttonKey } ?: custom()
+            button.text = when {
+                available == null -> range?.title ?: "自定义…"
+                range != null -> range.optionLabel(available)
+                else -> "自定义…（本屏可用 $available 条）"
+            }
+            button.isEnabled = editable
+        }
+        field.visibility = if (key == "custom") View.VISIBLE else View.GONE
+        field.isEnabled = editable
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+            text = if (pendingSave == null) "开始生成" else "重试保存"
+            isEnabled = available != null && !busy && selected() != null
+        }
+    }
+
+    private fun stillOpen(): Boolean {
+        if (dialog.isShowing && !activity.isFinishing && !activity.isDestroyed &&
+            epoch == ReplyDatabaseHistory.pendingAccountScope() &&
+            runCatching { MessageSniffer.currentReplyTalker() }.getOrNull() == talker)
+            return true
+        dialog.dismiss()
+        return false
+    }
+
+    private suspend fun analyze(source: ReplyContext, sample: ReportSample): ReportResult {
+        val (usage, prepared) = withContext(Dispatchers.IO) {
+            if (sample.messages.size >= ReportAnalyzer.MIN_MESSAGES && !ModulePrefs.bridgeAvailable) ModulePrefs.reload(force = true)
+            val account = ReplyDatabaseHistory.replyAccount(source)
+            val usage = UsageScope.host(account, talker, "关系分析报告")
+            if (account == null || sample.messages.size < ReportAnalyzer.MIN_MESSAGES || sample.messages.none { it.voice != null })
+                return@withContext usage to sample
+            val messages = sample.messages.map { message ->
+                ensureActive()
+                val text = message.voice?.let { ReplyDatabaseHistory.voiceRecord(it, null) }?.let(ReplyDatabaseHistory::voiceText)
+                if (text == null) message else message.copy(text = text, voiceState = VoiceState.READY)
+            }
+            usage to sample.copy(messages = messages)
+        }
+        if (!stillOpen()) throw CancellationException("聊天已变化")
+        val settings = ModulePrefs.replySettings()
+        return withContext(Dispatchers.IO) {
+            val contact = if (usage.key.isEmpty()) talker else usage.label
+            ReportAnalyzer.analyze(prepared, contact, settings, ReplyHttpClient(recordUsage = usage.recorder()))
+        }
+    }
+
+    private fun generate() {
+        val source = page ?: return
+        val range = selected() ?: return
+        if (busy || !stillOpen()) return
+        busy = true
+        updateControls()
+        val sample = ReportSample.select(source, range)
+        status.text = "正在生成 · 实际 ${sample.messages.size} 条"
+        scope.launch {
+            try {
+                val result = pendingSave ?: analyze(source, sample).also { pendingSave = it }
+                if (!stillOpen()) return@launch
+                status.text = "正在保存报告…"
+                withContext(Dispatchers.IO) { ReportStore.save(activity.filesDir, result) }
+                if (stillOpen()) {
+                    val message = result.insufficientReason ?: "关系分析报告已保存 · 实际 ${result.count} 条"
+                    Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+                    dialog.dismiss()
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: ReplyRequestFailure) { status.text = e.message }
+            catch (e: Exception) {
+                status.text = when {
+                    pendingSave != null -> "报告已生成，写入失败。可重试保存。"
+                    !ModulePrefs.replySettings().isConfigured -> "请先在言外的「回复」设置中保存地址、API Key 和模型名。"
+                    else -> "报告生成失败，请重试。"
+                }
+            } finally {
+                busy = false
+                if (dialog.isShowing) updateControls()
+            }
+        }
+    }
+}

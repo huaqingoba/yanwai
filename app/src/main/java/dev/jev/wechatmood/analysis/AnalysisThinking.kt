@@ -82,11 +82,13 @@ object AnalysisThinking {
     }
 
     /** Only an explicit parameter rejection on a custom endpoint can trigger one retry. */
-    internal fun fallbackPayload(settings: ReplySettings, payload: JSONObject, code: Int, errorBody: String): JSONObject? {
+    internal fun fallbackPayload(settings: ReplySettings, payload: JSONObject, code: Int, errorBody: String,
+        allowRetry: Boolean = true): JSONObject? {
         if ((code != 400 && code != 422) || !canFallback(settings) ||
             (!payload.has("reasoning_effort") && !payload.has("thinking"))) return null
         if (!rejectedField.containsMatchIn(errorBody)) return null
         unsupportedEndpoints.add(cacheKey(settings))
+        if (!allowRetry) return null // A later manual request can still use the known endpoint capability.
         return JSONObject(payload.toString()).also(::removeThinkingFields)
     }
 
