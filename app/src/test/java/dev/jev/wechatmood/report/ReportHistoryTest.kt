@@ -12,7 +12,9 @@ import dev.jev.wechatmood.voice.VoiceState
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.StringWriter
 import java.lang.reflect.InvocationTargetException
 import java.sql.Connection
@@ -32,11 +34,15 @@ internal fun <T> withReportHistory(talker: String, rows: List<MessageMetadata>, 
         }
         insert.executeBatch()
     }
+    test(reportHistory(db, talker, transcript), db)
+}
+
+private fun reportHistory(db: Connection, talker: String, transcript: (VoiceSource) -> String? = { null }): ReportHistory {
     val (total, through) = db.prepareStatement(TidyHistoryReader.CHAT_COUNT_SQL).use { query ->
         query.setString(1, talker)
         query.executeQuery().use { check(it.next()); it.getInt(1) to it.getLong(2) }
     }
-    val history = ReportHistory("a".repeat(64), talker, total, through, { sql, args, visit ->
+    return ReportHistory("a".repeat(64), talker, total, through, { sql, args, visit ->
         db.prepareStatement(sql).use { query ->
             args.forEachIndexed { index, arg -> query.setString(index + 1, arg) }
             query.executeQuery().use { result ->
@@ -46,10 +52,10 @@ internal fun <T> withReportHistory(talker: String, rows: List<MessageMetadata>, 
             }
         }
     }, transcript)
-    test(history, db)
 }
 
 class ReportHistoryTest {
+    @get:Rule val temp = TemporaryFolder()
     private val talker = "family@chatroom"
     private fun row(id: Long) = MessageMetadata(1, 0, "梅:\n消息$id", talker, id, id / 2)
 
@@ -97,6 +103,40 @@ class ReportHistoryTest {
             assertEquals(3, ReportInput.readFrom(encoded.reader().buffered()).sample.messages.size)
             val truncated = encoded.trimEnd().substringBeforeLast('\n')
             assertThrows(IllegalArgumentException::class.java) { ReportInput.readFrom(truncated.reader().buffered()) }
+        }
+    }
+
+    @Test fun readOnlyDatabaseReopenKeepsUnseenHistoryAcrossReportSessions() {
+        val file = java.io.File(temp.root, "EnMicroMsg.db")
+        val total = 12_037
+        withReportHistory(talker, (1L..total.toLong()).map(::row) + row(total + 1L).copy(talker = "other")) { _, db ->
+            db.prepareStatement("VACUUM INTO ?").use {
+                it.setString(1, file.absolutePath)
+                it.execute()
+            }
+        }
+        val original = file.readBytes()
+        repeat(2) {
+            DriverManager.getConnection("jdbc:sqlite:file:${file.absolutePath}?mode=ro").use { db ->
+                // Recreate only the reader: no visible-page rows or second message cache are supplied.
+                val history = reportHistory(db, talker)
+                assertEquals(total, history.total)
+                assertEquals((total - 299L..total.toLong()).toList(),
+                    history.read(ReportRange.fixed.single { it.requested == 300 }).messages.map { it.id })
+                val all = history.read(ReportRange.fixed.last())
+                assertEquals((1L..total.toLong()).toList(), all.messages.map { it.id })
+                assertEquals(total, all.available)
+            }
+        }
+        assertArrayEquals(original, file.readBytes())
+    }
+
+    @Test fun recentDatabaseWindowUsesTimeBeforeSparseMessageIds() {
+        val records = listOf(row(3).copy(createdAt = 900), row(70).copy(createdAt = 100),
+            row(500).copy(createdAt = 500), row(800).copy(createdAt = 500), row(900).copy(talker = "other", createdAt = 1000))
+        withReportHistory(talker, records) { history, _ ->
+            assertEquals(listOf(500L, 800L, 3L), history.read(requireNotNull(ReportRange.custom("3"))).messages.map { it.id })
+            assertEquals(listOf(70L, 500L, 800L, 3L), history.read(ReportRange.fixed.last()).messages.map { it.id })
         }
     }
 

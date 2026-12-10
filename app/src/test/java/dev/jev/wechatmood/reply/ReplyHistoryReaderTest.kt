@@ -3,6 +3,7 @@ package dev.jev.wechatmood.reply
 import dev.jev.wechatmood.hook.MessageMetadata
 import org.junit.Assert.*
 import org.junit.Test
+import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.CancellationException
 
 class ReplyHistoryReaderTest {
@@ -123,6 +124,29 @@ class ReplyHistoryReaderTest {
             assertEquals(ReplyContextSource.LOADED_PAGE, result.source)
             assertNotNull(result.historyFailure)
         }
+    }
+
+    @Test fun deniedHistoryKeepsThePageAndExplainsTheFullHistoryPermission() {
+        for (failure in listOf(SecurityException(), InvocationTargetException(SecurityException()),
+            java.io.IOException("permission denied"))) {
+            for (denyAnchor in listOf(true, false)) {
+                val denied = ReplyHistoryQuery { sql, _ ->
+                    if (!denyAnchor && sql.contains("msgId = ?")) listOf(row(200)) else throw failure
+                }
+                val result = ReplyHistoryReader.read(loaded, listOf(denied), 30)
+                assertEquals(loaded.messages, result.messages)
+                assertEquals(ReplyContextSource.LOADED_PAGE, result.source)
+                assertEquals(ChatHistoryUnavailable.PERMISSION, result.historyFailure)
+            }
+        }
+    }
+
+    @Test fun deniedStaleHandleDoesNotHideReadableCurrentHistory() {
+        val denied = ReplyHistoryQuery { _, _ -> throw InvocationTargetException(SecurityException()) }
+        val result = ReplyHistoryReader.read(loaded, listOf(denied, source()), 100)
+        assertEquals(ReplyContextSource.LOCAL_HISTORY, result.source)
+        assertEquals(100, result.messages.size)
+        assertNull(result.historyFailure)
     }
 
     @Test fun staleHandleCanBeSkippedForVerifiedCurrentHandle() {

@@ -41,6 +41,7 @@ object ReplyHistoryReader {
         val textAnchor = loaded.messages.lastOrNull { it.id > 0 && it.time > 0 }
         val anchorId = anchor?.id ?: textAnchor?.id ?: return fallback("无法核对历史记录，仅参考页面消息")
         if (sources.isEmpty()) return fallback("历史读取尚未就绪，仅参考页面消息；重进聊天或重启微信后重试")
+        var failure: String? = null
         for (source in sources) {
             checkActive()
             try {
@@ -59,8 +60,10 @@ object ReplyHistoryReader {
                 return result.copy(source = ReplyContextSource.LOCAL_HISTORY, latestLoadedId = loaded.latestLoadedId,
                     targetImage = loaded.targetImage)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* No raw SQL, account identifier or chat content in diagnostics. */ }
+            catch (e: Exception) {
+                if (ChatHistoryUnavailable.denied(e)) failure = ChatHistoryUnavailable.PERMISSION
+            }
         }
-        return fallback("历史读取失败或未匹配当前聊天，仅参考页面消息")
+        return fallback(failure ?: "历史读取失败或未匹配当前聊天，仅参考页面消息")
     }
 }
