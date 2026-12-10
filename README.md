@@ -297,9 +297,6 @@ gradle :app:assembleRelease --no-daemon -Pkotlin.compiler.execution.strategy=in-
 
 ## 联系作者
 
-使用反馈或交流建议，可以添加作者微信：**YIRC99**。
-
-<img src="app/src/main/res/drawable-nodpi/author_wechat_qr.jpg" width="260" alt="作者微信二维码，微信号 YIRC99" />
 
 ## 免费与开源
 
