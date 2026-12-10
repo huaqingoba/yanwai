@@ -3,6 +3,7 @@ package dev.jev.wechatmood.report
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.SharedPreferences
 import android.text.InputType
 import android.view.View
 import android.view.WindowManager
@@ -32,7 +33,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal class ReportRangeDialog(private val activity: Activity, private val talker: String, parent: CoroutineScope) {
+internal class ReportRangeDialog(private val activity: Activity, private val talker: String, parent: CoroutineScope,
+    private val startImmediately: Boolean = false) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
     private val epoch = ReplyDatabaseHistory.pendingAccountScope()
     private val builder = AlertDialog.Builder(activity)
@@ -44,20 +46,23 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
     private val buttons = (ReportRange.fixed.map { it.key } + "custom").associateWith {
         RadioButton(context).apply { id = View.generateViewId(); group.addView(this) }
     }
-    private var key = prefs.getString("report_range", null)?.takeIf { it in buttons } ?: ReportRange.fixed.first().key
+    private val initial = savedRange(prefs)
+    private var key = initial.key
     private var page: ReplyContext? = null
     private var busy = false
     private var pendingSave: ReportResult? = null
     private lateinit var dialog: AlertDialog
 
-    fun show(): AlertDialog {
+    fun show(onRangeSelected: ((ReportRange) -> Unit)? = null): AlertDialog {
         val padding = (context.resources.displayMetrics.density * 20 + .5f).toInt()
         val form = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, padding / 2, padding, padding / 2)
             isFocusableInTouchMode = true
-            addView(group)
-            addView(field)
+            if (!startImmediately) {
+                addView(group)
+                addView(field)
+            }
             addView(status)
         }
         field.apply {
@@ -68,13 +73,20 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             imeOptions = EditorInfo.IME_ACTION_DONE
             hint = "输入 1–5000 的整数"
             contentDescription = "自定义消息条数，1 到 5000"
-            setText(prefs.getInt("report_range_custom", 100).takeIf { it in 1..5000 }?.toString() ?: "100")
+            setText(savedCustom(prefs).toString())
             setSelectAllOnFocus(true)
         }
         group.check(buttons.getValue(key).id)
         status.text = "正在读取本屏消息…"
-        dialog = builder.setTitle("关系分析报告 · 选择范围").setView(ScrollView(context).apply { addView(form) })
-            .setNegativeButton("取消", null).setPositiveButton("开始生成", null).create()
+        status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        val title = if (startImmediately) "生成关系报告 · ${initial.title}" else "关系分析报告 · 选择范围"
+        val confirm = when {
+            startImmediately -> "重试生成"
+            onRangeSelected != null -> "确定"
+            else -> "开始生成"
+        }
+        dialog = builder.setTitle(title).setView(ScrollView(context).apply { addView(form) })
+            .setNegativeButton("取消", null).setPositiveButton(confirm, null).create()
         dialog.setOnDismissListener {
             scope.cancel()
             page = null
@@ -82,7 +94,25 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
         }
         dialog.show()
         dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { generate() }
+        fun confirmSelection() {
+            val range = selected() ?: return
+            if (!stillOpen()) return
+            remember(range)
+            onRangeSelected?.invoke(range)
+            dialog.dismiss()
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (onRangeSelected == null) generate() else confirmSelection()
+        }
+        // A preset takes one tap. A custom value is a draft until the user confirms it.
+        if (onRangeSelected != null) ReportRange.fixed.forEach { range ->
+            buttons.getValue(range.key).setOnClickListener { confirmSelection() }
+        }
+        fun selectionChanged() {
+            if (onRangeSelected == null) selected()?.let(::remember)
+            updateControls()
+            selectionHint()
+        }
         group.setOnCheckedChangeListener { _, id ->
             key = buttons.entries.first { it.value.id == id }.key
             selectionChanged()
@@ -93,8 +123,10 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             try {
                 page = MessageSniffer.reportPage(talker)
                 if (!stillOpen()) return@launch
-                updateControls()
-                selectionHint()
+                if (startImmediately) generate() else {
+                    updateControls()
+                    selectionHint()
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { status.text = "无法读取当前聊天，请关闭后重新选择范围。" }
         }
@@ -104,15 +136,11 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
     private fun custom() = ReportRange.custom(field.text.toString())
     private fun selected() = ReportRange.fixed.firstOrNull { it.key == key } ?: custom()
 
-    private fun selectionChanged() {
-        selected()?.let { range ->
-            prefs.edit().apply {
-                putString("report_range", key)
-                if (key == "custom") putInt("report_range_custom", requireNotNull(range.requested))
-            }.apply()
-        }
-        updateControls()
-        selectionHint()
+    private fun remember(range: ReportRange) {
+        prefs.edit().apply {
+            putString(RANGE_KEY, range.key)
+            if (range.key == "custom") putInt(CUSTOM_KEY, requireNotNull(range.requested))
+        }.apply()
     }
 
     private fun selectionHint() {
@@ -134,15 +162,16 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             button.text = when {
                 available == null -> range?.title ?: "自定义…"
                 range != null -> range.optionLabel(available)
-                else -> "自定义…（本屏可用 $available 条）"
+                else -> "自定义…（1–5000，本屏可用 $available 条）"
             }
             button.isEnabled = editable
         }
         field.visibility = if (key == "custom") View.VISIBLE else View.GONE
         field.isEnabled = editable
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
-            text = if (pendingSave == null) "开始生成" else "重试保存"
+            if (pendingSave != null) text = "重试保存"
             isEnabled = available != null && !busy && selected() != null
+            if (startImmediately) visibility = if (isEnabled) View.VISIBLE else View.GONE
         }
     }
 
@@ -214,5 +243,15 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
                 if (dialog.isShowing) updateControls()
             }
         }
+    }
+
+    companion object {
+        private const val RANGE_KEY = "report_range"
+        private const val CUSTOM_KEY = "report_range_custom"
+
+        private fun savedCustom(prefs: SharedPreferences) =
+            prefs.getInt(CUSTOM_KEY, 100).takeIf { it in 1..5000 } ?: 100
+
+        fun savedRange(prefs: SharedPreferences) = ReportRange.restore(prefs.getString(RANGE_KEY, null), savedCustom(prefs))
     }
 }

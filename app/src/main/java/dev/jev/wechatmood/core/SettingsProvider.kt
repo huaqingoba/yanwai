@@ -33,6 +33,7 @@ class SettingsProvider : ContentProvider() {
             }
             return when (method) {
                 ReportBridge.SAVE -> ReportBridge.receive(ctx, requireNotNull(arg), requireNotNull(extras))
+                ReportBridge.HISTORY -> ReportBridge.history(ctx, requireNotNull(arg))
                 "reply_limit_get", "reply_limit_put" -> {
                     val prefs = ctx.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
                     val store = dev.jev.wechatmood.reply.ReplyLimitPreferences(caller,

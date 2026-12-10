@@ -41,10 +41,11 @@ internal data class ReportId(val talkerHash: String, val stamp: Long) {
 
 internal data class StoredReport(val id: ReportId, val html: File, val contact: String, val range: String,
     val count: Int, val summary: String) {
-    val title: String get() = "$contact · ${date.format(Instant.ofEpochMilli(id.stamp).atZone(ZoneId.systemDefault()))}"
+    val title: String get() = title(contact, id.stamp)
 
     companion object {
         private val date = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+        fun title(contact: String, stamp: Long) = "$contact · ${date.format(Instant.ofEpochMilli(stamp).atZone(ZoneId.systemDefault()))}"
     }
 }
 
@@ -86,28 +87,41 @@ internal object ReportStore {
         }
     }
 
-    fun open(filesDir: File, id: ReportId): StoredReport {
+    private fun readData(filesDir: File, id: ReportId): JSONObject {
         val html = id.file(filesDir, "html")
         val json = id.file(filesDir, "json")
         check(html.isFile && json.isFile) { "报告不存在或已删除" }
         val data = JSONObject(json.readText())
         require(data.getLong("created_at") == id.stamp) { "报告时间与文件名不一致" }
+        return data
+    }
+
+    /** Render saved reports with today's viewer styles, including pairs written by earlier versions. */
+    fun forDisplay(filesDir: File, id: ReportId, dark: Boolean): Pair<String, String> {
+        val data = readData(filesDir, id)
+        return StoredReport.title(data.getString("contact"), id.stamp) to ReportHtml.render(data, dark)
+    }
+
+    fun open(filesDir: File, id: ReportId): StoredReport {
+        val data = readData(filesDir, id)
         val summary = (data.optJSONObject("summary")?.opt("text") as? String)
             ?: (data.opt("insufficient_reason") as? String)
             ?: (data.optJSONObject("insufficient_reasons")?.opt("summary") as? String)
             ?: "暂无小结"
         val text = summary.trim()
         val boundary = BreakIterator.getSentenceInstance(Locale.CHINA).apply { setText(text) }.next()
-        return StoredReport(id, html, data.getString("contact"), data.getString("range_label"), data.getInt("actual_count"),
+        return StoredReport(id, id.file(filesDir, "html"), data.getString("contact"), data.getString("range_label"), data.getInt("actual_count"),
             if (boundary == BreakIterator.DONE) text else text.substring(0, boundary).trimEnd())
     }
 
-    fun list(filesDir: File): List<StoredReport> {
+    fun list(filesDir: File, talker: String? = null): List<StoredReport> {
         val root = File(filesDir.canonicalFile, "reports")
         if (!root.exists()) return emptyList()
         require(root.canonicalFile == root) { "报告目录无效" }
         val reports = mutableListOf<StoredReport>()
-        for (dir in root.listFiles() ?: throw IOException("无法读取报告目录")) {
+        val directories = if (talker == null) root.listFiles() ?: throw IOException("无法读取报告目录")
+            else arrayOf(File(root, AnalysisCacheKey.digest(talker)))
+        for (dir in directories) {
             if (!ReportId.hashPattern.matches(dir.name) || !Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS)) continue
             // A deleted report may be the last one for this contact. Recover even if nobody writes again.
             if (File(dir, ".pending").exists()) locked(dir) { Unit }

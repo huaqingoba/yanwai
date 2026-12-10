@@ -3,6 +3,7 @@
     <color name="brand_primary">#20685C</color>
     <color name="brand_on_primary">#F5FFF9</color>
     <color name="page_background">#F3F6F4</color>
+    <color name="report_background">#FFFFFF</color>
     <color name="panel_surface">#FCFEFC</color>
     <color name="text_primary">#182B24</color>
     <color name="text_secondary">#52655B</color>

@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -12,12 +14,14 @@ import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.SettingsConnectionUnavailableException
 import dev.jev.wechatmood.core.SettingsTransport
+import dev.jev.wechatmood.ui.ReportListActivity
 import dev.jev.wechatmood.ui.ReportViewActivity
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal object ReportBridge {
     const val SAVE = "relationship_report_save"
+    const val HISTORY = "relationship_report_history"
     private const val LEGACY_STAMP = "legacy_stamp"
     private val legacyScheduled = AtomicBoolean()
 
@@ -27,10 +31,28 @@ internal object ReportBridge {
         try {
             draft.writeText(report.toJson().toString())
             val result = submit(context, AnalysisCacheKey.digest(report.talker), draft, null)
-            return checkNotNull(BundleCompat.getParcelable(result, "view", PendingIntent::class.java)) { "未收到报告打开凭据" }
+            return viewIntent(result)
         } finally {
             draft.delete()
         }
+    }
+
+    fun requestHistory(context: Context, talker: String): PendingIntent =
+        viewIntent(SettingsTransport.call(context, HISTORY, talker, null))
+
+    private fun viewIntent(reply: Bundle?): PendingIntent =
+        checkNotNull(reply?.let { BundleCompat.getParcelable(it, "view", PendingIntent::class.java) }) { "未收到报告打开凭据" }
+
+    private fun pending(context: Context, intent: Intent) = PendingIntent.getActivity(context, 0, intent,
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+
+    fun history(context: Context, talker: String): Bundle {
+        require(talker.isNotBlank())
+        // Extras alone do not distinguish PendingIntents for two different conversations.
+        val intent = Intent(context, ReportListActivity::class.java)
+            .setData(Uri.fromParts("yanwai-report-history", AnalysisCacheKey.digest(talker), null))
+            .putExtra(ReportListActivity.EXTRA_TALKER, talker)
+        return Bundle().apply { putParcelable("view", pending(context, intent)) }
     }
 
     private fun submit(context: Context, hash: String, file: File, legacyStamp: Long?): Bundle =
@@ -60,8 +82,7 @@ internal object ReportBridge {
             } else {
                 val id = ReportStore.receive(context.filesDir, hash, reader.readText())
                 val intent = ReportViewActivity.intent(context, id)
-                reply.putParcelable("view", PendingIntent.getActivity(context, 0, intent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT))
+                reply.putParcelable("view", pending(context, intent))
             }
             reply
         }

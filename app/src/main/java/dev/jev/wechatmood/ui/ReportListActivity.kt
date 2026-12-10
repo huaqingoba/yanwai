@@ -1,5 +1,7 @@
 package dev.jev.wechatmood.ui
 
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -24,6 +26,7 @@ import kotlinx.coroutines.withContext
 class ReportListActivity : AppCompatActivity() {
     private lateinit var binding: ReportPageBinding
     private val rows = ReportRows()
+    private val talker by lazy { intent.getStringExtra(EXTRA_TALKER) }
     private var refresh: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,10 +34,17 @@ class ReportListActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ReportPageBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        if (talker != null) title = "本对话历史报告"
         binding.heading.text = title
         binding.back.setOnClickListener { finish() }
         binding.status.text = "正在读取报告…"
-        val list = ListView(this)
+        val gap = (resources.displayMetrics.density * 12 + .5f).toInt()
+        val list = ListView(this).apply {
+            setPadding(gap, gap, gap, gap)
+            clipToPadding = false
+            divider = ColorDrawable(Color.TRANSPARENT)
+            dividerHeight = gap
+        }
         binding.contentArea.addView(list, 0)
         list.emptyView = binding.status
         list.adapter = rows
@@ -52,8 +62,9 @@ class ReportListActivity : AppCompatActivity() {
         refresh = lifecycleScope.launch {
             ReportStore.changes.collectLatest {
                 try {
-                    rows.replace(withContext(Dispatchers.IO) { ReportStore.list(filesDir) })
-                    binding.status.text = "还没有生成过报告。在聊天里长按『分析』开关 → 生成关系分析报告。"
+                    rows.replace(withContext(Dispatchers.IO) { ReportStore.list(filesDir, talker) })
+                    binding.status.text = if (talker != null) "这个对话还没有生成过报告。点标题行的『生成报告』试试。"
+                        else "还没有生成过报告。在聊天里长按『分析』开关或点面板标题行的『生成报告』。"
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     rows.replace(emptyList())
@@ -102,5 +113,9 @@ class ReportListActivity : AppCompatActivity() {
             row.summary.text = report.summary
             return row.root
         }
+    }
+
+    companion object {
+        const val EXTRA_TALKER = "dev.jev.wechatmood.extra.REPORT_TALKER"
     }
 }

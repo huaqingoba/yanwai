@@ -11,17 +11,22 @@ internal class ReportRange private constructor(val key: String, val requested: I
         "custom" -> "自定义 $requested 条"
         else -> "最近 $requested 条"
     }
+    val shortLabel: String get() = requested?.let { "${it}条" } ?: "全部"
 
     fun actual(available: Int) = minOf(requested ?: available, available)
 
     fun optionLabel(available: Int): String {
-        val name = if (key == "custom") "自定义… · $requested 条" else title
+        val name = if (key == "custom") "自定义…（1–5000） · $requested 条" else title
         val detail = if (requested != null && requested > available) "本屏只有 $available 条" else "可用 ${actual(available)} 条"
         return "$name（$detail）"
     }
 
     companion object {
         val fixed = listOf(100, 300, 1000).map { ReportRange(it.toString(), it) } + ReportRange("all", null)
+        fun restore(key: String?, customCount: Int): ReportRange =
+            (if (key == "custom") custom(customCount.toString()) else fixed.find { it.key == key })
+                ?: fixed.first { it.requested == 300 }
+
         fun custom(text: String): ReportRange? = runCatching { parseMessageCount(text, 5000) }.getOrNull()
             ?.let { ReportRange("custom", it) }
     }

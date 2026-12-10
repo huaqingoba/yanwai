@@ -28,7 +28,7 @@ internal object ReportHtml {
 
     fun render(report: ReportResult): String = render(report.toJson())
 
-    fun render(data: JSONObject): String = buildString {
+    fun render(data: JSONObject, dark: Boolean? = null): String = buildString {
         val reasons = data.getJSONObject("insufficient_reasons")
         fun missing(path: String) =
             """<p class="missing"><strong>数据不足</strong> · ${prose(reasons.getString(path))}</p>"""
@@ -40,10 +40,16 @@ internal object ReportHtml {
         val instant = Instant.ofEpochMilli(data.getLong("created_at"))
         val contact = escape(data.getString("contact"))
         val model = if (data.isNull("model")) "未调用" else data.getString("model")
+        val scheme = when (dark) { true -> "dark"; false -> "light"; null -> "light dark" }
+        val palette = when (dark) {
+            true -> ":root{$nightColors}"
+            false -> ":root{$dayColors}"
+            null -> ":root{$dayColors}@media(prefers-color-scheme:dark){:root{$nightColors}}"
+        }
         append("""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <meta name="color-scheme" content="light dark"><title>$contact · 关系分析报告</title>
-            <style>$css</style></head><body><main>""")
+            <meta name="color-scheme" content="$scheme"><title>$contact · 关系分析报告</title>
+            <style>:root{color-scheme:$scheme}$palette$css</style></head><body><main>""")
         append("""<header><h1>关系分析报告</h1><p class="contact">$contact</p>
             <div class="meta"><time datetime="$instant">生成于 ${date.format(instant.atZone(ZoneId.systemDefault()))}</time>
             <span>${escape(data.getString("range_label"))}</span><span>实际 ${data.getInt("actual_count")}&nbsp;条</span></div></header>""")
@@ -118,14 +124,14 @@ internal object ReportHtml {
             <p>生成模型 · ${escape(model)}</p></footer></main></body></html>""")
     }
 
+    private const val dayColors = "--bg:#FFFFFF;--card:#FCFEFC;--ink:#182B24;--muted:#52655B;" +
+        "--line:#D1DDD5;--soft:#DDEFE5;--accent:#20685C;--high:#9B3336;--mid:#79520C"
+    private const val nightColors = "--bg:#1E1F22;--card:#19251F;--ink:#E1EEE6;--muted:#ABBCB1;" +
+        "--line:#394B40;--soft:#203D30;--accent:#8CD7C0;--high:#FFB4B0;--mid:#EFD08E"
     private const val css = """
-        :root{color-scheme:light dark;--bg:#f4f5f3;--card:#fff;--ink:#202725;--muted:#53605b;
-          --line:#dce1dd;--soft:#eff3f0;--accent:#176653;--high:#a3333c;--mid:#815515}
-        @media(prefers-color-scheme:dark){:root{--bg:#141917;--card:#1e2522;--ink:#edf2ee;--muted:#afbeb5;
-          --line:#39443e;--soft:#28322d;--accent:#80d4b5;--high:#ffa5ac;--mid:#e9c076}}
         *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
           font:normal .875rem/1.65 system-ui,sans-serif;overflow-wrap:anywhere}
-        main{width:100%;margin:auto;padding:24px 20px;display:grid;gap:12px}
+        main{width:100%;margin:auto;padding:12px 16px;display:grid;gap:12px}
         main>*{min-width:0}header,section{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--card)}
         header{border-top:3px solid var(--accent)}h1,h2,h3,p{margin:0}h1{font-size:1.25rem;line-height:1.4}
         h2,.contact,.number{font-size:.9375rem;font-weight:650}h2{margin-bottom:10px}h3{font-size:.875rem;font-weight:650}

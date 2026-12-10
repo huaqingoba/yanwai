@@ -34,6 +34,9 @@ import dev.jev.wechatmood.memory.ManualTidy
 import dev.jev.wechatmood.memory.TidyHistoryTransfer
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.*
+import dev.jev.wechatmood.report.ReportBridge
+import dev.jev.wechatmood.report.ReportRange
+import dev.jev.wechatmood.report.ReportRangeDialog
 import kotlinx.coroutines.*
 
 /** Native widgets only: module resource IDs are not valid inside the host's resource table. */
@@ -194,15 +197,28 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         body.addView(View(activity).apply { background = theme.shape(theme.border, 2) },
             LinearLayout.LayoutParams(dp(32), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
-        val heading = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-        val title = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(theme.label("帮我回", 18f, bold = true))
-            addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 11f, theme.muted))
+        val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
+        val drawerScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+        var reportDialog: AlertDialog? = null
+        var historyLaunch: Job? = null
+        fun reportRange(startImmediately: Boolean = false, onSelected: ((ReportRange) -> Unit)? = null) {
+            if (!ownsDrawer() || reportDialog?.isShowing == true) return
+            reportDialog = ReportRangeDialog(activity, selectedTalker, drawerScope, startImmediately).show(onSelected)
         }
-        heading.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        heading.addView(action("关闭", quiet = true) { window.dismiss() }, LinearLayout.LayoutParams(dp(56), dp(48)))
-        body.addView(heading)
+        fun openReportHistory() {
+            if (!ownsDrawer() || historyLaunch?.isActive == true) return
+            historyLaunch = drawerScope.launch {
+                try {
+                    val pending = withContext(Dispatchers.IO) { ReportBridge.requestHistory(activity, selectedTalker) }
+                    if (window.isShowing && ownsDrawer()) ReportBridge.open(activity, pending)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { if (ownsDrawer()) toast("无法打开本对话历史报告：${e.localizedMessage ?: e.javaClass.simpleName}") }
+            }
+        }
+        body.addView(ReplyReportHeading(activity, theme, ReportRangeDialog.savedRange(prefs),
+            onGenerate = { reportRange(startImmediately = true) }, onChoose = { select -> reportRange(onSelected = select) },
+            onHistory = ::openReportHistory, onClose = window::dismiss))
+        body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 11f, theme.muted))
         val progress = ReplyLoadingView(activity, theme)
         body.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         val scroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
@@ -231,7 +247,6 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         fun historyLabel() = "最近 ${composition.historyLimit} 条"
         val historyPicker = action(historyLabel(), chevron = true)
-        val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
         fun effortLabel() = "思考 " + ReplySettings.readEffort { prefs.getString(it, null) }.label
         val effortButton = action(effortLabel(), chevron = true)
         fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
@@ -339,12 +354,11 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             input.requestFocus()
             chooser.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         }
-        val tidyReads = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         fun tidy(track: LearningTrack, label: String, button: TextView, limit: Int) {
             if (!ownsDrawer()) return
             val account = owner.account ?: run { toast("账号尚未确认，请重新打开面板"); return }
             button.isEnabled = false
-            tidyReads.launch {
+            drawerScope.launch {
                 try {
                     val args = memoryArgs(track).apply { putInt("limit", limit); putBoolean("recent", true) }
                     var result = withContext(Dispatchers.IO) { memoryCall("memory_flush", args) }
@@ -1198,7 +1212,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         renderParts(); controls(false)
         window.setContentView(body)
         window.setOnDismissListener {
-            tidyReads.cancel()
+            drawerScope.cancel()
+            reportDialog?.dismiss()
             limitDialog?.dismiss()
             if (dialog !== window) return@setOnDismissListener
             remember(); job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()

@@ -37,7 +37,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
-import java.io.File
 
 class ReportViewActivity : AppCompatActivity() {
     private lateinit var binding: ReportPageBinding
@@ -54,6 +53,7 @@ class ReportViewActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ReportPageBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.contentArea.setBackgroundColor(getColor(R.color.report_background))
         binding.heading.text = title
         binding.save.visibility = View.VISIBLE
         binding.save.isEnabled = false
@@ -79,10 +79,11 @@ class ReportViewActivity : AppCompatActivity() {
         binding.status.text = "正在打开报告…"
         lifecycleScope.launch {
             try {
-                val report = withContext(Dispatchers.IO) { ReportStore.open(filesDir, id) }
-                title = report.title
+                val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                val (contactTime, html) = withContext(Dispatchers.IO) { ReportStore.forDisplay(filesDir, id, dark) }
+                title = contactTime
                 binding.heading.text = title
-                showHtml(report.html)
+                showHtml(html)
                 download.saving.observe(this@ReportViewActivity) { binding.save.isEnabled = !it }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -108,28 +109,24 @@ class ReportViewActivity : AppCompatActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun showHtml(html: File) {
-        val localUri = Uri.fromFile(html)
+    private fun showHtml(html: String) {
         val viewer = WebView(this)
         web = viewer
-        viewer.setBackgroundColor(getColor(R.color.page_background))
+        viewer.setBackgroundColor(getColor(R.color.report_background))
         viewer.settings.apply {
             javaScriptEnabled = false
             allowContentAccess = false
-            allowFileAccess = true
-            setAllowFileAccessFromFileURLs(false)
-            setAllowUniversalAccessFromFileURLs(false)
+            allowFileAccess = false
             blockNetworkLoads = true
             if (Build.VERSION.SDK_INT in 29..32) {
-                val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-                forceDark = if (night) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+                forceDark = WebSettings.FORCE_DARK_OFF
             }
         }
         viewer.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                if (request.isForMainFrame && request.method == "GET" && request.url == localUri) return null
+                if (request.isForMainFrame) return null
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()))
             }
 
@@ -143,7 +140,7 @@ class ReportViewActivity : AppCompatActivity() {
         }
         binding.contentArea.addView(viewer, 0)
         binding.status.visibility = View.GONE
-        viewer.loadUrl(localUri.toString())
+        viewer.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     }
 
     override fun onDestroy() {
