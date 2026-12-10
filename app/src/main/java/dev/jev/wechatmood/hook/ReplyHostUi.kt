@@ -29,6 +29,7 @@ import dev.jev.wechatmood.core.ReplyIdentityBridge
 import dev.jev.wechatmood.core.ReplyLimitBridge
 import dev.jev.wechatmood.core.SettingsTransport
 import dev.jev.wechatmood.memory.ConversationQueue
+import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.*
 import kotlinx.coroutines.*
 
@@ -49,6 +50,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
     private var snapshot: ReplyContext? = null
     private var newMessageNotice: TextView? = null
     private var invalidateRequest: (() -> Unit)? = null
+    private var removeDraftWatcher: (() -> Unit)? = null
 
     fun update(currentTalker: String?) {
         if (dialog?.isShowing == true && savingRoleWindow !== dialog && drawerRolesRevision != ModulePrefs.analysisSettings()?.rolesRevision) hide()
@@ -588,10 +590,31 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         results.addView(resultActions); results.addView(reason)
         scroll.addView(results); body.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))
         body.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
+        fun registerCandidates(result: RememberedReply?) = runCatching {
+            val account = owner.account ?: return@runCatching null
+            if (result == null) return@runCatching null
+            val texts = result.topics?.items?.flatMap { it.parts } ?: result.suggestion.parts
+            FilledReplyEvidence.Candidates(texts) { candidate, filledAt, finalText ->
+                // Paste and send happen after the drawer closes. Verify the original chat at both events.
+                if (captureEnabled && ModulePrefs.conversationLearning &&
+                    owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker())) {
+                    VisibleChatCapture.recordDraft(activity, account, owner.talker, candidate, filledAt, finalText)
+                }
+            }
+        }.getOrNull()
+        var candidates = registerCandidates(remembered)
         val copy = action("复制这条", primary = true) {
             composition.selectedText?.let { text ->
                 (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                     .setPrimaryClip(ClipData.newPlainText("言外回复建议", text))
+                runCatching {
+                    clearDraftWatcher()
+                    if (!captureEnabled || !ModulePrefs.conversationLearning || !ownsDrawer()) return@runCatching
+                    val watcher = candidates?.watchCopy(text) ?: return@runCatching
+                    val input = editor() ?: return@runCatching
+                    input.addTextChangedListener(watcher)
+                    removeDraftWatcher = { input.removeTextChangedListener(watcher) }
+                }
                 toast("已复制第 ${composition.selectedPart + 1} 条，请自行粘贴发送")
             }
         }
@@ -746,6 +769,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             session.cancel()
             job?.cancel()
             composition.clearResult()
+            candidates = null
             history.forget(selectedTalker, owner.historyScope)
             failed = false
             findingTopics = false
@@ -1093,6 +1117,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     val accepted = if (topics != null) composition.acceptTopics(current, topics, requireNotNull(requestedTopicKey), focusId)
                         else composition.accept(current, requireNotNull(suggestion), notes, focusId, relationship, customRelationship)
                     if (!accepted) return@launch
+                    candidates = registerCandidates(composition.result)
                     snapshot = current
                     reason.visibility = View.GONE; renderParts()
                     state.text = ""
@@ -1218,7 +1243,12 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         activity.startActivity(Intent().setComponent(ComponentName("dev.jev.wechatmood", "dev.jev.wechatmood.MainActivity"))
             .putExtra("reply_tab", true))
     }.onFailure { toast("请从桌面打开言外，进入回复建议") }
+    private fun clearDraftWatcher() {
+        runCatching { removeDraftWatcher?.invoke() }
+        removeDraftWatcher = null
+    }
     fun hide() {
+        clearDraftWatcher()
         plusEntry.clear()
         openingJob?.cancel(); ownerEpoch = null
         dialog?.dismiss(); job?.cancel(); historyJob?.cancel(); session.cancel()

@@ -93,4 +93,50 @@ class FilledReplyEvidenceTest {
         assertFalse(queue.toString().contains("candidateBeforeEdit"))
         assertArrayEquals(queue.toString().toByteArray(), ConversationQueue.read(queue).json().toString().toByteArray())
     }
+
+    @Test fun copiedVariantProducesStyleEvidenceOnlyWhenItsConfirmedTextChanged() {
+        val original = "周六下午见。"
+        val actual = "行呀 周六见～"
+        val other = "那周日呢？"
+        val records = JSONArray()
+        val ledger = FilledReplyEvidence(records)
+        var filledAt = 0L
+        val candidates = FilledReplyEvidence.Candidates(listOf(other, original)) { candidate, time, finalText ->
+            if (finalText == null) {
+                filledAt = time
+                ledger.filled(talker, candidate, time)
+            } else ledger.edited(talker, candidate, time, finalText)
+        }
+        assertNull(candidates.watchCopy("不在生成结果里"))
+        val selected = requireNotNull(candidates.watchCopy(original))
+        selected.onTextChanged(other, 0, 0, other.length)
+        assertEquals(0, records.length())
+
+        fun send(watcher: FilledReplyEvidence.DraftWatcher, id: Long, text: String): ContactSample {
+            watcher.onTextChanged(original, 0, 0, original.length)
+            if (text != original) watcher.onTextChanged(text, 0, original.length, text.length)
+            watcher.beforeTextChanged(text, 0, text.length, 0)
+            val bubble = sent(id, text, filledAt + 1)
+            val matches = ledger.match(talker, 1, listOf(bubble))
+            val row = ConversationCapture.encode(talker, "", listOf(ConversationCapture.Row(0, bubble)),
+                1, setOf(id), bubble.createdAt, matches).getJSONObject(0)
+            return requireNotNull(ContactSample.read(row, 1))
+        }
+        val edited = send(selected, 1, actual)
+        val verbatim = send(requireNotNull(candidates.watchCopy(original)), 2, original)
+        assertEquals(original, edited.sent.candidateBeforeEdit)
+        assertEquals(actual, edited.sent.text)
+        assertNull(verbatim.sent.candidateBeforeEdit)
+        assertEquals(listOf(edited), ContactLearning.styleOnlyRows(listOf(edited, verbatim)))
+    }
+
+    @Test fun hostConnectsAcceptedGenerationAndClipboardSelectionToDraftCapture() {
+        val ui = java.io.File("src/main/java/dev/jev/wechatmood/hook/ReplyHostUi.kt").readText()
+        val accepted = ui.substringAfter("if (!accepted) return@launch").substringBefore("} catch")
+        assertTrue(accepted.contains("registerCandidates(composition.result)"))
+        val copy = ui.substringAfter(".setPrimaryClip(").substringBefore("val footerActions")
+        assertTrue(copy.contains("candidates?.watchCopy(text)"))
+        assertTrue(copy.contains("input.addTextChangedListener(watcher)"))
+        assertTrue(ui.contains("VisibleChatCapture.recordDraft(activity, account, owner.talker, candidate, filledAt, finalText)"))
+    }
 }

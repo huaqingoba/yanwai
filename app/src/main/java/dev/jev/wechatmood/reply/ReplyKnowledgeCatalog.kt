@@ -7,10 +7,15 @@ object ReplyKnowledgeCatalog {
             "goutoujunshi/references/practical/实战话术编排器：从一句回复到后续分支.md",
             "goutoujunshi/references/practical/巧妙接话技巧：让沟通更流畅的实用指南.md")
         val specific = when (relationship) {
-            ReplyRelationship.CRUSH -> listOf("knowledge/06-吸引约会与关系启动.md")
+            ReplyRelationship.CRUSH -> listOf("knowledge/06-吸引约会与关系启动.md",
+                "knowledge/23-吸引与自我建设.md", "knowledge/24-聊天回复攻略.md",
+                "knowledge/26-画像采集.md", "knowledge/28-阶段与信号.md")
             ReplyRelationship.FLIRT -> listOf("knowledge/06-吸引约会与关系启动.md",
-                "practical/场景感、松弛感与社交校准：从接话到关系推进.md")
-            ReplyRelationship.PARTNER -> listOf("knowledge/02-亲密关系心理学总论.md", "knowledge/07-沟通冲突与修复.md")
+                "practical/场景感、松弛感与社交校准：从接话到关系推进.md",
+                "knowledge/24-聊天回复攻略.md", "knowledge/28-阶段与信号.md",
+                "knowledge/21-成人约会同意与边界.md")
+            ReplyRelationship.PARTNER -> listOf("knowledge/02-亲密关系心理学总论.md", "knowledge/07-沟通冲突与修复.md",
+                "knowledge/27-长期关系.md")
             ReplyRelationship.ELDER -> listOf("knowledge/11-婚姻家庭与生命周期.md",
                 "practical/高情商拒绝他人：体面护边界的实用指南.md")
             ReplyRelationship.YOUNGER_SIBLING -> listOf("knowledge/11-婚姻家庭与生命周期.md",

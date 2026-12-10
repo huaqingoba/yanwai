@@ -12,6 +12,18 @@ import org.json.JSONObject
 internal class FilledReplyEvidence(private val records: JSONArray = JSONArray()) {
     data class Match(val candidateBeforeEdit: String?)
 
+    /** Generated texts stay in the drawer until a selected part is copied and observed in the editor. */
+    class Candidates(private val texts: List<String>, private val recordDraft: (String, Long, String?) -> Unit) {
+        fun watchCopy(candidate: String): DraftWatcher? {
+            if (candidate !in texts) return null
+            var filledAt = 0L
+            return DraftWatcher(candidate, {
+                filledAt = System.currentTimeMillis()
+                recordDraft(candidate, filledAt, null)
+            }, { finalText -> recordDraft(candidate, filledAt, finalText) })
+        }
+    }
+
     /** Read-only, scoped to the editor where this particular clipboard candidate can be pasted. */
     class DraftWatcher(private val candidate: String, private val onFilled: () -> Unit,
         private val onCleared: (String) -> Unit) : TextWatcher {
@@ -19,16 +31,20 @@ internal class FilledReplyEvidence(private val records: JSONArray = JSONArray())
         private var finished = false
 
         override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
-            if (!pasted && count == candidate.length && text?.regionMatches(start, candidate, 0, count) == true) {
-                pasted = true
-                onFilled()
+            runCatching {
+                if (!pasted && count == candidate.length && text?.regionMatches(start, candidate, 0, count) == true) {
+                    pasted = true
+                    onFilled()
+                }
             }
         }
 
         override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) {
-            if (!pasted || finished || text == null || start != 0 || count != text.length || after != 0) return
-            finished = true
-            if (text.length in 1..2000 && !text.contentEquals(candidate)) onCleared(text.toString())
+            runCatching {
+                if (!pasted || finished || text == null || start != 0 || count != text.length || after != 0) return
+                finished = true
+                if (text.length in 1..2000 && !text.contentEquals(candidate)) onCleared(text.toString())
+            }
         }
 
         override fun afterTextChanged(text: Editable?) = Unit
