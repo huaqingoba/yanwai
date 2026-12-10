@@ -21,20 +21,11 @@ object LlmEmotionProtocol {
             用“可能”“更像”等措辞说明依据，无法确定则直说；不生成回复建议。
             总是返回全部五个字段，不输出 Markdown 或思考过程。
             只返回 JSON：{"emotion":"不明确","probabilities":{${EmotionDistribution.labels.values.joinToString(",") { "\"$it\":" + if (it == "不明确") "1" else "0" }}},"intent":"可能的意图及依据","concern":"可能在意的点或无法判断","tone":"文字情绪倾向及依据"}。
-        """.trimIndent()
-        val evidence = orderedEvidence(input)
+        """.trimIndent() + AnalysisState.imageGuidance(input)
         return AnalysisThinking.apply(settings, JSONObject().put("model", settings.model).put("stream", false)
             .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", prompt))
-                .put(JSONObject().put("role", "user").put("content", evidence.toString()))))
+                .put(JSONObject().put("role", "user").put("content", AnalysisState.llmContent(input)))))
     }
-
-    /**
-     * contact_background 是随联系人稳定、极少变化的字段，固定插在 speaker 之后，
-     * 而不是追加在 time_note 末尾，避免它被目标消息的易变字段挡在后面。
-     */
-    private fun orderedEvidence(input: AnalysisInput): JSONObject = JSONObject(OrderedJson.spliceIntoJsonObject(
-        AnalysisState.build(input).toString(), "speaker",
-        OrderedJson().put("contact_background", JSONObject(input.background.encode()))))
 
     fun parse(body: String): Mood {
         val json = EmotionDistribution.responseObject(body)

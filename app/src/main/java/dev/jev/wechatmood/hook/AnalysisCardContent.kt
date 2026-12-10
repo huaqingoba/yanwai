@@ -42,7 +42,7 @@ object AnalysisCardContent {
             analysis.filter { it.startsWith("正在") || it.startsWith("智能分析中") || it.startsWith("模型未配置") ||
                 it.startsWith("分析失败：") || it.startsWith("点击") ||
                 it.startsWith("分析返回不完整") || it.startsWith("智能分析失败") || it.startsWith("智能分析尚未配置") ||
-                it.startsWith("前文有 ") }.forEach { add(Line(it)) }
+                it.startsWith("前文有 ") || it.startsWith("图像依据：") }.forEach { add(Line(it)) }
             original.drop(split).forEach { add(Line(it)) }
         }
     }

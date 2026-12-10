@@ -1,7 +1,6 @@
 package dev.jev.wechatmood.analysis
 
 import dev.jev.wechatmood.core.AnalysisInput
-import dev.jev.wechatmood.core.OrderedJson
 import dev.jev.wechatmood.reply.ReplyProtocol
 import dev.jev.wechatmood.reply.ReplySettings
 import org.json.JSONArray
@@ -29,17 +28,9 @@ object IntentProtocol {
                 context_coverage 说明实际片段与缺失；看不到的历史不能假设已发生。语音只有转写文字，不推断语调。
                 只返回 JSON：{"intent":"可能的意图及依据","concern":"可能在意的点及依据，或无法判断","tone":"文字情绪倾向及依据"}。
                 不输出 Markdown 或思考过程。
-            """.trimIndent()))
-            .put(JSONObject().put("role", "user").put("content", orderedEvidence(input).toString())))
+            """.trimIndent() + AnalysisState.imageGuidance(input)))
+            .put(JSONObject().put("role", "user").put("content", AnalysisState.llmContent(input))))
         .let { AnalysisThinking.apply(settings, it) }
-
-    /**
-     * contact_background 是随联系人稳定、极少变化的字段，固定插在 speaker 之后，
-     * 而不是追加在 time_note 末尾，避免它被目标消息的易变字段挡在后面。
-     */
-    private fun orderedEvidence(input: AnalysisInput): JSONObject = JSONObject(OrderedJson.spliceIntoJsonObject(
-        AnalysisState.build(input).toString(), "speaker",
-        OrderedJson().put("contact_background", JSONObject(input.background.encode()))))
 
     fun parse(body: String): IntentReading = try {
         val result = ReplyProtocol.responseObject(body)

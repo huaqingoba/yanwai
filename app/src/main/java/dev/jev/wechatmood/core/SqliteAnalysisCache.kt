@@ -24,12 +24,13 @@ data class AnalysisCacheKey(val value: String) {
             // A waiting voice marker is shared by every voice; only actual transcript text is content.
             if (input.voice != null && input.voiceState != dev.jev.wechatmood.voice.VoiceState.READY) return null
             if (!input.accountScope.matches(Regex("[0-9a-f]{64}")) || input.talker.isBlank() || normalize(input.text).isEmpty()) return null
+            input.imageKey?.let { return AnalysisCacheKey(digest("analysis-image-v1", conversationKey(input), it, settings.analysisFingerprint())) }
             val source = "analysis-v4|${conversationKey(input)}|${normalize(input.text)}|${settings.analysisFingerprint()}"
             return AnalysisCacheKey(MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) })
         }
         internal fun legacyKeys(input: AnalysisInput, settings: RuntimeSettings): List<AnalysisCacheKey> {
-            if (of(input, settings) == null || input.messageId <= 0 || input.createdAt <= 0) return emptyList()
+            if (input.imageKey != null || of(input, settings) == null || input.messageId <= 0 || input.createdAt <= 0) return emptyList()
             return listOfNotNull(settings.analysisFingerprint(), settings.legacyAnalysisFingerprint()).distinct().flatMap { fingerprint ->
                 val oldInput = if (input.settingsFingerprint.isBlank()) input else input.copy(settingsFingerprint = fingerprint)
                 val identity = oldInput.copy(context = emptyList(), coverage = ContextCoverage()).key

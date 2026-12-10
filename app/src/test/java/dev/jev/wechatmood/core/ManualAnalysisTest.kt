@@ -6,6 +6,42 @@ import org.junit.Test
 class ManualAnalysisTest {
     private val message = AnalysisInput("好的", "alice", messageId = 42)
 
+    @Test fun closingOnlyHidesThatCardAndReopeningKeepsItsCompletedResult() {
+        val selection = ManualAnalysis()
+        val first = message.copy(context = listOf(ContextMessage("我", "明天见？")), accountScope = "a")
+        val second = first.copy(messageId = 43)
+        val changedWindow = first.copy(context = emptyList())
+        val mood = Mood("平静", 0.0, 0, "")
+        MoodStore.complete(requireNotNull(MoodStore.acquire(first.key)), mood)
+        try {
+            assertTrue(selection.select(second))
+            assertTrue(selection.hide(first))
+            assertFalse(selection.allows(changedWindow, true))
+            assertFalse(selection.allows(changedWindow, false))
+            assertTrue(selection.allows(second, false))
+            assertTrue(selection.allows(first.copy(accountScope = "b"), true))
+            assertTrue(selection.select(changedWindow))
+            assertTrue(selection.allows(changedWindow, false))
+            assertSame(mood, MoodStore.get(selection.selectedInput(changedWindow)!!.key))
+        } finally { MoodStore.invalidate(first.key) }
+    }
+
+    @Test fun imageRequiresAnExplicitSelectionAndDismissalSurvivesAccountResolution() {
+        val selection = ManualAnalysis()
+        val image = message.copy(text = "[图片]", imageKey = "photo", accountScope = "pending:one")
+        assertFalse(selection.allows(image, true))
+        assertTrue(selection.select(image))
+        assertTrue(selection.allows(image, false))
+        assertTrue(selection.hide(image))
+        val verified = image.copy(accountScope = "verified")
+        selection.resolveAccount(verified, image.accountScope)
+        assertFalse(selection.allows(verified, true))
+        assertNotNull(selection.selectedInput(verified))
+        assertTrue(ManualAnalysis.sameTarget(verified, image, image.accountScope))
+        assertFalse(ManualAnalysis.sameTarget(verified, image, "pending:other-session"))
+        assertFalse(ManualAnalysis.sameTarget(verified.copy(messageId = 99), image, image.accountScope))
+    }
+
     @Test fun `manual selection made during account lookup follows the verified account only`() {
         val manual = ManualAnalysis()
         val waiting = message.copy(accountScope = "pending:screen")

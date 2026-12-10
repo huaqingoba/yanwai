@@ -211,6 +211,7 @@ object ModulePrefs {
     fun canAnalyze(input: AnalysisInput): Boolean = input.backgroundReady && backgroundCurrent(input) && !input.accountScope.startsWith("pending:") &&
         shouldDisplay(input) && session.current?.canAnalyze == true
     fun selectMessage(input: AnalysisInput): Boolean = manualAnalysis.select(scoped(input))
+    fun hideMessage(input: AnalysisInput): Boolean = manualAnalysis.hide(input)
     fun setChatEnabled(talker: String?, value: Boolean): Boolean = runCatching {
         val saved = conversations?.setEnabled(talker, value) == true
         // Only an explicit, successfully saved switch-off resets this chat's manual choices.

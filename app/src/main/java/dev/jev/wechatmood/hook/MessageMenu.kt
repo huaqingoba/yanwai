@@ -9,6 +9,7 @@ import android.graphics.drawable.Drawable
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.widget.PopupMenu
 import android.widget.Toast
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -23,16 +24,46 @@ import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
 
-/** Adds one action to the host menu without replacing the bubble's long-click listener. */
+/** Extend the host bubble menu and provide the same analysis actions on our own card. */
 object MessageMenu {
     private const val ITEM_ID = 0x4a455601
     private const val REPLY_ITEM_ID = 0x4a455602
+    private const val CLOSE_ITEM_ID = 0x4a455603
+    private const val CLOSE = "关闭卡片"
+    private const val REANALYZE = "重新分析"
     private data class Target(val view: WeakReference<View>, val input: AnalysisInput? = null,
-        val reply: MessageMetadata? = null, val force: Boolean = false)
+        val reply: MessageMetadata? = null, val force: Boolean = false, val epoch: String = ReplyDatabaseHistory.pendingAccountScope())
     // Bind callbacks to the actual menu item, not a global last-pressed message.
     private val targets = Collections.synchronizedMap(WeakHashMap<MenuItem, Target>())
 
     class HookPoints(val create: List<Method>, val select: List<Method>)
+
+    fun showCardMenu(view: View, input: AnalysisInput): Boolean = runCatching {
+        val target = Target(WeakReference(view), input, force = true)
+        PopupMenu(view.context, view).apply {
+            menu.add(0, ITEM_ID, 0, REANALYZE)
+            menu.add(0, CLOSE_ITEM_ID, 1, CLOSE)
+            setOnMenuItemClickListener { item ->
+                select(item.itemId, target)
+                true
+            }
+            show()
+        }
+        true
+    }.onFailure { MoodLog.e("CARD_MENU_FAILED 无法打开分析卡菜单", it) }.getOrDefault(false)
+
+    private fun select(id: Int, target: Target) {
+        val view = target.view.get() ?: return
+        runCatching {
+            val accepted = target.epoch == ReplyDatabaseHistory.pendingAccountScope() && when (id) {
+                REPLY_ITEM_ID -> target.reply?.let { MessageSniffer.suggestReply(view, it) } == true
+                CLOSE_ITEM_ID -> target.input?.let { MessageSniffer.closeCard(view, it) } == true
+                ITEM_ID -> target.input?.let { MessageSniffer.analyzeMessage(view, it, target.force) } == true
+                else -> false
+            }
+            if (!accepted) Toast.makeText(view.context, "消息已变化，请重新长按目标消息", Toast.LENGTH_SHORT).show()
+        }.onFailure { MoodLog.e("MESSAGE_MENU_ACTION_FAILED 单条消息操作失败", it) }
+    }
 
     /** Share the chat-binding scan's bridge; parsing a large host APK twice is unnecessary. */
     fun locate(bridge: DexKitBridge, loader: ClassLoader): HookPoints = runCatching {
@@ -63,17 +94,10 @@ object MessageMenu {
             for (method in handlers) hooks += XposedBridge.hookMethod(method, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val item = param.args[0] as? MenuItem ?: return
-                    if (item.itemId != ITEM_ID && item.itemId != REPLY_ITEM_ID) return
+                    if (item.itemId != ITEM_ID && item.itemId != CLOSE_ITEM_ID && item.itemId != REPLY_ITEM_ID) return
                     val target = targets.remove(item) ?: return
                     param.result = null
-                    runCatching {
-                        val view = target.view.get() ?: return@runCatching
-                        val accepted = if (item.itemId == REPLY_ITEM_ID) target.reply?.let { MessageSniffer.suggestReply(view, it) } == true
-                            else target.input?.let { MessageSniffer.analyzeMessage(view, it, target.force) } == true
-                        if (!accepted) {
-                            Toast.makeText(view.context, "消息已变化，请重新长按需要分析的文字或语音", Toast.LENGTH_SHORT).show()
-                        }
-                    }.onFailure { MoodLog.e("MESSAGE_MENU_ACTION_FAILED 单条分析启动失败", it) }
+                    select(item.itemId, target)
                     runCatching { finishSelection(param.thisObject) }
                         .onFailure { MoodLog.e("MESSAGE_MENU_CLEANUP_FAILED 消息菜单收尾失败", it) }
                 }
@@ -97,11 +121,14 @@ object MessageMenu {
                             view.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
                                 android.content.res.Configuration.UI_MODE_NIGHT_YES)
                         if (input != null) {
-                            val force = dev.jev.wechatmood.analysis.SignalAnalyzer.cachedMood(
-                                dev.jev.wechatmood.core.ModulePrefs.analysisInput(input)) != null
-                            val item = add.invoke(menu, ITEM_ID, if (force) "重新分析" else "翻译意图", icon) as? MenuItem
+                            val force = BubbleDecorator.cardRow(view, input.key) != null
+                            val item = add.invoke(menu, ITEM_ID, if (force) REANALYZE else "翻译意图", icon) as? MenuItem
                                 ?: error("消息菜单未返回新增选项")
                             targets[item] = Target(WeakReference(view), input, force = force)
+                            if (force) {
+                                val close = add.invoke(menu, CLOSE_ITEM_ID, CLOSE, icon) as MenuItem
+                                targets[close] = Target(WeakReference(view), input)
+                            }
                         }
                         if (replyTarget != null) {
                             val reply = add.invoke(menu, REPLY_ITEM_ID, "帮我回", icon) as? MenuItem

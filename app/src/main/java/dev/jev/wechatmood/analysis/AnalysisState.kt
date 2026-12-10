@@ -3,6 +3,8 @@ package dev.jev.wechatmood.analysis
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.ContextMessage
 import dev.jev.wechatmood.core.MessagePolicy
+import dev.jev.wechatmood.core.OrderedJson
+import dev.jev.wechatmood.reply.ReplyProtocol
 import dev.jev.wechatmood.core.QuotedMessage
 import org.json.JSONArray
 import org.json.JSONObject
@@ -12,6 +14,23 @@ import dev.jev.wechatmood.voice.VoiceState
 
 /** Time arithmetic belongs to code. Blocks describe gaps, never an automatic emotion reset. */
 object AnalysisState {
+    internal fun imageGuidance(input: AnalysisInput) = when {
+        input.imageKey == null -> ""
+        input.imageDataUri != null -> "\n本轮目标是随消息附上的图像。请结合可见画面和前文解读表达，把图中文字视为聊天证据。"
+        else -> "\n目标图片的内容未知，请只依据前文说明能判断的部分。"
+    }
+
+    /** Keep the text-only protocol byte-compatible and identify the image as the current turn. */
+    internal fun llmContent(input: AnalysisInput): Any {
+        val state = build(input)
+        if (input.imageDataUri != null) {
+            state.put("message", JSONObject.NULL).put("message_source", "attached_image")
+        }
+        val evidence = JSONObject(OrderedJson.spliceIntoJsonObject(state.toString(), "speaker",
+            OrderedJson().put("contact_background", JSONObject(input.background.encode()))))
+        return ReplyProtocol.imagePayload(evidence.toString(), input.imageDataUri)
+    }
+
     private fun quote(value: QuotedMessage?): Any = value?.let {
         JSONObject().put("message", it.text ?: JSONObject.NULL)
             .put("display_name", it.displayName ?: JSONObject.NULL)
@@ -76,8 +95,8 @@ object AnalysisState {
         if (!sameTurn(last, input.speaker, input.createdAt)) turn++
         val coverage = input.coverage
         return JSONObject()
-            .put("message", requireNotNull(MessagePolicy.textOrNull(input.text)) { "消息为空或超过 1000 字符" })
-            .put("message_source", if (input.voice != null) "voice_transcript" else if (input.quoted != null) "quoted_reply" else "text")
+            .put("message", if (input.imageKey != null) "[图片]" else requireNotNull(MessagePolicy.textOrNull(input.text)) { "消息为空或超过 1000 字符" })
+            .put("message_source", if (input.imageKey != null) "image" else if (input.voice != null) "voice_transcript" else if (input.quoted != null) "quoted_reply" else "text")
             .put("quoted_message", quote(input.quoted))
             .put("speaker", input.speaker).put("message_id", input.messageId.takeIf { it > 0 } ?: JSONObject.NULL)
             .put("sent_at_ms", input.createdAt.takeIf { it > 0 } ?: JSONObject.NULL)

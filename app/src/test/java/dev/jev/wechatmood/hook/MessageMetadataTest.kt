@@ -36,7 +36,7 @@ class MessageMetadataTest {
         assertNull(message.incomingText())
         assertTrue(message.isReplyTarget())
         assertFalse(message.copy(isSend = 1).isReplyTarget())
-        assertFalse(message.copy(type = 3).isReplyTarget())
+        assertFalse(message.copy(type = 43).isReplyTarget())
         assertFalse(message.copy(messageId = 0).isReplyTarget())
     }
 
@@ -67,5 +67,28 @@ class MessageMetadataTest {
     }
     @Test fun `missing conversation identity fails closed`() {
         assertNull(MessageMetadata.read(Fields(field_talker = null))?.incomingText())
+    }
+
+    @Test fun incomingPicturesStickersAndStandaloneEmojiExposeBothTargets() {
+        val base = MessageMetadata(3, 0, "<media>private-token</media>", "friend", 42, 1000)
+        val incoming = listOf(base, base.copy(type = 47, content = "")) +
+            listOf("🙂", "👩🏽‍💻", "🇨🇳", "1️⃣", "❤️", "[捂脸][旺柴]").map { base.copy(type = 1, content = it) }
+        for (row in incoming) {
+            assertTrue(row.isReplyTarget())
+            val input = MessageContext.collect(row, 0) { null }!!
+            assertNotNull(input.imageKey)
+            assertFalse(input.text.contains("private-token"))
+            assertNull(row.copy(isSend = 1).imageKey)
+            assertFalse(row.copy(isSend = 1).isReplyTarget())
+            assertFalse(row.copy(messageId = 0).isReplyTarget())
+        }
+        val group = base.copy(type = 1, talker = "g@chatroom", content = "bob:\n👋")
+        assertNotNull(group.imageKey)
+        assertEquals("bob", group.speaker())
+        for (text in listOf("明天见🙂", "1", "#", "[合同]", "[捂脸] 好吧")) {
+            val input = MessageContext.collect(base.copy(type = 1, content = text), 0) { null }!!
+            assertNull(input.imageKey)
+            assertEquals(text, input.text)
+        }
     }
 }

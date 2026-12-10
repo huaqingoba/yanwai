@@ -69,6 +69,7 @@ internal class ReplyRequestFailure(val kind: ReplyFailureKind, val httpStatus: I
         private val imageCapability = Regex(
             """(?:does not support|doesn't support|cannot accept) (?:images|image (?:input|content)|vision|multimodal input)\b""" +
             """|(?:images|image input|image_url|vision) (?:is |are )?(?:not supported|unsupported|only supported by certain models)""" +
+            """|unknown variant [`'"]image_url[`'"], expected [`'"]text[`'"]""" +
             """|only supports? text (?:input|content)|不支持(?:图片|图像|视觉|多模态)(?:输入)?(?!格式|类型|大小)""")
     }
 }

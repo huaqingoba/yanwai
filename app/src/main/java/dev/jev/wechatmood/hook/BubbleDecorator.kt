@@ -12,6 +12,8 @@ import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.Mood
 import dev.jev.wechatmood.core.CardPalette
 import java.util.IdentityHashMap
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 /** Append a sibling below the real text bubble, without replacing a host row or ViewHolder. */
 object BubbleDecorator {
@@ -24,6 +26,19 @@ object BubbleDecorator {
     )
     private val cards = IdentityHashMap<View, Card>()
     private val unsupported = mutableSetOf<String>()
+    private val pressedMedia = WeakHashMap<View, Pair<String, WeakReference<View>>>()
+
+    fun cardRow(view: View, key: String): View? = generateSequence(view) { it.parent as? View }.firstOrNull {
+        val card = cards[it]
+        card?.key == key && !card.closing && !card.rebinding && card.view.isShown
+    }
+
+    internal fun mediaBubble(row: View, key: String, pressed: View? = null): View? {
+        if (row !is ViewGroup) return row.takeIf { it is android.widget.ImageView }
+        if (pressed != null && pressed !== row && pressed !is FrostedAnalysisView && isInside(pressed, row))
+            pressedMedia[row] = key to WeakReference(pressed)
+        return findBubble(row, key)
+    }
 
     fun show(row: View, message: AnalysisInput?): Boolean {
         if (message == null || !ModulePrefs.shouldDisplay(message)) {
@@ -69,7 +84,7 @@ object BubbleDecorator {
     private fun attach(row: View, message: AnalysisInput): Card? {
         val key = message.key
         val root = row as? ViewGroup ?: return null
-        val anchor = findBubble(root) ?: return null
+        val anchor = findBubble(root, message.imageKey) ?: return null
         val rowPos = IntArray(2).also { root.getLocationOnScreen(it) }
         val anchorPos = IntArray(2).also { anchor.getLocationOnScreen(it) }
         val left = (anchorPos[0] - rowPos[0]).coerceAtLeast(0)
@@ -91,6 +106,10 @@ object BubbleDecorator {
                     SignalAnalyzer.reanalyze(message)
                     MessageSniffer.refresh()
                 }
+            }
+            setOnLongClickListener {
+                val bound = cards[row]?.takeIf { it.key == key && !it.closing } ?: return@setOnLongClickListener false
+                MessageMenu.showCardMenu(this, bound.message)
             }
         }
         var branch: View = anchor
@@ -150,22 +169,26 @@ object BubbleDecorator {
         return Card(key, card, target, branch, assignedId, detach, message)
     }
 
-    private fun findBubble(root: ViewGroup): View? {
+    private fun findBubble(root: ViewGroup, imageKey: String?): View? {
+        val pressed = imageKey?.let { key -> pressedMedia[root]?.takeIf { it.first == key }?.second?.get() }
+            ?.takeIf { it.isShown && isInside(it, root) }
         val holder = root.tag
         if (holder != null) {
             val method = generateSequence(holder.javaClass as Class<*>) { it.superclass }
                 .flatMap { it.declaredMethods.asSequence() }
                 .firstOrNull { it.name == "getMainContainerView" && it.parameterCount == 0 }
             val main = runCatching { method?.isAccessible = true; method?.invoke(holder) as? View }.getOrNull()
-            if (main != null && main !== root && main.isShown && isInside(main, root)) return main
+            if (main != null && main !== root && main.isShown && isInside(main, root))
+                return pressed?.takeIf { isInside(it, main) } ?: main
         }
+        if (pressed != null) return pressed
         fun find(view: View, depth: Int): View? {
             if (depth > 24 || view.visibility != View.VISIBLE) return null
             if (view.javaClass.name.endsWith(".MMNeat7extView")) return view
             if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i), depth + 1)?.let { return it }
             return null
         }
-        return find(root, 0)
+        return find(root, 0) ?: if (imageKey != null) MediaImage.imageViewIn(root, wholeRow = true) else null
     }
 
     private fun isInside(view: View, root: View): Boolean {
@@ -208,7 +231,7 @@ object BubbleDecorator {
         state.rebinding = false
     }
 
-    /** Immediate cleanup is reserved for recycling, invalid bindings and detached-row pruning. */
+    /** Remove only this row's decoration, including its listeners and any assigned anchor ID. */
     fun clear(row: View) {
         val state = cards.remove(row) ?: return
         state.view.finishAnimations()

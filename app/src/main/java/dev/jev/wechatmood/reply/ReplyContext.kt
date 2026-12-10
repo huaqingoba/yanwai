@@ -8,7 +8,9 @@ import dev.jev.wechatmood.voice.VoiceText
 
 data class ReplyMessage(val id: Long, val speaker: String, val time: Long, val text: String,
     val voice: VoiceSource? = null, val voiceState: VoiceState = if (voice == null) VoiceState.NONE else VoiceState.WAITING)
-/** Identity check only. Media payloads stay out of the reply context and model input. */
+data class ReplyImage(val messageId: Long, val speaker: String, val time: Long, val dataUri: String)
+
+/** Identity check only. Reading history never captures media. */
 data class ReplyHistoryAnchor(val id: Long, val type: Int, val sent: Int, val time: Long, val digest: String) {
     fun matches(record: MessageMetadata): Boolean = this == from(record)
     companion object {
@@ -27,16 +29,18 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
      * 这个联系人已整理出的口吻说明（[dev.jev.wechatmood.memory.MemoryStorage] 的 ownStyle）。
      * 空串表示没有数据：此时系统提示词与加入口吻功能之前逐字节相同。
      */
-    val personalStyle: String = "") {
+    val personalStyle: String = "", val targetImage: ReplyImage? = null) {
     val fingerprint: String get() {
         val text = messages.joinToString("\u0000") { "${it.id}:${it.speaker.length}:${it.speaker}:${it.time}:${it.text.length}:${it.text}:${it.voice?.key.orEmpty()}:${it.voiceState}" }
-        return MessageDigest.getInstance("SHA-256").digest("$talker:$latestLoadedId:${background.revision}:$text".toByteArray())
+        val target = targetImage?.let { "|image:${it.messageId}:${it.time}" }.orEmpty()
+        return MessageDigest.getInstance("SHA-256").digest("$talker:$latestLoadedId:${background.revision}:$text$target".toByteArray())
             .joinToString("") { "%02x".format(it) }
     }
     companion object {
         const val MAX_MESSAGES = 100
         const val MAX_CHARACTERS = 48000
-        fun collect(talker: String, records: List<MessageMetadata>, maxMessages: Int = MAX_MESSAGES): ReplyContext {
+        fun collect(talker: String, records: List<MessageMetadata>, maxMessages: Int = MAX_MESSAGES,
+            targetImage: ReplyImage? = null): ReplyContext {
             require(maxMessages in 1..MAX_MESSAGES)
             val same = records.filter { it.talker == talker }.distinctBy { if (it.messageId > 0) "id:${it.messageId}" else "${it.createdAt}:${it.isSend}:${it.content}" }
             val eligible = same.filter { it.isSend in 0..1 && (it.type == 1 && it.content.isNotBlank() || it.voiceSource() != null) }
@@ -56,8 +60,9 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
                 budget -= cut.length
                 ReplyMessage(record.messageId, record.speaker(), record.createdAt, cut, record.voiceSource())
             }.asReversed()
-            return ReplyContext(talker, selected, same.count { it.type !in setOf(1, 34) }, trimmed, same.lastOrNull()?.messageId ?: 0,
-                requestedMessages = maxMessages,
+            val omitted = same.count { it.type !in setOf(1, 34) && it.messageId != targetImage?.messageId }
+            return ReplyContext(talker, selected, omitted, trimmed, same.lastOrNull()?.messageId ?: 0,
+                requestedMessages = maxMessages, targetImage = targetImage,
                 historyAnchor = same.lastOrNull { it.messageId > 0 && it.createdAt > 0 && it.isSend in 0..1 }
                     ?.let(ReplyHistoryAnchor::from))
         }

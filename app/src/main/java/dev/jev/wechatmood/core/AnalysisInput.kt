@@ -34,9 +34,13 @@ data class AnalysisInput(
     val background: dev.jev.wechatmood.reply.ContactBackground = dev.jev.wechatmood.reply.ContactBackground(),
     val backgroundReady: Boolean = true,
     val settingsFingerprint: String = "",
+    val imageKey: String? = null,
+    /** Present only while making a visual request. Row bindings and result caches retain the key. */
+    val imageDataUri: String? = null,
 ) {
     val key: String get() = MoodStore.keyOf(text, talker, context, messageId, speaker, createdAt, coverage,
-        zoneId + (voice?.let { "|voice:${it.key}:$voiceState" } ?: "") + "|background:${background.revision}:$backgroundReady|settings:$settingsFingerprint", quoted, accountScope)
+        zoneId + (voice?.let { "|voice:${it.key}:$voiceState" } ?: "") + imageKey?.let { "|image:$it" }.orEmpty() +
+            "|background:${background.revision}:$backgroundReady|settings:$settingsFingerprint", quoted, accountScope)
 }
 
 object MessagePolicy {

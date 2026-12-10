@@ -18,6 +18,10 @@ import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.ManualAnalysis
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.ReplyContext
+import dev.jev.wechatmood.reply.ReplyImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
@@ -231,7 +235,7 @@ object MessageSniffer {
     }
 
     /** Resolve the pressed bubble back to its live row; never infer a message from screen text. */
-    fun inputForView(view: View): AnalysisInput? {
+    private fun rowForView(view: View): Pair<View, BoundMessage>? {
         val activity = active.get() ?: return null
         if (!isVisible(view)) return null
         val scope = chatNodes(activity.window.decorView)
@@ -239,14 +243,18 @@ object MessageSniffer {
         val current = records(scope)
         val talker = conversation(activity, scope, current) ?: return null
         val ancestors = generateSequence(view) { it.parent as? View }.toSet()
-        return current.filter { it.first in ancestors }.mapNotNull { it.second.input }
-            .filter { it.talker == talker }.distinctBy { it.key }.singleOrNull()
+        return current.filter { (row, bound) -> row in ancestors && bound.talker == talker }
+            .distinctBy { it.second.metadata }.singleOrNull()
     }
 
+    fun inputForView(view: View): AnalysisInput? = rowForView(view)?.second?.input?.let(ModulePrefs::analysisInput)
+
     fun analyzeMessage(view: View, expected: AnalysisInput, force: Boolean = false): Boolean {
-        val input = inputForView(view) ?: return false
-        val identity = ManualAnalysis.identity(input) ?: return false
-        if (identity != ManualAnalysis.identity(expected) || !ModulePrefs.selectMessage(input)) return false
+        val (row, bound) = rowForView(view) ?: return false
+        val input = bound.input?.let(ModulePrefs::analysisInput) ?: return false
+        if (!ManualAnalysis.sameTarget(input, expected, ReplyDatabaseHistory.pendingAccountScope()) || !ModulePrefs.selectMessage(input))
+            return false
+        input.imageKey?.let { BubbleDecorator.mediaBubble(row, it, view) }
         if (force) {
             BubbleDecorator.refreshBackdrop(input.key)
             SignalAnalyzer.reanalyze(ModulePrefs.analysisInput(input))
@@ -255,20 +263,45 @@ object MessageSniffer {
         return true
     }
 
-    fun replyTargetForView(view: View): MessageMetadata? {
-        val activity = active.get() ?: return null
-        val scope = chatNodes(activity.window.decorView)
-        val current = records(scope)
-        val talker = conversation(activity, scope, current) ?: return null
-        val ancestors = generateSequence(view) { it.parent as? View }.toSet()
-        return current.filter { it.first in ancestors }.mapNotNull { it.second.metadata }
-            .filter { it.talker == talker && it.isReplyTarget() }.distinct().singleOrNull()
+    fun closeCard(view: View, expected: AnalysisInput): Boolean {
+        val input = inputForView(view) ?: return false
+        if (!ManualAnalysis.sameTarget(input, expected, ReplyDatabaseHistory.pendingAccountScope())) return false
+        val row = BubbleDecorator.cardRow(view, input.key) ?: BubbleDecorator.cardRow(view, expected.key) ?: return false
+        if (!ModulePrefs.hideMessage(input)) return false
+        cancelPendingCard(row)
+        BubbleDecorator.clear(row)
+        SignalAnalyzer.cancelMessage(input.key)
+        refresh()
+        return true
     }
 
+    fun replyTargetForView(view: View): MessageMetadata? =
+        rowForView(view)?.second?.metadata?.takeIf { it.isReplyTarget() }
+
     fun suggestReply(view: View, expected: MessageMetadata): Boolean {
-        val target = replyTargetForView(view) ?: return false
-        if (target != expected) return false
-        return ui?.suggestReply(target.messageId) == true
+        val (row, bound) = rowForView(view) ?: return false
+        val target = bound.metadata ?: return false
+        if (target != expected || !target.isReplyTarget()) return false
+        val key = target.imageKey ?: return ui?.suggestReply(target.messageId) == true
+        return ui?.suggestReply(target.messageId) {
+            val bubble = BubbleDecorator.mediaBubble(row, key, view) ?: error("尚未找到这条消息的图片气泡")
+            ReplyImage(target.messageId, target.speaker(), target.createdAt, MediaImage.capture(bubble))
+        } == true
+    }
+
+    /** Read pixels only on an explicit visual analysis and only after a cache miss. */
+    internal suspend fun analysisImage(input: AnalysisInput): String = withContext(Dispatchers.Main.immediate) {
+        val activity = active.get() ?: throw CancellationException("聊天已关闭")
+        val scope = chatNodes(activity.window.decorView)
+        val rows = records(scope)
+        if (conversation(activity, scope, rows) != input.talker || !ModulePrefs.shouldDisplay(input))
+            throw CancellationException("分析目标已改变")
+        val row = rows.firstOrNull { (_, bound) ->
+            bound.talker == input.talker && bound.metadata?.imageKey == input.imageKey &&
+                bound.metadata?.messageId == input.messageId
+        }?.first ?: throw CancellationException("图片已离开页面")
+        val bubble = BubbleDecorator.mediaBubble(row, requireNotNull(input.imageKey)) ?: error("尚未找到这条消息的图片气泡")
+        MediaImage.capture(bubble)
     }
 
     fun currentReplyTalker(): String? {
@@ -278,7 +311,7 @@ object MessageSniffer {
     }
 
     /** Captures a bounded window from the active loaded adapter at user click time. */
-    fun replyContext(requireBottom: Boolean = true): ReplyContext {
+    fun replyContext(requireBottom: Boolean = true, targetImage: ReplyImage? = null): ReplyContext {
         val activity = active.get() ?: error("请先打开聊天")
         val scope = chatNodes(activity.window.decorView)
         val rows = records(scope)
@@ -319,7 +352,7 @@ object MessageSniffer {
             messages += record
             if (record.type in setOf(1, 34) && ++textCount >= ReplyContext.MAX_MESSAGES) break
         }
-        val result = ReplyContext.collect(talker, messages.asReversed())
+        val result = ReplyContext.collect(talker, messages.asReversed(), targetImage = targetImage)
         check(result.historyAnchor != null || result.messages.isNotEmpty()) { "暂时无法核对当前聊天，请重新进入后重试" }
         return result.copy(trimmed = result.trimmed || messages.size < count)
     }
@@ -503,19 +536,19 @@ object MessageSniffer {
         }
         val status = when {
             talker == null -> "暂未识别当前聊天，收到消息后重试"
-            !enabled -> if (selected.isEmpty()) "自动分析已关闭，可长按文字或语音翻译意图"
+            !enabled -> if (selected.isEmpty()) "自动分析已关闭，可长按消息翻译意图"
                 else "自动分析已关闭 · 本屏 ${selected.size} 条手动分析"
             !ModulePrefs.bridgeAvailable -> "设置连接失败，点此打开助手后重试"
             ModulePrefs.analysisSettings()?.canAnalyze != true -> "请打开言外配置所选分析模型"
             records.isEmpty() -> "未识别到消息 · $adapterStatus"
-            messages.isEmpty() -> "本屏无可分析的文字或语音，其他媒体及超过 1000 字符的文字已跳过"
+            selected.isEmpty() -> "本屏无自动分析目标，可长按消息翻译意图"
             else -> {
-                val done = messages.count { dev.jev.wechatmood.core.MoodStore.get(it.key) != null }
-                val failed = messages.count { SignalAnalyzer.failure(it.key) != null }
+                val done = selected.count { dev.jev.wechatmood.core.MoodStore.get(it.key) != null }
+                val failed = selected.count { SignalAnalyzer.failure(it.key) != null }
                 when {
-                    failed > 0 -> "本屏 ${messages.size} 条 · $failed 条失败，点击查看"
-                    done == messages.size -> "本屏 $done 条已分析 · 点击查看"
-                    else -> "正在准备语音及分析 $done/${messages.size} · 点击查看"
+                    failed > 0 -> "本屏 ${selected.size} 条 · $failed 条失败，点击查看"
+                    done == selected.size -> "本屏 $done 条已分析 · 点击查看"
+                    else -> "正在准备语音及分析 $done/${selected.size} · 点击查看"
                 }
             }
         }

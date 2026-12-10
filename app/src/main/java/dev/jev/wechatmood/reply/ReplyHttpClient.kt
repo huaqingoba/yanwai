@@ -29,7 +29,7 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         val styled = if (context.personalStyle.isBlank() && generalStyle.isNotBlank())
             context.copy(personalStyle = generalStyle) else context
         // 先看同会话前缀能不能复用；任何不确定都退回下面的一次性完整请求。
-        val cache = sessionCache
+        val cache = sessionCache.takeIf { styled.targetImage == null }
         val key = cache?.keyFor(settings, styled, relationship, customRelationship)
         if (cache != null && key != null) {
             val continuation = cache.tryContinuation(key, settings, styled, draft, direction, knowledge, previous, focusMessageId)
@@ -117,7 +117,7 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
                 override fun onResponse(call: Call, response: Response) {
                     val result = runCatching { response.use {
                         // Other HTTP failures keep their existing fast failure path; no downgrade is possible.
-                        if (!it.isSuccessful && it.code != 400 && it.code != 422) {
+                        if (!it.isSuccessful && it.code !in setOf(400, 415, 422)) {
                             runCatching { it.peekBody(8192).string() }.getOrNull()?.let { raw -> record(settings, raw) }
                             return@use HttpResult(it.code, "")
                         }

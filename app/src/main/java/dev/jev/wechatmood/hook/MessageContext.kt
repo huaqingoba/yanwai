@@ -9,7 +9,8 @@ import dev.jev.wechatmood.core.MessagePolicy
 object MessageContext {
     fun collect(message: MessageMetadata, position: Int, itemAt: (Int) -> MessageMetadata?): AnalysisInput? {
         if (message.isSend != 0) return null
-        val text = message.analysisText() ?: return null
+        val imageKey = message.imageKey
+        val text = message.analysisText() ?: if (imageKey != null) "[图片]" else return null
         val recent = mutableListOf<ContextMessage>()
         var scanned = 0
         var media = 0
@@ -42,6 +43,6 @@ object MessageContext {
         }
         return AnalysisInput(text, message.talker, recent.asReversed().toList(), message.messageId, message.speaker(),
             message.createdAt, ContextCoverage("loaded_page", scanned, media, missing, omittedText, invalidTime,
-                cursor >= 0 || omittedText > 0), voice = message.voiceSource(), quoted = message.quotedMessage())
+                cursor >= 0 || omittedText > 0), voice = message.voiceSource(), quoted = message.quotedMessage(), imageKey = imageKey)
     }
 }

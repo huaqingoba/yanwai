@@ -29,7 +29,7 @@ internal class AnalysisSessionStore(
     /** [full] is the original protocol payload. Only a hit builds a different request. */
     suspend fun exchange(input: AnalysisInput, config: ReplySettings, full: JSONObject, enabled: Boolean,
         llmEmotion: Boolean, active: () -> Boolean, send: suspend (JSONObject) -> String): String {
-        if (!enabled) return send(full)
+        if (!enabled || input.imageKey != null) return send(full)
         fun complete(body: String) = if (llmEmotion) !LlmEmotionProtocol.parse(body).intentFailed
             else { IntentProtocol.parse(body); true }
         suspend fun checkActive() {

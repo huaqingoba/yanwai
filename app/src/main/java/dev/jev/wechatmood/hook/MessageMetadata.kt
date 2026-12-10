@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.hook
 
+import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.MessagePolicy
 import dev.jev.wechatmood.voice.VoiceSource
 import dev.jev.wechatmood.voice.VoiceText
@@ -13,7 +14,14 @@ data class MessageMetadata(val type: Int, val isSend: Int, val content: String, 
     fun isAnalysisContent() = type in setOf(1, 34) || quoteReply != null
     fun incomingText(): String? = if (isSend == 0) plainText() else null
     fun isReplyTarget(): Boolean = isSend == 0 && talker.isNotBlank() && messageId > 0 &&
-        (type == 1 && content.isNotBlank() || type == 34)
+        (type == 1 && content.isNotBlank() || type == 34 || imageKey != null)
+
+    /** Stable across frames of an animated sticker. Never use its XML or file token as model input. */
+    val imageKey: String? by lazy {
+        if (isSend != 0 || messageId <= 0 || talker.isBlank()) return@lazy null
+        val visual = type == 3 || type == 47 || (type == 1 && plainText()?.let(MessageEmoji::onlyEmoji) == true)
+        if (visual) AnalysisCacheKey.digest(type.toString(), messageId.toString(), createdAt.toString(), content, imagePath) else null
+    }
 
     fun voiceSource(): VoiceSource? = if (type == 34 && isSend in 0..1 && talker.isNotBlank() && messageId > 0)
         VoiceSource(talker, messageId, createdAt, isSend, imagePath, serverId) else null

@@ -79,18 +79,22 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         views(root).filterIsInstance<EditText>().filter { it.isShown && it.isEnabled }.singleOrNull()
     }
 
-    fun open(focusMessageId: Long? = null): Boolean {
+    fun open(focusMessageId: Long? = null, captureImage: (suspend () -> ReplyImage)? = null): Boolean {
         val selectedTalker = talker ?: return false
         if (MessageSniffer.currentReplyTalker() != selectedTalker) return false
         if (dialog?.isShowing == true || openingJob?.isActive == true) return true
         val epoch = ReplyDatabaseHistory.pendingAccountScope()
         ownerEpoch = epoch
-        val live = runCatching { MessageSniffer.replyContext(requireBottom = false) }.getOrElse {
+        val page = runCatching { MessageSniffer.replyContext(requireBottom = false) }.getOrElse {
             toast(it.message ?: "读取聊天失败"); return true
         }
-        if (live.talker != selectedTalker) return false
+        if (page.talker != selectedTalker) return false
         openingJob = scope.launch {
             try {
+                val image = try { captureImage?.invoke() }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { toast("未能读取这条消息的图片，请在图片显示后重新长按"); return@launch }
+                val live = page.copy(targetImage = image)
                 // A cold host may not have finished connecting yet. Load before capturing ownership.
                 if (!ModulePrefs.bridgeAvailable) withContext(Dispatchers.IO) { ModulePrefs.reload(force = true) }
                 ensureActive()
@@ -136,12 +140,14 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             remembered?.relationship ?: ReplyRelationship.UNSPECIFIED, remembered?.customRelationship.orEmpty()) else identity,
             preferredLimit, contactBackground)
         var selectedIdentity = identity
-        val reference = ReplyHistorySelection(selectedTalker, remembered?.context?.takeIf { it.requestedMessages == preferredLimit })
+        val targetImage = live.targetImage ?: remembered?.context?.targetImage
+        val reference = ReplyHistorySelection(selectedTalker, remembered?.context?.takeIf { it.requestedMessages == preferredLimit }
+            ?.copy(targetImage = targetImage))
         // Reopening saved content must not depend on scrolling to the latest message or text input mode.
         val captured = remembered?.context ?: live
         if (captured.talker != selectedTalker) return false
         val initialEditor = editor()
-        if (remembered == null && initialEditor == null) { toast("请先切换到文字输入"); return true }
+        if (remembered == null && initialEditor == null && targetImage == null) { toast("请先切换到文字输入"); return true }
         val focusId = remembered?.focusMessageId ?: focusMessageId
         snapshot = reference.context
         initialEditor?.let { (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
@@ -932,7 +938,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             failed = false
             state.text = ""; state.setTextColor(theme.muted)
             renderParts(); controls(false)
-            val loaded = runCatching { MessageSniffer.replyContext(requireBottom = false) }.getOrElse {
+            val loaded = runCatching { MessageSniffer.replyContext(requireBottom = false, targetImage = targetImage) }.getOrElse {
                 reference.fail(ticket); state.text = it.message ?: "读取聊天失败，请重试"; controls(false); return
             }
             if (loaded.talker != selectedTalker) { reference.cancel(); window.dismiss(); return }
@@ -952,7 +958,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     ensureActive()
                     if (!ownsDrawer() || !ModulePrefs.canGenerateReply) return@launch
                     if (!verifyAccount()) { window.dismiss(); return@launch }
-                    if (current.messages.isEmpty() || current.messages.all { it.voiceState == VoiceState.FAILED }) {
+                    if (current.targetImage == null && current.messages.all { it.voiceState == VoiceState.FAILED }) {
                         reference.fail(ticket)
                         state.text = "尚无可用正文，语音可能未能转写，请在条数菜单中重试"
                         return@launch
@@ -960,6 +966,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     if (!reference.complete(ticket, current, MessageSniffer.currentReplyTalker())) return@launch
                     snapshot = current
                     state.text = when {
+                        current.targetImage != null -> "已附上所选消息的图片" +
+                            if (current.messages.isEmpty()) "。" else "，参考上下文含 ${current.messages.size} 条文字或语音。"
                         current.messages.any { it.voiceState == VoiceState.FAILED } ->
                             "${current.messages.count { it.voiceState == VoiceState.FAILED }} 条语音未能转写，将明确标注缺失；可在条数菜单中重试。"
                         current.historyFailure != null -> "仅读取到页面 ${current.messages.size} 条。历史暂不可用，可切换条数重试。"
@@ -1050,9 +1058,10 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             if (latest != null && latest != current.latestLoadedId && current.messages.none { it.id == latest }) {
                 prepareHistory(composition.historyLimit); toast("聊天有更新，读取完成后再点生成"); return
             }
-            val input = editor() ?: run { toast("请先切换到文字输入"); return }
+            val input = editor()
+            if (input == null && current.targetImage == null) { toast("请先切换到文字输入"); return }
             // Read existing draft for context only. Never write to the host's chat editor.
-            val baselineDraft = input.text.toString()
+            val baselineDraft = input?.text?.toString().orEmpty()
             val relationship = composition.relationship
             val customRelationship = composition.activeCustomRelationship
             val notes = instruction.text.toString()
@@ -1230,6 +1239,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val voices = context.messages.count { it.voiceState == VoiceState.READY }
         val missing = context.messages.count { it.voiceState == VoiceState.FAILED }
         return "${time(first)} — ${time(last)} · 含 $voices 条语音转写${if (missing > 0) " · $missing 条转写失败" else ""}${if (context.trimmed) " · 已截取" else ""}" +
+            (context.targetImage?.let { "\n已附图 · ${it.speaker} · ${time(it.time)}" } ?: "") +
             (context.historyFailure?.let { "\n$it" } ?: "")
     }
     private fun showEvidence(context: ReplyContext) {

@@ -77,6 +77,7 @@ object SignalAnalyzer {
         queue.cancelConversation(talker)
         sessions.invalidateConversation(talker)
     }
+    fun cancelMessage(key: String) = queue.cancelMessage(key)
     fun cancelAll() { queue.cancelAll(); prefetchJob?.cancel(); prefetchedKey = null }
     fun resetSettings() {
         cancelAll(); queue.resetSettings(); stages.clear(); forced.clear(); AnalysisResultCache.clearMemory()
@@ -137,7 +138,10 @@ object SignalAnalyzer {
                 }
             }
             stage.text = "正在分析…"
-            val mood = AnalysisRouter.analyze(prepared, snapshot,
+            val visual = prepared.imageKey != null && (snapshot.emotion.source == EmotionSource.LLM ||
+                (snapshot.intent.route == IntentRoute.LLM && snapshot.intent.llm.isConfigured))
+            val target = if (visual) prepared.copy(imageDataUri = dev.jev.wechatmood.hook.MessageSniffer.analysisImage(input)) else prepared
+            val mood = AnalysisRouter.analyze(target, snapshot,
                 { client.exchangeSuspending(it, settings) },
                 { config, payload ->
                     sessions.exchange(prepared, config, payload, snapshot.emotion.reuseContext && verifiedAccount && !bypassCache,

@@ -11,6 +11,7 @@ import dev.jev.wechatmood.analysis.SignalAnalyzer
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.Diagnostics
+import dev.jev.wechatmood.reply.ReplyImage
 
 /** Owns chat actions; the analysis switch is mounted only in the expanded plus row. */
 class HostUi(private val activity: Activity) {
@@ -110,7 +111,8 @@ class HostUi(private val activity: Activity) {
     }
 
     private fun openSettings() = HostSettingsEntry.open(activity)
-    fun suggestReply(focusMessageId: Long? = null) = replyUi.open(focusMessageId)
+    fun suggestReply(focusMessageId: Long, captureImage: (suspend () -> ReplyImage)? = null) =
+        replyUi.open(focusMessageId, captureImage)
     fun hide() { replyUi.hide(); removeControl(); dialog?.dismiss(); messages = emptyList(); talker = null }
     fun dispose() { hide(); replyUi.dispose() }
     private fun removeControl() {

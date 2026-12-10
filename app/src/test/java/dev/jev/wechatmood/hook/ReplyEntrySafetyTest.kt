@@ -52,7 +52,7 @@ class ReplyEntrySafetyTest {
         assertTrue(host.contains("setOnLongClickListener { showActions(); true }"))
         assertTrue(host.contains("帮我回 / 上次建议"))
         assertTrue(host.contains("0 -> replyUi.open()"))
-        assertTrue(host.contains("fun suggestReply(focusMessageId: Long? = null) = replyUi.open(focusMessageId)"))
+        assertTrue(host.contains("replyUi.open(focusMessageId, captureImage)"))
         assertTrue(source("MessageMenu").contains("MessageSniffer.suggestReply(view, it)"))
         assertTrue(source("MessageSniffer").contains("ui?.suggestReply(target.messageId) == true"))
     }

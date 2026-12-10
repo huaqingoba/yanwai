@@ -17,7 +17,7 @@ class ReplyHistorySelection(private val talker: String, initial: ReplyContext? =
 
     fun complete(ticket: Ticket, loaded: ReplyContext, currentTalker: String?): Boolean {
         if (active != ticket || currentTalker != talker || loaded.talker != talker ||
-            loaded.requestedMessages != ticket.limit || loaded.messages.isEmpty()) return false
+            loaded.requestedMessages != ticket.limit || (loaded.messages.isEmpty() && loaded.targetImage == null)) return false
         context = loaded; active = null
         return true
     }
