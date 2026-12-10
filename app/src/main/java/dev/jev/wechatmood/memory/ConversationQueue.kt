@@ -3,6 +3,11 @@ package dev.jev.wechatmood.memory
 import org.json.JSONArray
 import org.json.JSONObject
 
+private fun MemoryMessage.completedBy(source: MemoryMessage?): MemoryMessage =
+    if (!complete && source != null && source.complete && id == source.id && time == source.time &&
+        speaker == source.speaker && voice == source.voice && image == null && source.image == null)
+        copy(text = source.text, complete = true) else this
+
 /** A captured message, or a persisted legacy outgoing bubble with its observed neighbors. */
 internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean,
     val before: MemoryMessage?, val after: MemoryMessage?, val kind: String? = null,
@@ -21,15 +26,19 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
     }
 
     fun merge(newer: ContactSample): ContactSample {
+        val message = sent.completedBy(newer.sent)
         if (kind != newer.kind || sent.id != newer.sent.id || sent.time != newer.sent.time ||
-            sent.speaker != newer.sent.speaker || sent.text != newer.sent.text || sent.image != newer.sent.image ||
+            sent.speaker != newer.sent.speaker || message.text != newer.sent.text || sent.image != newer.sent.image ||
             sent.voice != newer.sent.voice) return this
-        if (kind != null) return copy(sent = sent.copy(complete = sent.complete && newer.sent.complete,
+        if (kind != null) return copy(sent = message.copy(complete = message.complete && newer.sent.complete,
             candidateBeforeEdit = sent.candidateBeforeEdit ?: newer.sent.candidateBeforeEdit),
             authored = authored && newer.authored)
-        return copy(sent = sent.copy(complete = sent.complete && newer.sent.complete),
+        return copy(sent = message.copy(complete = message.complete && newer.sent.complete),
             authored = authored && newer.authored, before = before ?: newer.before, after = after ?: newer.after)
     }
+
+    fun refreshIncomplete(sources: Map<Long, MemoryMessage>) = copy(sent = sent.completedBy(sources[sent.id]),
+        before = before?.completedBy(sources[before.id]), after = after?.completedBy(sources[after.id]))
 
     fun withoutNeighbors(ids: Set<Long>): ContactSample {
         if (before?.id !in ids && after?.id !in ids) return this
@@ -125,7 +134,7 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
     val flushUntil: Long = 0, val failures: Int = 0, val retryAt: Long = 0, val status: String = "",
     // Zero means complete. A timestamp allows one subsequently observed, adjacent peer response.
     val receipts: Map<Long, Long> = emptyMap(),
-    val manualIds: Set<Long> = emptySet()) {
+    val manualIds: Set<Long> = emptySet(), val retryBatchSize: Int = 0) {
 
     fun append(until: Long, rows: List<ContactSample>): ConversationQueue {
         require(until >= 0)
@@ -175,7 +184,7 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
             .filter { it !in receipts && it !in inFlight }.sortedDescending()
         val selected = if (limit == 0) available else available.take(limit)
         return copy(manualIds = selected.toSet(), flushUntil = if (inFlight.isEmpty()) 0 else flushUntil,
-            failures = 0, retryAt = 0)
+            failures = 0, retryAt = 0, retryBatchSize = 0)
     }
 
     val paused: Boolean get() = failures >= MAX_AUTO_FAILURES
@@ -265,10 +274,15 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
         return copy(failures = attempts, retryAt = now + delay, status = reason)
     }
 
+    fun pauseForRetry(reason: String, outstanding: List<Long>, batchSize: Int = retryBatchSize) =
+        copy(manualIds = manualIds + outstanding.filterNot { it in receipts }, failures = MAX_AUTO_FAILURES,
+            retryAt = Long.MAX_VALUE, retryBatchSize = batchSize, status = reason)
+
     fun json(): JSONObject = JSONObject().put("cursor", cursor)
         .put("pending", JSONArray(pending.map { it.json() })).put("supplement", JSONArray(supplement.map { it.json() }))
         .put("flushUntil", flushUntil)
         .apply { if (manualIds.isNotEmpty()) put("manualIds", JSONArray(manualIds.toList())) }
+        .apply { if (retryBatchSize > 0) put("retryBatchSize", retryBatchSize) }
         .put("failures", failures).put("retryAt", retryAt).put("status", status)
         .put("receipts", encodeReceipts())
 
@@ -330,7 +344,7 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
             return ConversationQueue(row.optLong("cursor"), samples("pending"), samples("supplement"),
                 row.optLong("flushUntil"),
                 row.optInt("failures"), row.optLong("retryAt"), row.optString("status"),
-                readReceipts(row), row.optJSONArray("manualIds")?.ids()?.toSet().orEmpty())
+                readReceipts(row), row.optJSONArray("manualIds")?.ids()?.toSet().orEmpty(), row.optInt("retryBatchSize"))
         }
     }
 }

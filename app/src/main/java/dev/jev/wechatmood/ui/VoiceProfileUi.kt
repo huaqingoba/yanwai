@@ -264,6 +264,10 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         content.addView(label("$state · 最近整理 ${time(contact.lastOrganized)}", 12f, R.color.text_secondary).apply {
             setPadding(0, 0, 0, dp(4))
         })
+        if (contact.status.isNotBlank() || contact.notice.isNotBlank()) {
+            content.addView(label(listOf(contact.status, contact.notice).filter { it.isNotBlank() }.joinToString("\n"),
+                12f, R.color.text_secondary))
+        }
         val actions = LinearLayout(activity)
         actions.addView(button(if (contact.captureEnabled) "停止积累" else "开始积累") { toggleCapture(contact) },
             LinearLayout.LayoutParams(0, -2, 1f))

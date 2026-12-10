@@ -69,6 +69,8 @@ object MemoryStorage {
             if (!row.has(track.captureField)) row.put(track.captureField, inherited)
         }
         row.remove(LEGACY_CAPTURE)
+        row.remove("unprocessedRanges")
+        row.optJSONObject("styleProcessed")?.remove("unprocessedRanges")
         return row.toString()
     }
 
@@ -77,15 +79,20 @@ object MemoryStorage {
     }
     internal fun book(row: JSONObject) = MemoryBook.read(row.optString("book").takeIf { it.isNotEmpty() }, row)
 
+    internal fun processed(row: JSONObject, track: LearningTrack) = when (track) {
+        LearningTrack.PROFILE -> ProcessedMessages.profile(row) { row.optString("book").takeIf { it.isNotEmpty() }?.let(::JSONObject) }
+        LearningTrack.STYLE -> row.optJSONObject("styleProcessed")?.let(ProcessedMessages::read) ?: ProcessedMessages()
+    }
+
     internal fun storeBook(row: JSONObject, book: MemoryBook): JSONObject {
         book.processed.write(row)
         return row.put("book", book.contents().toString())
     }
 
-    internal fun applyProfileBatch(row: JSONObject, changes: List<MemoryChange>, submitted: List<MemoryMessage>,
-        now: Long, isGroup: Boolean): List<MemoryChange> {
+    internal fun applyProfileBatch(row: JSONObject, changes: List<MemoryChange>, consumed: List<Long>,
+        now: Long, isGroup: Boolean, fromStart: Boolean = false): List<MemoryChange> {
         val book = book(row)
-        val applied = book.apply(changes, submitted.map { it.id })
+        val applied = book.apply(changes, consumed, fromStart)
         book.compact(now, isGroup)
         storeBook(row, book)
         return applied
@@ -152,7 +159,7 @@ object MemoryStorage {
         val label = row.optString("alias").ifBlank { rawName.ifBlank { talker } }
         val contact = Contact(key, label, row.getString("account"), book, pending, own,
             learning?.optString("status").orEmpty(), lastOrganized, supplements > 0, captureSince(track, since(ctx), row) > 0,
-            talker.endsWith("@chatroom"), row.optString(track.noticeField), talker, rawName)
+            talker.endsWith("@chatroom"), FullTidy.notice(row, track), talker, rawName)
         contact to maxOf(row.optLong("updated"), book.facts.values.maxOfOrNull { it.time } ?: 0)
     }.sortedByDescending { it.second }.map { it.first }
 
@@ -209,6 +216,7 @@ object MemoryStorage {
         row.remove(track.checkpointField)
         row.remove(track.lastOrganizedField)
         row.remove(track.noticeField)
+        row.remove(track.skippedField)
         if (track == LearningTrack.PROFILE) {
             ProcessedMessages.clear(row)
             row.remove("book")

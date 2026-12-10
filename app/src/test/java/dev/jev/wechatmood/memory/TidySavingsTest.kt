@@ -33,17 +33,17 @@ class TidySavingsTest {
             val body = JSONObject().put("choices", JSONArray().put(JSONObject().put("finish_reason", "stop")
                 .put("message", JSONObject().put("content", JSONObject().put("memory_changes", ops).toString())))).toString()
             val result = ConversationBatchProtocol.parse(body, messages, emptySet(), MemoryStorage.book(row).facts.values.toList(), profile)
-            MemoryStorage.applyProfileBatch(row, result.changes, messages, 200_000, false)
+            MemoryStorage.applyProfileBatch(row, result.changes, batch, 200_000, false)
         }
         assertEquals(100, run(1L..1000L, false).size)
         row = JSONObject(MemoryStorage.encodeRow(row, 1))
         assertEquals(1000L, row.getLong("processedUpTo"))
-        assertEquals((489L..1000L).toList(), row.getJSONArray("seenRecent").ids())
+        assertEquals((1L..1000L).toList(), row.getJSONArray("seenRecent").ids())
         assertFalse(row.has("unprocessedRanges"))
         val stored = MemoryStorage.book(row).facts.toMap()
         assertEquals(emptyList<MemoryChange>(), run(701L..1000L, true))
         assertEquals(65, calls)
-        assertTrue(run(1L..20L, true).isEmpty()) // also outside the 512-ID cache
+        assertTrue(run(1L..20L, true).isEmpty())
         assertEquals(stored, MemoryStorage.book(row).facts)
         assertEquals(1000L, row.getLong("processedUpTo"))
     }
@@ -54,7 +54,7 @@ class TidySavingsTest {
         MemoryStorage.storeBook(row, MemoryStorage.book(row))
         assertFalse(row.has("processedUpTo"))
         fun apply(ids: List<Long>, changes: List<MemoryChange>) =
-            MemoryStorage.applyProfileBatch(row, changes, ids.map(::message), 200_000, false)
+            MemoryStorage.applyProfileBatch(row, changes, ids, 200_000, false)
         val first = listOf(fact(20, "城市"), fact(4, "工作"), fact(7, "旧消息"), fact(20, "爱好"))
         assertEquals(setOf("城市", "工作", "爱好"), apply(listOf(20, 4, 7), first).map { it.fact.topic }.toSet())
         assertEquals(50L, row.getLong("processedUpTo"))
@@ -84,6 +84,12 @@ class TidySavingsTest {
                 val ids = request.messages.map { it.id }
                 assertTrue(ids.all { it > plan.after })
                 submitted.addAll(ids)
+                if (track == profile) MemoryStorage.applyProfileBatch(row, emptyList(), ids, now, false)
+                else {
+                    val seen = row.optJSONObject("styleProcessed")?.let(ProcessedMessages::read) ?: ProcessedMessages()
+                    seen.record(ids)
+                    row.put("styleProcessed", JSONObject().also(seen::write))
+                }
                 val rest = window.finished(request.batch)
                 queue = rest.queue
                 rest.saveHistory(row, track)
@@ -102,10 +108,11 @@ class TidySavingsTest {
             queue = ConversationQueue.read(row.getJSONObject(track.queueField))
             assertNull(FullTidy.read(row, track))
             assertEquals(checkpoint, FullTidy.checkpoint(row, track))
-            val resume = choices().full(checkpoint.lastBatchUpTo)
+            val seen = FullTidy.seenAtCheckpoint(row, track, checkpoint)
+            val resume = choices().full(seen)
             assertEquals(350 - submitted.size, resume.count)
             val beforeResume = submitted.size
-            FullTidy.start(row, track, resume.windows, emptySet(), true, checkpoint.lastBatchUpTo, 300, 400)
+            FullTidy.start(row, track, resume.windows, emptySet(), true, checkpoint.lastBatchUpTo, 300, 400, seen, resume.skipped)
             while (FullTidy.read(row, track) != null) submit(false, 500)
             assertTrue(submitted.drop(beforeResume).all { it > checkpoint.lastBatchUpTo })
             assertEquals((1L..350L).toList(), submitted.sorted())
@@ -120,7 +127,7 @@ class TidySavingsTest {
         assertFalse(saved.fresh(1_000 + day))
         val row = JSONObject().put(profile.checkpointField, saved.json()).put(style.checkpointField, saved.json())
             .put("styleProcessed", JSONObject().put("processedUpTo", 65))
-        MemoryStorage.applyProfileBatch(row, emptyList(), listOf(message(200)), 1_000, false)
+        MemoryStorage.applyProfileBatch(row, emptyList(), listOf(200L), 1_000, false)
         val windows = TidyEstimate.of((1L..100L).map { TidySize.of(message(it), profile) }, profile).windows
         assertThrows(IllegalStateException::class.java) {
             FullTidy.start(row, profile, windows, emptySet(), false, 0, 0, 1_001)

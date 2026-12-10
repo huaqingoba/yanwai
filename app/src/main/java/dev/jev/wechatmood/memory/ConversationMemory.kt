@@ -86,13 +86,13 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
         return true
     }
 
-    fun apply(changes: List<MemoryChange>, checked: List<Long>): List<MemoryChange> {
+    fun apply(changes: List<MemoryChange>, checked: List<Long>, fromStart: Boolean = false): List<MemoryChange> {
         // Multiple facts may come from the same message. Mark it processed only after the entire batch.
         val applied = mutableListOf<MemoryChange>()
         for (change in changes.sortedBy { it.fact.time }) {
             val (fact, remove) = change
             val previous = facts[fact.key]
-            if (fact.messageId in processed || previous?.manual == true ||
+            if ((!fromStart && fact.messageId in processed) || previous?.manual == true ||
                 (retired[fact.key] ?: 0) >= fact.time || evidenceKey(fact) in retired) continue
             if (previous != null && (previous.time > fact.time ||
                 (previous.time == fact.time && previous.messageId >= fact.messageId))) continue
@@ -160,8 +160,7 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
 
         fun read(raw: String?, contact: JSONObject? = null): MemoryBook {
             val j = raw?.let(::JSONObject)
-            val source = contact?.takeIf { it.has("processedUpTo") || it.has("seenRecent") } ?: j
-            val processed = source?.let(ProcessedMessages::read) ?: ProcessedMessages()
+            val processed = ProcessedMessages.profile(contact) { j }
             if (j == null) return MemoryBook(processed = processed)
             val array = j.getJSONArray("facts")
             val facts = (0 until array.length()).map { MemoryFact.read(array.getJSONObject(it)) }
@@ -255,8 +254,9 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
         capture(ops)
     }
 
-    internal fun capture(ops: JSONArray) {
+    internal fun capture(ops: JSONArray): Set<JSONObject> {
         val limit = if (batch) 20 else 5
+        val consumed = mutableSetOf<JSONObject>()
         val parsed = ops.objects().take(limit).mapNotNull { obj ->
             val op = when (val value = obj.optString("op")) {
                 "add", "update" -> "keep"
@@ -306,6 +306,7 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
 
             val summary = if (op == "keep") text else text.ifBlank { previous?.text.orEmpty() }
             if (summary.length > 120) return@mapNotNull null
+            consumed.add(obj)
             MemoryChange(
                 MemoryFact(previous?.topic ?: topic, summary, quote, msg.speaker, msg.id, msg.time,
                     proposal = proposal, question = question),
@@ -316,6 +317,7 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
         changes = if (batch) candidates else candidates.take(limit)
         checked = if (parsed.size == ops.length() && candidates.size <= limit) examined.map { it.id }
             else changes.map { it.fact.messageId }.distinct()
+        return consumed
     }
 
     private fun precedes(earlier: MemoryMessage, later: MemoryMessage): Boolean {

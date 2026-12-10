@@ -256,14 +256,18 @@ class ManualTidyTest {
             } while (page.rows.size == TidySize.PAGE)
             val menu = TidyChoices(emptyList(), sizes, track)
             assertEquals(total.toInt(), menu.full().count)
-            val remaining = menu.full(cutoff)
-            assertEquals(6342, remaining.count)
-            val next = remaining.windows.first()
-            val history = TidyHistoryReader.read("chat", track, ManualTidy.ALL_HISTORY_LIMIT, emptySet(),
-                db, fills, { null }, after = cutoff, through = next.upTo)
-            val run = FullTidy(remaining.windows, cutoff, emptySet())
+            val seen = (cutoff - 2047..cutoff).toSet()
+            val remaining = menu.full(seen)
+            assertEquals(total.toInt() - seen.size, remaining.count)
+            assertTrue(remaining.windows.first().upTo < cutoff)
+            val firstAfterCutoff = remaining.windows.indexOfFirst { it.upTo > cutoff }
+            val next = remaining.windows[firstAfterCutoff]
+            val after = remaining.windows[firstAfterCutoff - 1].upTo
+            val history = TidyHistoryReader.read("chat", track, ManualTidy.ALL_HISTORY_LIMIT, seen,
+                db, fills, { null }, after = after, through = next.upTo)
+            val run = FullTidy(remaining.windows.drop(firstAfterCutoff), after, seen)
             val work = requireNotNull(run.selection(ConversationQueue(), history.rows))
-            assertEquals((cutoff + 1..next.upTo).toList(), work.batch(20, track).samples.map { it.sent.id })
+            assertEquals((after + 1..next.upTo).filterNot { it in seen }, work.batch(20, track).samples.map { it.sent.id })
             assertNull(run.selection(ConversationQueue(), history.rows.drop(1)))
         }
     }

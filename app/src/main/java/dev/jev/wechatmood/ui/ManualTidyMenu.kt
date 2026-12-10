@@ -4,12 +4,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
 import android.text.InputType
-import android.view.View
-import android.view.ViewGroup
+import android.view.MenuItem
 import android.view.WindowManager
-import android.widget.BaseAdapter
 import android.widget.EditText
-import android.widget.ListPopupWindow
+import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.widget.doAfterTextChanged
@@ -29,6 +27,10 @@ import dev.jev.wechatmood.usage.ModelPrice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -49,92 +51,64 @@ internal class ManualTidyMenu(
     private val onStarted: () -> Unit = {},
 ) {
     private data class Preview(val epoch: String, val reserved: Set<Long>, val price: ModelPrice?,
-        val checkpoint: BatchCheckpoint?, val choices: TidyChoices, val all: TidyEstimate? = null, val remaining: TidyEstimate? = null)
-    private var popup: ListPopupWindow? = null
+        val checkpoint: BatchCheckpoint?, val seen: Set<Long>, val choices: TidyChoices,
+        val all: TidyEstimate? = null, val remaining: TidyEstimate? = null)
+
+    private var popup: PopupMenu? = null
     private var custom: AlertDialog? = null
+    private var monitor: Job? = null
+    private var starting: Job? = null
 
     private suspend fun call(args: Bundle, rows: List<ContactSample> = emptyList()) = withContext(Dispatchers.IO) {
         dispatch(args, rows) ?: error("设置服务暂时不可用")
     }
 
     fun show(button: TextView, label: String) {
+        val menu = PopupMenu(activity, button)
+        popup = menu
+        fun add(title: String, enabled: Boolean = true, action: () -> Unit): MenuItem =
+            menu.menu.add(title).apply {
+                isEnabled = enabled
+                setOnMenuItemClickListener { if (current()) action(); true }
+            }
         var preview: Preview? = null
-        val options = TidyOptions(activity)
-        val menu = ListPopupWindow(activity, null, android.R.attr.popupMenuStyle).apply {
-            anchorView = button
-            isModal = true
-            val density = activity.resources.displayMetrics.density
-            width = minOf(button.rootView.width, (420 * density).toInt())
-            setAdapter(options)
-            setOnItemClickListener { _, _, position, _ ->
-                val option = options.getItem(position)
-                if (option.enabled && current()) {
-                    dismiss()
-                    option.select()
+        fun select(limit: Int, full: TidyEstimate? = null, resume: Boolean = false, queueOnly: Boolean = false) {
+            val p = preview
+            val args = Bundle().apply {
+                putInt("limit", limit)
+                putBoolean("recent", limit > 0 && !queueOnly)
+                p?.let { putString("menuEpoch", it.epoch) }
+                if (full != null && p != null) {
+                    putBoolean("allHistory", true)
+                    putInt("expectedCount", full.count)
+                    putLongArray("previewReserved", p.reserved.toLongArray())
+                    putBoolean("resume", resume)
+                    putLong("shownUpTo", p.checkpoint?.lastBatchUpTo ?: 0)
+                    putLong("shownAt", p.checkpoint?.lastBatchAt ?: 0)
+                    if (resume) putLongArray("shownSeen", p.seen.toLongArray())
+                    putInt("skipped", full.skipped)
                 }
             }
-        }
-        popup = menu
-        fun select(limit: Int, full: TidyEstimate? = null, resume: Boolean = false) {
-            if (!current()) return
-            val snapshot = preview ?: return
-            button.isEnabled = false
-            scope.launch {
-                try {
-                    check(verify()) { "聊天账号已变化，请重新选择" }
-                    val args = Bundle().apply {
-                        putInt("limit", limit)
-                        putBoolean("recent", limit > 0)
-                        putBoolean("allHistory", full != null)
-                        putString("menuEpoch", snapshot.epoch)
-                        if (full != null) {
-                            putInt("expectedCount", full.count)
-                            putLongArray("previewReserved", snapshot.reserved.toLongArray())
-                            putBoolean("resume", resume)
-                            putLong("shownUpTo", snapshot.checkpoint?.lastBatchUpTo ?: 0)
-                            putLong("shownAt", snapshot.checkpoint?.lastBatchAt ?: 0)
-                        }
-                    }
-                    var result = if (full == null) call(args) else withContext(Dispatchers.IO) {
-                        TidyHistoryTransfer.sendWindows(full.windows, args) { dispatch(it, emptyList()) }
-                            ?: error("设置服务暂时不可用")
-                    }
-                    while (result.containsKey("historyEpoch")) {
-                        val epoch = result.getString("historyEpoch")
-                        val reserved = result.getLongArray("reserved")?.toSet().orEmpty()
-                        val history = read(limit, reserved, Long.MAX_VALUE)
-                        check(verify()) { "聊天账号已变化，请重新选择" }
-                        args.putString("historyEpoch", epoch)
-                        args.putBoolean("historyUnavailable", !history.available)
-                        result = call(args, history.rows.take(limit))
-                    }
-                    if (!current()) return@launch
-                    check(result.getBoolean("started")) { result.getString("reason").orEmpty().ifBlank { "整理失败" } }
-                    val count = result.getInt("count")
-                    toast(if (count == 0) "没有剩余消息，整理已完成" else "已开始整理${label}，本次整理 $count 条")
-                    onStarted()
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { if (current()) toast(e.message ?: "整理失败，请重试") }
-                finally { button.isEnabled = true }
-            }
+            start(button, label, args, full)
         }
         val ranges = (ManualTidy.OPTIONS + 0).associateWith { limit ->
-            val title = if (limit == 0) "全部待整理" else "最近 $limit 条"
-            options.add("$title · 正在估算…") { select(limit) }
+            val local = ManualTidy.queueOnly(limit)
+            add(tidyRangeTitle(limit, "估算中…"), enabled = local) { select(limit, queueOnly = local) }
         }
-        val customItem = options.add("自定义…（1–${ManualTidy.MAX_MESSAGES}）") {
+        val customTitle = "自定义…（1–${ManualTidy.MAX_MESSAGES}）"
+        val customItem = add("$customTitle · 估算中…", enabled = false) {
             preview?.let { p ->
                 custom = messageCountDialog(activity, "自定义${label}整理条数", ManualTidy.MAX_MESSAGES, 100,
                     estimate = { p.choices.estimate(it).label(p.price) }) { select(it) }
             }
         }
-        val all = options.add("全部聊天记录（正在统计…）") {
+        val all = add("全部聊天记录 · 估算中…", enabled = false) {
             val p = preview ?: return@add
             val full = p.all ?: return@add
             val checkpoint = p.checkpoint
             val rest = p.remaining
             if (checkpoint == null || rest == null) select(ManualTidy.ALL_HISTORY_LIMIT, full)
-            else custom = AlertDialog.Builder(activity).setTitle("继续整理${label}？")
+            else custom = AppDialog.builder(activity).setTitle("继续整理${label}？")
                 .setMessage("上次整理到第 ${checkpoint.batches}/${checkpoint.totalBatches} 批（共 ${checkpoint.messages} 条已处理），" +
                     "从断点继续（剩余 ${rest.count} 条）？或从头重跑？\n\n继续 · ${rest.label(p.price)}\n从头开始 · ${full.label(p.price)}")
                 .setPositiveButton("继续") { _, _ -> select(ManualTidy.ALL_HISTORY_LIMIT, rest, resume = true) }
@@ -143,9 +117,10 @@ internal class ManualTidyMenu(
         val counting = scope.launch {
             try {
                 val info = call(Bundle().apply { putBoolean("preview", true); putBoolean("estimate", true) })
+                if (!current()) return@launch
                 info.getString("activeFullRun")?.let { run ->
-                    options.rows.clear()
-                    options.add("取消本次全量整理（保留进度）") {
+                    menu.menu.clear()
+                    add("取消本次全量整理（保留进度）") {
                         scope.launch {
                             try {
                                 check(verify()) { "聊天账号已变化，请重新选择" }
@@ -157,15 +132,17 @@ internal class ManualTidyMenu(
                             } catch (e: CancellationException) { throw e }
                             catch (e: Exception) { if (current()) toast(e.message ?: "取消失败") }
                         }
-                    }.enabled = true
-                    options.notifyDataSetChanged()
+                    }
                     return@launch
                 }
                 val epoch = info.getString("historyEpoch") ?: error(info.getString("reason") ?: "无法读取队列")
+                if (info.getBoolean("canRetry")) add("$RETRY · ${info.getString("status")}") { retry(button, label, epoch) }
+                val notice = info.getString("notice").orEmpty()
+                if (notice.isNotEmpty()) add("查看上次整理提示") { showNotice(label, notice) }
                 val reserved = info.getLongArray("reserved")?.toSet().orEmpty()
-                if (!current()) return@launch
                 val price = info.getString("price")?.let { ModelPrice.fromJson(JSONObject(it)) }
                 val checkpoint = info.getString("checkpoint")?.let { BatchCheckpoint.read(JSONObject(it)) }
+                val seen = info.getLongArray("checkpointSeen")?.toSet().orEmpty()
                 val queued = TidySize.get(info).toMutableList()
                 var count = queued.size
                 while (count == TidySize.PAGE) {
@@ -178,82 +155,135 @@ internal class ManualTidyMenu(
                     queued += page
                     count = page.size
                 }
-                val history = mutableListOf<TidySize>()
-                var through = Long.MAX_VALUE
-                var page: TidySizePage
-                do {
-                    page = historySizes(reserved, through)
-                    if (!current()) return@launch
-                    history.addAll(page.rows)
-                    if (preview == null) {
-                        val choices = TidyChoices(queued, history, track)
-                        preview = Preview(epoch, reserved, price, checkpoint, choices)
+                val choices = TidyChoices.load(queued, track, readPage = { through ->
+                    if (!current()) throw CancellationException()
+                    historySizes(reserved, through)
+                }) { choices, hasHistory ->
+                    if (current()) {
+                        preview = Preview(epoch, reserved, price, checkpoint, seen, choices)
                         for ((limit, item) in ranges) {
-                            val title = if (limit == 0) "全部待整理" else "最近 $limit 条"
-                            item.title = "$title · ${choices.estimate(limit).label(price)}"
-                            item.enabled = true
+                            val local = ManualTidy.queueOnly(limit)
+                            if (local || hasHistory || queued.size >= limit) {
+                                item.title = tidyRangeTitle(limit, choices.estimate(limit, local).label(price, costFirst = true))
+                                item.isEnabled = true
+                            }
                         }
-                        customItem.enabled = true
-                        options.notifyDataSetChanged()
+                        if (hasHistory) {
+                            customItem.title = "$customTitle · ${choices.estimate(100).label(price, costFirst = true)}"
+                            customItem.isEnabled = true
+                        }
                     }
-                    if (page.rows.isNotEmpty()) through = page.rows.minOf { it.id } - 1
-                } while (page.available && page.rows.size == TidySize.PAGE && through > 0)
-                check(page.available) { "历史暂不可用" }
+                }
+                if (!current()) return@launch
+                val p = requireNotNull(preview)
                 val fullPreview = withContext(Dispatchers.Default) {
-                    val choices = TidyChoices(queued, history, track)
-                    val full = choices.full()
-                    val remaining = checkpoint?.let { choices.full(it.lastBatchUpTo) }
-                    Preview(epoch, reserved, price, checkpoint, choices, full, remaining)
+                    p.copy(choices = choices, all = choices.full(), remaining = checkpoint?.let { choices.full(seen) })
                 }
                 if (!current()) return@launch
                 preview = fullPreview
                 val estimate = requireNotNull(fullPreview.all)
-                all.title = "全部聊天记录（${estimate.count} 条）· ${estimate.label(price)}"
-                all.enabled = estimate.count > 0 || checkpoint != null
-                options.notifyDataSetChanged()
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                val reason = e.message ?: "读取失败"
-                all.title = "全部聊天记录（$reason）"
-                if (preview == null) ranges.values.forEach { it.title = it.title.replace("正在估算…", reason) }
-                options.notifyDataSetChanged()
+                all.title = "全部聊天记录 · ${estimate.label(price, costFirst = true)}（${estimate.count} 条）"
+                all.isEnabled = estimate.count > 0 || checkpoint != null
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (!current()) return@launch
+                all.title = "全部聊天记录 · 无法估算（${e.message ?: "读取失败"}）"
+                for ((limit, item) in ranges) {
+                    if (item.title?.endsWith("估算中…") == true) item.title = tidyRangeTitle(limit, "无法估算")
+                }
+                if (!customItem.isEnabled) customItem.title = "$customTitle · 无法估算"
             }
         }
         menu.setOnDismissListener { counting.cancel(); popup = null }
         menu.show()
     }
 
-    fun dismiss() { popup?.dismiss(); custom?.dismiss() }
+    private fun retry(button: TextView, label: String, epoch: String?) = start(button, label, Bundle().apply {
+        putBoolean("retryUnfinished", true)
+        epoch?.let { putString("menuEpoch", it) }
+    })
+
+    private fun start(button: TextView, label: String, args: Bundle, full: TidyEstimate? = null) {
+        if (!current()) return
+        button.isEnabled = false
+        starting = scope.launch {
+            try {
+                check(verify()) { "聊天账号已变化，请重新选择" }
+                var result = if (full == null) call(args) else withContext(Dispatchers.IO) {
+                    TidyHistoryTransfer.sendWindows(full.windows, args) { dispatch(it, emptyList()) }
+                        ?: error("设置服务暂时不可用")
+                }
+                while (result.containsKey("historyEpoch")) {
+                    args.putString("historyEpoch", result.getString("historyEpoch"))
+                    val reserved = result.getLongArray("reserved")?.toSet().orEmpty()
+                    val refresh = result.getLongArray("refreshIds")
+                    val rows = if (refresh != null) {
+                        refresh.toList().mapNotNull { id -> read(1, reserved, id).rows.find { it.sent.id == id && it.sent.complete } }
+                    } else {
+                        val limit = args.getInt("limit")
+                        val history = read(limit, reserved, Long.MAX_VALUE)
+                        args.putBoolean("historyUnavailable", !history.available)
+                        history.rows.take(limit)
+                    }
+                    check(verify()) { "聊天账号已变化，请重新选择" }
+                    result = call(args, rows)
+                }
+                if (!current()) return@launch
+                check(result.getBoolean("started")) { result.getString("reason").orEmpty().ifBlank { "整理失败" } }
+                val count = result.getInt("count")
+                if (count == 0) showNotice(label, result.getString("notice").orEmpty().ifBlank { "没有剩余消息，整理已完成" })
+                else {
+                    toast("已开始整理${label}，本次整理 $count 条")
+                    watch(button, label, args.getString("menuEpoch"))
+                }
+                onStarted()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (current()) toast(e.message ?: "整理失败，请重试") }
+            finally { button.isEnabled = true }
+        }
+    }
+
+    private fun watch(button: TextView, label: String, epoch: String?) {
+        monitor?.cancel()
+        monitor = scope.launch {
+            while (current()) {
+                delay(1500)
+                val state = try { call(Bundle().apply {
+                    putBoolean("statusOnly", true)
+                    epoch?.let { putString("menuEpoch", it) }
+                }) } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
+                if (!current() || !state.containsKey("busy")) return@launch
+                if (state.getBoolean("busy")) continue
+                if (state.getBoolean("canRetry")) {
+                    custom = AppDialog.builder(activity).setTitle("${label}整理未完成").setMessage(state.getString("status"))
+                        .setPositiveButton(RETRY) { _, _ -> retry(button, label, state.getString("menuEpoch")) }
+                        .setNegativeButton("关闭", null).show()
+                } else {
+                    val message = state.getString("status").orEmpty().ifBlank { state.getString("notice").orEmpty() }
+                    if (message.isNotEmpty()) showNotice(label, message)
+                }
+                return@launch
+            }
+        }
+    }
+
+    private fun showNotice(label: String, message: String) {
+        custom = AppDialog.builder(activity).setTitle("${label}整理提示").setMessage(message).setPositiveButton("确定", null).show()
+    }
+
+    fun dismiss() { starting?.cancel(); monitor?.cancel(); popup?.dismiss(); custom?.dismiss() }
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+
+    private companion object { const val RETRY = "重试未完成部分" }
 }
 
-/** The anchored picker needs wrapping rows so a narrow screen still shows the quoted price. */
-private class TidyOptions(private val activity: Activity) : BaseAdapter() {
-    class Option(var title: String, val select: () -> Unit, var enabled: Boolean = false)
-    val rows = mutableListOf<Option>()
-    fun add(title: String, select: () -> Unit) = Option(title, select).also(rows::add)
-    override fun getCount() = rows.size
-    override fun getItem(position: Int) = rows[position]
-    override fun getItemId(position: Int) = position.toLong()
-    override fun areAllItemsEnabled() = false
-    override fun isEnabled(position: Int) = rows[position].enabled
-    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-        val view = convertView as? TextView ?: (activity.layoutInflater
-            .inflate(android.R.layout.simple_list_item_1, parent, false) as TextView).apply {
-            minHeight = layoutParams.height.coerceAtLeast(0)
-            layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
-            setSingleLine(false)
-        }
-        view.text = rows[position].title
-        view.isEnabled = isEnabled(position)
-        return view
-    }
-}
+internal fun tidyRangeTitle(limit: Int, estimate: String): String =
+    (if (limit == 0) "全部待整理" else "最近 $limit 条") + " · " + estimate
 
 internal fun messageCountDialog(activity: Activity, title: String, maximum: Int, initial: Int,
     estimate: ((Int) -> String)? = null, select: (Int) -> Unit): AlertDialog {
     val style = AppDialog.forHost(activity)
-    val builder = style?.builder() ?: AlertDialog.Builder(activity)
+    val builder = style?.builder() ?: AppDialog.builder(activity)
     val input = EditText(if (style == null) activity else builder.context).apply {
         style?.input(this)
         inputType = InputType.TYPE_CLASS_TEXT

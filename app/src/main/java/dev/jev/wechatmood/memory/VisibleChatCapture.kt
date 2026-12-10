@@ -11,6 +11,7 @@ import dev.jev.wechatmood.hook.ReplyDatabaseHistory
 import dev.jev.wechatmood.reply.FilledReplyEvidence
 import dev.jev.wechatmood.reply.ReplyContext
 import dev.jev.wechatmood.reply.ReplyHistoryAnchor
+import org.json.JSONArray
 import java.util.concurrent.Executors
 
 /**
@@ -131,17 +132,7 @@ internal object VisibleChatCapture {
             if (track == LearningTrack.STYLE) FilledReplyEvidence.withAccount(ctx, account) { match(talker, since, messages) }
             else FilledReplyEvidence.snapshot(ctx, account).match(talker, since, messages)
         }.onFailure { MoodLog.w("REPLY_SENT_EVIDENCE_FAILED " + it.javaClass.simpleName) }.getOrDefault(emptyMap())
-        val verbatim = matches.filterValues { it.candidateBeforeEdit == null }.keys
-        val fresh = candidates.filter {
-            val id = it.message.messageId
-            (id > cursor || id in matches) && (track == LearningTrack.PROFILE || id !in verbatim)
-        }
-        if (fresh.isEmpty()) return
-        val authored = fresh.filter { it.message.isSend == 1 && it.message.messageId !in verbatim }
-            .mapTo(mutableSetOf()) { it.message.messageId }
-        val encoded = ConversationCapture.encode(talker, name,
-            fresh.map { ConversationCapture.Row(it.position, it.message) }, since, authored, observedAt,
-            if (track == LearningTrack.STYLE) matches else emptyMap())
+        val encoded = encodeTrack(talker, name, track, candidates, since, observedAt, matches)
         for (chunk in ConversationCapture.chunks(encoded)) {
             var until = cursor
             for (index in 0 until chunk.length()) until = maxOf(until, chunk.getJSONObject(index).getLong("id"))
@@ -157,5 +148,17 @@ internal object VisibleChatCapture {
             knownIds.addAll(result.getLongArray("acceptedIds")?.toList().orEmpty())
             while (knownIds.size > MAX_KNOWN_IDS) knownIds.remove(knownIds.first())
         }
+    }
+
+    internal fun encodeTrack(talker: String, name: String, track: LearningTrack, candidates: List<Row>, since: Long,
+        observedAt: Long, matches: Map<Long, FilledReplyEvidence.Match>): JSONArray {
+        val verbatim = matches.filterValues { it.candidateBeforeEdit == null }.keys
+        // The cursor bounds the transfer. Only an acknowledgement can rule out a late lower ID.
+        val fresh = if (track == LearningTrack.PROFILE) candidates else candidates.filterNot { it.message.messageId in verbatim }
+        val authored = fresh.filter { it.message.isSend == 1 && it.message.messageId !in verbatim }
+            .mapTo(mutableSetOf()) { it.message.messageId }
+        return ConversationCapture.encode(talker, name,
+            fresh.map { ConversationCapture.Row(it.position, it.message) }, since, authored, observedAt,
+            if (track == LearningTrack.STYLE) matches else emptyMap())
     }
 }

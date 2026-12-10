@@ -4,6 +4,8 @@ import android.os.Bundle
 import dev.jev.wechatmood.usage.ModelPrice
 import dev.jev.wechatmood.usage.PriceFormatter
 import dev.jev.wechatmood.usage.TokenUsage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -18,15 +20,42 @@ internal class TidyChoices(queued: List<TidySize>, history: Collection<TidySize>
     private val pending = queued.sortedByDescending { it.id }
     private val all = (queued + history).distinctBy { it.id }.sortedByDescending { it.id }
 
-    fun full(after: Long = 0) = TidyEstimate.of(all.filter { it.id > after }, track)
+    fun full(exclude: Set<Long> = emptySet()): TidyEstimate {
+        val rows = all.filterNot { it.id in exclude }
+        return TidyEstimate.of(rows, track).copy(skipped = all.size - rows.size)
+    }
 
-    fun estimate(limit: Int): TidyEstimate {
+    fun estimate(limit: Int, queueOnly: Boolean = false): TidyEstimate {
         val rows = when {
             limit == 0 -> pending
-            pending.size >= limit -> pending.take(limit)
+            queueOnly || pending.size >= limit -> pending.take(limit)
             else -> all.take(limit)
         }
         return TidyEstimate.of(rows, track)
+    }
+
+    companion object {
+        /** Publish local prices before the first host read, then price history-backed choices in pages. */
+        suspend fun load(queued: List<TidySize>, track: LearningTrack, readPage: suspend (Long) -> TidySizePage,
+            publish: (TidyChoices, Boolean) -> Unit): TidyChoices {
+            val local = TidyChoices(queued, emptyList(), track)
+            publish(local, false)
+            val history = mutableListOf<TidySize>()
+            var through = Long.MAX_VALUE
+            do {
+                val page = readPage(through)
+                check(page.available) { "历史暂不可用" }
+                history.addAll(page.rows)
+                if (through == Long.MAX_VALUE) {
+                    val first = TidyChoices(queued, history, track)
+                    publish(first, true)
+                    if (page.rows.size < TidySize.PAGE) return first
+                }
+                if (page.rows.size < TidySize.PAGE) break
+                through = page.rows.minOf { it.id } - 1
+            } while (through > 0)
+            return withContext(Dispatchers.Default) { TidyChoices(queued, history, track) }
+        }
     }
 }
 
@@ -84,10 +113,11 @@ internal data class TidyWindow(val upTo: Long, val count: Int, val signature: Lo
     }
 }
 
-internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long) {
+internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long, val skipped: Int = 0) {
     val count get() = windows.sumOf { it.count }
 
-    fun label(price: ModelPrice?, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): String {
+    fun label(price: ModelPrice?, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault(),
+        costFirst: Boolean = false): String {
         val cost = price?.calculate(now, TokenUsage(input = tokens), zone)
         val amount = when {
             cost == null -> "未设单价"
@@ -97,7 +127,8 @@ internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long
         val number = if (tokens < 1000) tokens.toString() else
             String.format(Locale.US, "%.1f", tokens / 1000.0).removeSuffix(".0") + "K"
         val batches = if (windows.size > 1) "共 ${windows.size} 批 · " else ""
-        return "${batches}约 $number token · $amount"
+        val usage = "${batches}约 $number token"
+        return if (costFirst) "$amount · $usage" else "$usage · $amount"
     }
 
     companion object {
