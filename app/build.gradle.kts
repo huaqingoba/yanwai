@@ -17,6 +17,7 @@ android {
         applicationId = "dev.jev.wechatmood"
         minSdk = 28          // 与 WeKit 一致；Android 9+
         targetSdk = 35
+        testInstrumentationRunner = "dev.jev.wechatmood.hook.AppDialogRenderTest"
         versionCode = appVersion.getProperty("versionCode").toInt()
         versionName = appVersion.getProperty("versionName")
 

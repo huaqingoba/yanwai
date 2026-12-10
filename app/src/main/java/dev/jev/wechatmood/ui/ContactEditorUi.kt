@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import androidx.core.widget.doAfterTextChanged
+import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.memory.FactEdit
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.MemoryFact
@@ -69,7 +70,10 @@ internal class ContactEditorUi(
             minLines = 4
             maxLines = 8
         }
-        val count = TextView(editor.context).apply { gravity = Gravity.END }
+        val count = TextView(editor.context).apply {
+            gravity = Gravity.END
+            editor.style?.bodyText(this, secondary = true)
+        }
         fun countChars() { count.text = "${input.length()} / ${MemoryStorage.STYLE_MAX_CHARS} 字" }
         countChars()
         input.doAfterTextChanged { countChars() }
@@ -100,7 +104,10 @@ internal class ContactEditorUi(
 
     private fun profile(editor: Editor, facts: List<MemoryFact>) {
         val rows = mutableListOf<FactRow>()
-        val empty = TextView(editor.context).apply { text = "还没有整理出档案。" }
+        val empty = TextView(editor.context).apply {
+            text = "还没有整理出档案。"
+            editor.style?.bodyText(this, secondary = true)
+        }
         editor.body.addView(empty)
         fun updateCount() {
             empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
@@ -139,14 +146,14 @@ internal class ContactEditorUi(
         for (fact in facts.sortedWith(compareByDescending<MemoryFact> { it.time }.thenByDescending { it.messageId })) {
             val view = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
             val topic = if (fact.speaker.startsWith("群成员 · ")) "${fact.topic}（${fact.speaker}）" else fact.topic
-            view.addView(TextView(editor.context).apply { text = topic })
+            view.addView(TextView(editor.context).apply { text = topic; editor.style?.bodyText(this) })
             val input = editor.input(fact.text, FactEdit.MAX_CHARS, topic)
             view.addView(input)
             val row = FactRow(fact, input, view)
             rows.add(row)
             val actions = LinearLayout(editor.context).apply { gravity = Gravity.END }
-            actions.addView(editor.button("删除") {
-                editor.confirm("删除这条档案？", "$topic：${row.fact.text}", "删除") {
+            actions.addView(editor.button("删除", destructive = true) {
+                editor.confirm("删除这条档案？", "$topic：${row.fact.text}", "删除", destructive = true) {
                     commit(listOf(FactEdit(row.fact, null)))
                 }
             })
@@ -161,11 +168,15 @@ internal class ContactEditorUi(
         }
     }
 
-    private inner class Editor(val heading: String) : AlertDialog(activity) {
+    private inner class Editor(val heading: String, val style: AppDialog? = AppDialog.forHost(activity)) :
+        AlertDialog(activity, style?.platformTheme ?: 0) {
+        private val header = style?.title(heading)
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = (20 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 2, pad, 0)
+            if (style == null) {
+                val pad = (20 * resources.displayMetrics.density).toInt()
+                setPadding(pad, pad / 2, pad, 0)
+            } else style.spaceItems(this)
             isFocusableInTouchMode = true
         }
         private var dirty: () -> Boolean = { false }
@@ -174,8 +185,15 @@ internal class ContactEditorUi(
 
         init {
             setTitle(heading)
-            setView(ScrollView(context).apply { addView(body) })
+            header?.let(::setCustomTitle)
+            val scroll = ScrollView(context).apply { addView(body) }
+            setView(style?.content(scroll) ?: scroll)
             setOnDismissListener { confirmation?.dismiss() }
+        }
+
+        override fun setTitle(title: CharSequence?) {
+            super.setTitle(title)
+            header?.text = title
         }
 
         fun input(original: String, max: Int, label: String) = EditText(context).apply {
@@ -186,18 +204,22 @@ internal class ContactEditorUi(
             isSaveEnabled = false
             setText(original)
             filters = arrayOf(InputFilter.LengthFilter(max))
+            style?.input(this)
         }
 
-        fun button(label: String, action: () -> Unit) = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
-            text = label
-            setOnClickListener { action() }
-        }
+        fun button(label: String, destructive: Boolean = false, action: () -> Unit) =
+            Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+                text = label
+                style?.button(this, destructive)
+                setOnClickListener { action() }
+            }
 
         fun open(action: String, hasChanges: () -> Boolean, save: () -> Unit) {
             dirty = hasChanges
             setButton(BUTTON_POSITIVE, action, null as DialogInterface.OnClickListener?)
             setButton(BUTTON_NEGATIVE, "关闭", null as DialogInterface.OnClickListener?)
             setCanceledOnTouchOutside(true)
+            style?.decorate(this)
             show()
             getButton(BUTTON_POSITIVE).setOnClickListener { save() }
             getButton(BUTTON_NEGATIVE).setOnClickListener { cancel() }
@@ -207,12 +229,12 @@ internal class ContactEditorUi(
         override fun cancel() {
             if (writing) return
             if (!dirty()) dismiss()
-            else confirm("放弃本次修改？", null, "放弃") { dismiss() }
+            else confirm("放弃本次修改？", null, "放弃", destructive = true) { dismiss() }
         }
 
-        fun confirm(title: String, message: String?, action: String, confirmed: () -> Unit) {
+        fun confirm(title: String, message: String?, action: String, destructive: Boolean = false, confirmed: () -> Unit) {
             if (writing || confirmation?.isShowing == true || !current()) return
-            confirmation = Builder(context).setTitle(title).setMessage(message)
+            confirmation = AppDialog.builder(context, destructive).setTitle(title).setMessage(message)
                 .setNegativeButton("取消", null)
                 .setPositiveButton(action) { _, _ -> if (isShowing && current()) confirmed() }.show()
         }

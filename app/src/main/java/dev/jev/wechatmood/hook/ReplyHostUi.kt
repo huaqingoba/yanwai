@@ -11,6 +11,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
@@ -19,6 +20,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
@@ -160,15 +162,22 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         snapshot = reference.context
         initialEditor?.let { (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
             ?.hideSoftInputFromWindow(it.windowToken, 0) }
-        val theme = ReplyTheme(activity)
+        val style = AppDialog(activity)
+        val theme = style.theme
         fun dp(value: Int) = theme.dp(value)
         fun pickerLabel(text: String, expanded: Boolean = false) = "$text ${if (expanded) "▴" else "▾"}"
-        fun action(text: String, primary: Boolean = false, quiet: Boolean = false, chevron: Boolean = false, click: () -> Unit = {}) =
-            theme.action(if (chevron) pickerLabel(text) else text, primary, quiet) {
-                runCatching(click).onFailure { MoodLog.w("REPLY_UI_FAILED ${it.javaClass.simpleName}"); toast("操作失败，请重试") }
+        fun action(text: String, primary: Boolean = false, destructive: Boolean = false, chevron: Boolean = false, click: () -> Unit = {}) =
+            TextView(activity).apply {
+                this.text = if (chevron) pickerLabel(text) else text
+                style.button(this, destructive)
+                if (primary) setTypeface(typeface, Typeface.BOLD)
+                isFocusable = true
+                setOnClickListener {
+                    runCatching(click).onFailure { MoodLog.w("REPLY_UI_FAILED ${it.javaClass.simpleName}"); toast("操作失败，请重试") }
+                }
             }
         fun line() = View(activity).apply { setBackgroundColor(theme.border) }
-        val window = Dialog(activity)
+        val window = Dialog(activity, style.platformTheme).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
         dialog = window
         drawerRolesRevision = rolesRevision
         fun ownsDrawer() = window === dialog && generation == ModulePrefs.analysisSettings()?.generation &&
@@ -194,8 +203,12 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
             }
         }.apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(10))
-            background = theme.shape(theme.surface, 24); elevation = dp(12).toFloat(); isFocusableInTouchMode = true
+            orientation = LinearLayout.VERTICAL
+            style.padContent(this)
+            background = style.background()
+            clipToOutline = true
+            elevation = dp(12).toFloat()
+            isFocusableInTouchMode = true
         }
         body.addView(View(activity).apply { background = theme.shape(theme.border, 2) },
             LinearLayout.LayoutParams(dp(32), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
@@ -221,8 +234,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         body.addView(ReplyReportHeading(activity, theme, ReportRangeDialog.savedRange(prefs),
             onGenerate = { reportRange(it) }, onChoose = ::reportRange,
             onHistory = ::openReportHistory, onClose = window::dismiss))
-        body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(38)))
-        body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 11f, theme.muted))
+        body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(44)))
+        body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 12f, theme.muted))
         val progress = ReplyLoadingView(activity, theme)
         body.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         val scroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
@@ -278,10 +291,10 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val styleCapture = action("读取中…").apply { isEnabled = false }
         val styleTidy = action("整理", chevron = true)
         val styleButton = action("查看")
-        val styleClear = action("清空")
+        val styleClear = action("清空", destructive = true)
         fun thresholdLabel() = autoThreshold?.let(ConversationQueue::thresholdLabel) ?: "自动整理条数"
         fun thresholdButtonText() = if (autoThreshold == ConversationQueue.ALL_THRESHOLD) thresholdLabel() else pickerLabel(thresholdLabel())
-        val thresholdButton = action(thresholdLabel(), quiet = true, chevron = true).apply {
+        val thresholdButton = action(thresholdLabel(), chevron = true).apply {
             isEnabled = false
             textSize = 13f
             minHeight = dp(44)
@@ -290,7 +303,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val profileCapture = action("读取中…").apply { isEnabled = false }
         val profileTidy = action("整理", chevron = true)
         val profileButton = action("查看")
-        val profileClear = action("清空")
+        val profileClear = action("清空", destructive = true)
         styleCapture.tag = "reply_style_capture"
         styleTidy.tag = "reply_style_tidy"
         styleButton.tag = "reply_style_view"
@@ -351,7 +364,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         fun wipe(track: LearningTrack, label: String) {
             if (!ownsDrawer()) return
-            AlertDialog.Builder(activity)
+            AppDialog.builder(activity, destructive = true)
                 .setTitle("清空${label}？")
                 .setMessage("只清除本机保存的这份${label}，不影响聊天本身，也不影响另一项。")
                 .setNegativeButton("取消", null)
@@ -496,8 +509,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
         var instructionExpanded = false
-        val roleToggle = action("角色背景", quiet = true, chevron = true)
-        val instructionToggle = action("本次补充", quiet = true, chevron = true)
+        val roleToggle = action("角色背景", chevron = true)
+        val instructionToggle = action("本次补充", chevron = true)
         val disclosureRow = LinearLayout(activity)
         listOf(roleToggle, instructionToggle).forEachIndexed { index, toggle ->
             toggle.textSize = 12f; toggle.gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -544,7 +557,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         results.addView(instruction, LinearLayout.LayoutParams(-1, -2))
         val generateButton = action("生成回复", primary = true)
         val topicButton = action("找找话题")
-        val shorter = action("更简短", quiet = true)
+        val shorter = action("更简短")
         val generationActions = LinearLayout(activity)
         listOf(saveIdentityButton, generateButton, topicButton).forEachIndexed { index, button ->
             button.textSize = 13f; button.setPadding(dp(4), dp(6), dp(4), dp(6))
@@ -557,13 +570,13 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             setPadding(0, dp(6), 0, dp(6))
         }
         results.addView(state)
-        val stale = action("有新消息 · 重新读取", quiet = true)
+        val stale = action("有新消息 · 重新读取")
         stale.visibility = View.GONE; newMessageNotice = stale
         results.addView(stale, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(8) })
-        val replyTitle = action("", quiet = true) { composition.result?.context?.let(::showEvidence) }.apply {
+        val replyTitle = action("") { composition.result?.context?.let(::showEvidence) }.apply {
             textSize = 12f; gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, 0)
         }
-        val clearResults = action("清空结果")
+        val clearResults = action("清空结果", destructive = true)
         val resultHeader = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(replyTitle, LinearLayout.LayoutParams(0, -2, 1f))
@@ -572,11 +585,11 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         results.addView(resultHeader)
         val topicTitle = theme.label("", 14f, bold = true)
         results.addView(topicTitle)
-        val parts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val parts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; style.spaceItems(this) }
         results.addView(parts)
         val topicHint = theme.label("", 12f, theme.muted).apply { setPadding(0, dp(6), 0, dp(4)) }
         results.addView(topicHint)
-        val reasonToggle = action("为什么这样回", quiet = true, chevron = true)
+        val reasonToggle = action("为什么这样回", chevron = true)
         val reason = theme.label("", 12f, theme.muted).apply { visibility = View.GONE }
         fun reasonLabel() = pickerLabel(when {
             reason.visibility == View.VISIBLE -> "收起理由"
@@ -624,7 +637,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         val footerActions = LinearLayout(activity).apply { setPadding(0, dp(10), 0, 0) }
         footerActions.addView(copy, LinearLayout.LayoutParams(-1, -2)); body.addView(footerActions)
-        val footerHint = theme.label("复制后，请自行粘贴到聊天框发送", 11f, theme.muted).apply {
+        val footerHint = theme.label("复制后，请自行粘贴到聊天框发送", 12f, theme.muted).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0)
         }
         body.addView(footerHint)
@@ -756,12 +769,12 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)); minimumHeight = dp(48)
                     background = theme.shape(if (selected) theme.soft else theme.card, 12, if (selected) theme.accent else theme.border)
                     addView(theme.label("${index + 1} / ${result.suggestion.parts.size}${if (selected) " · 已选" else " · 点选"}", 12f, theme.muted))
-                    addView(theme.label(text, 16f).apply { setPadding(0, dp(3), 0, 0) })
+                    addView(theme.label(text, 14f).apply { setPadding(0, dp(3), 0, 0) })
                     isClickable = true; isFocusable = true
                     contentDescription = "第 ${index + 1} 条，共 ${result.suggestion.parts.size} 条${if (selected) "，已选" else ""}，$text"
                     setOnClickListener { composition.select(index); renderParts(); controls(busy) }
                 }
-                parts.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+                parts.addView(row, LinearLayout.LayoutParams(-1, -2))
             }
             reason.text = result?.suggestion?.reason.orEmpty()
             reasonToggle.visibility = if (reason.text.isBlank()) View.GONE else View.VISIBLE
@@ -1161,7 +1174,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
     }
     private fun canGenerate() = ModulePrefs.canGenerateReply
     private fun configure() {
-        AlertDialog.Builder(activity).setTitle("先连接回复模型")
+        AppDialog.builder(activity).setTitle("先连接回复模型")
             .setMessage("打开言外「回复」，进入模型配置，保存回复模型后即可手动生成。")
             .setPositiveButton("去配置") { _, _ -> openSettings() }.setNegativeButton("稍后", null).show()
     }
@@ -1180,7 +1193,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             else "仅页面已加载片段 · 跳过 ${context.omittedMedia} 条其他媒体"
         val info = "$source\n${contextSummary(context)}\n\n" +
             context.messages.joinToString("\n\n") { "${it.speaker} · ${ReplyProtocol.formatTime(it.time)}${if (it.voice != null) " · 语音转写" else ""}\n${it.text}" }
-        AlertDialog.Builder(activity).setTitle("本次参考的聊天").setMessage(info).setPositiveButton("关闭", null).show()
+        AppDialog.builder(activity).setTitle("本次参考的聊天").setMessage(info).setPositiveButton("关闭", null).show()
     }
     private fun openSettings() = runCatching {
         activity.startActivity(Intent().setComponent(ComponentName("dev.jev.wechatmood", "dev.jev.wechatmood.MainActivity"))

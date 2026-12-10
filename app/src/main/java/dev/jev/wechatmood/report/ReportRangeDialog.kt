@@ -17,6 +17,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.widget.doAfterTextChanged
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.hook.MessageSniffer
 import dev.jev.wechatmood.hook.ReplyDatabaseHistory
 import dev.jev.wechatmood.reply.ReplyContext
@@ -37,14 +38,18 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
     private val startImmediately: Boolean = false) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
     private val epoch = ReplyDatabaseHistory.pendingAccountScope()
-    private val builder = AlertDialog.Builder(activity)
+    private val style = AppDialog(activity)
+    private val builder = style.builder()
     private val context = builder.context
     private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
-    private val group = RadioGroup(context)
-    private val field = EditText(context)
-    private val status = TextView(context)
+    private val group = RadioGroup(context).also(style::spaceItems)
+    private val field = style.input(EditText(context))
+    private val status = TextView(context).also { style.bodyText(it, secondary = true) }
     private val buttons = (ReportRange.fixed.map { it.key } + "custom").associateWith {
-        RadioButton(context).apply { id = View.generateViewId(); group.addView(this) }
+        style.radio(RadioButton(context)).apply {
+            id = View.generateViewId()
+            group.addView(this)
+        }
     }
     private var page: ReplyContext? = null
     private var busy = false
@@ -52,16 +57,16 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
     private lateinit var dialog: AlertDialog
 
     fun show(initial: ReportRange = savedRange(prefs), onRangeSelected: ((ReportRange) -> Unit)? = null): AlertDialog {
-        val padding = (context.resources.displayMetrics.density * 20 + .5f).toInt()
         val form = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padding, padding / 2, padding, padding / 2)
             isFocusableInTouchMode = true
             if (!startImmediately) {
                 addView(group)
-                addView(field)
+                addView(field, LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.itemGap })
             }
-            addView(status)
+            addView(status, LinearLayout.LayoutParams(-1, -2).apply {
+                if (!startImmediately) topMargin = style.itemGap
+            })
         }
         field.apply {
             // Keep the pasted text intact for validation, including a minus sign or decimal point.

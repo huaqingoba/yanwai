@@ -25,16 +25,16 @@ class ReplyDrawerSizingTest {
         // Supply measured row widths independent of any particular Android font.
         val widths = mapOf(ReportHeadingFormat.FULL to 336, ReportHeadingFormat.NARROW to 328,
             ReportHeadingFormat.ICON_CLOSE to 316, ReportHeadingFormat.SHORT to 252)
-        fun fit(screenWidth: Int) = ReportHeadingFormat.fitting(screenWidth - 2 * 16, widths::getValue)
+        fun fit(innerWidth: Int) = ReportHeadingFormat.fitting(innerWidth, widths::getValue)
 
         val custom = requireNotNull(ReportRange.custom("5000"))
-        assertEquals(ReportHeadingFormat.FULL, fit(400))
-        val narrow = fit(360)
+        assertEquals(ReportHeadingFormat.FULL, fit(368))
+        val narrow = fit(328)
         assertEquals(16f, narrow.titleSp, 0f)
         assertEquals(listOf("生成报告", "范围:5000条▾", "关闭"), listOf(narrow.generate, narrow.rangeLabel(custom), narrow.close))
-        assertEquals(ReportHeadingFormat.ICON_CLOSE, fit(359))
-        for (screenWidth in listOf(320, 260)) {
-            val short = fit(screenWidth)
+        assertEquals(ReportHeadingFormat.ICON_CLOSE, fit(327))
+        for (innerWidth in listOf(288, 228)) {
+            val short = fit(innerWidth)
             assertEquals(listOf("生成", "5000条▾", "×"), listOf(short.generate, short.rangeLabel(custom), short.close))
             assertEquals("全部▾", short.rangeLabel(ReportRange.restore("all", 100)))
         }

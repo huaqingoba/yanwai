@@ -10,11 +10,11 @@ import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.widget.TextView
 
-/** Host-safe native styling; no module resource IDs or host theme-dependent input backgrounds. */
-internal class ReplyTheme(private val context: Context) {
-    private val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+internal open class ReplyPalette(uiMode: Int) {
+    val dark = uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     val surface = color("#F3F6F4", "#111B17")
     val card = color("#FCFDFC", "#1C2A24")
+    val dialogSurface = color("#FFFFFF", "#26282C")
     val ink = color("#182B24", "#E1EEE6")
     val muted = color("#586B62", "#A6B9AF")
     val accent = color("#20685C", "#8CD7C0")
@@ -22,8 +22,14 @@ internal class ReplyTheme(private val context: Context) {
     val border = color("#D6E0DB", "#34493E")
     val soft = color("#E6F0EB", "#233B30")
     val error = color("#A32F39", "#FFB1B7")
+    fun dialogButtonColor(destructive: Boolean) = if (destructive) error else accent
+    private fun color(light: String, night: String) =
+        Color.BLACK or (if (dark) night else light).removePrefix("#").toInt(16)
+}
+
+/** Host-safe native styling; no module resource IDs or host theme-dependent input backgrounds. */
+internal class ReplyTheme(private val context: Context) : ReplyPalette(context.resources.configuration.uiMode) {
     fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
-    private fun color(light: String, night: String) = Color.parseColor(if (dark) night else light)
     fun shape(fill: Int, radius: Int = 14, stroke: Int? = null) = GradientDrawable().apply {
         cornerRadius = dp(radius).toFloat(); setColor(fill)
         if (stroke != null) setStroke(dp(1).coerceAtLeast(1), stroke)

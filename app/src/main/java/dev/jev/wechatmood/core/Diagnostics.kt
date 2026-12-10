@@ -1,7 +1,6 @@
 package dev.jev.wechatmood.core
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
@@ -15,6 +14,7 @@ import android.widget.TextView
 import android.widget.ScrollView
 import android.widget.Toast
 import dev.jev.wechatmood.BuildConfig
+import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.reply.ChatKnowledgeMode
 import dev.jev.wechatmood.reply.ReplyKnowledgeMode
 import java.text.SimpleDateFormat
@@ -82,7 +82,7 @@ object Diagnostics {
     fun showFailure(activity: Activity, title: String, detail: String) {
         if (activity.isFinishing || activity.isDestroyed) return
         val message = "${MoodLog.sanitize(detail).take(700)}\n\n如果从桌面能打开言外，但微信里无法打开或保存，请检查隐藏应用列表（HMA）是否对微信隐藏了言外，以及微信分身和言外是否在同一空间。允许微信访问言外后重启微信。\n可直接在此导出日志，无需进入言外设置。"
-        AlertDialog.Builder(activity).setTitle(title).setMessage(message)
+        AppDialog.builder(activity).setTitle(title).setMessage(message)
             .setPositiveButton("导出运行日志") { _, _ -> export(activity) }
             .setNeutralButton("复制诊断") { _, _ -> copy(activity, collect(activity)) }
             .setNegativeButton("关闭", null).show()
@@ -90,7 +90,7 @@ object Diagnostics {
 
     fun showSettingsConnectionHelp(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed) return
-        AlertDialog.Builder(activity).setTitle("暂时无法连接言外")
+        AppDialog.builder(activity).setTitle("暂时无法连接言外")
             .setMessage("自动连接未成功，不需要反复测试模型。\n\n如果经常出现，请在手机设置中允许言外自启动、关联启动和后台运行；不同手机的入口名称可能不同。\n\n如果使用隐藏应用列表，请不要对 wx 隐藏言外；分身 wx 与言外也需要在同一空间。设置后回到聊天重试。")
             .setPositiveButton("打开应用设置") { _, _ ->
                 runCatching {
@@ -102,13 +102,21 @@ object Diagnostics {
             .setNegativeButton("稍后", null).show()
     }
 
+    private fun logView(activity: Activity, report: String, overview: Boolean): ScrollView {
+        val style = AppDialog.forHost(activity)
+        val view = TextView(activity).apply {
+            text = report
+            setTextIsSelectable(true)
+            if (style != null) style.bodyText(this)
+            else if (overview) { textSize = 12f; setPadding(24, 16, 24, 16) }
+        }
+        return ScrollView(activity).apply { addView(view) }
+    }
+
     fun show(activity: Activity, chatMode: ChatKnowledgeMode? = null) {
         val report = collect(activity, chatMode)
-        val view = TextView(activity).apply {
-            text = report; textSize = 12f; setTextIsSelectable(true); setPadding(24, 16, 24, 16)
-        }
-        AlertDialog.Builder(activity).setTitle("运行日志")
-            .setView(ScrollView(activity).apply { addView(view) })
+        AppDialog.builder(activity).setTitle("运行日志")
+            .setView(logView(activity, report, overview = true))
             .setPositiveButton("保存日志文件") { _, _ -> export(activity, chatMode) }
             .setNeutralButton("复制全部") { _, _ -> copy(activity, report) }
             .setNegativeButton("关闭", null).show()
@@ -121,10 +129,8 @@ object Diagnostics {
         }.onSuccess { Toast.makeText(activity, "运行日志已复制", Toast.LENGTH_LONG).show() }
             .onFailure {
                 MoodLog.e("LOG_COPY_FAILED", it)
-                AlertDialog.Builder(activity).setTitle("复制失败，可长按选择日志")
-                    .setView(ScrollView(activity).apply { addView(TextView(activity).apply {
-                        text = report; setTextIsSelectable(true)
-                    }) }).setPositiveButton("关闭", null).show()
+                AppDialog.builder(activity).setTitle("复制失败，可长按选择日志")
+                    .setView(logView(activity, report, overview = false)).setPositiveButton("关闭", null).show()
             }
     }
 
@@ -159,7 +165,7 @@ object Diagnostics {
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 result.onSuccess { uri ->
-                    AlertDialog.Builder(activity).setTitle("日志已保存")
+                    AppDialog.builder(activity).setTitle("日志已保存")
                         .setMessage("下载目录 / Yanwai / $name")
                         .setPositiveButton("分享文件") { _, _ ->
                             runCatching { activity.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
@@ -173,7 +179,7 @@ object Diagnostics {
                         }.setNegativeButton("完成", null).show()
                 }.onFailure {
                     MoodLog.e("LOG_EXPORT_FAILED", it)
-                    AlertDialog.Builder(activity).setTitle("文件保存失败")
+                    AppDialog.builder(activity).setTitle("文件保存失败")
                         .setMessage("${it.javaClass.simpleName}；可复制完整日志，关键错误也已尝试写入 LSP 日志。")
                         .setPositiveButton("复制日志") { _, _ -> copy(activity, report) }
                         .setNegativeButton("查看日志") { _, _ -> show(activity, chatMode) }.show()

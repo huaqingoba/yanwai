@@ -9,6 +9,7 @@ import android.widget.EditText
 import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
+import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.memory.ContactSample
 import dev.jev.wechatmood.memory.ManualTidy
 import dev.jev.wechatmood.memory.TidyHistoryReader
@@ -115,7 +116,10 @@ internal class ManualTidyMenu(
 
 internal fun messageCountDialog(activity: Activity, title: String, maximum: Int, initial: Int,
     select: (Int) -> Unit): AlertDialog {
-    val input = EditText(activity).apply {
+    val style = AppDialog.forHost(activity)
+    val builder = style?.builder() ?: AlertDialog.Builder(activity)
+    val input = EditText(if (style == null) activity else builder.context).apply {
+        style?.input(this)
         inputType = InputType.TYPE_CLASS_TEXT
         setRawInputType(InputType.TYPE_CLASS_NUMBER)
         setSingleLine(true)
@@ -125,7 +129,7 @@ internal fun messageCountDialog(activity: Activity, title: String, maximum: Int,
         setText(initial.toString())
         selectAll()
     }
-    val dialog = AlertDialog.Builder(activity).setTitle(title).setView(input)
+    val dialog = builder.setTitle(title).setView(input)
         .setNegativeButton("取消", null).setPositiveButton("确定", null).show()
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
         val count = try { parseMessageCount(input.text.toString(), maximum) }

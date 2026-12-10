@@ -106,7 +106,7 @@ class HostUi(private val activity: Activity) {
         fun currentChat() = selectedTalker == talker && !activity.isFinishing && !activity.isDestroyed
         val knowledgeLabel = StringBuilder("知识库：读取中…")
         val items = arrayOf<CharSequence>("帮我回 / 上次建议", "分析本屏", "助手设置", "导出运行日志", knowledgeLabel, "生成关系分析报告…")
-        val menu = AlertDialog.Builder(activity).setTitle("言外 · $status")
+        val menu = AppDialog.builder(activity).setTitle("言外 · $status")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> replyUi.open()

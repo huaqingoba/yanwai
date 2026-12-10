@@ -18,12 +18,11 @@ internal class ReplyReportHeading(
     onHistory: () -> Unit, onClose: () -> Unit,
 ) : LinearLayout(context) {
     private var selection = initial
-    private val title = theme.label("帮我回", 18f, bold = true).apply { isAccessibilityHeading = true }
+    private val title = theme.label("帮我回", 16f, bold = true).apply { isAccessibilityHeading = true }
     private val titlePaint = TextPaint(title.paint)
     private val generate = button("生成报告") { onGenerate(selection) }.apply { contentDescription = "生成关系报告" }
-    private val range = button("") { onChoose(selection, ::showRange) }.apply { setTextColor(theme.muted) }
+    private val range = button("") { onChoose(selection, ::showRange) }
     private val history = button("历史", onHistory).apply {
-        setTextColor(theme.muted)
         contentDescription = "本对话历史报告"
     }
     private val close = theme.action("关闭", quiet = true, onClick = onClose).apply { contentDescription = "关闭" }
@@ -90,7 +89,7 @@ internal class ReplyReportHeading(
 }
 
 internal enum class ReportHeadingFormat(val titleSp: Float, val generate: String, val close: String) {
-    FULL(18f, "生成报告", "关闭"),
+    FULL(16f, "生成报告", "关闭"),
     NARROW(16f, "生成报告", "关闭"),
     ICON_CLOSE(16f, "生成报告", "×"),
     SHORT(16f, "生成", "×");
