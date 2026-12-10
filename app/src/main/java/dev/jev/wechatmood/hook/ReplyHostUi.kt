@@ -201,9 +201,10 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val drawerScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         var reportDialog: AlertDialog? = null
         var historyLaunch: Job? = null
-        fun reportRange(startImmediately: Boolean = false, onSelected: ((ReportRange) -> Unit)? = null) {
+        fun reportRange(range: ReportRange, onSelected: ((ReportRange) -> Unit)? = null) {
             if (!ownsDrawer() || reportDialog?.isShowing == true) return
-            reportDialog = ReportRangeDialog(activity, selectedTalker, drawerScope, startImmediately).show(onSelected)
+            reportDialog = ReportRangeDialog(activity, selectedTalker, drawerScope, startImmediately = onSelected == null)
+                .show(range, onSelected)
         }
         fun openReportHistory() {
             if (!ownsDrawer() || historyLaunch?.isActive == true) return
@@ -216,7 +217,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             }
         }
         body.addView(ReplyReportHeading(activity, theme, ReportRangeDialog.savedRange(prefs),
-            onGenerate = { reportRange(startImmediately = true) }, onChoose = { select -> reportRange(onSelected = select) },
+            onGenerate = { reportRange(it) }, onChoose = ::reportRange,
             onHistory = ::openReportHistory, onClose = window::dismiss))
         body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 11f, theme.muted))
         val progress = ReplyLoadingView(activity, theme)

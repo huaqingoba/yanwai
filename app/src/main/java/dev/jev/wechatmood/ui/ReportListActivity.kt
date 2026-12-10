@@ -38,12 +38,10 @@ class ReportListActivity : AppCompatActivity() {
         binding.heading.text = title
         binding.back.setOnClickListener { finish() }
         binding.status.text = "正在读取报告…"
-        val gap = (resources.displayMetrics.density * 12 + .5f).toInt()
         val list = ListView(this).apply {
-            setPadding(gap, gap, gap, gap)
-            clipToPadding = false
+            cacheColorHint = Color.TRANSPARENT
             divider = ColorDrawable(Color.TRANSPARENT)
-            dividerHeight = gap
+            dividerHeight = (resources.displayMetrics.density * 12 + .5f).toInt()
         }
         binding.contentArea.addView(list, 0)
         list.emptyView = binding.status

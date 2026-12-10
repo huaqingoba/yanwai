@@ -46,14 +46,12 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
     private val buttons = (ReportRange.fixed.map { it.key } + "custom").associateWith {
         RadioButton(context).apply { id = View.generateViewId(); group.addView(this) }
     }
-    private val initial = savedRange(prefs)
-    private var key = initial.key
     private var page: ReplyContext? = null
     private var busy = false
     private var pendingSave: ReportResult? = null
     private lateinit var dialog: AlertDialog
 
-    fun show(onRangeSelected: ((ReportRange) -> Unit)? = null): AlertDialog {
+    fun show(initial: ReportRange = savedRange(prefs), onRangeSelected: ((ReportRange) -> Unit)? = null): AlertDialog {
         val padding = (context.resources.displayMetrics.density * 20 + .5f).toInt()
         val form = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -73,10 +71,11 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             imeOptions = EditorInfo.IME_ACTION_DONE
             hint = "输入 1–5000 的整数"
             contentDescription = "自定义消息条数，1 到 5000"
-            setText(savedCustom(prefs).toString())
+            val customCount = if (initial.key == "custom") initial.requested else savedCustom(prefs)
+            setText(customCount.toString())
             setSelectAllOnFocus(true)
         }
-        group.check(buttons.getValue(key).id)
+        group.check(buttons.getValue(initial.key).id)
         status.text = "正在读取本屏消息…"
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         val title = if (startImmediately) "生成关系报告 · ${initial.title}" else "关系分析报告 · 选择范围"
@@ -102,7 +101,7 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             dialog.dismiss()
         }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            if (onRangeSelected == null) generate() else confirmSelection()
+            if (onRangeSelected == null) selected()?.let(::generate) else confirmSelection()
         }
         // A preset takes one tap. A custom value is a draft until the user confirms it.
         if (onRangeSelected != null) ReportRange.fixed.forEach { range ->
@@ -113,17 +112,14 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             updateControls()
             selectionHint()
         }
-        group.setOnCheckedChangeListener { _, id ->
-            key = buttons.entries.first { it.value.id == id }.key
-            selectionChanged()
-        }
+        group.setOnCheckedChangeListener { _, _ -> selectionChanged() }
         field.doAfterTextChanged { selectionChanged() }
         updateControls()
         scope.launch {
             try {
                 page = MessageSniffer.reportPage(talker)
                 if (!stillOpen()) return@launch
-                if (startImmediately) generate() else {
+                if (startImmediately) generate(initial) else {
                     updateControls()
                     selectionHint()
                 }
@@ -134,7 +130,7 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
     }
 
     private fun custom() = ReportRange.custom(field.text.toString())
-    private fun selected() = ReportRange.fixed.firstOrNull { it.key == key } ?: custom()
+    private fun selected() = ReportRange.fixed.firstOrNull { buttons.getValue(it.key).isChecked } ?: custom()
 
     private fun remember(range: ReportRange) {
         prefs.edit().apply {
@@ -166,7 +162,7 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             }
             button.isEnabled = editable
         }
-        field.visibility = if (key == "custom") View.VISIBLE else View.GONE
+        field.visibility = if (buttons.getValue("custom").isChecked) View.VISIBLE else View.GONE
         field.isEnabled = editable
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
             if (pendingSave != null) text = "重试保存"
@@ -206,9 +202,8 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
         }
     }
 
-    private fun generate() {
+    private fun generate(range: ReportRange) {
         val source = page ?: return
-        val range = selected() ?: return
         if (busy || !stillOpen()) return
         busy = true
         updateControls()

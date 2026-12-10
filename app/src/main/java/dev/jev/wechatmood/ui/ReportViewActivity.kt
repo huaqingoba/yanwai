@@ -118,7 +118,9 @@ class ReportViewActivity : AppCompatActivity() {
             allowContentAccess = false
             allowFileAccess = false
             blockNetworkLoads = true
-            if (Build.VERSION.SDK_INT in 29..32) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                isAlgorithmicDarkeningAllowed = false
+            } else if (Build.VERSION.SDK_INT >= 29) {
                 forceDark = WebSettings.FORCE_DARK_OFF
             }
         }

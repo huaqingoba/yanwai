@@ -41,6 +41,8 @@ internal object ReportHtml {
         val contact = escape(data.getString("contact"))
         val model = if (data.isNull("model")) "未调用" else data.getString("model")
         val scheme = when (dark) { true -> "dark"; false -> "light"; null -> "light dark" }
+        // The activity supplies fixed dp insets around its WebView. Exported HTML supplies its own.
+        val pagePadding = if (dark == null) "12px 16px" else "0"
         val palette = when (dark) {
             true -> ":root{$nightColors}"
             false -> ":root{$dayColors}"
@@ -49,7 +51,7 @@ internal object ReportHtml {
         append("""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <meta name="color-scheme" content="$scheme"><title>$contact · 关系分析报告</title>
-            <style>:root{color-scheme:$scheme}$palette$css</style></head><body><main>""")
+            <style>:root{color-scheme:$scheme;--page-padding:$pagePadding}$palette$css</style></head><body><main>""")
         append("""<header><h1>关系分析报告</h1><p class="contact">$contact</p>
             <div class="meta"><time datetime="$instant">生成于 ${date.format(instant.atZone(ZoneId.systemDefault()))}</time>
             <span>${escape(data.getString("range_label"))}</span><span>实际 ${data.getInt("actual_count")}&nbsp;条</span></div></header>""")
@@ -131,10 +133,10 @@ internal object ReportHtml {
     private const val css = """
         *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
           font:normal .875rem/1.65 system-ui,sans-serif;overflow-wrap:anywhere}
-        main{width:100%;margin:auto;padding:12px 16px;display:grid;gap:12px}
+        main{width:100%;margin:auto;padding:var(--page-padding);display:grid;gap:12px}
         main>*{min-width:0}header,section{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--card)}
-        header{border-top:3px solid var(--accent)}h1,h2,h3,p{margin:0}h1{font-size:1.25rem;line-height:1.4}
-        h2,.contact,.number{font-size:.9375rem;font-weight:650}h2{margin-bottom:10px}h3{font-size:.875rem;font-weight:650}
+        header{border-top:3px solid var(--accent)}h1,h2,h3,p{margin:0}h1,h2{font-size:1rem;line-height:1.4}
+        h2,h3,.contact,.number{font-weight:650}h2{margin-bottom:10px}h3{font-size:.875rem}
         .contact{margin:8px 0}.meta,.refs,.signal,.reading{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
         .meta,.refs,.ticks,.sample,footer,.badge{font-size:.75rem;color:var(--muted)}
         .meta>span,.number,.sample,.badge,.quantity{white-space:nowrap}.reading{justify-content:space-between}

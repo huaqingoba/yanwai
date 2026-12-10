@@ -73,6 +73,9 @@ class ReportTest {
         assertEquals(42, sample(42).messages.size)
         assertEquals(1, ReportRange.custom("1")!!.requested)
         assertEquals("custom", ReportRange.custom("300")!!.key)
+        assertEquals("300条", ReportRange.restore(null, 200).shortLabel)
+        assertEquals("200条", ReportRange.restore("custom", 200).shortLabel)
+        assertEquals("全部", ReportRange.restore("all", 200).shortLabel)
         for (bad in listOf("", "-1", "+1", "0", "1.0", "5001", "999999999999")) assertNull(ReportRange.custom(bad))
     }
 
@@ -278,6 +281,44 @@ class ReportTest {
         assertFalse(interruptedDelete.exists())
         assertEquals(listOf("缺少对方回应。", reason), rows.map { it.summary })
         assertTrue(rows.first().title.startsWith("小林 · "))
+    }
+
+    @Test fun conversationHistoryFiltersByTalkerEvenWhenContactsHaveTheSameName() {
+        val files = temp.newFolder()
+        val report = ReportResult("friend-a", "小林", 1000, recent, 42, 42, "model", findings())
+        ReportStore.save(files, report)
+        ReportStore.save(files, report.copy(talker = "friend-b"))
+        ReportStore.save(files, report.copy(createdAt = 2000))
+
+        val first = ReportStore.list(files, "friend-a")
+        val other = ReportStore.list(files, "friend-b").single()
+        assertEquals(listOf(2000L, 1000L), first.map { it.id.stamp })
+        assertFalse(other.id in first.map { it.id })
+        assertEquals((first + other).toSet(), ReportStore.list(files).toSet())
+        assertTrue(ReportStore.list(files, "no-reports").isEmpty())
+        first.forEach { ReportStore.delete(files, it.id) }
+        assertTrue(ReportStore.list(files, "friend-a").isEmpty())
+        assertEquals(listOf(other), ReportStore.list(files))
+    }
+
+    @Test fun oldReportUsesTheCurrentViewerThemeAndStandaloneHtmlKeepsItsOwnInsets() {
+        val files = temp.newFolder()
+        val report = ReportResult("friend", "小林", 12345, recent, 42, 42, "model", findings())
+        val saved = ReportStore.save(files, report)
+        val standalone = saved.readText()
+        assertTrue(standalone.contains("prefers-color-scheme:dark"))
+        assertTrue(standalone.contains("--page-padding:12px 16px"))
+        saved.writeText("<html><body>旧版白底</body></html>")
+        val row = ReportStore.list(files).single()
+        for ((dark, background) in listOf(false to "#FFFFFF", true to "#1E1F22")) {
+            val (title, html) = ReportStore.forDisplay(files, row.id, dark)
+            assertEquals(row.title, title)
+            assertTrue(html.contains("--bg:$background;"))
+            assertTrue(html.contains("--page-padding:0}"))
+            assertTrue(html.contains("双方确认了时间"))
+            assertFalse(html.contains("旧版白底"))
+        }
+        assertEquals("<html><body>旧版白底</body></html>", saved.readText())
     }
 
     @Test fun downloadUsesSafeContactNamePreservesTheOriginalHtmlAndKeepsRepeatedCopies() {
