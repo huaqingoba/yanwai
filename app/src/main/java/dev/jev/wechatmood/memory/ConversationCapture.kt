@@ -14,7 +14,7 @@ import org.json.JSONObject
  * 与原实现的区别仅在命名空间：`Row` 不再嵌套在 hook 对象里。
  */
 internal object ConversationCapture {
-    data class Row(val position: Int, val message: MessageMetadata, val image: String? = null,
+    data class Row(val position: Int?, val message: MessageMetadata, val image: String? = null,
         val speakerLabel: String = "", val voiceText: String? = null)
 
     private fun recordable(message: MessageMetadata, talker: String) =
@@ -60,7 +60,7 @@ internal object ConversationCapture {
                     m.speaker().takeUnless { it == "对方（群成员未知）" } ?: "未知"
                 }.take(64)
             }
-            val previous = positions[row.position - 1]?.takeIf { it.messageId < m.messageId && it.createdAt <= m.createdAt }
+            val previous = row.position?.let { positions[it - 1] }?.takeIf { it.messageId < m.messageId && it.createdAt <= m.createdAt }
             val ownText = m.type == 1 && m.isSend == 1 && m.messageId in authored
             val match = filled[m.messageId]
             JSONObject().put("talker", talker).put("name", name.take(64)).put("id", m.messageId)

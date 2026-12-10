@@ -52,11 +52,11 @@ class SettingsProvider : ContentProvider() {
                     result
                 }
                 "memory_read" -> dev.jev.wechatmood.memory.MemoryStorage.dispatch(ctx, caller, method, arg, extras)
-                // 面板「整理」：手动把该聊天的待整理队列推入一次整理，回传 started + 原因。
+                // 面板「整理」：队列不足时先回传历史补读请求，再提交本次实际选中的消息。
                 "memory_flush" -> dev.jev.wechatmood.memory.ContactLearning.dispatchFlush(ctx, caller, arg, extras)
                 // 面板「清空」：落到模块进程后仍然由 MemoryStorage.clear 执行，只清这一条轨道。
                 "memory_clear" -> dev.jev.wechatmood.memory.MemoryStorage.dispatchClear(ctx, caller, method, arg, extras)
-                // 面板「条数」：自动整理阈值按轨道读写，跨进程读不到就由这里带回去。
+                // 口吻与档案共用一个自动整理阈值。
                 "memory_threshold_get", "memory_threshold_put" ->
                     dev.jev.wechatmood.memory.ContactLearning.dispatchThreshold(ctx, method, extras)
                 // 面板「累计」：读/写这个聊天的采集开关；2.7.7 只有会话级 captureSince，不分轨道。

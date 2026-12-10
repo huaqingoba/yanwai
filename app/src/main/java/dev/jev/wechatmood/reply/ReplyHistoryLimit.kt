@@ -4,15 +4,16 @@ object ReplyHistoryLimit {
     const val DEFAULT = ReplyContext.MAX_MESSAGES
     fun valid(value: Int) = value in 1..ReplyContext.MAX_MESSAGES
     /** Null is cancellation. Invalid input never becomes a new selection. */
-    fun parse(input: String?): Int? {
-        if (input == null) return null
-        val text = input.trim()
-        require(text.isNotEmpty()) { "请输入条数" }
-        require(text.all { it in '0'..'9' }) { "请输入整数" }
-        val value = text.toIntOrNull()
-        require(value != null && valid(value)) { "请输入 1～100 的整数" }
-        return value
-    }
+    fun parse(input: String?): Int? = input?.let { parseMessageCount(it, ReplyContext.MAX_MESSAGES) }
+}
+
+internal fun parseMessageCount(input: String, maximum: Int): Int {
+    val text = input.trim()
+    require(text.isNotEmpty()) { "请输入条数" }
+    require(text.all { it in '0'..'9' }) { "请输入整数" }
+    val value = text.toIntOrNull()
+    require(value != null && value in 1..maximum) { "请输入 1～${maximum} 的整数" }
+    return value
 }
 
 /** Backed by the module's existing preferences, isolated by caller UID and verified account. */

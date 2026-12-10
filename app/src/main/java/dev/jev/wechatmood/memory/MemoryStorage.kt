@@ -32,9 +32,12 @@ object MemoryStorage {
             for ((key, raw) in prefs.all) {
                 if (!key.startsWith("book.") || raw !is String) continue
                 val row = JSONObject(raw)
-                val removedProfile = row.remove(LearningTrack.PROFILE.queueField) != null
-                val removedStyle = row.remove(LearningTrack.STYLE.queueField) != null
-                if (removedProfile || removedStyle) edit.putString(key, row.toString())
+                if (LearningTrack.entries.none { row.has(it.queueField) || row.has(it.historyField) }) continue
+                for (track in LearningTrack.entries) {
+                    row.remove(track.queueField)
+                    row.remove(track.historyField)
+                }
+                edit.putString(key, row.toString())
             }
         }
         check(edit.commit())
@@ -154,6 +157,7 @@ object MemoryStorage {
     @Synchronized fun clear(ctx: Context, key: String, track: LearningTrack) {
         val row = row(ctx, key) ?: return
         row.remove(track.queueField)
+        row.remove(track.historyField)
         row.remove(track.lastOrganizedField)
         row.remove(track.noticeField)
         if (track == LearningTrack.PROFILE) {

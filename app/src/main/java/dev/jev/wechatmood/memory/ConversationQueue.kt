@@ -183,14 +183,16 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
     fun hasWork(threshold: Int = MIN_THRESHOLD) = manualIds.isNotEmpty() || pending.size >= threshold || (flushUntil > 0 &&
         (pending.firstOrNull()?.sent?.id?.let { it <= flushUntil } == true || supplement.isNotEmpty()))
 
-    fun hasAutoWork(threshold: Int = MIN_THRESHOLD) = !paused && hasWork(threshold)
+    fun hasAutoWork(threshold: Int = MIN_THRESHOLD, hasManualHistory: Boolean = false) =
+        !paused && (hasManualHistory || hasWork(threshold))
 
-    fun ready(now: Long, threshold: Int = MIN_THRESHOLD, allowAutomatic: Boolean = true) =
-        !paused && now >= retryAt && (if (allowAutomatic) hasWork(threshold) else manualIds.isNotEmpty())
+    fun ready(now: Long, threshold: Int = MIN_THRESHOLD, allowAutomatic: Boolean = true, hasManualHistory: Boolean = false) =
+        !paused && now >= retryAt && (hasManualHistory || if (allowAutomatic) hasWork(threshold) else manualIds.isNotEmpty())
 
-    fun started(threshold: Int = MIN_THRESHOLD) = copy(flushUntil = if (flushUntil > 0 || manualIds.isNotEmpty())
-        flushUntil else pending.getOrNull(threshold - 1)?.sent?.id ?: 0,
-        status = "正在整理")
+    fun started(threshold: Int = MIN_THRESHOLD, hasManualHistory: Boolean = false) =
+        copy(flushUntil = if (flushUntil > 0 || manualIds.isNotEmpty() || hasManualHistory)
+            flushUntil else pending.getOrNull(threshold - 1)?.sent?.id ?: 0,
+            status = "正在整理")
 
     fun batch(threshold: Int = MIN_THRESHOLD): ContactBatch {
         if (manualIds.isEmpty()) return ContactBatch(
@@ -288,9 +290,8 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
         /** 面板可选的最低阈值：10 条也算一次有效整理，不再被 MIN_THRESHOLD 抬回 20。 */
         const val LOWEST_THRESHOLD = 10
         const val MAX_THRESHOLD = 200
-        const val THRESHOLD_STEP = 10
         /** 面板「条数」菜单的选项（口吻 / 档案两条轨道共用）。 */
-        val THRESHOLD_OPTIONS = listOf(10, MIN_THRESHOLD, 30, 50)
+        val THRESHOLD_OPTIONS = listOf(10, MIN_THRESHOLD, 30, 50, 100, MAX_THRESHOLD)
         const val MAX_AUTO_FAILURES = 4
         private fun readReceipts(row: JSONObject): Map<Long, Long> {
             val result = mutableMapOf<Long, Long>()

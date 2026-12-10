@@ -55,8 +55,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         }
         binding.voiceRefresh.setOnClickListener { onShown() }
         binding.voiceClearAll.setOnClickListener { confirmClearAll() }
-        binding.voiceStyleThreshold.setOnClickListener { chooseThreshold(LearningTrack.STYLE) }
-        binding.voiceProfileThreshold.setOnClickListener { chooseThreshold(LearningTrack.PROFILE) }
+        binding.voiceThreshold.setOnClickListener { chooseThreshold() }
         binding.voiceGeneralStyle.setOnClickListener { editGeneralStyle() }
     }
 
@@ -73,10 +72,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                     syncingSwitch = false
                 }
                 records = withContext(Dispatchers.IO) { MemoryStorage.contacts(activity, mode) }
-                applyThresholds(
-                    style = withContext(Dispatchers.IO) { ContactLearning.threshold(activity, LearningTrack.STYLE) },
-                    profile = withContext(Dispatchers.IO) { ContactLearning.threshold(activity, LearningTrack.PROFILE) },
-                )
+                showThreshold(withContext(Dispatchers.IO) { ContactLearning.threshold(activity) })
                 render()
             } catch (e: CancellationException) {
                 throw e
@@ -147,37 +143,30 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         visible.forEach(::addRow)
     }
 
-    /**
-     * 自动整理条数：两条轨道分开配置，键分别是 style_learn_threshold / profile_learn_threshold，
-     * 都存在模块自己的 prefs 里。宿主面板只读口吻这条；档案这条就在本页读写，功能不删。
-     */
-    private fun chooseThreshold(track: LearningTrack) {
+    private fun chooseThreshold() {
         if (busy) return
         scope.launch {
-            val current = withContext(Dispatchers.IO) { ContactLearning.threshold(activity, track) }
+            val current = withContext(Dispatchers.IO) { ContactLearning.threshold(activity) }
             if (busy) return@launch
-            val options = ConversationQueue.THRESHOLD_OPTIONS
+            val options = (ConversationQueue.THRESHOLD_OPTIONS + current).distinct().sorted()
             MaterialAlertDialogBuilder(activity)
-                .setTitle(if (track == LearningTrack.STYLE) "口吻自动整理条数" else "档案自动整理条数")
+                .setTitle("口吻与档案自动整理条数")
                 .setSingleChoiceItems(options.map { "$it 条" }.toTypedArray(), options.indexOf(current)) { dialog, which ->
                     dialog.dismiss()
-                    saveThreshold(track, options[which])
+                    saveThreshold(options[which])
                 }
                 .setNegativeButton("取消", null)
                 .show()
         }
     }
 
-    private fun saveThreshold(track: LearningTrack, value: Int) {
+    private fun saveThreshold(value: Int) {
         if (busy) return
         setBusy(true)
         scope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) { ContactLearning.storeThreshold(activity, track, value) }
-                applyThresholds(
-                    style = withContext(Dispatchers.IO) { ContactLearning.threshold(activity, LearningTrack.STYLE) },
-                    profile = withContext(Dispatchers.IO) { ContactLearning.threshold(activity, LearningTrack.PROFILE) },
-                )
+                val saved = withContext(Dispatchers.IO) { ContactLearning.storeThreshold(activity, value) }
+                showThreshold(saved)
                 status("已保存：每满 $saved 条自动整理。", R.color.status_success)
             } catch (e: CancellationException) {
                 throw e
@@ -189,9 +178,8 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         }
     }
 
-    private fun applyThresholds(style: Int, profile: Int) {
-        binding.voiceStyleThreshold.text = "口吻自动整理：$style 条"
-        binding.voiceProfileThreshold.text = "档案自动整理：$profile 条"
+    private fun showThreshold(value: Int) {
+        binding.voiceThreshold.text = "每 $value 条自动整理口吻与档案"
     }
 
     /**
@@ -336,7 +324,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         }
     }
 
-    /** 档案的手动整理：与宿主面板「整理」同源；没待整理内容就不空跑。 */
+    /** The settings page can process its local queue. Chat history is available inside the open chat. */
     private fun learnProfile(contact: MemoryStorage.Contact) {
         if (busy) return
         setBusy(true)
@@ -347,9 +335,9 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                     if (MemoryStorage.pendingDetails(activity, contact.key, LearningTrack.PROFILE).isEmpty()) false
                     else { ContactLearning.flush(activity, contact.key, LearningTrack.PROFILE); true }
                 }
-                status(if (queued) "已开始整理档案。" else "还没有待整理的对话。", R.color.status_info)
                 records = withContext(Dispatchers.IO) { MemoryStorage.contacts(activity, mode) }
                 render()
+                status(if (queued) "已开始整理档案。" else "档案队列为空。可在聊天的「帮我回」面板选择最近记录。", R.color.status_info)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -414,8 +402,8 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     private fun setBusy(value: Boolean) {
         busy = value
         listOf(binding.voiceLearningSwitch, binding.voiceStyleEntry, binding.voiceProfileEntry,
-            binding.voiceRefresh, binding.voiceClearAll, binding.voiceStyleThreshold,
-            binding.voiceProfileThreshold, binding.voiceGeneralStyle).forEach { it.isEnabled = !value }
+            binding.voiceRefresh, binding.voiceClearAll, binding.voiceThreshold,
+            binding.voiceGeneralStyle).forEach { it.isEnabled = !value }
         binding.voiceProgress.visibility = if (value) View.VISIBLE else View.GONE
     }
 

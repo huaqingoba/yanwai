@@ -1,9 +1,13 @@
 package dev.jev.wechatmood.hook
 
+import android.content.Context
 import android.database.Cursor
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.memory.LearningTrack
+import dev.jev.wechatmood.memory.TidyHistoryReader
+import dev.jev.wechatmood.reply.FilledReplyEvidence
 import dev.jev.wechatmood.reply.ReplyContext
 import dev.jev.wechatmood.reply.ReplyHistoryQuery
 import dev.jev.wechatmood.reply.ReplyHistoryReader
@@ -153,31 +157,53 @@ object ReplyDatabaseHistory {
         }
     }.getOrDefault(false)
 
-    internal fun voiceText(record: VerifiedVoice): String? = runCatching {
-        if (!voiceStillMatches(record)) return@runCatching null
-        query(record.db, "SELECT content FROM VoiceTransText WHERE msgId = ? AND cmsgId = ? LIMIT 1",
-            arrayOf(record.source.id.toString(), record.source.fileToken)).use {
+    internal fun voiceText(record: VerifiedVoice): String? =
+        if (voiceStillMatches(record)) storedTranscript(record.db, record.source) else null
+
+    private fun storedTranscript(db: Any, source: VoiceSource): String? = runCatching {
+        if (source.fileToken.isBlank()) return@runCatching null
+        query(db, "SELECT content FROM VoiceTransText WHERE msgId = ? AND cmsgId = ? LIMIT 1",
+            arrayOf(source.id.toString(), source.fileToken)).use {
             if (it.moveToFirst()) it.getString(0)?.trim()?.takeIf(String::isNotBlank) else null
         }
     }.getOrNull()
+
+    private fun source(db: Any, maxRows: Int, checkActive: () -> Unit) = ReplyHistoryQuery { sql, args ->
+        checkActive()
+        query(db, sql, args).use {
+            buildList {
+                while (size < maxRows && it.moveToNext()) {
+                    checkActive()
+                    add(metadata(it))
+                }
+            }
+        }
+    }
+
+    internal suspend fun loadForTidy(ctx: Context, page: MessageSniffer.ReplyPage, account: String, track: LearningTrack,
+        limit: Int, reserved: Set<Long>): TidyHistoryReader.Result = withContext(Dispatchers.IO) {
+        val active = coroutineContext
+        var best = TidyHistoryReader.Result(emptyList(), false)
+        if (replyAccount(page.context) != account) return@withContext best
+        val databases = synchronized(this@ReplyDatabaseHistory) { handles.mapNotNull { it.get() } }
+            .filter { runCatching { scope(it) }.getOrNull() == account }
+        for (db in databases) {
+            val result = TidyHistoryReader.read(page.context.talker, track, limit, reserved,
+                source(db, limit) { active.ensureActive() }, FilledReplyEvidence.snapshot(ctx, account),
+                { voice -> storedTranscript(db, voice) }) { active.ensureActive() }.including(best.rows, limit)
+            if (result.available) return@withContext result
+            best = result
+        }
+        val visible = TidyHistoryReader.samples(page.context.talker, track, page.records, reserved,
+            FilledReplyEvidence.snapshot(ctx, account)) { voice -> databases.firstNotNullOfOrNull { storedTranscript(it, voice) } }
+        best.including(visible, limit)
+    }
 
     suspend fun load(loaded: ReplyContext, limit: Int = ReplyContext.MAX_MESSAGES): ReplyContext = withContext(Dispatchers.IO) {
         require(limit in 1..ReplyContext.MAX_MESSAGES)
         val active = coroutineContext
         val databases = synchronized(this@ReplyDatabaseHistory) { handles.mapNotNull { it.get() } }
-        val sources = databases.map { db -> ReplyHistoryQuery { sql, args ->
-            active.ensureActive()
-            check(db.javaClass.getMethod("isOpen").invoke(db) == true)
-            val cursor = query(db, sql, args)
-            cursor.use {
-                buildList {
-                    while (size < limit + 1 && it.moveToNext()) {
-                        active.ensureActive()
-                        add(metadata(it))
-                    }
-                }
-            }
-        } }
+        val sources = databases.map { db -> source(db, limit + 1) { active.ensureActive() } }
         ReplyHistoryReader.read(loaded, sources, limit) { active.ensureActive() }.also {
             MoodLog.i("REPLY_HISTORY_RESULT requested=$limit handles=${databases.size} source=${it.source} count=${it.messages.size} trimmed=${it.trimmed}")
         }

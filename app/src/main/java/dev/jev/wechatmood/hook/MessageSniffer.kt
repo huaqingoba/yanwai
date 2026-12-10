@@ -310,8 +310,13 @@ object MessageSniffer {
         return if (scope.isEmpty()) null else conversation(activity, scope, records(scope))
     }
 
-    /** Captures a bounded window from the active loaded adapter at user click time. */
-    fun replyContext(requireBottom: Boolean = true, targetImage: ReplyImage? = null): ReplyContext {
+    fun replyContext(requireBottom: Boolean = true, targetImage: ReplyImage? = null): ReplyContext =
+        replyPage(requireBottom, targetImage).context
+
+    internal data class ReplyPage(val context: ReplyContext, val records: List<MessageMetadata>)
+
+    /** Keep raw send confirmation and speaker metadata for a verified loaded-page fallback. */
+    internal fun replyPage(requireBottom: Boolean, targetImage: ReplyImage? = null): ReplyPage {
         val activity = active.get() ?: error("请先打开聊天")
         val scope = chatNodes(activity.window.decorView)
         val rows = records(scope)
@@ -354,7 +359,7 @@ object MessageSniffer {
         }
         val result = ReplyContext.collect(talker, messages.asReversed(), targetImage = targetImage)
         check(result.historyAnchor != null || result.messages.isNotEmpty()) { "暂时无法核对当前聊天，请重新进入后重试" }
-        return result.copy(trimmed = result.trimmed || messages.size < count)
+        return ReplyPage(result.copy(trimmed = result.trimmed || messages.size < count), messages)
     }
 
     /** Cheap live boundary check, without re-reading 100 messages on every scan. */

@@ -97,11 +97,17 @@ internal class FilledReplyEvidence(private val records: JSONArray = JSONArray())
     companion object {
         const val WINDOW_MS = 15 * 60_000L
 
-        @Synchronized fun <T> withAccount(ctx: Context, account: String, block: FilledReplyEvidence.() -> T): T {
+        /** Detached ledger for a one-off history read. Matching here never consumes a capture binding. */
+        @Synchronized fun snapshot(ctx: Context, account: String): FilledReplyEvidence {
             val prefs = ctx.getSharedPreferences("yanwai_filled_replies", Context.MODE_PRIVATE)
-            val ledger = FilledReplyEvidence(JSONArray(prefs.getString(account, "[]")))
+            return FilledReplyEvidence(JSONArray(prefs.getString(account, "[]")))
+        }
+
+        @Synchronized fun <T> withAccount(ctx: Context, account: String, block: FilledReplyEvidence.() -> T): T {
+            val ledger = snapshot(ctx, account)
             val result = ledger.block()
-            if (ledger.changed) prefs.edit().putString(account, ledger.records.toString()).apply()
+            if (ledger.changed) ctx.getSharedPreferences("yanwai_filled_replies", Context.MODE_PRIVATE)
+                .edit().putString(account, ledger.records.toString()).apply()
             return result
         }
     }
