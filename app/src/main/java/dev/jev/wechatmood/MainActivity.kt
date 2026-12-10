@@ -32,6 +32,7 @@ import dev.jev.wechatmood.databinding.ActivityMainBinding
 import dev.jev.wechatmood.reply.ReplyKnowledgeMode
 import dev.jev.wechatmood.updates.UpdateNotice
 import dev.jev.wechatmood.ui.ProbeState
+import dev.jev.wechatmood.ui.ReportListActivity
 import dev.jev.wechatmood.ui.SetupPresenter
 import dev.jev.wechatmood.ui.SettingsStatus
 import dev.jev.wechatmood.ui.StatusTone
@@ -149,6 +150,7 @@ class MainActivity : AppCompatActivity() {
         binding.modelTabs.addOnButtonCheckedListener { _, id, checked -> if (checked) showModelTab(id) }
         binding.openReplyModel.setOnClickListener { openModels(R.id.modelReply) }
         binding.openAllModels.setOnClickListener { openModels(R.id.modelJev) }
+        binding.openReports.setOnClickListener { startActivity(Intent(this, ReportListActivity::class.java)) }
         binding.toolbar.setNavigationOnClickListener { backToHome.handleOnBackPressed() }
         showModelTab(savedInstanceState?.getInt("model_tab", R.id.modelJev) ?: R.id.modelJev)
         if (savedInstanceState?.getBoolean("models_open") == true) {

@@ -1,0 +1,185 @@
+package dev.jev.wechatmood.ui
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.lifecycleScope
+import dev.jev.wechatmood.R
+import dev.jev.wechatmood.databinding.ReportPageBinding
+import dev.jev.wechatmood.report.ReportDownloads
+import dev.jev.wechatmood.report.ReportId
+import dev.jev.wechatmood.report.ReportStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.File
+
+class ReportViewActivity : AppCompatActivity() {
+    private lateinit var binding: ReportPageBinding
+    private val download by viewModels<ReportDownloadModel>()
+    private var reportId: ReportId? = null
+    private var web: WebView? = null
+    private val writePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) reportId?.let(download::save)
+        else Toast.makeText(this, "保存失败：未获得写入下载目录的权限", Toast.LENGTH_LONG).show()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        binding = ReportPageBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        binding.heading.text = title
+        binding.save.visibility = View.VISIBLE
+        binding.save.isEnabled = false
+        binding.back.setOnClickListener { finish() }
+        val uri = intent.data?.takeIf { it.scheme == SCHEME }
+        val id = ReportId.parse(uri?.authority, uri?.pathSegments?.singleOrNull())
+        if (id == null) {
+            binding.status.text = "无法打开报告：报告编号无效"
+            return
+        }
+        reportId = id
+        download.message.observe(this) { message ->
+            if (message != null) {
+                showDownloadMessage(message)
+                download.message.value = null
+            }
+        }
+        binding.save.setOnClickListener {
+            if (Build.VERSION.SDK_INT == 28 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+                writePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            else download.save(id)
+        }
+        binding.status.text = "正在打开报告…"
+        lifecycleScope.launch {
+            try {
+                val report = withContext(Dispatchers.IO) { ReportStore.open(filesDir, id) }
+                title = report.title
+                binding.heading.text = title
+                showHtml(report.html)
+                download.saving.observe(this@ReportViewActivity) { binding.save.isEnabled = !it }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                binding.status.text = "无法打开报告：${e.localizedMessage ?: e.javaClass.simpleName}"
+                binding.status.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun showDownloadMessage(message: String) {
+        // Android 12+ limits system text toasts to two lines. A visible activity can show the full path.
+        val padding = (resources.displayMetrics.density * 12).toInt()
+        val label = TextView(this).apply {
+            text = message
+            textSize = 14f
+            maxWidth = resources.displayMetrics.widthPixels - 2 * padding
+            setPadding(padding, padding, padding, padding)
+            setBackgroundResource(R.drawable.status_pill)
+            setTextColor(getColor(R.color.text_primary))
+        }
+        Toast(this).apply { duration = Toast.LENGTH_LONG; view = label }.show()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun showHtml(html: File) {
+        val localUri = Uri.fromFile(html)
+        val viewer = WebView(this)
+        web = viewer
+        viewer.setBackgroundColor(getColor(R.color.page_background))
+        viewer.settings.apply {
+            javaScriptEnabled = false
+            allowContentAccess = false
+            allowFileAccess = true
+            setAllowFileAccessFromFileURLs(false)
+            setAllowUniversalAccessFromFileURLs(false)
+            blockNetworkLoads = true
+            if (Build.VERSION.SDK_INT in 29..32) {
+                val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                forceDark = if (night) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+            }
+        }
+        viewer.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                if (request.isForMainFrame && request.method == "GET" && request.url == localUri) return null
+                return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()))
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) {
+                    view.visibility = View.GONE
+                    binding.status.text = "无法打开报告：${error.description}"
+                    binding.status.visibility = View.VISIBLE
+                }
+            }
+        }
+        binding.contentArea.addView(viewer, 0)
+        binding.status.visibility = View.GONE
+        viewer.loadUrl(localUri.toString())
+    }
+
+    override fun onDestroy() {
+        web?.let { binding.contentArea.removeView(it); it.destroy() }
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val SCHEME = "yanwai-report"
+
+        internal fun intent(context: Context, id: ReportId): Intent = Intent(context, ReportViewActivity::class.java)
+            .setData(Uri.Builder().scheme(SCHEME).authority(id.talkerHash).appendPath(id.stamp.toString()).build())
+    }
+}
+
+/** Retain a user-initiated copy across rotation, including its final path or error toast. */
+internal class ReportDownloadModel(app: Application) : AndroidViewModel(app) {
+    val saving = MutableLiveData(false)
+    val message = MutableLiveData<String?>()
+    private val scope = MainScope()
+
+    fun save(id: ReportId) {
+        if (saving.value == true) return
+        saving.value = true
+        scope.launch {
+            val app = getApplication<Application>()
+            message.value = try {
+                val path = withContext(Dispatchers.IO) { ReportDownloads.save(app, ReportStore.open(app.filesDir, id)) }
+                "已保存到 $path"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { "保存失败：${e.localizedMessage ?: e.javaClass.simpleName}" }
+            finally { saving.value = false }
+        }
+    }
+
+    override fun onCleared() {
+        scope.cancel()
+    }
+}

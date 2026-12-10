@@ -16,6 +16,7 @@ import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.Diagnostics
 import dev.jev.wechatmood.hook.MessageSniffer
 import dev.jev.wechatmood.hook.ReplyDatabaseHistory
+import dev.jev.wechatmood.report.ReportBridge
 
 /** Direct package entry, independent of the optional initZygote callback. */
 class HookEntry : IXposedHookLoadPackage {
@@ -41,6 +42,7 @@ class HookEntry : IXposedHookLoadPackage {
                     return
                 }
                 runCatching {
+                    ReportBridge.migrateLegacy(activity)
                     MessageSniffer.resume(activity)
                     if (!announced) {
                         announced = true

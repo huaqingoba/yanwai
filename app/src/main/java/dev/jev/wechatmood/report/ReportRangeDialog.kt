@@ -190,9 +190,14 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
                 val result = pendingSave ?: analyze(source, sample).also { pendingSave = it }
                 if (!stillOpen()) return@launch
                 status.text = "正在保存报告…"
-                withContext(Dispatchers.IO) { ReportStore.save(activity.filesDir, result) }
+                val pending = withContext(Dispatchers.IO) { ReportBridge.save(activity, result) }
                 if (stillOpen()) {
-                    val message = result.insufficientReason ?: "关系分析报告已保存 · 实际 ${result.count} 条"
+                    val message = try {
+                        ReportBridge.open(activity, pending)
+                        result.insufficientReason ?: "关系分析报告已保存 · 实际 ${result.count} 条"
+                    } catch (e: Exception) {
+                        "报告已保存，可在言外「更多 → 关系报告」查看。打开失败：${e.localizedMessage ?: e.javaClass.simpleName}"
+                    }
                     Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
                     dialog.dismiss()
                 }
@@ -200,7 +205,7 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             catch (e: ReplyRequestFailure) { status.text = e.message }
             catch (e: Exception) {
                 status.text = when {
-                    pendingSave != null -> "报告已生成，写入失败。可重试保存。"
+                    pendingSave != null -> "报告已生成，可重试保存。写入失败：${e.localizedMessage ?: e.javaClass.simpleName}"
                     !ModulePrefs.replySettings().isConfigured -> "请先在言外的「回复」设置中保存地址、API Key 和模型名。"
                     else -> "报告生成失败，请重试。"
                 }

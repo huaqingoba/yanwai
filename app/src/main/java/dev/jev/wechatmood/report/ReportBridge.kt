@@ -1,0 +1,101 @@
+package dev.jev.wechatmood.report
+
+import android.app.Activity
+import android.app.ActivityOptions
+import android.app.PendingIntent
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import androidx.core.os.BundleCompat
+import dev.jev.wechatmood.core.AnalysisCacheKey
+import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.core.SettingsConnectionUnavailableException
+import dev.jev.wechatmood.core.SettingsTransport
+import dev.jev.wechatmood.ui.ReportViewActivity
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal object ReportBridge {
+    const val SAVE = "relationship_report_save"
+    private const val LEGACY_STAMP = "legacy_stamp"
+    private val legacyScheduled = AtomicBoolean()
+
+    /** Called on the host's IO worker. Only the descriptor travels in the Binder transaction. */
+    fun save(context: Context, report: ReportResult): PendingIntent {
+        val draft = File.createTempFile("yanwai-report-", ".json", context.cacheDir)
+        try {
+            draft.writeText(report.toJson().toString())
+            val result = submit(context, AnalysisCacheKey.digest(report.talker), draft, null)
+            return checkNotNull(BundleCompat.getParcelable(result, "view", PendingIntent::class.java)) { "未收到报告打开凭据" }
+        } finally {
+            draft.delete()
+        }
+    }
+
+    private fun submit(context: Context, hash: String, file: File, legacyStamp: Long?): Bundle =
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+            val args = Bundle().apply {
+                putParcelable("json", descriptor)
+                if (legacyStamp != null) putLong(LEGACY_STAMP, legacyStamp)
+            }
+            val reply = SettingsTransport.call(context, SAVE, hash, args)
+            checkNotNull(reply?.takeIf { it.getBoolean("saved") }) { "言外未确认保存报告" }
+        }
+
+    /** Runs in the module after SettingsProvider has checked the caller UID on either transport. */
+    fun receive(context: Context, hash: String, args: Bundle): Bundle {
+        val descriptor = requireNotNull(BundleCompat.getParcelable(args, "json", ParcelFileDescriptor::class.java))
+        return ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader(Charsets.UTF_8).use { reader ->
+            val reply = Bundle().apply { putBoolean("saved", true) }
+            if (args.containsKey(LEGACY_STAMP)) {
+                val id = ReportId(hash, args.getLong(LEGACY_STAMP))
+                val receipts = context.getSharedPreferences("report_4a_imports", Context.MODE_PRIVATE)
+                val key = "${id.talkerHash}/${id.stamp}"
+                // Even after deletion in the module, a lost acknowledgement cannot resurrect a 4A report.
+                if (!receipts.getBoolean(key, false)) {
+                    ReportStore.receive(context.filesDir, hash, reader.readText())
+                    check(receipts.edit().putBoolean(key, true).commit()) { "旧报告迁移回执写入失败" }
+                }
+            } else {
+                val id = ReportStore.receive(context.filesDir, hash, reader.readText())
+                val intent = ReportViewActivity.intent(context, id)
+                reply.putParcelable("view", PendingIntent.getActivity(context, 0, intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT))
+            }
+            reply
+        }
+    }
+
+    fun open(activity: Activity, pending: PendingIntent) {
+        val options = if (Build.VERSION.SDK_INT >= 34) ActivityOptions.makeBasic().apply {
+            pendingIntentBackgroundActivityStartMode = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+        }.toBundle() else null
+        activity.startIntentSender(pending.intentSender, null, 0, 0, 0, options)
+    }
+
+    /** 4A wrote pairs under the WeChat UID. Only that process can hand them to the module. */
+    fun migrateLegacy(context: Context) {
+        if (!legacyScheduled.compareAndSet(false, true)) return
+        val app = context.applicationContext
+        Thread({
+            try {
+                var retry = false
+                for (entry in ReportStore.list(app.filesDir)) {
+                    try {
+                        submit(app, entry.id.talkerHash, entry.id.file(app.filesDir, "json"), entry.id.stamp)
+                        ReportStore.delete(app.filesDir, entry.id)
+                    } catch (e: SettingsConnectionUnavailableException) { throw e }
+                    catch (e: Exception) {
+                        MoodLog.w("REPORT_MIGRATION_PENDING ${e.javaClass.simpleName}")
+                        retry = true
+                    }
+                }
+                if (retry) legacyScheduled.set(false)
+            } catch (e: Exception) {
+                MoodLog.w("REPORT_MIGRATION_PENDING ${e.javaClass.simpleName}")
+                legacyScheduled.set(false) // Retry on the next host resume.
+            }
+        }, "yanwai-report-migration").start()
+    }
+}

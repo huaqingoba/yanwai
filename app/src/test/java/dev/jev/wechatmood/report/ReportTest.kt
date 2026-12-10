@@ -22,6 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 class ReportTest {
     @get:Rule val temp = TemporaryFolder()
@@ -219,6 +220,84 @@ class ReportTest {
         assertEquals(6, dir.list()!!.size)
         assertThrows(Exception::class.java) { ReportStore.save(files, report.copy(findings = JSONObject())) }
         assertEquals(6, dir.list()!!.size)
+    }
+
+    @Test fun moduleImportReads4aJsonAndRetriesWithoutDuplicatingOrOverwritingACollision() {
+        val host = temp.newFolder()
+        val module = temp.newFolder()
+        val data = findings().apply { getJSONObject("summary").put("text", "双方约定了见面。还商量了时间。") }
+        val result = ReportResult("friend", "小林", 12345, recent, 42, 42, "model", data)
+        val source = ReportStore.save(host, result)
+        val dir = source.parentFile!!
+        val json = File(dir, "12345.json").readText()
+        val firstId = ReportStore.receive(module, dir.name, json)
+        assertEquals(source.readText(), firstId.file(module, "html").readText())
+        assertEquals(firstId, ReportStore.receive(module, dir.name, json))
+        val collision = JSONObject(json).put("contact", "林同学").toString()
+        val nextId = ReportStore.receive(module, dir.name, collision)
+        assertEquals(firstId.copy(stamp = firstId.stamp + 1), nextId)
+        assertEquals(nextId, ReportStore.receive(module, dir.name, collision))
+        val rows = ReportStore.list(module)
+        assertEquals(listOf(nextId, firstId), rows.map { it.id })
+        assertEquals(listOf("林同学", "小林"), rows.map { it.contact })
+        assertEquals("最近 300 条", rows.first().range)
+        assertEquals(42, rows.first().count)
+        assertEquals("双方约定了见面。", rows.first().summary)
+        ReportStore.delete(host, firstId)
+        assertTrue(ReportStore.list(host).isEmpty())
+        ReportStore.delete(module, firstId)
+        ReportStore.delete(module, firstId)
+        for (ext in listOf("html", "json")) assertFalse(firstId.file(module, ext).exists())
+        assertEquals(listOf(nextId), ReportStore.list(module).map { it.id })
+    }
+
+    @Test fun historyHandlesInsufficientEvidenceAndSkipsIncompleteCorruptOrRedirectedPairs() {
+        val files = temp.newFolder()
+        val reason = "本次只有 3 条可用消息，关系分析至少需要 10 条。"
+        val data = findings().put("summary", JSONObject.NULL)
+        data.getJSONObject("insufficient_reasons").put("summary", "缺少对方回应。")
+        val result = ReportResult("friend", "小林", 1700000000000, recent, 3, 3, null, data, reason)
+        val file = ReportStore.save(files, result)
+        ReportStore.save(files, result.copy(insufficientReason = null, createdAt = result.createdAt + 1))
+        val dir = file.parentFile!!
+        File(dir, "1.json").writeText("{}")
+        File(dir, "2.html").writeText("uncommitted")
+        File(dir, "3.html").writeText("bad pair")
+        File(dir, "3.json").writeText("{")
+        File(dir, ".pending").writeText("5")
+        val interruptedDelete = File(dir, "5.html").apply { writeText("removal interrupted after JSON unlink") }
+        val outside = temp.newFile()
+        Files.createSymbolicLink(File(dir, "4.html").toPath(), outside.toPath())
+        File(dir, "4.json").writeText(result.toJson().put("created_at", 4L).toString())
+        assertNull(ReportId.parse("../reports", "1"))
+        assertNull(ReportId.parse(dir.name, "../3"))
+        assertNull(ReportId.parse(dir.name, "-1"))
+        assertNull(ReportId.parse(dir.name, "01"))
+        assertThrows(IllegalArgumentException::class.java) { ReportStore.open(files, ReportId(dir.name, 4)) }
+        val rows = ReportStore.list(files)
+        assertFalse(interruptedDelete.exists())
+        assertEquals(listOf("缺少对方回应。", reason), rows.map { it.summary })
+        assertTrue(rows.first().title.startsWith("小林 · "))
+    }
+
+    @Test fun downloadUsesSafeContactNamePreservesTheOriginalHtmlAndKeepsRepeatedCopies() {
+        val files = temp.newFolder()
+        val downloads = temp.newFolder()
+        val result = ReportResult("friend", "../林/同学:*?", 12345, recent, 42, 42, "model", findings())
+        ReportStore.save(files, result)
+        val report = ReportStore.list(files).single()
+        val name = ReportDownloads.filename(report)
+        assertTrue(name.startsWith("yanwai-report-_林_同学___-") && name.endsWith(".html"))
+        assertFalse(name.contains('/'))
+        val first = ReportDownloads.copyToDirectory(report.html, downloads, name)
+        val second = ReportDownloads.copyToDirectory(report.html, downloads, name)
+        assertEquals(name, first.name)
+        assertEquals("${name.removeSuffix(".html")} (1).html", second.name)
+        assertArrayEquals(report.html.readBytes(), first.readBytes())
+        ReportStore.delete(files, report.id)
+        assertThrows(java.io.IOException::class.java) { ReportDownloads.copyToDirectory(report.html, downloads, name) }
+        assertEquals(setOf(first, second), downloads.listFiles()!!.toSet())
+        assertArrayEquals(first.readBytes(), second.readBytes())
     }
 
     @Test fun wholeNullSectionsRetainTheirReasonsAndEmptyDangerIsDistinctFromUnknown() {

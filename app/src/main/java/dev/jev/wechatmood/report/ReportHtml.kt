@@ -26,8 +26,9 @@ internal object ReportHtml {
     private fun note(finding: JSONObject, key: String) =
         "<p>${prose(finding.getString(key))}</p>${evidence(finding)}"
 
-    fun render(report: ReportResult): String = buildString {
-        val data = report.findings
+    fun render(report: ReportResult): String = render(report.toJson())
+
+    fun render(data: JSONObject): String = buildString {
         val reasons = data.getJSONObject("insufficient_reasons")
         fun missing(path: String) =
             """<p class="missing"><strong>数据不足</strong> · ${prose(reasons.getString(path))}</p>"""
@@ -36,16 +37,18 @@ internal object ReportHtml {
         fun heading(title: String, value: String) =
             """<div class="reading"><h3>$title</h3><span class="number">$value</span></div>"""
 
-        val instant = Instant.ofEpochMilli(report.createdAt)
+        val instant = Instant.ofEpochMilli(data.getLong("created_at"))
+        val contact = escape(data.getString("contact"))
+        val model = if (data.isNull("model")) "未调用" else data.getString("model")
         append("""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <meta name="color-scheme" content="light dark"><title>${escape(report.contact)} · 关系分析报告</title>
+            <meta name="color-scheme" content="light dark"><title>$contact · 关系分析报告</title>
             <style>$css</style></head><body><main>""")
-        append("""<header><h1>关系分析报告</h1><p class="contact">${escape(report.contact)}</p>
+        append("""<header><h1>关系分析报告</h1><p class="contact">$contact</p>
             <div class="meta"><time datetime="$instant">生成于 ${date.format(instant.atZone(ZoneId.systemDefault()))}</time>
-            <span>${escape(report.range.title)}</span><span>实际 ${report.count}&nbsp;条</span></div></header>""")
-        if (report.insufficientReason != null) {
-            append("""<section><h2>数据不足</h2><p>${prose(report.insufficientReason)}</p></section>""")
+            <span>${escape(data.getString("range_label"))}</span><span>实际 ${data.getInt("actual_count")}&nbsp;条</span></div></header>""")
+        if (!data.isNull("insufficient_reason")) {
+            append("""<section><h2>数据不足</h2><p>${prose(data.getString("insufficient_reason"))}</p></section>""")
         } else {
             append("<section><h2>互动指数</h2>")
             for ((key, label) in reportIndices) {
@@ -112,7 +115,7 @@ internal object ReportHtml {
             append("</section><section><h2>本段小结</h2>${claim(data, "summary")}</section>")
         }
         append("""<footer><p>本报告仅供参考。所选聊天片段无法代表完整关系，模型推断不能作为心理诊断。</p>
-            <p>生成模型 · ${escape(report.model ?: "未调用")}</p></footer></main></body></html>""")
+            <p>生成模型 · ${escape(model)}</p></footer></main></body></html>""")
     }
 
     private const val css = """
