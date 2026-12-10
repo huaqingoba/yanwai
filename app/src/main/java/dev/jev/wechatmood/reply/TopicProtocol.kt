@@ -9,9 +9,11 @@ object TopicProtocol {
         relationship: ReplyRelationship, time: TopicTimeContext, previous: List<TopicSuggestion> = emptyList(),
         customRelationship: String = ""): JSONObject {
         val evidence = ReplyProtocol.orderedEvidence(context, draft, notes,
-            relationship = relationship, customRelationship = customRelationship)
+            relationship = relationship, customRelationship = customRelationship, includeAmbient = false)
             .put("task", "find_topics").put("topic_count", TopicBatch.SIZE).put("calendar", time.toJson())
             .put("avoid_topics", JSONArray(previous.takeLast(TopicBatch.SIZE).map { JSONObject().put("title", it.title).put("replies", JSONArray(it.parts)) }))
+        // 只有真拿到定位或天气才追加：无权限时话题请求体与加入该字段之前逐字节相同。
+        ReplyProtocol.ambientEvidence(context.ambient)?.let { evidence.put("ambient", it) }
         val instructions = """
             ${ContactBackground.GUIDANCE}
             你是言外的聊天话题助手。结合近期文字聊天、用户选择的关系、草稿及 direction 中的补充背景，找 5 个不同的新话题。

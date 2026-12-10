@@ -94,9 +94,19 @@ object ReplyProtocol {
         customRelationship: String = ""): JSONObject =
         JSONObject(orderedEvidence(context, draft, direction, previous, focusMessageId, relationship, customRelationship).toString())
 
+    /**
+     * 环境证据只在真拿到定位或天气时才拼进请求：默认 [ReplyAmbient] 城市为空、天气为 null，
+     * 此时返回 null，无定位权限的请求体与加入环境字段之前逐字节相同。
+     */
+    internal fun ambientEvidence(ambient: ReplyAmbient, now: Instant = Instant.now()): JSONObject? {
+        val valid = ambient.fresh(now.toEpochMilli())
+        if (valid.city.isBlank() && valid.weather == null) return null
+        return valid.toEvidence(now)
+    }
+
     internal fun orderedEvidence(context: ReplyContext, draft: String, direction: String, previous: String = "",
         focusMessageId: Long? = null, relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED,
-        customRelationship: String = ""): OrderedJson {
+        customRelationship: String = "", includeAmbient: Boolean = true): OrderedJson {
         val custom = relationship.customValue(customRelationship)
         require(context.messages.none { it.voiceState == VoiceState.WAITING }) { "语音尚未完成转写" }
         require(relationship != ReplyRelationship.OTHER || custom.isNotBlank()) { "请先填写对方身份" }
@@ -120,6 +130,10 @@ object ReplyProtocol {
             .put("previous_suggestion", previous.take(8000))
             .put("draft", draft.take(8000))
             .put("direction", direction.take(2000))
+        // 1.5 环境（本地时间 / 我方城市 / 附近天气）：插在 relationship 之后，前缀缓存只失效尾部；
+        // 没拿到定位或天气时整段不写，保证无权限环境下的证据块与加入该字段之前逐字节相同。
+        val environment = if (includeAmbient) ambientEvidence(context.ambient) else null
+        if (environment != null) ordered.insertAfter("relationship", OrderedJson().put("ambient", environment))
         return ordered
     }
 
