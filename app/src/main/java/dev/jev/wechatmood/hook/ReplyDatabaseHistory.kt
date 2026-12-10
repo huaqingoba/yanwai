@@ -12,6 +12,9 @@ import dev.jev.wechatmood.reply.FilledReplyEvidence
 import dev.jev.wechatmood.reply.ReplyContext
 import dev.jev.wechatmood.reply.ReplyHistoryQuery
 import dev.jev.wechatmood.reply.ReplyHistoryReader
+import dev.jev.wechatmood.reply.ChatHistoryUnavailable
+import dev.jev.wechatmood.reply.ReplyAccountIdentity
+import dev.jev.wechatmood.report.ReportHistory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -93,15 +96,30 @@ object ReplyDatabaseHistory {
         input.accountScope.matches(Regex("[0-9a-f]{64}")) && findAnalysisAccount(input) == input.accountScope
 
     /** Worker-thread only. A visible anchor must match exactly one account, including outgoing messages. */
-    fun replyAccount(page: ReplyContext): String? {
+    private fun verifiedDatabase(page: ReplyContext, onFailure: (Throwable) -> Unit = {}): Pair<String, Any>? {
         val databases = synchronized(this) { handles.mapNotNull { it.get() } }
-        val sources = databases.mapNotNull { db -> runCatching {
-            val account = scope(db) ?: return@runCatching null
-            account to ReplyHistoryQuery { sql, args -> query(db, sql, args).use {
-                if (it.moveToFirst()) listOf(metadata(it)) else emptyList()
-            } }
-        }.getOrNull() }
-        return dev.jev.wechatmood.reply.ReplyAccountIdentity.resolve(page, sources)
+        val sources = databases.mapNotNull { db -> runCatching { scope(db)?.let { it to db } }.onFailure(onFailure).getOrNull() }
+        return ReplyAccountIdentity.verified(page, sources, { db -> source(db, 1) {} }, onFailure)
+    }
+
+    fun replyAccount(page: ReplyContext): String? = verifiedDatabase(page)?.first
+
+    private fun chatBounds(db: Any, talker: String) =
+        query(db, TidyHistoryReader.CHAT_COUNT_SQL, arrayOf(talker)).use {
+            check(it.moveToFirst())
+            it.getLong(0) to it.getLong(1)
+        }
+
+    /** Worker thread. Retain only this verified handle for the duration of the user's report. */
+    internal fun reportHistory(page: ReplyContext): ReportHistory {
+        var denied = false
+        val (account, db) = verifiedDatabase(page) { if (ChatHistoryUnavailable.denied(it)) denied = true }
+            ?: throw ChatHistoryUnavailable(if (denied) ChatHistoryUnavailable.PERMISSION else "未能用当前聊天核对微信已解锁的数据库，请稍后重试")
+        val (total, through) = try { chatBounds(db, page.talker) }
+            catch (e: Exception) { throw ChatHistoryUnavailable.readFailure(e) }
+        return ReportHistory(account, page.talker, Math.toIntExact(total), through, { sql, args, visit ->
+            query(db, sql, args).use { cursor -> while (cursor.moveToNext()) visit(metadata(cursor)) }
+        }, { voice -> storedTranscript(db, voice) })
     }
 
     /**
@@ -184,7 +202,9 @@ object ReplyDatabaseHistory {
 
     internal suspend fun loadForTidy(ctx: Context, page: MessageSniffer.ReplyPage, account: String, track: LearningTrack,
         limit: Int, reserved: Set<Long>, through: Long = Long.MAX_VALUE, sizesOnly: Boolean = false): TidyHistoryReader.Result = withContext(Dispatchers.IO) {
-        if (replyAccount(page.context) != account) return@withContext TidyHistoryReader.Result(emptyList(), false)
+        var failure: String? = null
+        val verified = verifiedDatabase(page.context) { if (ChatHistoryUnavailable.denied(it)) failure = ChatHistoryUnavailable.PERMISSION }
+        if (verified?.first != account) return@withContext TidyHistoryReader.Result(emptyList(), false, failure = failure)
         readTidy(ctx, account, page.context.talker, track, limit, reserved, page.records, 0, through, sizesOnly)
     }
 
@@ -201,26 +221,22 @@ object ReplyDatabaseHistory {
     private suspend fun readTidy(ctx: Context, account: String, talker: String, track: LearningTrack,
         limit: Int, reserved: Set<Long>, visibleRecords: List<MessageMetadata>, after: Long, through: Long, sizesOnly: Boolean): TidyHistoryReader.Result {
         val active = kotlinx.coroutines.currentCoroutineContext()
-        var best = TidyHistoryReader.Result(emptyList(), false)
+        var failure: String? = null
         val databases = synchronized(this@ReplyDatabaseHistory) { handles.mapNotNull { it.get() } }
             .filter { runCatching { scope(it) }.getOrNull() == account }
         for (db in databases) {
             // Count every message type in this chat and freeze the upper ID for the first size page.
-            val snapshot = if (sizesOnly && through == Long.MAX_VALUE) runCatching {
-                query(db, TidyHistoryReader.CHAT_COUNT_SQL, arrayOf(talker)).use {
-                    check(it.moveToFirst())
-                    it.getLong(0) to it.getLong(1)
-                }
-            }.getOrNull() ?: continue else null
+            val snapshot = if (sizesOnly && through == Long.MAX_VALUE) runCatching { chatBounds(db, talker) }
+                .onFailure { failure = ChatHistoryUnavailable.readFailure(it).message }.getOrNull() ?: continue else null
             val result = TidyHistoryReader.read(talker, track, limit, reserved,
                 source(db, limit) { active.ensureActive() }, FilledReplyEvidence.snapshot(ctx, account),
-                { voice -> storedTranscript(db, voice) }, after, snapshot?.second ?: through, sizesOnly) { active.ensureActive() }.including(best.rows, limit)
+                { voice -> storedTranscript(db, voice) }, after, snapshot?.second ?: through, sizesOnly) { active.ensureActive() }
             if (result.available) return result.copy(chatCount = snapshot?.first)
-            best = result
+            result.failure?.let { failure = it }
         }
         val visible = TidyHistoryReader.samples(talker, track, visibleRecords.filter { it.messageId > after && it.messageId <= through }, reserved,
             FilledReplyEvidence.snapshot(ctx, account)) { voice -> databases.firstNotNullOfOrNull { storedTranscript(it, voice) } }
-        return best.including(visible, limit)
+        return TidyHistoryReader.Result(visible.sortedByDescending { it.sent.id }.take(limit), false, failure = failure)
     }
 
     suspend fun load(loaded: ReplyContext, limit: Int = ReplyContext.MAX_MESSAGES): ReplyContext = withContext(Dispatchers.IO) {

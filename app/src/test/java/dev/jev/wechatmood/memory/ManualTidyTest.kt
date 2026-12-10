@@ -16,14 +16,14 @@ class ManualTidyTest {
 
     @Test fun mergeSelectsNewestIdsAndOnlyAcknowledgesTheQueuedCopyOnSuccess() {
         val pending = ConversationQueue().append(95, listOf(sample(1), sample(89), sample(95, "队列原文")))
-        val records = listOf(sample(95), sample(94), sample(94), sample(99), sample(100), sample(86))
+        val records = listOf(sample(95), sample(94), sample(94), sample(99), sample(100))
         val reserved = setOf(100L)
         for (track in LearningTrack.entries) {
             val selection = ManualTidy.select(pending.flush(4, reserved), records, 4, reserved)
             assertEquals(4, selection.count)
             val batch = selection.batch(20)
             assertEquals(setOf(89L, 94L, 95L, 99L), batch.messages().map { it.id }.toSet())
-            assertEquals("队列原文", batch.messages().single { it.id == 95L }.text)
+            assertEquals("消息95", batch.messages().single { it.id == 95L }.text)
             // A normal capture of a history-only ID can arrive while the model is working.
             val arrived = selection.copy(queue = selection.queue.append(102, listOf(sample(94), sample(102))))
             val firstPart = batch.fitting { it.samples.size <= 2 }
@@ -234,14 +234,14 @@ class ManualTidyTest {
             for (track in LearningTrack.entries) {
                 val reserved = setOf(1239L)
                 val history = TidyHistoryReader.read("chat", track, ManualTidy.MAX_MESSAGES, reserved, db, FilledReplyEvidence(), { null })
-                val menuIds = ManualTidy.newestIds(pending.manualIds, history.rows.map { it.sent.id }, ManualTidy.MAX_MESSAGES)
+                val menuIds = TidyChoices(queue.pending.map { TidySize.of(it.sent, track) }, history.sizes(track).rows, track, reserved)
+                    .recentIds(ManualTidy.MAX_MESSAGES)
                 val work = ManualTidy.select(pending, history.rows, ManualTidy.MAX_MESSAGES, reserved)
                 assertEquals(1240, work.count)
-                assertEquals(menuIds.toList(), menuIds.sortedDescending())
                 val batch = work.batch(20)
-                assertEquals(menuIds, batch.messages().map { it.id }.toSet())
+                assertEquals(menuIds.toSet(), batch.messages().map { it.id }.toSet())
                 assertEquals(work.count, batch.messages().size)
-                assertEquals("队列原文", batch.messages().single { it.id == 3L }.text)
+                assertEquals("消息3", batch.messages().single { it.id == 3L }.text)
                 assertFalse(1239L in menuIds)
             }
         }
@@ -255,8 +255,47 @@ class ManualTidyTest {
             val queue = ConversationQueue().append(10_101, listOf(sample(1), sample(2_500), sample(10_101))).flush(limit)
             val work = ManualTidy.select(queue, history.rows, limit, emptySet())
             assertEquals(limit, work.count)
-            assertEquals(setOf(2_500L, 10_101L), work.queue.manualIds)
-            assertEquals((102L..10_101).toSet(), work.batch(20).messages().map { it.id }.toSet())
+            assertEquals(setOf(2_500L), work.queue.manualIds)
+            assertEquals((101L..10_100).toSet(), work.batch(20).messages().map { it.id }.toSet())
+        }
+    }
+
+    @Test fun databaseThenQueueThenPageUseTheSameIdsForPreviewAndSubmission() {
+        val track = LearningTrack.PROFILE
+        val queue = ConversationQueue().append(90, listOf(sample(11, "队列文字"), sample(90)))
+        val rows = listOf(sample(11, "同条消息的原文"), sample(10))
+        for (database in listOf(true, false)) {
+            val choices = TidyChoices(queue.pending.map { TidySize.of(it.sent, track) }, rows.map { TidySize.of(it.sent, track) },
+                track, databaseAvailable = database)
+            for (limit in 1..3) {
+                val expected = (if (database) listOf(11L, 10L, 90L) else listOf(90L, 11L, 10L)).take(limit)
+                val work = ManualTidy.select(queue.flush(0), rows, limit, emptySet(), databaseAvailable = database)
+                val batch = work.batch(20, track)
+                assertEquals(expected, choices.recentIds(limit))
+                assertEquals(expected.toSet(), batch.messages().map { it.id }.toSet())
+                val expectedText = if (database) "同条消息的原文" else "队列文字"
+                if (11L in expected) assertEquals(expectedText, batch.messages().single { it.id == 11L }.text)
+                assertEquals(TidyEstimate.of(batch.samples.map { TidySize.of(it.sent, track) }, track), choices.estimate(limit))
+                assertEquals(queue.pending.map { it.sent.id }.intersect(expected.toSet()), work.finished(batch).queue.receipts.keys)
+            }
+        }
+    }
+
+    @Test fun databaseWindowsFitWhenQueuedCopiesCarryObservedPredecessors() {
+        val track = LearningTrack.PROFILE
+        val originals = (1L..1600L).map { sample(it, "数据库正文".repeat(12)) }
+        val captured = originals.map { it.copy(sent = it.sent.copy(previousId = it.sent.id - 1, text = "旧内容")) }
+        val queue = ConversationQueue().append(1600, captured)
+        val windows = TidyChoices(captured.map { TidySize.of(it.sent, track) }, originals.map { TidySize.of(it.sent, track) }, track).full().windows
+        assertTrue(windows.size > 1)
+        var after = 0L
+        for (window in windows) {
+            val work = requireNotNull(FullTidy(listOf(window), after, emptySet()).selection(queue, originals))
+            val batch = work.batch(20, track)
+            assertEquals(window.count, batch.samples.size)
+            assertTrue(batch.messages().all { it.text == "数据库正文".repeat(12) })
+            assertEquals(window, TidyWindow.membership(batch.messages().map { it.id }))
+            after = window.upTo
         }
     }
 

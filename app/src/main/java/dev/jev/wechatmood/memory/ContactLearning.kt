@@ -466,16 +466,16 @@ object ContactLearning {
                 if (count > 0) { putString("activeFullRun", run.runId); putString("status", run.progress(row, track)) }
             }
         }
-        val next = queue.flush(limit, reserved)
+        val next = queue.flush(if (recent) 0 else limit, reserved)
         if (recent && !args.containsKey("historyEpoch"))
             return@synchronized requestHistory()
         val history = if (recent) readHistory() else emptyList()
         val work = if (recent) ManualTidy.select(next, if (track == LearningTrack.STYLE) styleOnlyRows(history) else history,
-            limit, reserved) else ManualTidy(next, emptyList())
+            limit, reserved, databaseAvailable = !args.getBoolean("historyUnavailable")) else ManualTidy(next, emptyList())
         // An automatic request may have reserved some of the newest IDs during the host read.
-        if (recent && work.needsOlderHistory(limit, history, reserved)) return@synchronized requestHistory()
+        if (recent && !args.getBoolean("historyUnavailable") && work.needsOlderHistory(limit, history, reserved)) return@synchronized requestHistory()
         if (work.count == 0) return@synchronized flushResult(false, when {
-            args.getBoolean("historyUnavailable") -> "本机聊天历史暂时读不到，请稍后重试"
+            args.getBoolean("historyUnavailable") -> args.getString("historyFailure") ?: "本机聊天历史暂时读不到，请稍后重试"
             reserved.isNotEmpty() -> "这个聊天的可用消息正在整理中"
             limit > 0 -> "这个聊天最近 ${limit} 条里没有可整理的内容"
             else -> "这个聊天没有可整理的内容"
@@ -586,12 +586,6 @@ object ContactLearning {
             val plan = FullTidy.read(row, track) ?: return true
             val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
             if (queue.manualIds.isNotEmpty() || row.has(track.historyField)) return true
-            plan.selection(queue, emptyList())?.takeIf { local ->
-                local.batch(ConversationQueue.MIN_THRESHOLD).messages().all { it.complete || it.image != null }
-            }?.let {
-                save(ctx, key, row, track, it.queue)
-                return true
-            }
             plan to row.getString("talker")
         }
         val window = plan.windows.first()
@@ -602,9 +596,13 @@ object ContactLearning {
                 val rows = mutableListOf<ContactSample>()
                 val pageSize = minOf(TidySize.PAGE, window.count + 1)
                 var upper = window.upTo
+                var unavailable: String? = null
                 do {
                     val page = SettingsTidyHistory.read(ctx, key, talker, track, pageSize, emptySet(), plan.after, upper)
-                    check(page.available) { "聊天历史暂不可用" }
+                    if (!page.available) {
+                        unavailable = page.failure ?: "聊天历史暂不可用"
+                        break
+                    }
                     rows += page.rows.filter { plan.includes(it.sent.id) }
                     if (page.rows.size < pageSize || rows.size > window.count) break
                     upper = page.rows.minOf { it.sent.id } - 1
@@ -614,7 +612,10 @@ object ContactLearning {
                     val row = MemoryStorage.row(ctx, key) ?: return@synchronized false
                     if (FullTidy.read(row, track) != plan) return@synchronized false
                     val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
-                    val work = checkNotNull(plan.selection(queue, rows)) { "聊天记录已变化，请重新选择" }
+                    val work = checkNotNull(plan.selection(queue, rows)) { unavailable ?: "聊天记录已变化，请重新选择" }
+                    if (unavailable != null) check(work.batch(ConversationQueue.MIN_THRESHOLD).messages().all { it.complete || it.image != null }) {
+                        unavailable
+                    }
                     work.saveHistory(row, track)
                     save(ctx, key, row, track, work.queue)
                     true

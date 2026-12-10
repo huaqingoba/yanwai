@@ -9,7 +9,7 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
     val canRetry get() = queue.failures > 0 && (count > 0 || queue.flushUntil > 0 || queue.supplement.isNotEmpty())
 
     fun needsOlderHistory(limit: Int, fetched: List<ContactSample>, inFlight: Set<Long>) =
-        count < limit && fetched.size == limit && fetched.any { it.sent.id in inFlight }
+        fetched.size == limit && fetched.any { it.sent.id in inFlight }
 
     fun batch(threshold: Int, track: LearningTrack? = null): ContactBatch {
         if (history.isEmpty() && queue.manualIds.isEmpty()) return queue.batch(threshold)
@@ -94,24 +94,28 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
         const val MAX_MESSAGES = 10_000
         const val ALL_HISTORY = -1
         val OPTIONS = listOf(10, 20, 50, 100, 300)
-        private val LOCAL_LIMITS = setOf(0, 10, 20, 50, 100)
-        fun queueOnly(limit: Int) = limit in LOCAL_LIMITS
 
         fun read(queue: ConversationQueue, row: JSONObject, track: LearningTrack) = ManualTidy(queue,
             row.optJSONArray(track.historyField)?.objects().orEmpty().map { requireNotNull(ContactSample.read(it, 1, TidyEstimate.BATCH_CHARS)) })
 
-        /** The queue has already frozen up to limit outstanding IDs, excluding any active request. */
-        fun select(queue: ConversationQueue, history: List<ContactSample>, limit: Int, inFlight: Set<Long>): ManualTidy {
+        /** Freeze all eligible queue IDs before choosing N so overlapping database rows receive their queue receipts. */
+        fun select(queue: ConversationQueue, history: List<ContactSample>, limit: Int, inFlight: Set<Long>,
+            databaseAvailable: Boolean = true): ManualTidy {
             require(limit > 0)
-            val extra = history.distinctBy { it.sent.id }.filter { it.sent.id !in queue.manualIds && it.sent.id !in inFlight }
-            val newest = newestIds(queue.manualIds, extra.map { it.sent.id }, limit)
+            val rows = history.distinctBy { it.sent.id }.filterNot { it.sent.id in inFlight }
+            val ids = rows.map { it.sent.id }
+            val newest = (if (databaseAvailable) prioritizedIds(ids, queue.manualIds) else prioritizedIds(queue.manualIds, ids))
+                .take(limit).toSet()
             val selected = queue.manualIds.intersect(newest)
-            val fresh = history.asSequence().filter { it.sent.complete && it.sent.id in selected }.associate { it.sent.id to it.sent }
-            return ManualTidy(queue.copy(manualIds = selected, pending = queue.pending.map { it.refreshIncomplete(fresh) },
-                supplement = queue.supplement.map { it.refreshIncomplete(fresh) }), extra.filter { it.sent.id in newest })
+            val originals = rows.filter { it.sent.id in selected }.associateBy { it.sent.id }
+            val page = if (databaseAvailable) emptyMap() else originals.mapValues { it.value.sent }
+            fun refresh(row: ContactSample) = if (databaseAvailable) row.withDatabaseRows(originals) else row.refreshIncomplete(page)
+            return ManualTidy(queue.copy(manualIds = selected, pending = queue.pending.map(::refresh),
+                supplement = queue.supplement.map(::refresh)),
+                rows.filter { it.sent.id in newest && it.sent.id !in selected })
         }
 
-        fun newestIds(queued: Set<Long>, history: List<Long>, limit: Int): Set<Long> =
-            (queued + history).sortedDescending().take(limit).toSet()
+        fun prioritizedIds(primary: Collection<Long>, fallback: Collection<Long>): List<Long> =
+            (primary.sortedDescending() + fallback.sortedDescending()).distinct()
     }
 }

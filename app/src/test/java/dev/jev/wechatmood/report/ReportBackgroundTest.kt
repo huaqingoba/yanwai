@@ -24,6 +24,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.StringWriter
 import java.util.concurrent.TimeUnit
 
 class ReportBackgroundTest {
@@ -63,10 +64,10 @@ class ReportBackgroundTest {
         val sample = original.sample.copy(range = requireNotNull(ReportRange.custom("3")), messages = listOf(
             text.copy(text = "原文".repeat(260000)), waiting.copy(text = "private-audio", voice = voice, voiceState = VoiceState.WAITING),
             ready.copy(text = "周六见", voice = voice.copy(id = ready.id), voiceState = VoiceState.READY)))
-        val encoded = original.copy(sample = sample).encode().toString()
+        val encoded = StringWriter().also(original.copy(sample = sample)::writeTo).toString()
         assertTrue(encoded.toByteArray().size > 1024 * 1024)
         assertFalse(encoded.contains("private-file-token") || encoded.contains("private-audio") || encoded.contains("api_key"))
-        val restored = ReportInput.decode(JSONObject(encoded))
+        val restored = ReportInput.readFrom(encoded.reader().buffered())
         assertEquals(original.usage, restored.usage)
         assertEquals("林", restored.contact)
         assertEquals("custom", restored.sample.range.key)
@@ -77,7 +78,7 @@ class ReportBackgroundTest {
     @Test fun cancellingInFlightResumesOnlyTheUnfinishedBatchAndSynthesis() = runBlocking {
         val request = input(301)
         val work = ReportWork(temp.newFolder())
-        ReportWork.write(work.input, request.encode().toString())
+        ReportWork.write(work.input, request::writeTo)
         MockWebServer().use { server ->
             server.enqueue(response(first))
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
@@ -93,7 +94,7 @@ class ReportBackgroundTest {
             val restored = ReportWork(work.dir)
             server.enqueue(response(first + 150))
             server.enqueue(response(first))
-            val read = ReportInput.decode(JSONObject(restored.input.readText()))
+            val read = restored.input.bufferedReader().use(ReportInput::readFrom)
             restored.generate(read, settings, client(), ReportWork::write)
             assertEquals(second.toString(), modelInput(server).toString())
             val synthesis = modelInput(server)
@@ -150,8 +151,9 @@ class ReportBackgroundTest {
             .substringBefore("fun refresh()")
         assertTrue(pause.contains("resetAccountScope()"))
         val submission = File(root, "report/ReportSubmission.kt").readText()
-        assertTrue(submission.contains("MessageSniffer.reportPage(talker, freezeOnClick = true)"))
-        val afterFreeze = submission.substringAfter("freezeOnClick = true)")
+        assertTrue(submission.contains("MessageSniffer.reportAnchor(talker)"))
+        val afterFreeze = submission.substringAfter("MessageSniffer.reportAnchor(talker)")
+        assertTrue(afterFreeze.contains("ReplyDatabaseHistory.reportHistory(anchor)") && afterFreeze.contains("source.read(range)"))
         assertFalse(afterFreeze.contains("pendingAccountScope()") || afterFreeze.contains("currentReplyTalker()"))
         assertTrue(afterFreeze.contains("ReportJobBridge.submit(app, owner, ticket"))
         assertNotEquals(ReportJobBridge.owner("account-a", "friend"), ReportJobBridge.owner("account-b", "friend"))

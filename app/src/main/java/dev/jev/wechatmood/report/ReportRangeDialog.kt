@@ -19,7 +19,7 @@ import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.hook.MessageSniffer
 import dev.jev.wechatmood.hook.ReplyDatabaseHistory
-import dev.jev.wechatmood.reply.ReplyContext
+import dev.jev.wechatmood.reply.ChatHistoryUnavailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,7 +44,7 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             group.addView(this)
         }
     }
-    private var page: ReplyContext? = null
+    private var history: ReportHistory? = null
     private var panel: ReportPanel? = null
     private lateinit var dialog: AlertDialog
 
@@ -69,14 +69,14 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             setSelectAllOnFocus(true)
         }
         group.check(buttons.getValue(initial.key).id)
-        status.text = "正在读取本屏消息…"
+        status.text = "正在统计当前聊天的数据库记录…"
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         val confirm = if (onRangeSelected != null) "确定" else "开始生成"
         dialog = builder.setTitle("关系分析报告 · 选择范围").setView(ScrollView(context).apply { addView(form) })
             .setNegativeButton("取消", null).setPositiveButton(confirm, null).create()
         dialog.setOnDismissListener {
             scope.cancel()
-            page = null
+            history = null
             panel?.dismiss()
         }
         dialog.show()
@@ -92,7 +92,7 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             if (onRangeSelected != null) confirmSelection()
             else if (stillOpen()) selected()?.let { range ->
                 remember(range)
-                panel?.press(range, page, dialog::dismiss)
+                panel?.press(range, history, dialog::dismiss)
             }
         }
         // A preset takes one tap. A custom value is a draft until the user confirms it.
@@ -109,17 +109,17 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
         updateControls()
         scope.launch {
             try {
-                val source = MessageSniffer.reportPage(talker)
-                if (onRangeSelected == null) {
-                    val account = withContext(Dispatchers.IO) { ReplyDatabaseHistory.replyAccount(source) }
-                    if (!stillOpen()) return@launch
-                    panel = ReportPanel(activity, talker, account, scope, ::stillOpen).also { it.watch(group) }
-                }
+                val anchor = MessageSniffer.reportAnchor(talker)
+                val source = withContext(Dispatchers.IO) { ReplyDatabaseHistory.reportHistory(anchor) }
                 if (!stillOpen()) return@launch
-                page = source
+                if (onRangeSelected == null) {
+                    panel = ReportPanel(activity, talker, source.account, scope, ::stillOpen).also { it.watch(group) }
+                }
+                history = source
                 updateControls()
                 selectionHint()
             } catch (e: CancellationException) { throw e }
+            catch (e: ChatHistoryUnavailable) { status.text = e.message }
             catch (_: Exception) { status.text = "无法读取当前聊天，请关闭后重新选择范围。" }
         }
         return dialog
@@ -136,25 +136,25 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
     }
 
     private fun selectionHint() {
-        val available = page?.messages?.size ?: return
+        val available = history?.total ?: return
         val range = selected()
         status.text = when {
             range == null -> "请输入 1–5000 的整数。"
             range.actual(available) < ReportAnalyzer.MIN_MESSAGES ->
-                "本次可用 ${range.actual(available)} 条。少于 ${ReportAnalyzer.MIN_MESSAGES} 条时将保存数据不足说明。"
-            else -> "本次使用 ${range.actual(available)} 条文字或语音。语音只读取已有转写。"
+                "本次范围共 ${range.actual(available)} 条。少于 ${ReportAnalyzer.MIN_MESSAGES} 条可分析消息时将保存数据不足说明。"
+            else -> "本次范围共 ${range.actual(available)} 条，分析其中的文字、引用回复和语音。语音只读取已有转写。"
         }
     }
 
     private fun updateControls() {
-        val available = page?.messages?.size
+        val available = history?.total
         val editable = available != null
         for ((buttonKey, button) in buttons) {
             val range = ReportRange.fixed.firstOrNull { it.key == buttonKey } ?: custom()
             button.text = when {
                 available == null -> range?.title ?: "自定义…"
                 range != null -> range.optionLabel(available)
-                else -> "自定义…（1–5000，本屏可用 $available 条）"
+                else -> "自定义…（1–5000，聊天记录共 $available 条）"
             }
             button.isEnabled = editable
         }

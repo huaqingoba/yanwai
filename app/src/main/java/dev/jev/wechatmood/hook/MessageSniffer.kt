@@ -18,12 +18,11 @@ import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.ManualAnalysis
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.ReplyContext
-import dev.jev.wechatmood.reply.ReplyHistory
+import dev.jev.wechatmood.reply.ReplyHistoryAnchor
 import dev.jev.wechatmood.reply.ReplyImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
@@ -323,35 +322,27 @@ object MessageSniffer {
     private fun isRecycler(view: View) = generateSequence(view.javaClass as Class<*>) { it.superclass }
         .any { it.name.endsWith(".RecyclerView") }
 
-    private fun loadedRows(expectedTalker: String? = null): LoadedRows {
+    private fun loadedRows(): LoadedRows {
         val activity = active.get() ?: error("请先打开聊天")
         val scope = chatNodes(activity.window.decorView)
         val rows = records(scope)
         val talker = conversation(activity, scope, rows) ?: error("暂未识别当前聊天，请重新进入后重试")
-        check(expectedTalker == null || talker == expectedTalker) { "当前聊天已变化，请重新选择范围" }
-        // An empty chat has no bound bubble. Verify the actual list outside the input/plus panel.
-        val unbound = if (expectedTalker != null && rows.isEmpty()) scope.singleOrNull { view ->
-            (view is ListView || isRecycler(view)) && isVisible(view) &&
-                generateSequence(view.parent as? View) { it.parent as? View }
-                    .none { it.javaClass.name == "com.tencent.mm.pluginsdk.ui.chat.ChatFooter" }
-        } else null
-        val list = unbound as? ListView ?: scope.filterIsInstance<ListView>().firstOrNull { view ->
+        val list = scope.filterIsInstance<ListView>().firstOrNull { view ->
             (0 until view.childCount).any { MessageMetadata.read(runCatching { view.getItemAtPosition(view.firstVisiblePosition + it) }.getOrNull())?.talker == talker }
         }
         if (list != null) return LoadedRows(talker, list.count, list) { index ->
             MessageMetadata.read(runCatching { list.getItemAtPosition(index) }.getOrNull())
         }
         val bound = rows.map { it.second }.filter { it.talker == talker && it.adapter?.get() != null }.maxByOrNull { it.position }
-        val adapter = bound?.adapter?.get() ?: unbound?.let { it.javaClass.getMethod("getAdapter").invoke(it) }
+        val adapter = bound?.adapter?.get()
             ?: error("当前聊天列表暂不支持回复上下文，请重新进入聊天后重试")
         val counter = adapter.javaClass.methods.firstOrNull {
             it.parameterCount == 0 && it.name in setOf("getItemCount", "getCount") && it.returnType == Int::class.javaPrimitiveType
         } ?: error("无法确认聊天记录范围，请重新进入聊天后重试")
         val count = counter.invoke(adapter) as Int
-        val scrollingView = unbound ?: rows.firstOrNull { it.second.adapter?.get() === adapter }?.first?.let { row ->
+        val scrollingView = rows.firstOrNull { it.second.adapter?.get() === adapter }?.first?.let { row ->
             generateSequence(row.parent as? View) { it.parent as? View }.firstOrNull(::isRecycler)
         } ?: error("未识别聊天滚动区域")
-        if (count == 0 && expectedTalker != null) return LoadedRows(talker, 0, scrollingView) { null }
         val getItem = adapter.javaClass.getMethod("getItem", Int::class.javaPrimitiveType)
         return LoadedRows(talker, count, scrollingView) { index ->
             MessageMetadata.read(runCatching { getItem.invoke(adapter, index) }.getOrNull())
@@ -375,27 +366,16 @@ object MessageSniffer {
         return ReplyPage(result.copy(trimmed = result.trimmed || messages.size < count), messages)
     }
 
-    /** A one-tap submission must freeze host rows before the next navigation event can replace the adapter.
-     * The range picker can yield while its verified chat remains visible. Decoding always runs off the UI. */
-    internal suspend fun reportPage(talker: String, freezeOnClick: Boolean = false): ReplyContext {
-        val rows = loadedRows(talker)
-        val snapshot = ArrayList<MessageMetadata>()
-        var firstIndex = -1
-        var lastIndex = -1
-        for (index in 0 until rows.count) {
-            if (!freezeOnClick && index > 0 && index % 100 == 0) yield()
-            val row = rows.read(index) ?: continue
-            if (row.talker != talker) continue
-            if (snapshot.isEmpty()) firstIndex = index
-            lastIndex = index
-            snapshot.add(row)
+    /** Freeze one bound message on the main thread before navigation can change the account. */
+    internal fun reportAnchor(talker: String): ReplyContext {
+        val activity = active.get() ?: error("请先打开聊天")
+        val views = chatNodes(activity.window.decorView)
+        val rows = records(views)
+        check(conversation(activity, views, rows) == talker) { "当前聊天已变化，请重新选择范围" }
+        val row = rows.mapNotNull { it.second.metadata }.lastOrNull {
+            it.talker == talker && it.messageId > 0 && it.createdAt > 0 && it.isSend in 0..1
         }
-        check(rows.count == 0 || snapshot.isNotEmpty()) { "无法核对本屏消息" }
-        if (snapshot.isNotEmpty()) {
-            check(rows.read(firstIndex) == snapshot.first() && rows.read(lastIndex) == snapshot.last()) { "本屏消息已变化，请重新选择范围" }
-        }
-        check(currentReplyTalker() == talker) { "当前聊天已变化，请重新选择范围" }
-        return withContext(Dispatchers.Default) { ReplyHistory.reportPage(talker, snapshot) }
+        return ReplyContext(talker, emptyList(), historyAnchor = row?.let(ReplyHistoryAnchor::from))
     }
 
     /** Cheap live boundary check, without re-reading 100 messages on every scan. */

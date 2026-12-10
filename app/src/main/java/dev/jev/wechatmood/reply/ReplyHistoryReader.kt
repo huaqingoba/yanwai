@@ -3,6 +3,22 @@ package dev.jev.wechatmood.reply
 import dev.jev.wechatmood.hook.MessageMetadata
 import java.util.concurrent.CancellationException
 
+internal class ChatHistoryUnavailable(message: String, cause: Throwable? = null) : IllegalStateException(message, cause) {
+    companion object {
+        const val PERMISSION = "需要 root 才能读取完整历史"
+
+        fun denied(error: Throwable) = generateSequence(error) { it.cause }.any {
+            it is SecurityException || it is java.nio.file.AccessDeniedException ||
+                it.javaClass.simpleName == "SQLiteAccessPermException" ||
+                it.message.orEmpty().contains("permission denied", ignoreCase = true) ||
+                it.message.orEmpty().contains("SQLITE_PERM")
+        }
+
+        fun readFailure(error: Throwable) = ChatHistoryUnavailable(
+            if (denied(error)) PERMISSION else "微信聊天数据库暂不可读，请重新选择范围", error)
+    }
+}
+
 fun interface ReplyHistoryQuery {
     fun query(sql: String, args: Array<String>): List<MessageMetadata>
 }

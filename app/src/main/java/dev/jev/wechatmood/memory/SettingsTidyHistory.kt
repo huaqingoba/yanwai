@@ -43,7 +43,7 @@ internal object SettingsTidyHistory {
                     try {
                         val history = ReplyDatabaseHistory.loadForContact(ctx, key, talker, track, limit, reserved, after, through,
                             sizesOnly = sizesOnly)
-                        val data = Bundle().apply { putBoolean("available", history.available) }
+                        val data = Bundle().apply { putBoolean("available", history.available); putString("failure", history.failure) }
                         when {
                             !ModulePrefs.conversationLearning -> reply.send(Activity.RESULT_CANCELED, null)
                             sizesOnly -> {
@@ -70,14 +70,14 @@ internal object SettingsTidyHistory {
     suspend fun read(ctx: Context, key: String, talker: String, track: LearningTrack, limit: Int,
         reserved: Set<Long>, after: Long, through: Long) =
         request(ctx, key, talker, track, limit, reserved, after, through, false, unavailable) { data, region ->
-        TidyHistoryReader.Result(TidyHistoryTransfer.read(region, data), data.getBoolean("available"))
+        TidyHistoryReader.Result(TidyHistoryTransfer.read(region, data), data.getBoolean("available"), failure = data.getString("failure"))
     }
 
     suspend fun sizes(ctx: Context, contact: MemoryStorage.Contact, track: LearningTrack, reserved: Set<Long>,
         through: Long) = request(ctx, contact.key, contact.talker, track, TidySize.PAGE, reserved, 0, through, true,
             TidySizePage(emptyList(), false)) { data, _ ->
             TidySizePage(TidySize.get(data), data.getBoolean("available"),
-                if (data.containsKey("chatCount")) data.getLong("chatCount") else null)
+                if (data.containsKey("chatCount")) data.getLong("chatCount") else null, data.getString("failure"))
         }
 
     private suspend fun <T> request(ctx: Context, key: String, talker: String, track: LearningTrack, limit: Int,

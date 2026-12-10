@@ -24,6 +24,7 @@ import dev.jev.wechatmood.memory.TidyHistoryTransfer
 import dev.jev.wechatmood.memory.TidySize
 import dev.jev.wechatmood.memory.TidySizePage
 import dev.jev.wechatmood.reply.parseMessageCount
+import dev.jev.wechatmood.reply.ChatHistoryUnavailable
 import dev.jev.wechatmood.usage.ModelPrice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -76,14 +77,14 @@ internal class ManualTidyMenu(
         val reminder = add("", order = 0) { showNotice(label, reminderText) }.apply { isVisible = false }
         var historyReady = false
         var preview: Preview? = null
-        fun select(limit: Int, full: TidyEstimate? = null, resume: Boolean = false, queueOnly: Boolean = false) {
+        fun select(limit: Int, full: TidyEstimate? = null, resume: Boolean = false) {
             val p = preview
-            val planned = full ?: if (queueOnly || limit <= 0) null else p?.choices?.estimate(limit)?.takeIf {
+            val planned = full ?: if (!historyReady || limit <= 0) null else p?.choices?.estimate(limit)?.takeIf {
                 it.count > 0 && (limit > TidySize.PAGE || it.windows.size > 1)
             }
             val args = Bundle().apply {
                 putInt("limit", limit)
-                putBoolean("recent", limit != 0 && !queueOnly)
+                putBoolean("recent", limit != 0)
                 p?.let { putString("menuEpoch", it.epoch) }
                 if (planned != null && p != null) {
                     putBoolean("allHistory", full != null)
@@ -103,10 +104,7 @@ internal class ManualTidyMenu(
             start(button, label, args, planned)
         }
         val ranges = (ManualTidy.OPTIONS + 0).associateWith { limit ->
-            val local = ManualTidy.queueOnly(limit)
-            add(tidyRangeTitle(limit, "估算中…", local), enabled = local) {
-                select(limit, queueOnly = limit == 0 || (local && !historyReady))
-            }
+            add(tidyRangeTitle(limit, "估算中…"), enabled = limit == 0) { select(limit) }
         }
         val customTitle = "自定义…（1–${ManualTidy.MAX_MESSAGES}）"
         val customItem = add("$customTitle · 估算中…", enabled = false) {
@@ -151,6 +149,7 @@ internal class ManualTidyMenu(
                 val organized = info.getInt("processedCount")
                 val lowerBound = info.getBoolean("processedLowerBound")
                 var chatCount: Long? = null
+                var historyFailure: String? = null
                 val queued = TidySize.get(info).toMutableList()
                 var count = queued.size
                 while (count == TidySize.PAGE) {
@@ -165,15 +164,20 @@ internal class ManualTidyMenu(
                 }
                 val choices = TidyChoices.load(queued, track, reserved, readPage = { through ->
                     if (!current()) throw CancellationException()
-                    historySizes(emptySet(), through).also { if (through == Long.MAX_VALUE) chatCount = it.chatCount }
+                    val sizes = try { historySizes(emptySet(), through) }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { TidySizePage(emptyList(), false, failure = ChatHistoryUnavailable.readFailure(e).message) }
+                    sizes.also {
+                        if (through == Long.MAX_VALUE) chatCount = it.chatCount
+                        if (!it.available) historyFailure = it.failure ?: "微信聊天数据库暂不可读"
+                    }
                 }) { choices, hasHistory ->
                     if (current()) {
                         historyReady = hasHistory
                         preview = Preview(epoch, price, checkpoint, seen, choices, chatCount)
                         for ((limit, item) in ranges) {
-                            val local = limit == 0 || (ManualTidy.queueOnly(limit) && !hasHistory)
-                            if (local || hasHistory) {
-                                item.title = tidyRangeTitle(limit, choices.estimate(limit, local).label(price, costFirst = true), local)
+                            if (limit == 0 || hasHistory || historyFailure != null) {
+                                item.title = tidyRangeTitle(limit, choices.estimate(limit).label(price, costFirst = true))
                                 item.isEnabled = true
                             }
                         }
@@ -189,6 +193,10 @@ internal class ManualTidyMenu(
                 val estimate = requireNotNull(fullPreview.all)
                 customItem.title = "$customTitle · ${choices.estimate(100).label(price, costFirst = true)}"
                 customItem.isEnabled = true
+                if (!historyReady) {
+                    all.title = "全部聊天记录 · ${historyFailure ?: "微信聊天数据库暂不可读"}"
+                    return@launch
+                }
                 all.title = tidyAllTitle(requireNotNull(chatCount) { "聊天总数暂不可用" }, organized, lowerBound, estimate) +
                     " · " + estimate.label(price, costFirst = true)
                 if (organized > 0 || lowerBound) {
@@ -277,6 +285,7 @@ internal class ManualTidyMenu(
                         val limit = args.getInt("limit")
                         val history = read(limit, reserved, Long.MAX_VALUE)
                         args.putBoolean("historyUnavailable", !history.available)
+                        args.putString("historyFailure", history.failure)
                         history.rows
                     }
                 }
@@ -352,8 +361,8 @@ internal class ManualTidyMenu(
     private companion object { const val RETRY = "重试未完成部分" }
 }
 
-internal fun tidyRangeTitle(limit: Int, estimate: String, queueOnly: Boolean = false): String =
-    (if (limit == 0) "全部待整理" else "最近 $limit 条" + if (queueOnly) "（仅待整理）" else "") + " · " + estimate
+internal fun tidyRangeTitle(limit: Int, estimate: String): String =
+    (if (limit == 0) "全部待整理" else "最近 $limit 条") + " · " + estimate
 
 internal fun tidyAllTitle(total: Long, organized: Int, lowerBound: Boolean, estimate: TidyEstimate): String = buildString {
     append("全部聊天记录（$total 条")

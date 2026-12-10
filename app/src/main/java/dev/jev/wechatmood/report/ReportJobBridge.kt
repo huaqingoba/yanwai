@@ -8,7 +8,6 @@ import androidx.core.os.BundleCompat
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.SettingsProvider
 import dev.jev.wechatmood.core.SettingsTransport
-import org.json.JSONObject
 import java.io.File
 
 internal object ReportJobBridge {
@@ -30,7 +29,7 @@ internal object ReportJobBridge {
             return ParcelFileDescriptor.open(draft, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
                 draft.bufferedWriter().use { writer ->
                     check(draft.delete()) { "无法准备报告快照" }
-                    writer.write(input.encode().toString())
+                    input.writeTo(writer)
                 }
                 val args = Bundle().apply { putParcelable("input", fd); putInt("ticket", ticket) }
                 checkNotNull(SettingsTransport.call(ctx, START, owner, args)) { "言外未确认接收报告任务" }
@@ -48,9 +47,7 @@ internal object ReportJobBridge {
             when (method) {
                 START -> {
                     val fd = requireNotNull(BundleCompat.getParcelable(args, "input", ParcelFileDescriptor::class.java))
-                    val input = ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader(Charsets.UTF_8).use {
-                        ReportInput.decode(JSONObject(it.readText()))
-                    }
+                    val input = ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader(Charsets.UTF_8).use(ReportInput::readFrom)
                     ReportJobs.submit(ctx, owner, ticket, input)
                 }
                 CANCEL -> ReportJobs.cancel(ctx, owner, ticket)

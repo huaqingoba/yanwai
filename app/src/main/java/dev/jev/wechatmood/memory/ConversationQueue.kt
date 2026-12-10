@@ -40,6 +40,19 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
     fun refreshIncomplete(sources: Map<Long, MemoryMessage>) = copy(sent = sent.completedBy(sources[sent.id]),
         before = before?.completedBy(sources[before.id]), after = after?.completedBy(sources[after.id]))
 
+    /** Keep capture-only authorship and adjacency evidence when using the verified database original. */
+    fun withDatabaseRows(rows: Map<Long, ContactSample>): ContactSample {
+        if (sent.id !in rows && before?.id !in rows && after?.id !in rows) return this
+        fun original(local: MemoryMessage): MemoryMessage {
+            val db = rows[local.id]?.sent ?: return local
+            if (db.time != local.time || db.speaker != local.speaker) return db
+            return db.copy(previousId = local.previousId, candidateBeforeEdit = db.candidateBeforeEdit ?:
+                local.candidateBeforeEdit?.takeIf { db.text == local.text })
+        }
+        return copy(sent = original(sent), before = before?.let(::original), after = after?.let(::original),
+            authored = authored && rows[sent.id]?.authored != false)
+    }
+
     fun withoutNeighbors(ids: Set<Long>): ContactSample {
         if (before?.id !in ids && after?.id !in ids) return this
         return copy(before = before?.takeUnless { it.id in ids }, after = after?.takeUnless { it.id in ids })

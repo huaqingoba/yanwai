@@ -3,17 +3,16 @@ package dev.jev.wechatmood.memory
 import dev.jev.wechatmood.hook.MessageMetadata
 import dev.jev.wechatmood.reply.FilledReplyEvidence
 import dev.jev.wechatmood.reply.ReplyHistoryQuery
+import dev.jev.wechatmood.reply.ChatHistoryUnavailable
 import dev.jev.wechatmood.voice.VoiceSource
 import java.util.concurrent.CancellationException
 
 internal object TidyHistoryReader {
     const val CHAT_COUNT_SQL = "SELECT COUNT(*), MAX(msgId) FROM message WHERE talker = ?"
 
-    data class Result(val rows: List<ContactSample>, val available: Boolean, val chatCount: Long? = null, private val sizeRows: List<TidySize>? = null) {
-        fun sizes(track: LearningTrack) = TidySizePage(sizeRows ?: rows.map { TidySize.of(it.sent, track, it.authored) }, available, chatCount)
-
-        fun including(other: List<ContactSample>, limit: Int) = if (other.isEmpty()) this else
-            copy(rows = (rows + other).distinctBy { it.sent.id }.sortedByDescending { it.sent.id }.take(limit))
+    data class Result(val rows: List<ContactSample>, val available: Boolean, val chatCount: Long? = null,
+        private val sizeRows: List<TidySize>? = null, val failure: String? = null) {
+        fun sizes(track: LearningTrack) = TidySizePage(sizeRows ?: rows.map { TidySize.of(it.sent, track, it.authored) }, available, chatCount, failure)
     }
 
     fun read(talker: String, track: LearningTrack, limit: Int, reserved: Set<Long>, source: ReplyHistoryQuery,
@@ -35,7 +34,9 @@ internal object TidyHistoryReader {
             checkActive()
             val page = try { source.query(sql, arrayOf(talker, after.toString(), upper.toString())) }
                 catch (e: CancellationException) { throw e }
-                catch (_: Exception) { return result(false) }
+                catch (e: Exception) {
+                    return result(false).copy(failure = ChatHistoryUnavailable.PERMISSION.takeIf { ChatHistoryUnavailable.denied(e) })
+                }
             if (page.isEmpty()) break
             if (page.any { it.talker != talker || it.messageId <= after || it.messageId > upper }) return result(false)
             for (row in samples(talker, track, page, reserved, fills, voiceText)) {

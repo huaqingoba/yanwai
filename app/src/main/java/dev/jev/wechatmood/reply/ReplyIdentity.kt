@@ -48,14 +48,18 @@ data class ReplyIdentityOwner(val epoch: String, val account: String?, val talke
 
 /** Same exact-message verification and database-path hash as the analysis cache. No nickname lookup. */
 object ReplyAccountIdentity {
-    fun resolve(page: ReplyContext, sources: List<Pair<String, ReplyHistoryQuery>>): String? {
+    fun resolve(page: ReplyContext, sources: List<Pair<String, ReplyHistoryQuery>>): String? =
+        verified(page, sources, { it })?.first
+
+    internal fun <T> verified(page: ReplyContext, sources: List<Pair<String, T>>, query: (T) -> ReplyHistoryQuery,
+        onFailure: (Throwable) -> Unit = {}): Pair<String, T>? {
         val anchor = page.historyAnchor?.takeIf { it.id > 0 && it.time > 0 } ?: return null
-        return sources.mapNotNull { (account, source) -> runCatching {
-            val record = source.query("SELECT * FROM message WHERE talker = ? AND msgId = ? LIMIT 1",
+        val matches = sources.filter { (account, source) -> runCatching {
+            val record = query(source).query("SELECT * FROM message WHERE talker = ? AND msgId = ? LIMIT 1",
                 arrayOf(page.talker, anchor.id.toString())).singleOrNull()
-            account.takeIf { it.matches(Regex("[0-9a-f]{64}")) && record != null &&
-                record.talker == page.talker && anchor.matches(record) }
-        }.getOrNull() }.distinct().singleOrNull()
+            account.matches(Regex("[0-9a-f]{64}")) && record != null && record.talker == page.talker && anchor.matches(record)
+        }.onFailure(onFailure).getOrDefault(false) }
+        return matches.firstOrNull()?.takeIf { first -> matches.all { it.first == first.first } }
     }
 }
 

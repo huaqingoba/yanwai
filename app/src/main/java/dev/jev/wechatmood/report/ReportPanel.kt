@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.Toast
 import dev.jev.wechatmood.hook.AppDialog
-import dev.jev.wechatmood.reply.ReplyContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,11 +63,11 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
         }
     }
 
-    fun press(range: ReportRange, page: ReplyContext? = null, onAccepted: () -> Unit = {}) {
+    fun press(range: ReportRange, history: ReportHistory? = null, onAccepted: () -> Unit = {}) {
         if (!visible() || controls?.isShowing == true) return
         val ticket = state.getInt("ticket")
         fun submit() {
-            ReportSubmission.start(activity.applicationContext, talker, account, range, ticket, page)
+            ReportSubmission.start(activity.applicationContext, talker, account, range, ticket, history)
             onAccepted()
         }
         fun command(method: String) {

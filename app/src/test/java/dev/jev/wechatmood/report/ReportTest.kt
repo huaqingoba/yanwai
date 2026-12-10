@@ -1,8 +1,6 @@
 package dev.jev.wechatmood.report
 
 import dev.jev.wechatmood.hook.MessageMetadata
-import dev.jev.wechatmood.reply.ReplyContext
-import dev.jev.wechatmood.reply.ReplyHistory
 import dev.jev.wechatmood.reply.ReplyHttpClient
 import dev.jev.wechatmood.reply.ReplyMessage
 import dev.jev.wechatmood.reply.ReplyRequestFailure
@@ -28,10 +26,9 @@ class ReportTest {
     @get:Rule val temp = TemporaryFolder()
     private val recent = ReportRange.fixed[1]
     private val first = 9007199254740993L
-    private fun page(n: Int) = ReplyContext("friend", (0 until n).map {
+    private fun sample(n: Int = 10, range: ReportRange = recent) = ReportSample("friend", range, n, (0 until n).map {
         ReplyMessage(first + it, if (it % 2 == 0) "我" else "对方", 1000L + it, "原文 $it")
-    })
-    private fun sample(n: Int = 10) = ReportSample.select(page(n), recent)
+    }.takeLast(range.actual(n)))
     private fun refs() = JSONArray().put(first.toString()).put((first + 1).toString())
     private fun claim() = JSONObject().put("text", "双方确认了时间").put("evidence_ids", refs())
     private fun score(value: Int) = JSONObject().put("score", value).put("basis", "对方回应了邀约").put("evidence_ids", refs())
@@ -57,19 +54,22 @@ class ReportTest {
         val rows = (1..5010).map(::row).reversed() + row(1) + listOf(
             row(5011).copy(talker = "another"), row(5012).copy(type = 47), row(0),
             row(5013).copy(content = "member:\n"), row(5014).copy(content = "member:\n$long"))
-        val page = ReplyHistory.reportPage(room, rows)
-        assertEquals(5011, page.messages.size)
-        assertEquals(listOf(1L, 5014L), listOf(page.messages.first().id, page.messages.last().id))
-        assertTrue(page.messages.first().speaker.contains("member"))
-        assertEquals(long, page.messages.last().text)
-        assertEquals(5014000L, page.messages.last().time)
-        for (range in ReportRange.fixed + ReportRange.custom("5000")!!) {
-            val selected = ReportSample.select(page, range)
-            assertEquals(range.requested ?: 5011, selected.messages.size)
-            assertEquals(page.messages.last(), selected.messages.last())
-            assertTrue(range.optionLabel(page.messages.size).contains("可用 ${selected.messages.size} 条"))
+        withReportHistory(room, rows) { history, _ ->
+            val all = history.read(ReportRange.fixed.last())
+            assertEquals(5014, history.total)
+            assertEquals(5011, all.messages.size)
+            assertEquals(listOf(1L, 5014L), listOf(all.messages.first().id, all.messages.last().id))
+            assertTrue(all.messages.first().speaker.contains("member"))
+            assertEquals(long, all.messages.last().text)
+            assertEquals(5014000L, all.messages.last().time)
+            for (range in ReportRange.fixed + ReportRange.custom("5000")!!) {
+                val selected = history.read(range)
+                assertEquals(range.requested?.minus(2) ?: 5011, selected.messages.size)
+                assertEquals(all.messages.last(), selected.messages.last())
+                assertTrue(range.optionLabel(history.total).contains("聊天记录共 5014 条"))
+            }
         }
-        assertEquals("最近 300 条（本屏只有 42 条）", recent.optionLabel(42))
+        assertEquals("最近 300 条（聊天记录共 42 条）", recent.optionLabel(42))
         assertEquals(42, sample(42).messages.size)
         assertEquals(1, ReportRange.custom("1")!!.requested)
         assertEquals("custom", ReportRange.custom("300")!!.key)
@@ -83,9 +83,10 @@ class ReportTest {
         val group = "room@chatroom"
         val rows = listOf(MessageMetadata(1, 0, "我:\n哪天见", group, 7, 20),
             MessageMetadata(1, 1, "周六", group, 8, 30), MessageMetadata(1, 0, "member:\n好的", group, 10, 40))
-        val page = ReplyHistory.reportPage(group, rows)
-        assertEquals(listOf("群成员 · 我", "我", "群成员 · member"), page.messages.map { it.speaker })
-        val selection = ReportSample.select(page, ReportRange.custom("2")!!)
+        val selection = withReportHistory(group, rows) { history, _ ->
+            assertEquals(listOf("群成员 · 我", "我", "群成员 · member"), history.read(ReportRange.fixed.last()).messages.map { it.speaker })
+            history.read(ReportRange.custom("2")!!)
+        }
         val payload = ReportAnalyzer.payload(selection, ReplySettings.empty())
         val user = JSONObject(payload.getJSONArray("messages").getJSONObject(1).getString("content"))
         assertTrue(user.getBoolean("group_chat"))
@@ -97,7 +98,7 @@ class ReportTest {
 
     @Test fun shortSelectionsSaveTheReasonWithoutCredentialsOrATransportCall() = runBlocking {
         val http = ReplyHttpClient(Call.Factory { error("unexpected HTTP request") })
-        for (selection in listOf(sample(0), sample(9), ReportSample.select(page(300), ReportRange.custom("1")!!))) {
+        for (selection in listOf(sample(0), sample(9), sample(300, ReportRange.custom("1")!!))) {
             val result = ReportAnalyzer.analyze(selection, "对方", ReplySettings.empty(), http)
             val json = result.toJson()
             assertTrue(result.insufficient && json.getBoolean("insufficient"))

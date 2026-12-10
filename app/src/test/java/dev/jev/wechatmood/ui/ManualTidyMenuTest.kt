@@ -20,7 +20,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
-import java.util.concurrent.TimeoutException
 
 class ManualTidyMenuTest {
     private val source = File("src/main/java/dev/jev/wechatmood/ui/ManualTidyMenu.kt").readText()
@@ -31,7 +30,7 @@ class ManualTidyMenuTest {
 
     @Test fun popupItemsDisplayPriceAndTokensAndSeparateResumeFromAll() {
         val limit = 10
-        val estimate = TidyChoices(messages.map { TidySize.of(it.sent, track) }, emptyList(), track).estimate(limit, true)
+        val estimate = TidyChoices(messages.map { TidySize.of(it.sent, track) }, emptyList(), track).estimate(limit)
         val price = ModelPrice("chat", PriceCurrency.USD, 4.0, outputPerMillion = 80.0)
         val title = tidyRangeTitle(limit, estimate.label(price, costFirst = true))
         assertTrue(title.startsWith("最近 10 条 · $"))
@@ -48,42 +47,25 @@ class ManualTidyMenuTest {
         assertTrue(source.contains(".setPositiveButton(RETRY)"))
     }
 
-    @Test fun localRangesExecuteWhileHistoryEstimateWaitsTimesOutOrFails() = runBlocking {
+    @Test fun recentRangesTryHistoryAndTheExplicitQueueActionWorksWhileItLoads() = runBlocking {
         val queue = ConversationQueue().append(15, messages)
-        for (timeout in listOf(false, true)) {
+        for (available in listOf(false, true)) {
             val gate = CompletableDeferred<Unit>()
-            var local: TidyChoices? = null
+            var published: TidyChoices? = null
             val load = async(start = CoroutineStart.UNDISPATCHED) {
-                runCatching {
-                    TidyChoices.load(messages.map { TidySize.of(it.sent, track) }, track, readPage = {
-                        gate.await()
-                        if (timeout) throw TimeoutException()
-                        TidySizePage(emptyList(), false)
-                    }) { choices, hasHistory ->
-                        assertFalse(hasHistory)
-                        local = choices
-                    }
-                }.isFailure
-            }
-            fun selectLocal() {
-                for (n in listOf(10, 20, 50, 100, 0)) {
-                    assertTrue(ManualTidy.queueOnly(n))
-                    val estimate = requireNotNull(local).estimate(n, queueOnly = true)
-                    val work = ManualTidy(queue.flush(n), emptyList())
-                    val submitted = work.batch(20, track)
-                    assertEquals(if (n == 10) 10 else 15, submitted.samples.size)
-                    assertEquals(submitted.samples.size, estimate.count)
-                    assertEquals(0, work.finished(submitted).count)
-                }
+                TidyChoices.load(messages.map { TidySize.of(it.sent, track) }, track, readPage = {
+                    gate.await()
+                    TidySizePage(listOf(TidySize.of(messages.first().sent, track)), available)
+                }) { choices, _ -> published = choices }
             }
             assertFalse(load.isCompleted)
-            selectLocal()
+            val queued = ManualTidy(queue.flush(0), emptyList()).batch(20, track)
+            assertEquals(15, queued.samples.size)
+            assertEquals(queued.samples.size, requireNotNull(published).estimate(0).count)
             gate.complete(Unit)
-            assertTrue(load.await())
-            selectLocal()
+            assertEquals(listOf(if (available) 1L else 15L), load.await().recentIds(1))
         }
-        assertTrue(source.contains("select(limit, queueOnly = limit == 0 || (local && !historyReady))"))
-        assertTrue(source.contains("putBoolean(\"recent\", limit != 0 && !queueOnly)"))
+        assertTrue(source.contains("putBoolean(\"recent\", limit != 0)"))
     }
 
     @Test fun allRangeUsesDatabaseTotalAndOnlyAsksForMultiplePricedWindows() {

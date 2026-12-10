@@ -5,13 +5,13 @@ import android.widget.Toast
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.hook.MessageSniffer
 import dev.jev.wechatmood.hook.ReplyDatabaseHistory
-import dev.jev.wechatmood.reply.ReplyContext
+import dev.jev.wechatmood.reply.ChatHistoryUnavailable
 import dev.jev.wechatmood.usage.UsageScope
-import dev.jev.wechatmood.voice.VoiceState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -30,29 +30,22 @@ internal object ReportSubmission {
         }
     }
 
-    /** Runs synchronously up to freezing the adapter. No drawer, window or Activity is kept by the upload. */
-    fun start(context: Context, talker: String, account: String?, range: ReportRange, ticket: Int, page: ReplyContext?) {
+    /** Capture the chat identity before navigation. All database and handoff work runs off the UI thread. */
+    fun start(context: Context, talker: String, account: String?, range: ReportRange, ticket: Int, history: ReportHistory?) {
         val app = context.applicationContext
         val owner = ReportJobBridge.owner(account, talker)
         if (!preparing.add(owner)) return
         scope.launch {
             try {
-                val source = page ?: MessageSniffer.reportPage(talker, freezeOnClick = true)
+                val source = history ?: MessageSniffer.reportAnchor(talker).let { anchor ->
+                    withContext(Dispatchers.IO) { ReplyDatabaseHistory.reportHistory(anchor) }
+                }
                 val result = withContext(Dispatchers.IO) {
-                    check(source.talker == talker)
-                    // Pausing WeChat rotates the UI epoch. From here only the frozen anchor and original
-                    // database may enrich the snapshot, even if a different account is now in front.
-                    val verified = account?.let { ReplyDatabaseHistory.replyAccount(source) }
-                    check(verified == null || verified == account)
-                    val usage = UsageScope.host(verified, talker, "关系分析报告")
-                    val sample = ReportSample.select(source, range)
-                    val prepared = if (verified == null || sample.messages.size < ReportAnalyzer.MIN_MESSAGES) sample else {
-                        sample.copy(messages = sample.messages.map { message ->
-                            val text = message.voice?.let { ReplyDatabaseHistory.voiceRecord(it, null, verified) }?.let(ReplyDatabaseHistory::voiceText)
-                            if (text == null) message else message.copy(text = text, voiceState = VoiceState.READY)
-                        })
-                    }
-                    ReportJobBridge.submit(app, owner, ticket, ReportInput(prepared, usage))
+                    if (source.talker != talker || source.account != account)
+                        throw ChatHistoryUnavailable("聊天账号已变化，请重新打开面板")
+                    val usage = UsageScope.host(source.account, talker, "关系分析报告")
+                    val sample = source.read(range) { ensureActive() }
+                    ReportJobBridge.submit(app, owner, ticket, ReportInput(sample, usage))
                 }
                 val message = when {
                     result.getString("phase") in setOf(ReportPhase.FAILED.name, ReportPhase.CANCELLED.name) -> result.getString("detail")
@@ -61,6 +54,7 @@ internal object ReportSubmission {
                 }
                 Toast.makeText(app, message, Toast.LENGTH_LONG).show()
             } catch (e: CancellationException) { throw e }
+            catch (e: ChatHistoryUnavailable) { Toast.makeText(app, e.message, Toast.LENGTH_LONG).show() }
             catch (e: Exception) {
                 MoodLog.w("REPORT_HANDOFF_FAILED ${e.javaClass.simpleName}")
                 Toast.makeText(app, "报告提交未确认，请在原聊天面板查看状态后重试", Toast.LENGTH_LONG).show()

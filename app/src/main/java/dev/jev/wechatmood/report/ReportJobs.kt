@@ -75,7 +75,7 @@ internal object ReportJobs {
         val draft = work(ctx, run)
         draft.dir.mkdirs()
         try {
-            ReportWork.write(draft.input, input.encode().toString())
+            ReportWork.write(draft.input, input::writeTo)
             register(ctx, owner, run)
         } catch (e: Exception) {
             if (run(ctx, owner)?.id != id) draft.dir.deleteRecursively()
@@ -196,7 +196,7 @@ internal object ReportJobs {
         try {
             progress(ctx, owner, ticket)
             if (!draft.result.isFile) {
-                val input = ReportInput.decode(JSONObject(draft.input.readText()))
+                val input = draft.input.bufferedReader().use(ReportInput::readFrom)
                 val config = settings(ctx)
                 if (run.count >= ReportAnalyzer.MIN_MESSAGES) {
                     if (!config.isConfigured) throw ReportProblem(MISSING_SETTINGS)
