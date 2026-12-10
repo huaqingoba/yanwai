@@ -29,6 +29,7 @@ import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.Diagnostics
 import dev.jev.wechatmood.core.SettingsProvider
 import dev.jev.wechatmood.databinding.ActivityMainBinding
+import dev.jev.wechatmood.reply.ReplyKnowledgeMode
 import dev.jev.wechatmood.updates.UpdateNotice
 import dev.jev.wechatmood.ui.ProbeState
 import dev.jev.wechatmood.ui.SetupPresenter
@@ -323,6 +324,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
+        val knowledgeOption = ReplyKnowledgeMode.global(prefs.all).option
+        if (binding.knowledgeMode.text.toString() != knowledgeOption) binding.knowledgeMode.setText(knowledgeOption, false)
         syncingSwitches = true
         binding.switchExplore.isChecked = prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false)
         syncingSwitches = false
@@ -473,6 +476,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindDisplaySettings() {
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
+        binding.knowledgeMode.setSimpleItems(ReplyKnowledgeMode.entries.map { it.option }.toTypedArray())
+        binding.knowledgeMode.setOnItemClickListener { _, _, position, _ ->
+            val mode = ReplyKnowledgeMode.entries[position]
+            if (!SettingsProvider.save(this) { putInt(ReplyKnowledgeMode.KEY, mode.id) }) {
+                binding.knowledgeMode.setText(ReplyKnowledgeMode.global(prefs.all).option, false)
+                Toast.makeText(this, "知识库档位保存失败，请重试", Toast.LENGTH_SHORT).show()
+            }
+        }
         fun showOpacity(value: Int) {
             binding.cardOpacityValue.text = "卡片不透明度：$value%"
             ViewCompat.setStateDescription(binding.cardOpacity, "$value%")

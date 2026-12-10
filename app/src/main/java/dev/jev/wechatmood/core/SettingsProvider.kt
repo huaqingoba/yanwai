@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Process
+import dev.jev.wechatmood.reply.ReplyKnowledgeMode
 import java.util.UUID
 
 /** Settings bridge restricted to this app and WeChat, where the model requests run. */
@@ -62,6 +63,8 @@ class SettingsProvider : ContentProvider() {
                 // 面板「累计」：读/写这个聊天的采集开关；2.7.7 只有会话级 captureSince，不分轨道。
                 "capture_get", "capture_put" ->
                     dev.jev.wechatmood.memory.ContactLearning.dispatchCapture(ctx, caller, method, arg, extras)
+                KnowledgeModeProvider.GET, KnowledgeModeProvider.PUT ->
+                    KnowledgeModeProvider.dispatch(ctx, method, requireNotNull(extras))
                 // 口吻只读通道：宿主生成回复前拿这个联系人的口吻说明；开关关闭时返回空。
                 "style_read" -> dev.jev.wechatmood.memory.MemoryStorage.styleRead(ctx, caller, arg,
                     extras?.getString("talker"))
@@ -122,9 +125,8 @@ class SettingsProvider : ContentProvider() {
                     dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT).forEach { putString(it, prefs.getString(it, "")) }
                 putBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT,
                     prefs.getBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT, false))
-                // 知识库裁剪开关；默认 false，宿主注入整份知识库。
-                putBoolean(dev.jev.wechatmood.reply.ReplyKnowledge.KEY_SELECT,
-                    prefs.getBoolean(dev.jev.wechatmood.reply.ReplyKnowledge.KEY_SELECT, false))
+                // Older running hosts only understand the all-or-nothing selection flag.
+                putBoolean(ReplyKnowledgeMode.LEGACY_SELECT, ReplyKnowledgeMode.global(prefs.all).trimGoutou)
                 // 面板用一个 Int 写「生成条数」；越界或类型不符一律回落到默认值。
                 putInt(dev.jev.wechatmood.reply.ReplySettings.KEY_VARIANT_COUNT,
                     dev.jev.wechatmood.reply.ReplySettings.variantsOf(runCatching {

@@ -5,12 +5,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * 本类只验证「裁剪」这一层的契约，但它同时是「无匹配 / 关闭时注入内容逐字节相同」的验收依据：
- * - 关闭（enabled=false）走 [ReplyKnowledge.loadFor] 的直接返回分支，不经过这里的任何字符串操作；
- * - 无匹配的两种情形（提不出关键词 / 没有段落达标）在 [ReplyKnowledgeSelector.select] 里原样返回输入，
- *   下面用 assertSame 与 payload 级比较双重锁定。
- */
+/** 每组都独立使用这个选择器；无关键词和无达标段落时保留传入的原文。 */
 class ReplyKnowledgeSelectorTest {
     private fun section(title: String, body: String) = "## $title\n$body"
 
@@ -70,6 +65,13 @@ class ReplyKnowledgeSelectorTest {
         val prompt = ReplyProtocol.systemPrompt(picked, 1, ReplyRelationship.UNSPECIFIED)
         assertTrue(prompt.contains("低压力的台阶"))
         assertTrue(picked.length <= 1_600)
+    }
+
+    @Test fun `two matched sections share the character budget including their separator`() {
+        val text = section("周末", "约会吃饭".repeat(50)) + "\n\n" + section("安排", "约会吃饭".repeat(500))
+        val picked = ReplyKnowledgeSelector.select(text, "约会吃饭")
+        assertTrue(picked.contains("## 安排"))
+        assertEquals(1_600, picked.length)
     }
 
     @Test fun `latin keywords are matched case insensitively as whole words`() {

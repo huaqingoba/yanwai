@@ -77,9 +77,11 @@ class ReplyConversationCache(
         val session = synchronized(lock) {
             sessions[key]?.takeIf { nowMs - it.updatedAtMs <= ttlMs && it.turns < maxTurns }
         } ?: return null
+        // A mode change or newly relevant passages can change either group in the system message.
+        val system = ReplyProtocol.systemPrompt(knowledge, settings.variants, key.relationship, context.personalStyle)
+        if (session.messages.first().content != system) return null
         val newMessages = incrementalMessages(session, context.messages) ?: return null
-        val userContent = ReplyProtocol.followUpUserContent(newMessages, draft, direction, knowledge,
-            previous, focusMessageId)
+        val userContent = ReplyProtocol.followUpUserContent(newMessages, draft, direction, previous, focusMessageId)
         val messages = JSONArray()
         for (entry in session.messages) {
             messages.put(JSONObject().put("role", entry.role).put("content", entry.content))
@@ -133,6 +135,7 @@ class ReplyConversationCache(
         if (!enabled || assistantContent.isBlank() || assistantContent.length > MAX_ASSISTANT_CHARS) return
         synchronized(lock) {
             val previous = sessions[key] ?: return
+            if (previous.messages !== continuation.baseMessages) return
             val messages = continuation.baseMessages +
                 MessageEntry("user", continuation.userContent) +
                 MessageEntry("assistant", assistantContent)

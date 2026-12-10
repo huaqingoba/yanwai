@@ -61,7 +61,6 @@ object SettingsSync {
             bundle.getLong(ReplyIdentityProvider.KEY_ROLE_REVISION, 0),
             CardOpacity.load { bundle.getInt(it, CardOpacity.DEFAULT) },
             CardPalette.load { bundle.getString(it) },
-            bundle.getBoolean(SettingsProvider.CONVERSATION_LEARNING),
-            bundle.getBoolean(dev.jev.wechatmood.reply.ReplyKnowledge.KEY_SELECT, false))
+            bundle.getBoolean(SettingsProvider.CONVERSATION_LEARNING))
     }.getOrNull()
 }

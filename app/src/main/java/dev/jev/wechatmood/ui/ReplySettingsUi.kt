@@ -58,31 +58,6 @@ class ReplySettingsUi(private val activity: AppCompatActivity, private val bindi
             }
         }
         binding.testReply.setOnClickListener { test() }
-        // 知识库裁剪开关：只改这一个布尔，关掉即回到「注入整份知识库」。
-        binding.knowledgeSelect.isChecked = prefs.getBoolean(ReplyKnowledge.KEY_SELECT, false)
-        view_syncDescription()
-        binding.knowledgeSelect.setOnCheckedChangeListener { _, enabled ->
-            if (!rendering) {
-                val saved = SettingsProvider.save(activity) { putBoolean(ReplyKnowledge.KEY_SELECT, enabled) }
-                if (saved) {
-                    ModulePrefs.reload(force = true)
-                    SettingsStatus.show(binding.knowledgeSelectStatus,
-                        if (enabled) "已开启：下次生成只注入相关段落。" else "已关闭：下次生成注入整份知识库，与旧版一致。",
-                        R.color.status_success)
-                } else {
-                    rendering = true
-                    binding.knowledgeSelect.isChecked = prefs.getBoolean(ReplyKnowledge.KEY_SELECT, false)
-                    rendering = false
-                    SettingsStatus.show(binding.knowledgeSelectStatus, "保存失败，请重试。", R.color.status_error)
-                }
-                view_syncDescription()
-            }
-        }
-    }
-
-    private fun view_syncDescription() {
-        androidx.core.view.ViewCompat.setStateDescription(binding.knowledgeSelect,
-            if (binding.knowledgeSelect.isChecked) "开启" else "关闭")
     }
 
     private fun showProvider() {
@@ -186,10 +161,10 @@ class ReplySettingsUi(private val activity: AppCompatActivity, private val bindi
         result("使用示例聊天和相关知识资料检测，不读取微信消息。")
         scope.launch {
             try {
-                val knowledge = withContext(Dispatchers.IO) { ReplyKnowledge.load(activity) }
                 val example = ReplyContext("sample", listOf(
                     ReplyMessage(1, "我", System.currentTimeMillis() - 60000, "最近忙完了，周末想出去走走。"),
                     ReplyMessage(2, "对方", System.currentTimeMillis(), "好呀，你有什么想去的地方吗？")))
+                val knowledge = withContext(Dispatchers.IO) { ReplyKnowledge.forChat(activity, example) }
                 val suggestion = ReplyHttpClient().generate(settings, example, "想去公园", "自然简短", knowledge)
                 status("回复连接成功 · 可手动生成", R.color.status_success)
                 val preview = suggestion.parts.mapIndexed { index, text -> "${index + 1}. $text" }.joinToString("\n\n")

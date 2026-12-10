@@ -182,7 +182,7 @@ object ReplyProtocol {
      * 新消息为空表示「同一次对话的重试」，仍要求按同一 JSON 格式重出候选。
      */
     internal fun followUpUserContent(newMessages: List<ReplyMessage>, draft: String,
-        direction: String, knowledge: String = "", previous: String = "", focusMessageId: Long? = null): String {
+        direction: String, previous: String = "", focusMessageId: Long? = null): String {
         val out = OrderedJson()
             .put("action", if (newMessages.isEmpty()) "regenerate" else "continue")
             .put("instruction", if (newMessages.isEmpty())
@@ -190,7 +190,6 @@ object ReplyProtocol {
             else "new_messages 是上次回答之后新增的消息；结合前文重新给出当前最合适的回复，不要重复上一次已给出的候选。")
         if (newMessages.isNotEmpty()) out.put("new_messages", newMessages.map { orderedMessage(it) })
         out.put("focus_message_id", focusMessageId ?: JSONObject.NULL)
-            .putIfNotBlank("reference_knowledge", knowledge.take(2000))
             .put("draft", draft.take(8000))
             .put("direction", direction.take(2000))
             .putIfNotBlank("previous_suggestion", previous.take(2000))

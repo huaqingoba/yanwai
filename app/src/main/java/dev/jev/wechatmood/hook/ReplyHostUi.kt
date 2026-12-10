@@ -1131,13 +1131,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             job = scope.launch {
                 try {
                     if (!verifyAccount()) { window.dismiss(); return@launch }
-                    // 知识库裁剪：开关关闭 / 提不出关键词 / 没有命中段落时，注入内容与旧实现逐字节相同。
-                    val knowledge = withContext(Dispatchers.IO) {
-                        val sample = current.messages.takeLast(24).joinToString("\n") { it.text } +
-                            "\n" + baselineDraft + "\n" + notes
-                        ReplyKnowledge.loadFor(activity, relationship, sample,
-                            dev.jev.wechatmood.core.ModulePrefs.knowledgeSelection)
-                    }
+                    val knowledge = withContext(Dispatchers.IO) { ReplyKnowledge.forChat(activity, current) }
                     // Upload only the prepared evidence, after rechecking configuration, conversation and settings.
                     ensureActive()
                     if (!session.accepts(ticket, MessageSniffer.currentReplyTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply || current.background != composition.background) return@launch

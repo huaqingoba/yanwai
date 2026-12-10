@@ -15,6 +15,8 @@ import android.widget.TextView
 import android.widget.ScrollView
 import android.widget.Toast
 import dev.jev.wechatmood.BuildConfig
+import dev.jev.wechatmood.reply.ChatKnowledgeMode
+import dev.jev.wechatmood.reply.ReplyKnowledgeMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,7 +36,7 @@ object Diagnostics {
         }
     }
 
-    fun collect(context: Context): String = MoodLog.sanitize(buildString {
+    fun collect(context: Context, chatMode: ChatKnowledgeMode? = null): String = MoodLog.sanitize(buildString {
         appendLine("言外运行诊断 ${Date()}")
         appendLine(environment(context))
         appendLine("verifiedSettings=${ModulePrefs.bridgeAvailable} analysisControl=per_conversation_local")
@@ -50,6 +52,18 @@ object Diagnostics {
         }
         appendLine("replyConfigured=${ModulePrefs.replySettings().isConfigured} manualReplyReady=${ModulePrefs.canGenerateReply}")
         appendLine("回复模型：${dev.jev.wechatmood.analysis.AnalysisThinking.description(ModulePrefs.replySettings())}")
+        val mode = if (context.packageName == BuildConfig.APPLICATION_ID)
+            ReplyKnowledgeMode.global(context.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE).all)
+        else chatMode?.effective
+        if (mode == null) appendLine("知识库：当前聊天档位未读取")
+        else {
+            val scope = when {
+                chatMode == null -> "全局"
+                chatMode.chatOverride == null -> "跟随全局"
+                else -> "仅本聊天"
+            }
+            appendLine("知识库（$scope）档位=${mode.id} ${mode.label}  狗头军师=${if (mode.trimGoutou) "裁剪" else "全量"}  关系攻略师=${if (mode.trimGuanxi) "裁剪" else "全量"}")
+        }
         appendLine("bridgeError=${ModulePrefs.lastBridgeError ?: "无已记录错误"}")
         appendLine("--- 当前进程日志（有容量上限，包含重启前保留记录） ---")
         appendLine(MoodLog.read().ifBlank { "尚无记录" })
@@ -88,14 +102,14 @@ object Diagnostics {
             .setNegativeButton("稍后", null).show()
     }
 
-    fun show(activity: Activity) {
-        val report = collect(activity)
+    fun show(activity: Activity, chatMode: ChatKnowledgeMode? = null) {
+        val report = collect(activity, chatMode)
         val view = TextView(activity).apply {
             text = report; textSize = 12f; setTextIsSelectable(true); setPadding(24, 16, 24, 16)
         }
         AlertDialog.Builder(activity).setTitle("运行日志")
             .setView(ScrollView(activity).apply { addView(view) })
-            .setPositiveButton("保存日志文件") { _, _ -> export(activity) }
+            .setPositiveButton("保存日志文件") { _, _ -> export(activity, chatMode) }
             .setNeutralButton("复制全部") { _, _ -> copy(activity, report) }
             .setNegativeButton("关闭", null).show()
     }
@@ -114,8 +128,8 @@ object Diagnostics {
             }
     }
 
-    fun export(activity: Activity) {
-        val report = collect(activity)
+    fun export(activity: Activity, chatMode: ChatKnowledgeMode? = null) {
+        val report = collect(activity, chatMode)
         if (Build.VERSION.SDK_INT < 29) {
             // Android 9 has no permission-free Downloads insertion; retain full selectable text.
             copy(activity, report)
@@ -161,8 +175,8 @@ object Diagnostics {
                     MoodLog.e("LOG_EXPORT_FAILED", it)
                     AlertDialog.Builder(activity).setTitle("文件保存失败")
                         .setMessage("${it.javaClass.simpleName}；可复制完整日志，关键错误也已尝试写入 LSP 日志。")
-                        .setPositiveButton("复制日志") { _, _ -> copy(activity, collect(activity)) }
-                        .setNegativeButton("查看日志") { _, _ -> show(activity) }.show()
+                        .setPositiveButton("复制日志") { _, _ -> copy(activity, report) }
+                        .setNegativeButton("查看日志") { _, _ -> show(activity, chatMode) }.show()
                 }
             }
         }, "yanwai-log-export").start()

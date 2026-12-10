@@ -49,6 +49,23 @@ class ReplyConversationCacheTest {
         assertFalse(continuation.payload.has("max_tokens"))
     }
 
+    @Test fun `a change in either knowledge group starts a fresh prefix and identical knowledge is sent once`() {
+        val cache = ReplyConversationCache()
+        val chat = context("周末有空吗")
+        val key = cache.keyFor(settings, chat, relationship, "")
+        val persona = "狗头军师全文".repeat(500)
+        val firstKnowledge = "$persona\n\n关系组全文"
+        val first = ReplyProtocol.payload(settings, chat, "", "", firstKnowledge, relationship = relationship)
+        cache.recordInitial(key, first, chat, assistant(listOf("有空")))
+        for (changed in listOf("$persona\n\n选中的关系段落", "选中的人设段落\n\n关系组全文"))
+            assertNull(cache.tryContinuation(key, settings, chat, "", "", changed))
+
+        val same = requireNotNull(cache.tryContinuation(key, settings, chat, "", "", firstKnowledge))
+        val messages = same.payload.getJSONArray("messages")
+        assertTrue(messages.getJSONObject(0).getString("content").endsWith(firstKnowledge))
+        assertFalse(JSONObject(messages.getJSONObject(3).getString("content")).has("reference_knowledge"))
+    }
+
     @Test fun `regenerating without new messages asks for a fresh answer`() {
         val cache = ReplyConversationCache()
         val first = context("在吗", "在")

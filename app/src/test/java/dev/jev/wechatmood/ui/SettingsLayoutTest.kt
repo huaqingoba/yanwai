@@ -67,6 +67,18 @@ class SettingsLayoutTest {
         }
     }
 
+    @Test fun knowledgeModeHasOneGlobalDropdownWithItsExplanationOnTheCardDisplayPage() {
+        val nodes = elements("activity_main")
+        val field = nodes.single { it.getAttribute("android:id") == "@+id/knowledgeMode" }
+        val layout = field.parentNode as Element
+        assertEquals("知识库", layout.getAttribute("android:hint"))
+        assertEquals("@+id/aboutPanel", (layout.parentNode as Element).getAttribute("android:id"))
+        assertEquals("none", field.getAttribute("android:inputType"))
+        assertEquals("false", field.getAttribute("android:saveEnabled"))
+        assertTrue(nodes.any { it.getAttribute("android:text") == "档位越高越省 token；裁剪只看当前对话的相关度，裁不动时会自动退回完整内容。" })
+        assertFalse(elements("reply_settings").any { it.getAttribute("android:id").startsWith("@+id/knowledge") })
+    }
+
     @Test fun opacitySliderUsesTheAnalysisCardSectionAndOnePercentSteps() {
         val nodes = elements("activity_main")
         val slider = nodes.single { it.getAttribute("android:id") == "@+id/cardOpacity" }

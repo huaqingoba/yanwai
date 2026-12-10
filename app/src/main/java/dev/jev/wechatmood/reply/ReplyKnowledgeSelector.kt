@@ -1,15 +1,7 @@
 package dev.jev.wechatmood.reply
 
 /**
- * 把整份知识库裁成「本次对话真正相关的片段」。
- *
- * 动机：狗头军师全文 29.5–47K 字符，每次全量塞进 system 让单次输入轻松上两万 token。
- * 这里按当前对话的中文二元组做一次本地检索，只保留高分段，不联网、不引第三方依赖。
- *
- * 与 2.33 的差异（本机必须满足的约束）：**没有命中时必须原样返回整份知识库**，
- * 而不是返回空串。原因是 2.7.7 的「无匹配」有两种情况——关键词为空、或所有段落分数不足——
- * 这两种情况下注入内容必须与开启本功能之前逐字节相同，否则等于悄悄把知识库删了。
- * 只有「确实挑出了相关段落」这一条路径才会缩短注入内容。
+ * 在单组资料中按当前对话的中文二元组和英文词检索。没有达标段落时原样返回这一组。
  */
 object ReplyKnowledgeSelector {
     private const val MAX_CHARS = 1_600
@@ -19,7 +11,7 @@ object ReplyKnowledgeSelector {
 
     /**
      * @param knowledge 整份知识库
-     * @param sample 本次对话样本（越靠后的消息权重越高，只取末尾 4000 字符）
+     * @param sample 本次对话样本，检索使用末尾 4000 字符
      * @return 命中时返回裁剪后的片段；未命中、样本无关键词、或原文本来就不长时，返回 [knowledge] 原文
      */
     fun select(knowledge: String, sample: String): String {
@@ -36,12 +28,12 @@ object ReplyKnowledgeSelector {
         var budget = MAX_CHARS
         for ((text, _) in picked) {
             if (budget <= MIN_SECTION_CHARS) break
-            val chunk = text.take(minOf(text.length, budget))
             if (builder.isNotEmpty()) {
                 if (budget <= 2 + MIN_SECTION_CHARS) break
                 builder.append("\n\n")
                 budget -= 2
             }
+            val chunk = text.take(budget)
             builder.append(chunk)
             budget -= chunk.length
         }

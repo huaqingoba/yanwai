@@ -170,8 +170,6 @@ object ModulePrefs {
     val canGenerateReply get() = session.current?.canGenerateReply == true
     /** 口吻/档案总开关：没连上设置服务时按关闭处理，宿主因此不采集、不注入。 */
     val conversationLearning get() = session.current?.conversationLearning == true
-    /** 知识库裁剪：没连上设置服务时按关闭处理，宿主注入整份知识库。 */
-    val knowledgeSelection get() = session.current?.knowledgeSelection == true
     val exploreMode get() = session.current?.exploreMode == true
     val apiKey get() = session.current?.api?.apiKey.orEmpty()
     fun apiSettings(): ApiSettings = session.current?.api ?: ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "")

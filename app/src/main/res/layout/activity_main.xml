@@ -142,6 +142,10 @@
                 <SeekBar android:id="@+id/cardOpacity" android:layout_width="match_parent" android:layout_height="48dp" android:min="60" android:max="100" android:progress="88" android:contentDescription="卡片不透明度" android:saveEnabled="false" />
                 <TextView style="@style/Yanwai.Caption" android:text="越高越不透，100% 为纯色" />
                 <TextView android:id="@+id/cardOpacityStatus" style="@style/Yanwai.Caption" android:text="拖动立即保存并预览。" android:accessibilityLiveRegion="polite" />
+                <com.google.android.material.textfield.TextInputLayout style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="知识库">
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/knowledgeMode" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:singleLine="false" android:saveEnabled="false" app:simpleItemLayout="@layout/knowledge_mode_option" />
+                </com.google.android.material.textfield.TextInputLayout>
+                <TextView style="@style/Yanwai.Caption" android:text="档位越高越省 token；裁剪只看当前对话的相关度，裁不动时会自动退回完整内容。" />
                 <TextView style="@style/Yanwai.Section" android:layout_marginTop="24dp" android:text="遇到问题" />
                 <TextView style="@style/Yanwai.Body" android:text="先复现一次，再导出日志。问题自行恢复后，也可以查看之前的记录。" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/buttonExportLog" style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:text="导出运行日志" />
@@ -174,7 +178,7 @@
                     <com.google.android.material.button.MaterialButton android:id="@+id/buttonOpenSource" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="查看开源代码 ↗" />
                     <TextView style="@style/Yanwai.Caption" android:layout_marginTop="16dp" android:text="理解多一种可能，不替你下结论。\n模型判断仅供参考。" android:gravity="center" />
                     <TextView style="@style/Yanwai.Section" android:text="回复逻辑来自狗头军师" />
-                    <TextView style="@style/Yanwai.Body" android:text="基于开源项目 goutoujunshi 的回复流程与知识资料。原始知识完整随应用打包，生成时按对方身份选用恋爱、家庭、日常接话等资料，调整口吻并拆成自然短消息。由你配置的模型生成，言外负责上下文和交互适配。" />
+                    <TextView style="@style/Yanwai.Body" android:text="基于开源项目 goutoujunshi 的回复流程与知识资料。原始知识完整随应用打包，生成时按知识库档位发送资料，并结合对方身份调整口吻。由你配置的模型生成，言外负责上下文和交互适配。" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/knowledgeSource" style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:text="了解狗头军师 ↗" />
                     <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="MIT License · Copyright (c) 2026 powerycy\n知识版本：6db7354 · 模型建议仅供参考。" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/knowledgeLicense" style="@style/Yanwai.Button.Text" android:text="查看开源许可" />
