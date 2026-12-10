@@ -31,15 +31,15 @@
         android:layout_height="wrap_content" android:orientation="vertical" />
     <TextView android:id="@+id/usageMonthEmpty" style="@style/Yanwai.Caption" android:text="本月还没有调用记录。" />
 
-    <TextView style="@style/Yanwai.Section" android:text="单价（每百万 token）" />
-    <TextView style="@style/Yanwai.Caption" android:text="只影响费用估算，不影响请求本身。留空即不估算该方向。" />
+    <TextView android:id="@+id/usagePriceSection" style="@style/Yanwai.Section" android:text="单价（每百万 token）" />
+    <TextView style="@style/Yanwai.Caption" android:text="输入和输出单价都需填写，免费请填 0。" />
     <com.google.android.material.textfield.TextInputLayout android:id="@+id/usagePriceModelLayout"
         style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="模型名">
         <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/usagePriceModel"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
-            android:inputType="none" android:saveEnabled="false" />
+            android:inputType="text" android:singleLine="true" android:saveEnabled="false" />
     </com.google.android.material.textfield.TextInputLayout>
     <com.google.android.material.textfield.TextInputLayout style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
@@ -56,26 +56,28 @@
             android:inputType="numberDecimal" android:singleLine="true" android:saveEnabled="false" />
     </com.google.android.material.textfield.TextInputLayout>
     <com.google.android.material.button.MaterialButton android:id="@+id/usageSavePrice"
-        style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:text="保存单价" />
+        style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:enabled="false" android:text="保存单价" />
+    <com.google.android.material.button.MaterialButton android:id="@+id/usageRemovePrice"
+        style="@style/Yanwai.Button.Text" android:enabled="false" android:text="移除单价" />
 
-    <TextView style="@style/Yanwai.Section" android:text="预算" />
-    <TextView style="@style/Yanwai.Caption" android:text="达到预算时在「用量与预算」顶部与首页入口提示；本版不发系统通知。" />
+    <TextView android:id="@+id/usageBudgetSection" style="@style/Yanwai.Section" android:text="预算" />
+    <TextView android:id="@+id/usageBudgetHint" style="@style/Yanwai.Caption" android:text="预算填 0 表示不设上限。" />
     <com.google.android.material.textfield.TextInputLayout style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
-        android:hint="日预算（元）">
+        android:hint="日预算">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/usageBudgetDaily"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="numberDecimal" android:singleLine="true" android:saveEnabled="false" />
     </com.google.android.material.textfield.TextInputLayout>
     <com.google.android.material.textfield.TextInputLayout style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
-        android:hint="月预算（元）">
+        android:hint="月预算">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/usageBudgetMonthly"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="numberDecimal" android:singleLine="true" android:saveEnabled="false" />
     </com.google.android.material.textfield.TextInputLayout>
     <com.google.android.material.button.MaterialButton android:id="@+id/usageSaveBudget"
-        style="@style/Yanwai.Button" android:layout_marginTop="12dp" android:text="保存预算" />
+        style="@style/Yanwai.Button" android:layout_marginTop="12dp" android:enabled="false" android:text="保存预算" />
 
     <TextView android:id="@+id/usageStatus" style="@style/Yanwai.Caption" android:layout_marginTop="12dp"
         android:padding="16dp" android:background="@drawable/status_pill"

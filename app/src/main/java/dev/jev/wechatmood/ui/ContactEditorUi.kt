@@ -17,6 +17,7 @@ import dev.jev.wechatmood.memory.MemoryFact
 import dev.jev.wechatmood.memory.MemoryStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 
@@ -29,26 +30,37 @@ internal class ContactEditorUi(
     private val onSaved: () -> Unit = {},
 ) {
     private var dialog: Editor? = null
-    private var closed = false
+    private var reading: Job? = null
 
-    fun show(track: LearningTrack, title: String) {
-        scope.launch {
-            try {
-                val data = request("memory_edit_get", Bundle().apply { putString("track", track.name) })
-                if (closed || !current()) return@launch
-                val editor = Editor(title)
-                dialog = editor
-                if (track == LearningTrack.STYLE) style(editor, requireNotNull(data.getString("style")))
-                else {
-                    val facts = JSONArray(requireNotNull(data.getString("facts")))
-                    profile(editor, (0 until facts.length()).map { MemoryFact.read(facts.getJSONObject(it)) })
+    fun show(track: LearningTrack, title: String, button: TextView? = null) {
+        val label = if (track == LearningTrack.STYLE) "口吻" else "档案"
+        reading = scope.readContactEditor(track, transport = {
+            store("memory_edit_get", Bundle().apply { putString("track", track.name) })?.let { data ->
+                ContactReadReply(data.getBoolean("enabled", true),
+                    data.getString(if (track == LearningTrack.STYLE) "style" else "facts"))
+            }
+        }, ownsDrawer = current, setEnabled = { enabled ->
+            button?.isEnabled = enabled
+            if (!enabled) {
+                button?.text = "查看"
+                button?.contentDescription = "查看${label}"
+            }
+        }) { result ->
+            when (result) {
+                is ContactRead.Style -> style(Editor(title).also { dialog = it }, result.text)
+                is ContactRead.Profile -> profile(Editor(title).also { dialog = it }, result.facts)
+                ContactRead.Problem.DISABLED -> toast("请先打开「口吻与档案」总开关")
+                ContactRead.Problem.CONNECTION, ContactRead.Problem.FORMAT -> {
+                    val message = if (result == ContactRead.Problem.FORMAT) "${label}数据格式错误" else "${label}暂时不可读，设置服务连接失败"
+                    button?.text = "重试"
+                    button?.contentDescription = "${message}，点按重试"
+                    toast("${message}，请点「${button?.text ?: "查看"}」重试")
                 }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (!closed && current()) toast("读取失败：${e.message ?: "设置服务不可用"}") }
+            }
         }
     }
 
-    fun dismiss() { closed = true; dialog?.dismiss() }
+    fun dismiss() { reading?.cancel(); dialog?.dismiss() }
 
     private suspend fun request(method: String, args: Bundle) = store(method, args) ?: error("设置服务暂时不可用")
 

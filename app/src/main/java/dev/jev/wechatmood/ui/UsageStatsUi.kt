@@ -2,12 +2,16 @@ package dev.jev.wechatmood.ui
 
 import android.view.View
 import android.widget.ArrayAdapter
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.widget.doAfterTextChanged
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.databinding.UsageStatsBinding
+import dev.jev.wechatmood.usage.AmountEdit
 import dev.jev.wechatmood.usage.BudgetConfig
 import dev.jev.wechatmood.usage.BudgetLevel
 import dev.jev.wechatmood.usage.BudgetMeter
@@ -22,10 +26,14 @@ import dev.jev.wechatmood.usage.UsageModel
 import dev.jev.wechatmood.usage.UsagePeriod
 import dev.jev.wechatmood.usage.UsageQuery
 import dev.jev.wechatmood.usage.UsageSnapshot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -40,16 +48,23 @@ import java.util.Locale
 class UsageStatsUi(private val activity: AppCompatActivity, private val binding: UsageStatsBinding,
     private val scope: CoroutineScope) {
     private val zone: ZoneId = ZoneId.systemDefault()
-    private var knownModels: List<String> = emptyList()
+    private val storage = PricingStorage(activity)
     private var prices: Map<String, ModelPrice> = emptyMap()
-    private var rendering = false
+    private var shownModel: String? = null
+    private var shownPrice: ModelPrice? = null
+    private var shownBudget: BudgetConfig? = null
+    private var loading: Job? = null
 
     init {
         binding.usageRefresh.setOnClickListener { load() }
         binding.usageSavePrice.setOnClickListener { savePrice() }
+        binding.usageRemovePrice.setOnClickListener { confirmRemoval() }
         binding.usageSaveBudget.setOnClickListener { saveBudget() }
-        binding.usagePriceModel.setOnItemClickListener { _, _, position, _ ->
-            fillPrice(knownModels.getOrNull(position))
+        binding.usagePriceModel.doAfterTextChanged { fillPrice(it.toString()) }
+        binding.usagePriceModel.setOnItemClickListener { parent, _, position, _ ->
+            val completed = binding.usagePriceModel.text.toString()
+            val selected = selectedPriceModel(position, parent::getItemAtPosition, completed)
+            if (selected != completed) binding.usagePriceModel.setText(selected, false)
         }
     }
 
@@ -64,37 +79,45 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
         val error: String?,
     )
 
-    private fun read(): Frame = runCatching {
-        TokenUsageMonitor.init(activity)
-        val now = LocalDate.now(zone)
-        val month = YearMonth.from(now)
-        val all = UsageFilter()
-        val prices = PricingStorage.prices(activity)
-        val budget = PricingStorage.budget(activity)
-        val today = TokenUsageMonitor.snapshot(UsageQuery(UsagePeriod.TODAY, now, month, now, zone, all), prices, budget)
-        val months = TokenUsageMonitor.snapshot(UsageQuery(UsagePeriod.MONTH, now, month, now, zone, all), prices, budget)
-        Frame(today, months, prices, budget, BudgetNotifier.lastAlert, null)
-    }.getOrElse { Frame(null, null, emptyMap(), BudgetConfig(), null, it.javaClass.simpleName) }
+    private fun read(): Frame {
+        val prices = storage.prices()
+        val budget = storage.budget()
+        return try {
+            TokenUsageMonitor.init(activity)
+            val now = LocalDate.now(zone)
+            val month = YearMonth.from(now)
+            val all = UsageFilter()
+            val today = TokenUsageMonitor.snapshot(UsageQuery(UsagePeriod.TODAY, now, month, now, zone, all), prices, budget)
+            val months = TokenUsageMonitor.snapshot(UsageQuery(UsagePeriod.MONTH, now, month, now, zone, all), prices, budget)
+            Frame(today, months, prices, budget, BudgetNotifier.lastAlert, null)
+        } catch (e: Exception) { Frame(null, null, prices, budget, null, e.javaClass.simpleName) }
+    }
 
-    private fun load() {
-        binding.usageStatus.visibility = View.GONE
+    private fun load(clearStatus: Boolean = true) {
+        if (clearStatus) binding.usageStatus.visibility = View.GONE
         // 顺手重算一次阈值：首页入口的红色提示读的就是 BudgetNotifier.lastAlert。
         BudgetNotifier.checkAsync(activity)
-        scope.launch {
-            val frame = withContext(Dispatchers.IO) { read() }
+        loading?.cancel()
+        loading = scope.launch {
+            val frame = try {
+                withContext(Dispatchers.IO) { read() }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                report("单价或预算暂时不可读，请刷新后重试。", R.color.status_error)
+                return@launch
+            }
             render(frame)
         }
     }
 
     private fun render(frame: Frame) {
-        rendering = true
+        renderForms(frame)
         val today = frame.today
         val month = frame.month
         if (frame.error != null || today == null || month == null) {
             SettingsStatus.show(binding.usageTodayBadge, "用量账本暂时不可读（${frame.error ?: "未知错误"}）", R.color.status_error)
             SettingsStatus.show(binding.usageStatus, "读取失败，可稍后点「刷新用量」重试。", R.color.status_error)
             binding.usageStatus.visibility = View.VISIBLE
-            rendering = false
             return
         }
         SettingsStatus.show(binding.usageTodayBadge,
@@ -115,24 +138,28 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
 
         renderModels(binding.usageTodayModels, binding.usageTodayEmpty, today.models, today)
         renderModels(binding.usageMonthModels, binding.usageMonthEmpty, month.models, month)
+    }
 
-        knownModels = (frame.prices.values.map { it.model } + month.knownModels + today.knownModels)
+    private fun renderForms(frame: Frame) {
+        val knownModels = (frame.prices.values.map { it.model } + frame.month?.knownModels.orEmpty() + frame.today?.knownModels.orEmpty())
             .distinctBy { ModelPrice.normalizeKey(it) }.sortedBy { it.lowercase(Locale.ROOT) }
         binding.usagePriceModel.setAdapter(ArrayAdapter(activity,
             android.R.layout.simple_list_item_1, knownModels))
         prices = frame.prices
-        if (binding.usagePriceModel.text.isNullOrBlank()) {
-            knownModels.firstOrNull()?.let { fillPrice(it) }
-        } else {
-            fillPrice(knownModels.firstOrNull { ModelPrice.normalizeKey(it) == ModelPrice.normalizeKey(binding.usagePriceModel.text.toString()) })
-        }
+        if (binding.usagePriceModel.text.isNullOrBlank()) knownModels.firstOrNull()?.let { binding.usagePriceModel.setText(it, false) }
+        fillPrice(binding.usagePriceModel.text.toString())
         val budget = frame.budget
-        binding.usageBudgetDaily.setText(amountText(budget.dailyLimit))
-        binding.usageBudgetMonthly.setText(amountText(budget.monthlyLimit))
-        rendering = false
+        binding.usageBudgetSection.text = "预算（${budget.currency.code}）"
+        binding.usageBudgetHint.text = "预算填 0 表示不设上限。超支提醒已${if (budget.notifyOnExceed) "开启" else "关闭"}。"
+        fillAmount(binding.usageBudgetDaily, shownBudget?.dailyLimit ?: 0.0, budget.dailyLimit ?: 0.0, shownBudget != null)
+        fillAmount(binding.usageBudgetMonthly, shownBudget?.monthlyLimit ?: 0.0, budget.monthlyLimit ?: 0.0, shownBudget != null)
+        shownBudget = budget
+        binding.usageSavePrice.isEnabled = true
+        binding.usageSaveBudget.isEnabled = true
     }
 
     private fun alertText(frame: Frame): String? {
+        if (!frame.budget.notifyOnExceed) return null
         val meters = frame.today?.budgetMeters.orEmpty()
         val exceeded = meters.filter { it.level == BudgetLevel.EXCEEDED }.map { meterLine(it) }
         val warn = meters.filter { it.level == BudgetLevel.WARNING }.map { meterLine(it) }
@@ -193,77 +220,86 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
             " · 缓存命中 ${tokens(cached)}（${String.format(Locale.US, "%.0f", cached * 100.0 / input)}%）"
         }
 
-    private fun amountText(value: Double?): String =
-        if (value == null || value <= 0.0) "" else String.format(Locale.US, "%.2f", value)
-
-    private fun fillPrice(model: String?) {
-        val key = model ?: return
-        if (!binding.usagePriceModel.text.isNullOrBlank() &&
-            ModelPrice.normalizeKey(binding.usagePriceModel.text.toString()) != ModelPrice.normalizeKey(key)) {
-            // 用户正在自己输入模型名时不要覆盖。
-            return
+    private fun fillAmount(field: EditText, before: Double?, after: Double?, keepDraft: Boolean) {
+        fun text(value: Double?) = value?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }.orEmpty()
+        val draft = field.text.toString()
+        if (!keepDraft || draft == text(before) || (before != null && AmountEdit(draft, before).value == before)) {
+            field.setText(text(after))
+            field.error = null
         }
-        binding.usagePriceModel.setText(key, false)
-        val price = prices[ModelPrice.normalizeKey(key)]
-        binding.usagePriceInput.setText(price?.let { unitText(it.inputPerMillion) } ?: "")
-        binding.usagePriceOutput.setText(price?.let { unitText(it.outputPerMillion) } ?: "")
     }
 
-    private fun unitText(value: Double): String =
-        if (value <= 0.0) "" else ModelPrice.formatUnit(value)
+    private fun fillPrice(model: String) {
+        val key = ModelPrice.normalizeKey(model)
+        val price = prices[key]
+        val keepDraft = key == shownModel
+        fillAmount(binding.usagePriceInput, shownPrice?.inputPerMillion, price?.inputPerMillion, keepDraft)
+        fillAmount(binding.usagePriceOutput, shownPrice?.outputPerMillion, price?.outputPerMillion, keepDraft)
+        binding.usagePriceSection.text = "单价（${(price?.currency ?: PriceCurrency.CNY).code} / 每百万 token）"
+        binding.usageRemovePrice.isEnabled = price != null
+        shownModel = key
+        shownPrice = price
+    }
+
+    private fun amountEdit(field: EditText, original: Double?): AmountEdit =
+        AmountEdit(field.text.toString(), original).also {
+            field.error = if (it.value == null) "请输入大于或等于 0 的有限数字" else null
+        }
 
     private fun savePrice() {
-        if (rendering) return
         val model = binding.usagePriceModel.text?.toString()?.trim().orEmpty()
         if (model.isEmpty()) {
             report("请先填写或选择模型名。", R.color.status_error)
             return
         }
-        val input = binding.usagePriceInput.text?.toString()?.trim()?.toDoubleOrNull() ?: 0.0
-        val output = binding.usagePriceOutput.text?.toString()?.trim()?.toDoubleOrNull() ?: 0.0
-        if (input < 0.0 || output < 0.0) {
-            report("单价不能为负。", R.color.status_error)
-            return
-        }
-        if (input <= 0.0 && output <= 0.0) {
-            PricingStorage.removePrice(activity, model)
-            report("已移除 $model 的单价。", R.color.status_success)
-        } else {
-            PricingStorage.savePrice(activity, ModelPrice(model = model, currency = PriceCurrency.CNY,
-                inputPerMillion = input, outputPerMillion = output))
-            report("已保存 $model 的单价：输入 ${ModelPrice.formatUnit(input)} / 输出 ${ModelPrice.formatUnit(output)}。",
-                R.color.status_success)
-        }
-        load()
+        val input = amountEdit(binding.usagePriceInput, shownPrice?.inputPerMillion)
+        val output = amountEdit(binding.usagePriceOutput, shownPrice?.outputPerMillion)
+        if (input.value == null || output.value == null) return
+        persist("已保存 $model 的单价。") { storage.savePrice(model, input, output) }
+    }
+
+    private fun confirmRemoval() {
+        val model = shownPrice?.model ?: return
+        MaterialAlertDialogBuilder(activity)
+            .setTitle("移除 $model 的单价？")
+            .setMessage("输入、输出、缓存单价和分时规则将一并移除。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("移除单价") { _, _ ->
+                persist("已移除 $model 的单价。") {
+                    storage.removePrice(model)
+                    shownModel = null
+                }
+            }.show()
     }
 
     private fun saveBudget() {
-        if (rendering) return
-        val daily = parseAmount(binding.usageBudgetDaily.text?.toString())
-        val monthly = parseAmount(binding.usageBudgetMonthly.text?.toString())
-        if (daily == INVALID || monthly == INVALID) {
-            report("预算请填数字，留空表示不设上限。", R.color.status_error)
-            return
-        }
-        PricingStorage.saveBudget(activity, BudgetConfig(PriceCurrency.CNY,
-            daily.takeIf { it > 0.0 }, monthly.takeIf { it > 0.0 }, true))
-        report("预算已保存。", R.color.status_success)
-        load()
+        val budget = shownBudget ?: return
+        val daily = amountEdit(binding.usageBudgetDaily, budget.dailyLimit ?: 0.0)
+        val monthly = amountEdit(binding.usageBudgetMonthly, budget.monthlyLimit ?: 0.0)
+        if (daily.value == null || monthly.value == null) return
+        persist("预算已保存。") { storage.saveBudget(daily, monthly) }
     }
 
-    private fun parseAmount(raw: String?): Double {
-        val text = raw?.trim().orEmpty()
-        if (text.isEmpty()) return 0.0
-        val value = text.toDoubleOrNull() ?: return INVALID
-        return if (value < 0.0) INVALID else value
+    private fun persist(message: String, write: () -> Unit) {
+        try {
+            write()
+        } catch (_: JSONException) {
+            report("原始记录格式异常，已保留原文，本次未写入。", R.color.status_error)
+            return
+        } catch (e: Exception) {
+            report(e.localizedMessage ?: "保存失败，请刷新后重试。", R.color.status_error)
+            return
+        }
+        report(message, R.color.status_success)
+        load(clearStatus = false)
     }
 
     private fun report(message: String, color: Int) {
         SettingsStatus.show(binding.usageStatus, message, color)
         binding.usageStatus.visibility = View.VISIBLE
     }
-
-    private companion object {
-        const val INVALID = -1.0
-    }
 }
+
+// Material can report no position in accessibility mode after it has already completed the text.
+internal fun selectedPriceModel(position: Int, itemAt: (Int) -> Any?, completedText: String): String =
+    (if (position >= 0) itemAt(position) as? String else null) ?: completedText

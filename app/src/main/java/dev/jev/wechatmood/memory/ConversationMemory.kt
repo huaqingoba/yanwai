@@ -156,7 +156,8 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
         fun read(raw: String?): MemoryBook {
             if (raw == null) return MemoryBook()
             val j = JSONObject(raw)
-            val facts = j.getJSONArray("facts").objects().map(MemoryFact::read)
+            val array = j.getJSONArray("facts")
+            val facts = (0 until array.length()).map { MemoryFact.read(array.getJSONObject(it)) }
             val retired = j.getJSONObject("retired")
             return MemoryBook(facts.associateBy { it.key }.toMutableMap(),
                 retired.keys().asSequence().associateWith { retired.getLong(it) }.toMutableMap(),

@@ -31,9 +31,10 @@ internal object BudgetNotifier {
     }
 
     private fun checkNow(context: Context) {
-        val budget = PricingStorage.budget(context)
+        val storage = PricingStorage(context)
+        val budget = storage.budget()
         if (!budget.notifyOnExceed || !budget.hasAnyLimit) { lastAlert = null; return }
-        val prices = PricingStorage.prices(context)
+        val prices = storage.prices()
         if (prices.isEmpty()) { lastAlert = null; return }
 
         val zone = ZoneId.systemDefault()
@@ -43,16 +44,16 @@ internal object BudgetNotifier {
 
         val dayKey = today.toString()
         val daily = meters.firstOrNull { it.label == "今日预算" }
-        if (daily != null && daily.level == BudgetLevel.EXCEEDED && PricingStorage.alertedDay(context) != dayKey) {
-            PricingStorage.markDayAlerted(context, dayKey)
+        if (daily != null && daily.level == BudgetLevel.EXCEEDED && storage.alertedDay() != dayKey) {
+            storage.markDayAlerted(dayKey)
             MoodLog.w("BUDGET_DAILY_EXCEEDED ${PriceFormatter.format(daily.currency, daily.spent)}/" +
                 PriceFormatter.format(daily.currency, daily.limit))
         }
 
         val monthKey = month.toString()
         val monthly = meters.firstOrNull { it.label == "本月预算" }
-        if (monthly != null && monthly.level == BudgetLevel.EXCEEDED && PricingStorage.alertedMonth(context) != monthKey) {
-            PricingStorage.markMonthAlerted(context, monthKey)
+        if (monthly != null && monthly.level == BudgetLevel.EXCEEDED && storage.alertedMonth() != monthKey) {
+            storage.markMonthAlerted(monthKey)
             MoodLog.w("BUDGET_MONTHLY_EXCEEDED ${PriceFormatter.format(monthly.currency, monthly.spent)}/" +
                 PriceFormatter.format(monthly.currency, monthly.limit))
         }

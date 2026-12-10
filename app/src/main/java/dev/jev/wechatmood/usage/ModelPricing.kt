@@ -11,9 +11,16 @@ internal enum class PriceCurrency(val code: String, val symbol: String, val labe
     USD("USD", "$", "美元 ($)");
 
     companion object {
-        fun read(code: String?): PriceCurrency = entries.firstOrNull { it.code == code } ?: CNY
+        fun read(obj: JSONObject): PriceCurrency? =
+            if (obj.has("currency")) entries.firstOrNull { it.code == obj.opt("currency") } else CNY
     }
 }
+
+private fun JSONObject.amount(key: String): Double? =
+    optDouble(key, Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+
+private fun JSONObject.flag(key: String, default: Boolean): Boolean? =
+    if (!has(key)) default else opt(key)?.toString()?.lowercase(Locale.ROOT)?.toBooleanStrictOrNull()
 
 /**
  * Optional time-of-day billing multiplier rule (e.g. 00:30–08:30 at 50%, or 09:00–12:00 at 150%).
@@ -63,15 +70,20 @@ internal data class TimePriceRule(
 
         fun fromJson(obj: JSONObject?): TimePriceRule? {
             if (obj == null) return null
-            val start = obj.optInt("startMinute", 30).coerceIn(0, 1439)
-            val end = obj.optInt("endMinute", 510).coerceIn(0, 1439)
-            val pct = obj.optInt("percent", 100)
-            if (start == end || pct !in MIN_PERCENT..MAX_PERCENT) return null
+            fun integer(key: String, default: Int, range: IntRange): Int? {
+                if (!obj.has(key)) return default
+                val value = obj.optDouble(key, Double.NaN)
+                return value.toInt().takeIf { it in range && it.toDouble() == value }
+            }
+            val start = integer("startMinute", 30, 0..1439) ?: return null
+            val end = integer("endMinute", 510, 0..1439) ?: return null
+            val pct = integer("percent", 100, MIN_PERCENT..MAX_PERCENT) ?: return null
+            if (start == end) return null
             return TimePriceRule(
                 startMinute = start,
                 endMinute = end,
                 percent = pct,
-                useBeijingTime = obj.optBoolean("useBeijingTime", true),
+                useBeijingTime = obj.flag("useBeijingTime", true) ?: return null,
             )
         }
     }
@@ -146,32 +158,25 @@ internal data class ModelPrice(
         }
 
         fun fromJson(obj: JSONObject): ModelPrice? {
-            val model = obj.optString("model", "").trim()
-            if (model.isEmpty()) return null
-            val input = obj.optDouble("input", Double.NaN)
-            val output = obj.optDouble("output", Double.NaN)
-            if (input.isNaN() || output.isNaN() || input < 0.0 || output < 0.0) return null
-            val cached = if (obj.has("cached") && !obj.isNull("cached")) {
-                obj.optDouble("cached", Double.NaN).takeIf { !it.isNaN() && it >= 0.0 }
-            } else null
-
-            val rules = buildList {
-                val arr = obj.optJSONArray("timeRules")
-                if (arr != null) {
-                    for (i in 0 until arr.length()) {
-                        TimePriceRule.fromJson(arr.optJSONObject(i))?.let(::add)
-                    }
-                } else {
-                    // Migrate legacy single offPeak object seamlessly.
-                    val legacy = obj.optJSONObject("offPeak")
-                    if (legacy != null && legacy.optBoolean("enabled", false)) {
-                        TimePriceRule.fromJson(legacy)?.let(::add)
-                    }
+            val model = (obj.opt("model") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val input = obj.amount("input") ?: return null
+            val output = obj.amount("output") ?: return null
+            val cached = if (obj.isNull("cached")) null else obj.amount("cached") ?: return null
+            val rules = when {
+                !obj.isNull("timeRules") -> {
+                    val array = obj.optJSONArray("timeRules") ?: return null
+                    (0 until array.length()).map { TimePriceRule.fromJson(array.optJSONObject(it)) ?: return null }
                 }
+                !obj.isNull("offPeak") -> {
+                    val legacy = obj.optJSONObject("offPeak") ?: return null
+                    val enabled = legacy.flag("enabled", false) ?: return null
+                    if (enabled) listOf(TimePriceRule.fromJson(legacy) ?: return null) else emptyList()
+                }
+                else -> emptyList()
             }
             return ModelPrice(
                 model = model,
-                currency = PriceCurrency.read(obj.optString("currency", PriceCurrency.CNY.code)),
+                currency = PriceCurrency.read(obj) ?: return null,
                 inputPerMillion = input,
                 cachedPerMillion = cached,
                 outputPerMillion = output,
@@ -263,19 +268,14 @@ internal data class BudgetConfig(
         .put("notifyOnExceed", notifyOnExceed)
 
     companion object {
-        fun fromJson(obj: JSONObject?): BudgetConfig {
-            if (obj == null) return BudgetConfig()
-            val daily = if (obj.has("dailyLimit") && !obj.isNull("dailyLimit")) {
-                obj.optDouble("dailyLimit", Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
-            } else null
-            val monthly = if (obj.has("monthlyLimit") && !obj.isNull("monthlyLimit")) {
-                obj.optDouble("monthlyLimit", Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
-            } else null
+        fun fromJson(obj: JSONObject): BudgetConfig? {
+            val daily = if (obj.isNull("dailyLimit")) null else obj.amount("dailyLimit") ?: return null
+            val monthly = if (obj.isNull("monthlyLimit")) null else obj.amount("monthlyLimit") ?: return null
             return BudgetConfig(
-                currency = PriceCurrency.read(obj.optString("currency", PriceCurrency.CNY.code)),
-                dailyLimit = daily,
-                monthlyLimit = monthly,
-                notifyOnExceed = obj.optBoolean("notifyOnExceed", true),
+                currency = PriceCurrency.read(obj) ?: return null,
+                dailyLimit = daily?.takeIf { it > 0.0 },
+                monthlyLimit = monthly?.takeIf { it > 0.0 },
+                notifyOnExceed = obj.flag("notifyOnExceed", true) ?: return null,
             )
         }
     }

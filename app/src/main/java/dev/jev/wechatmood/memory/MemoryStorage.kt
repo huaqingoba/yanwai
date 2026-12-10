@@ -232,10 +232,19 @@ object MemoryStorage {
     }
 
     @Synchronized internal fun dispatchEdit(ctx: Context, uid: Int, account: String?, method: String, args: Bundle): Bundle {
-        check(enabled(ctx)) { "请先打开「口吻与档案」总开关" }
+        if (!enabled(ctx)) {
+            if (method == "memory_edit_get") return Bundle().apply { putBoolean("enabled", false) }
+            error("请先打开「口吻与档案」总开关")
+        }
         val talker = requireNotNull(args.getString("talker"))
-        return edit(ctx, key(uid, account, talker), method, args) {
-            ContactLearning.newContact(uid, requireNotNull(account), talker, args)
+        return try {
+            edit(ctx, key(uid, account, talker), method, args) {
+                ContactLearning.newContact(uid, requireNotNull(account), talker, args)
+            }
+        } catch (e: org.json.JSONException) {
+            if (method != "memory_edit_get") throw e
+            // Binder need not preserve JSONException's type. An enabled reply with no payload is invalid.
+            Bundle().apply { putBoolean("enabled", true) }
         }
     }
 

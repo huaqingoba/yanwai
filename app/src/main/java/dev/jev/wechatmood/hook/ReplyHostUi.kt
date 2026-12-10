@@ -402,18 +402,18 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             }
         }
 
-        fun editContact(track: LearningTrack, title: String) {
+        fun editContact(track: LearningTrack, title: String, button: TextView) {
             if (!ownsDrawer()) return
             if (owner.account.isNullOrBlank()) { toast("账号尚未确认，请重新打开面板"); return }
             contactEditor?.dismiss()
-            contactEditor = ContactEditorUi(activity, drawerScope, ::ownsDrawer, store = { method, args ->
+            contactEditor = ContactEditorUi(activity, drawerScope, { window.isShowing && ownsDrawer() }, store = { method, args ->
                 check(verifyAccount()) { "聊天账号已变化，请重新打开面板" }
                 args.putAll(memoryArgs(track))
                 withContext(Dispatchers.IO) { memoryCall(method, args) }
-            }).also { it.show(track, title) }
+            }).also { it.show(track, title, button) }
         }
-        styleButton.setOnClickListener { editContact(LearningTrack.STYLE, "我的口吻") }
-        profileButton.setOnClickListener { editContact(LearningTrack.PROFILE, "用户档案") }
+        styleButton.setOnClickListener { editContact(LearningTrack.STYLE, "我的口吻", styleButton) }
+        profileButton.setOnClickListener { editContact(LearningTrack.PROFILE, "用户档案", profileButton) }
         fun bindCapture(track: LearningTrack, label: String, button: TextView) {
             fun request(target: Boolean?) {
                 button.isEnabled = false
