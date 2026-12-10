@@ -7,6 +7,25 @@ class ReplyCompositionTest {
     private val context = ReplyContext("alice", listOf(ReplyMessage(1, "对方", 1, "明天见")))
     private val suggestion = ReplySuggestion(listOf("好呀", "明天见"), "回应约定")
 
+    @Test fun `clearing a reply or topic batch keeps its editor settings and allows fresh generation`() {
+        val composer = ReplyComposition(identity = ReplyIdentitySetting(ReplyRelationship.FRIEND), preferredLimit = 30)
+        val page = context.copy(requestedMessages = 30)
+        val key = TopicKey(page.fingerprint, 30, composer.relationship, "", "", "2026-12-10")
+        val topics = (1..5).map { TopicSuggestion("话题$it", "开场$it", "") }
+        assertTrue(composer.acceptTopics(page, topics, key, null))
+        composer.clearResult()
+        assertNull(composer.result)
+        assertFalse(composer.nextTopic(key))
+        assertEquals(ReplyRelationship.FRIEND, composer.relationship)
+        assertEquals(30, composer.historyLimit)
+        assertTrue(composer.accept(page, suggestion, "", null, composer.relationship))
+        composer.select(1)
+        composer.clearResult()
+        assertNull(composer.selectedText)
+        assertEquals(0, composer.selectedPart)
+        assertEquals("", composer.previousText)
+    }
+
     @Test fun `old reply is not a source of contact identity`() {
         val old = RememberedReply(context, suggestion, relationship = ReplyRelationship.FRIEND)
         val reopened = ReplyComposition(old)

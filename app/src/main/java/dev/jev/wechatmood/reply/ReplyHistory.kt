@@ -15,6 +15,7 @@ class ReplyHistory(private val capacity: Int = 12) {
     }
     fun recall(talker: String, focusMessageId: Long? = null, accountScope: String = ""): RememberedReply? =
         replies[accountScope to talker]?.takeIf { focusMessageId == null || it.focusMessageId == focusMessageId }
+    fun forget(talker: String, accountScope: String) { replies.remove(accountScope to talker) }
     fun clear() { replies.clear() }
     companion object { val process = ReplyHistory() }
 }

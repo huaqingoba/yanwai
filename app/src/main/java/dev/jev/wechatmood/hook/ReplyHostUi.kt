@@ -28,6 +28,7 @@ import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ReplyIdentityBridge
 import dev.jev.wechatmood.core.ReplyLimitBridge
 import dev.jev.wechatmood.core.SettingsTransport
+import dev.jev.wechatmood.memory.ConversationQueue
 import dev.jev.wechatmood.reply.*
 import kotlinx.coroutines.*
 
@@ -145,8 +146,9 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             ?.hideSoftInputFromWindow(it.windowToken, 0) }
         val theme = ReplyTheme(activity)
         fun dp(value: Int) = theme.dp(value)
-        fun action(text: String, primary: Boolean = false, quiet: Boolean = false, click: () -> Unit = {}) =
-            theme.action(text, primary, quiet) {
+        fun pickerLabel(text: String, expanded: Boolean = false) = "$text ${if (expanded) "▴" else "▾"}"
+        fun action(text: String, primary: Boolean = false, quiet: Boolean = false, chevron: Boolean = false, click: () -> Unit = {}) =
+            theme.action(if (chevron) pickerLabel(text) else text, primary, quiet) {
                 runCatching(click).onFailure { MoodLog.w("REPLY_UI_FAILED ${it.javaClass.simpleName}"); toast("操作失败，请重试") }
             }
         fun line() = View(activity).apply { setBackgroundColor(theme.border) }
@@ -194,62 +196,56 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         body.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         val scroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
         val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
-        val roleRow = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-        fun roleLabel() = if (composition.relationship == ReplyRelationship.UNSPECIFIED) "选择对方身份 ▾"
-            else "${composition.relationship.displayLabel(composition.customRelationship)} ▾"
-        val rolePicker = action(roleLabel()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-        rolePicker.contentDescription = "选择对方身份，当前${composition.relationship.displayLabel(composition.customRelationship)}"
-        val historyPicker = action("参考最近 ${composition.historyLimit} 条 ▾")
-        listOf(rolePicker, historyPicker).forEach { it.textSize = 13f; it.setPadding(dp(8), dp(6), dp(8), dp(6)) }
-        roleRow.addView(rolePicker, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-        roleRow.addView(historyPicker, LinearLayout.LayoutParams(0, -2, 1.2f))
-        results.addView(roleRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        val gap = dp(6)
+        val configuration = activity.resources.configuration
+        val narrow = configuration.screenWidthDp < 340 * configuration.fontScale
+        fun spacedRow(margin: Int = gap) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = margin }
+        fun buttonRow(vararg buttons: TextView, firstWeight: Float = 1f) = LinearLayout(activity).apply {
+            isBaselineAligned = false
+            buttons.forEachIndexed { index, button ->
+                button.textSize = 13f
+                button.minHeight = dp(44)
+                button.setPadding(dp(4), gap, dp(4), gap)
+                addView(button, LinearLayout.LayoutParams(0, -1, if (index == 0) firstWeight else 1f).apply {
+                    if (index > 0) marginStart = gap
+                })
+            }
+        }
+        results.addView(theme.label("本次回复", 12f, theme.muted, bold = true))
+        fun roleLabel() = if (composition.relationship == ReplyRelationship.UNSPECIFIED) "选择对方身份"
+            else "对方身份 · ${composition.relationship.displayLabel(composition.customRelationship)}"
+        val rolePicker = action(roleLabel(), chevron = true).apply {
+            setSingleLine(false)
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        }
+        results.addView(rolePicker, spacedRow())
+        fun historyLabel() = "最近 ${composition.historyLimit} 条"
+        val historyPicker = action(historyLabel(), chevron = true)
+        val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
+        fun effortLabel() = "思考 " + ReplySettings.readEffort { prefs.getString(it, null) }.label
+        val effortButton = action(effortLabel(), chevron = true)
+        fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
+        fun variantsLabel() = "回复 ${variantCount()} 条"
+        val variantButton = action(variantsLabel(), chevron = true)
+        if (narrow) {
+            results.addView(historyPicker, spacedRow())
+            results.addView(buttonRow(effortButton, variantButton), spacedRow())
+        } else {
+            results.addView(buttonRow(historyPicker, effortButton, variantButton, firstWeight = 1.3f), spacedRow())
+        }
 
-        // 思考强度 / 生成条数：旧面板里的一行两个按钮，点击弹菜单，选完即生效。
-        val prefs = activity.getSharedPreferences(dev.jev.wechatmood.core.ModulePrefs.FILE_NAME, android.content.Context.MODE_PRIVATE)
-        val effortButton = action("思考：" + dev.jev.wechatmood.reply.ThinkingEffort.resolve(
-            prefs.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, null)).label + " ▾")
-        fun variantCount(): Int = (prefs.getInt("reply_variant_count", 1)).coerceIn(1, 3)
-        val variantButton = action("条数：" + variantCount() + " ▾")
-        listOf(effortButton, variantButton).forEach { it.textSize = 13f; it.setPadding(dp(8), dp(6), dp(8), dp(6)) }
-        val preferenceRow = LinearLayout(activity)
-        preferenceRow.addView(effortButton, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-        preferenceRow.addView(variantButton, LinearLayout.LayoutParams(0, -2, 1f))
-
-        // 口吻行 5 个控件（累计 · 整理 · 查看 · 清空 · 自动整理条数），档案行 4 个（累计 · 整理 · 查看 · 清空）。
-        // 「累计」= 这个聊天的采集开关；2.7.7 的 captureSince 只有一个、不分轨道，两个按钮同步显示同一状态。
-        // 两条轨道都能在面板手动「整理」；档案的自动整理条数在模块 App「口吻与档案」页设置（profile_learn_threshold 仍被模块读取）。
-        var styleThreshold = dev.jev.wechatmood.memory.ConversationQueue.MIN_THRESHOLD
+        var styleThreshold = ConversationQueue.MIN_THRESHOLD
         var captureEnabled = false
-        val styleCapture = action("累计 ▾")
-        val styleTidy = action("整理 ▾")
-        val styleButton = action("查看 ▾")
-        val styleClear = action("清空 ▾")
-        val styleThresholdButton = action("自动整理条数:$styleThreshold ▾")
-        val profileCapture = action("累计 ▾")
-        val profileTidy = action("整理 ▾")
-        val profileButton = action("查看 ▾")
-        val profileClear = action("清空 ▾")
-        val styleRow = LinearLayout(activity)
-        val profileRow = LinearLayout(activity)
-        // 权重按行分别给：口吻行 1:1:1:1:1.4（条数稍宽，避免「自动整理条数:20 ▾」被省略号吃掉），档案行 1:1:1:1。
-        val styleWeights = listOf(1f, 1f, 1f, 1f, 1.4f)
-        listOf(styleCapture, styleTidy, styleButton, styleClear, styleThresholdButton).forEachIndexed { index, control ->
-            control.textSize = 12f; control.maxLines = 1
-            control.ellipsize = android.text.TextUtils.TruncateAt.END
-            control.setPadding(dp(4), dp(6), dp(4), dp(6))
-            styleRow.addView(control, LinearLayout.LayoutParams(0, -2, styleWeights[index]).apply {
-                if (index < styleWeights.lastIndex) rightMargin = dp(6)
-            })
-        }
-        listOf(profileCapture, profileTidy, profileButton, profileClear).forEachIndexed { index, control ->
-            control.textSize = 12f; control.maxLines = 1
-            control.ellipsize = android.text.TextUtils.TruncateAt.END
-            control.setPadding(dp(4), dp(6), dp(4), dp(6))
-            profileRow.addView(control, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                if (index < 3) rightMargin = dp(6)
-            })
-        }
+        val styleCapture = action("累计")
+        val styleTidy = action("整理", chevron = true)
+        val styleButton = action("查看")
+        val styleClear = action("清空")
+        fun thresholdLabel() = "每 $styleThreshold 条自动整理"
+        val styleThresholdButton = action(thresholdLabel(), quiet = true, chevron = true)
+        val profileCapture = action("累计")
+        val profileTidy = action("整理", chevron = true)
+        val profileButton = action("查看")
+        val profileClear = action("清空")
         styleCapture.tag = "reply_style_capture"
         styleTidy.tag = "reply_style_tidy"
         styleButton.tag = "reply_style_view"
@@ -260,26 +256,65 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         profileButton.tag = "reply_profile_view"
         profileClear.tag = "reply_profile_clear"
 
+        fun learningSection(label: String, accent: Int, fill: Int, capture: TextView, tidy: TextView,
+            view: TextView, clear: TextView, threshold: TextView? = null) = LinearLayout(activity).apply {
+            isBaselineAligned = false
+            setPadding(gap, gap, gap, gap)
+            background = theme.shape(fill, 14, theme.border)
+            addView(View(activity).apply { background = theme.shape(accent, 2) }, LinearLayout.LayoutParams(dp(4), -1))
+            addView(theme.label(label, 12f, accent, bold = true).apply {
+                minHeight = dp(44)
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = gap })
+            val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            if (narrow) {
+                column.addView(buttonRow(capture, tidy))
+                column.addView(buttonRow(view, clear), spacedRow())
+            } else column.addView(buttonRow(capture, tidy, view, clear, firstWeight = 1.4f))
+            threshold?.let {
+                it.minHeight = dp(44)
+                it.textSize = 13f
+                column.addView(it, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END; topMargin = gap })
+            }
+            addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = gap })
+            tidy.contentDescription = "整理${label}，选择对话条数"
+            view.contentDescription = "查看${label}"
+            clear.contentDescription = "清空${label}"
+        }
+        results.addView(learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleButton,
+            styleClear, styleThresholdButton), spacedRow(dp(10)))
+        results.addView(learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileButton,
+            profileClear), spacedRow())
+
         // 跨进程读写都走 SettingsProvider：面板在微信进程里，碰不到模块自己的 prefs 与文件。
         fun memoryCall(method: String, extras: Bundle?): Bundle? =
             SettingsTransport.call(activity, method, owner.account, extras)
         fun memoryArgs(track: String) = Bundle().apply {
             putString("talker", owner.talker); putString("track", track)
         }
-        fun tidy(track: String, label: String, button: TextView) {
+        fun tidy(track: String, label: String, button: TextView, limit: Int) {
             if (!ownsDrawer()) return
             button.isEnabled = false
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
-                    runCatching { memoryCall("memory_flush", memoryArgs(track)) }.getOrNull()
+                    runCatching { memoryCall("memory_flush", memoryArgs(track).apply { putInt("limit", limit) }) }.getOrNull()
                 }
                 button.isEnabled = true
                 if (!ownsDrawer()) return@launch
                 when {
                     result == null -> toast("整理${label}失败：设置服务暂时不可用，请稍后重试")
-                    result.getBoolean("started") -> toast("已开始整理")
+                    result.getBoolean("started") -> toast("${label}：本次整理 ${result.getInt("count")} 条")
                     else -> toast("整理${label}失败：" + result.getString("reason").orEmpty().ifBlank { "稍后重试" })
                 }
+            }
+        }
+        fun chooseTidy(track: String, label: String, button: TextView) {
+            if (!ownsDrawer()) return
+            PopupMenu(activity, button).apply {
+                listOf(10, 20, 50, 100).forEach { limit -> menu.add(0, limit, limit, "最近 $limit 条") }
+                menu.add(0, 0, 101, "全部待整理")
+                setOnMenuItemClickListener { item -> tidy(track, label, button, item.itemId); true }
+                show()
             }
         }
         fun wipe(track: String, label: String) {
@@ -305,7 +340,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         fun chooseThreshold(track: String, current: Int, button: TextView, update: (Int) -> Unit) {
             PopupMenu(activity, button).apply {
-                dev.jev.wechatmood.memory.ConversationQueue.THRESHOLD_OPTIONS.forEach { value ->
+                ConversationQueue.THRESHOLD_OPTIONS.forEach { value ->
                     menu.add(0, value, value, "$value 条").isChecked = value == current
                 }
                 menu.setGroupCheckable(0, true, true)
@@ -347,7 +382,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     .setTitle("我的口吻")
                     .setMessage(if (style.isBlank())
                         "还没有积累到口吻。先在「言外 → 回复 → 口吻与档案」打开总开关，再点本行的「累计」开启；" +
-                            "每满 $styleThreshold 条会自动整理，也可以点「整理」立即整理。"
+                            "每满 $styleThreshold 条会自动整理，也可以点「整理」选择本次使用的条数。"
                     else style)
                     .setPositiveButton("好", null).show()
             }
@@ -365,7 +400,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     .setMessage(when {
                         facts == null -> "读不到用户档案：设置服务暂时不可用，请稍后重试。"
                         !facts.enabled -> "「口吻与档案」总开关还没打开：言外 → 回复 → 口吻与档案 → 打开总开关，并在该聊天点「开始积累」。"
-                        facts.items.isEmpty() -> "还没有积累到档案。先点本行的「累计」开启积累，点「整理」立即整理；自动整理条数在模块 App 的「口吻与档案」页设置，达到条数会自动整理。"
+                        facts.items.isEmpty() -> "还没有积累到档案。点本行的「累计」开始积累，点「整理」选择本次使用的条数。自动整理条数可在言外的「口吻与档案」页设置。"
                         else -> facts.items.joinToString("\n\n")
                     })
                     .setPositiveButton("好", null).show()
@@ -376,7 +411,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         // 总开关关闭时 provider 回 available=false，这里只提示，不假装切换成功。
         fun applyCapture(enabled: Boolean) {
             captureEnabled = enabled
-            val label = if (enabled) "累计中 ✓" else "累计 ▾"
+            val label = if (enabled) "累计中 ✓" else "累计"
             val describe = if (enabled) "本聊天正在积累，点按停止" else "本聊天未积累，点按开始"
             listOf(styleCapture, profileCapture).forEach { button ->
                 button.text = label; button.contentDescription = describe
@@ -407,16 +442,16 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 }
             }
         }
-        styleTidy.setOnClickListener { tidy("STYLE", "口吻", styleTidy) }
+        styleTidy.setOnClickListener { chooseTidy("STYLE", "口吻", styleTidy) }
         styleClear.setOnClickListener { wipe("STYLE", "口吻") }
         styleThresholdButton.setOnClickListener {
             chooseThreshold("STYLE", styleThreshold, styleThresholdButton) { value ->
-                styleThreshold = value; styleThresholdButton.text = "自动整理条数:$value ▾"
+                styleThreshold = value; styleThresholdButton.text = pickerLabel(thresholdLabel())
             }
         }
         styleCapture.setOnClickListener { toggleCapture(styleCapture) }
         profileCapture.setOnClickListener { toggleCapture(profileCapture) }
-        profileTidy.setOnClickListener { tidy("PROFILE", "档案", profileTidy) }
+        profileTidy.setOnClickListener { chooseTidy("PROFILE", "档案", profileTidy) }
         profileClear.setOnClickListener { wipe("PROFILE", "档案") }
 
         effortButton.setOnClickListener {
@@ -432,7 +467,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                         ?: return@setOnMenuItemClickListener false
                     prefs.edit().putString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, picked.name).apply()
                     dev.jev.wechatmood.core.ModulePrefs.reload(force = true)
-                    effortButton.text = "思考：" + picked.label + " ▾"
+                    effortButton.text = pickerLabel(effortLabel())
                     true
                 }
                 show()
@@ -445,30 +480,26 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 }
                 menu.setGroupCheckable(0, true, true)
                 setOnMenuItemClickListener { item ->
-                    prefs.edit().putInt("reply_variant_count", item.itemId).apply()
+                    prefs.edit().putInt(ReplySettings.KEY_VARIANT_COUNT, item.itemId).apply()
                     dev.jev.wechatmood.core.ModulePrefs.reload(force = true)
-                    variantButton.text = "条数：" + item.itemId + " ▾"
+                    variantButton.text = pickerLabel(variantsLabel())
                     true
                 }
                 show()
             }
         }
-        // 顶部四行的顺序：身份/参考、思考/条数、口吻一行、档案一行。
-        results.addView(preferenceRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-        results.addView(styleRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-        results.addView(profileRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
         var instructionExpanded = false
-        val roleToggle = action("角色背景 ▾", quiet = true)
-        val instructionToggle = action("本次补充 ▾", quiet = true)
+        val roleToggle = action("角色背景", quiet = true, chevron = true)
+        val instructionToggle = action("本次补充", quiet = true, chevron = true)
         val disclosureRow = LinearLayout(activity)
         listOf(roleToggle, instructionToggle).forEachIndexed { index, toggle ->
             toggle.textSize = 12f; toggle.gravity = Gravity.START or Gravity.CENTER_VERTICAL
             toggle.maxLines = 2; toggle.ellipsize = android.text.TextUtils.TruncateAt.END
             toggle.setPadding(dp(4), dp(4), dp(4), dp(4))
-            disclosureRow.addView(toggle, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index == 0) rightMargin = dp(8) })
+            disclosureRow.addView(toggle, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = gap })
         }
-        results.addView(disclosureRow)
+        results.addView(disclosureRow, spacedRow())
         val roleEditor = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         results.addView(roleEditor, LinearLayout.LayoutParams(-1, -2))
         val customRole = EditText(activity).apply {
@@ -526,19 +557,30 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val replyTitle = action("", quiet = true) { composition.result?.context?.let(::showEvidence) }.apply {
             textSize = 12f; gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, 0)
         }
-        results.addView(replyTitle)
+        val clearResults = action("清空结果")
+        val resultHeader = LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(replyTitle, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(clearResults, LinearLayout.LayoutParams(-2, -2).apply { marginStart = gap })
+        }
+        results.addView(resultHeader)
         val topicTitle = theme.label("", 14f, bold = true)
         results.addView(topicTitle)
         val parts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         results.addView(parts)
         val topicHint = theme.label("", 12f, theme.muted).apply { setPadding(0, dp(6), 0, dp(4)) }
         results.addView(topicHint)
-        val reasonToggle = action("为什么这样回 ▾", quiet = true)
+        val reasonToggle = action("为什么这样回", quiet = true, chevron = true)
         val reason = theme.label("", 12f, theme.muted).apply { visibility = View.GONE }
+        fun reasonLabel() = pickerLabel(when {
+            reason.visibility == View.VISIBLE -> "收起理由"
+            composition.result?.topics != null -> "为什么聊这个"
+            else -> "为什么这样回"
+        }, expanded = reason.visibility == View.VISIBLE)
         reasonToggle.setOnClickListener {
             val expanded = reason.visibility != View.VISIBLE
             reason.visibility = if (expanded) View.VISIBLE else View.GONE
-            reasonToggle.text = if (expanded) "收起理由 ▴" else if (composition.result?.topics != null) "为什么聊这个 ▾" else "为什么这样回 ▾"
+            reasonToggle.text = reasonLabel()
         }
         val resultActions = LinearLayout(activity)
         resultActions.addView(reasonToggle, LinearLayout.LayoutParams(0, -2, 1f))
@@ -632,9 +674,9 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             instruction.visibility = if (instructionExpanded) View.VISIBLE else View.GONE
             roleToggle.isEnabled = !generating; instructionToggle.isEnabled = !generating
             val roleSectionTitle = if (group) "角色名称" else "角色背景"
-            roleToggle.text = "$roleSectionTitle${if (hasUnsavedIdentityBackground()) " · 未保存" else ""} ${if (roleExpanded) "▴" else "▾"}\n" +
+            roleToggle.text = pickerLabel(roleSectionTitle + if (hasUnsavedIdentityBackground()) " · 未保存" else "", roleExpanded) + "\n" +
                 preview(if (group) customRole.text else identityBackground.text, "未填写，点此编辑")
-            instructionToggle.text = "本次补充 ${if (instructionExpanded) "▴" else "▾"}\n" + preview(instruction.text, "可选，点此填写")
+            instructionToggle.text = pickerLabel("本次补充", instructionExpanded) + "\n" + preview(instruction.text, "可选，点此填写")
             roleToggle.contentDescription = "$roleSectionTitle，${if (roleExpanded) "已展开，点击收起" else "已收起，点击展开"}"
             instructionToggle.contentDescription = "本次补充，${if (instructionExpanded) "已展开，点击收起" else "已收起，点击展开"}"
             generateButton.contentDescription = "${generateButton.text}，已读取 ${ready?.messages?.size ?: 0} 条消息"
@@ -643,12 +685,13 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             identityBackground.isEnabled = !generating
             saveIdentityButton.isEnabled = !generating && composition.hasValidRelationship
             saveIdentityButton.text = if (identitySaving) "保存中…" else "保存角色"
-            rolePicker.text = roleLabel()
+            rolePicker.text = pickerLabel(roleLabel())
             rolePicker.contentDescription = "选择对方身份，当前${composition.relationship.displayLabel(composition.customRelationship)}"
             historyPicker.isEnabled = !generating
-            historyPicker.text = "参考最近 ${composition.historyLimit} 条 ▾"
+            historyPicker.text = pickerLabel(historyLabel())
             historyPicker.contentDescription = "选择参考聊天消息条数，当前最近 ${composition.historyLimit} 条"
             copy.isEnabled = !generating && !reading && composition.canUse
+            clearResults.isEnabled = !applyingRole && !identitySaving
             copy.text = "复制这条"
             footerActions.visibility = if (composition.result == null) View.GONE else View.VISIBLE
             footerHint.visibility = footerActions.visibility
@@ -669,17 +712,17 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         fun revealReply() {
             collapseEditors(); controls(false)
-            scroll.post { if (ownsDrawer()) scroll.smoothScrollTo(0, replyTitle.top) }
+            scroll.post { if (ownsDrawer() && composition.result != null) scroll.smoothScrollTo(0, resultHeader.top) }
         }
         fun renderParts() {
             parts.removeAllViews()
             val result = composition.result
-            replyTitle.visibility = if (result == null) View.GONE else View.VISIBLE
+            resultHeader.visibility = if (result == null) View.GONE else View.VISIBLE
             val batch = result?.topics
             topicTitle.text = batch?.current?.title.orEmpty()
             topicTitle.visibility = if (batch == null) View.GONE else View.VISIBLE
             val kind = if (batch == null) "${result?.suggestion?.parts?.size ?: 0} 条建议" else "话题 ${batch.shownCount} / ${batch.items.size}"
-            replyTitle.text = result?.let { "${it.relationship.displayLabel(it.customRelationship)} · $kind${if (!composition.canUse) "（上次结果）" else ""} · 查看依据 ›" }.orEmpty()
+            replyTitle.text = result?.let { "${it.relationship.displayLabel(it.customRelationship)} · $kind${if (!composition.canUse) "（上次结果）" else ""} · 查看依据" }.orEmpty()
             result?.suggestion?.parts?.forEachIndexed { index, text ->
                 val selected = composition.selectedPart == index
                 val row = LinearLayout(activity).apply {
@@ -696,7 +739,21 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             reason.text = result?.suggestion?.reason.orEmpty()
             reasonToggle.visibility = if (reason.text.isBlank()) View.GONE else View.VISIBLE
             if (reason.text.isBlank()) reason.visibility = View.GONE
-            reasonToggle.text = if (reason.visibility == View.VISIBLE) "收起理由 ▴" else if (batch != null) "为什么聊这个 ▾" else "为什么这样回 ▾"
+            reasonToggle.text = reasonLabel()
+        }
+        clearResults.setOnClickListener {
+            if (!ownsDrawer() || applyingRole || identitySaving) return@setOnClickListener
+            session.cancel()
+            job?.cancel()
+            composition.clearResult()
+            history.forget(selectedTalker, owner.historyScope)
+            failed = false
+            findingTopics = false
+            state.text = ""
+            state.setTextColor(theme.muted)
+            renderParts()
+            controls(false)
+            scroll.smoothScrollTo(0, 0)
         }
         var saveRevision = 0L
         fun saveIdentity() {
@@ -979,7 +1036,6 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             val requestedTopicKey = time?.let { topicKey(current, baselineDraft, it.date) }
             if (requestedTopicKey != null && composition.nextTopic(requestedTopicKey)) {
                 failed = false; state.text = ""; reason.visibility = View.GONE
-                reasonToggle.text = "为什么这样回 ▾"
                 renderParts(); revealReply(); remember(); return
             }
             job?.cancel()
@@ -1038,7 +1094,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                         else composition.accept(current, requireNotNull(suggestion), notes, focusId, relationship, customRelationship)
                     if (!accepted) return@launch
                     snapshot = current
-                    reason.visibility = View.GONE; reasonToggle.text = "为什么这样回 ▾"; renderParts()
+                    reason.visibility = View.GONE; renderParts()
                     state.text = ""
                     revealReply()
                     remember(); updateNotice()
@@ -1092,7 +1148,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             } ?: return@launch
             if (!ownsDrawer()) return@launch
             styleThreshold = saved.getInt("style", styleThreshold).coerceAtLeast(1)
-            styleThresholdButton.text = "自动整理条数:$styleThreshold ▾"
+            styleThresholdButton.text = pickerLabel(thresholdLabel())
         }
         // 同一次打开里再取一次「累计」状态：两个按钮都按会话级 captureSince 显示，不分轨道。
         if (!owner.account.isNullOrBlank()) scope.launch {

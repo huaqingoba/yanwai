@@ -17,6 +17,8 @@ class ReplyComposition(remembered: RememberedReply? = null, identity: ReplyIdent
     val selectedText: String? get() = result?.takeIf { canUse }?.suggestion?.parts?.get(selectedPart)
     val previousText: String get() = result?.takeIf { canUse }?.suggestion?.text.orEmpty()
 
+    fun clearResult() { result = null }
+
     fun select(index: Int) {
         val current = requireNotNull(result)
         require(index in current.suggestion.parts.indices)

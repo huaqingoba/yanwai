@@ -54,4 +54,17 @@ class ReplyHistoryTest {
         history.clear()
         assertNull(history.recall("alice"))
     }
+
+    @Test fun `explicit clear only forgets this conversation in this account`() {
+        val history = ReplyHistory()
+        val current = reply("alice", focus = 7)
+        history.remember(current, "first")
+        history.remember(current, "second")
+        history.remember(reply("bob"), "first")
+        history.forget("alice", "first")
+        assertNull(history.recall("alice", 7, "first"))
+        assertNull(history.recall("alice", accountScope = "first"))
+        assertSame(current, history.recall("alice", accountScope = "second"))
+        assertNotNull(history.recall("bob", accountScope = "first"))
+    }
 }

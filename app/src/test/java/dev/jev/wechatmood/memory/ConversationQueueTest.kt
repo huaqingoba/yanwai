@@ -171,6 +171,28 @@ class ConversationQueueTest {
         assertTrue(late.finished(late.batch()).pendingDetails().isEmpty())
     }
 
+    @Test fun manuallySelectedLegacyAnchorPreservesItsOwnCompletenessWhenAlsoSeenAsANeighbor() {
+        val anchor = sample(2)
+        val shared = listOf(sample(1, after = anchor.sent), anchor.copy(sent = anchor.sent.copy(complete = false)))
+        val newest = ConversationQueue().append(2, shared).flush(1).batch().messages().single()
+        assertEquals(2L, newest.id)
+        assertFalse(newest.complete)
+    }
+
+    @Test fun legacyNeighborsSelectedDuringAnAutomaticRequestRemainAvailableAfterItFinishes() {
+        val original = sample(3)
+        val running = ConversationQueue().append(3, listOf(original)).started(1)
+        val automatic = running.batch(1)
+        val observed = running.append(4, listOf(original.copy(before = peer(2), after = peer(4))))
+        val selected = observed.flush(10, automatic.messages().map { it.id }.toSet())
+        assertEquals(setOf(2L, 4L), selected.manualIds)
+        val afterAutomatic = ConversationQueue.read(selected.finished(automatic).json())
+        assertEquals(listOf(2L, 4L), afterAutomatic.batch().messages().map { it.id })
+        val done = afterAutomatic.finished(afterAutomatic.batch())
+        assertTrue(done.manualIds.isEmpty())
+        assertTrue(done.pendingDetails().isEmpty())
+    }
+
     @Test fun everySliderStepControlsTheTriggerAndPreservesAnAlreadyStartedBatch() {
         for (limit in 20..200 step 10) {
             val samples = (1L..limit.toLong()).map { sample(it) }
@@ -254,6 +276,99 @@ class ConversationQueueTest {
         assertTrue(failed.flush().ready(1000))
         assertEquals(manual.pending, failed.pending)
         assertEquals(failed, ConversationQueue.read(failed.json()))
+    }
+
+    @Test fun manualLimitsSelectTheLatestIdsAndSurvivePartialRequestsAndNewArrivals() {
+        val rows = (1L..104L).map { flat(it * 2) }
+        for (limit in listOf(10, 20, 50, 100)) {
+            val expected = rows.takeLast(limit).map { it.sent.id }
+            val selected = ConversationQueue().append(208, rows.reversed()).flush(limit)
+            assertEquals(expected.toSet(), selected.manualIds)
+            val started = ConversationQueue.read(selected.started(20).json())
+            assertEquals(expected, started.batch(20).messages().map { it.id })
+            val arrived = started.append(210, listOf(flat(207), flat(210)))
+            val part = started.batch().fitting { it.samples.size <= 3 }
+            val failed = arrived.finished(part).failed(1000, "稍后重试")
+            val retry = ConversationQueue.read(failed.json())
+            assertEquals(expected.drop(3), retry.batch().messages().map { it.id })
+            val done = retry.finished(retry.batch())
+            assertTrue(done.manualIds.isEmpty())
+            assertEquals(rows.dropLast(limit).map { it.sent.id } + listOf(207L, 210L), done.pending.map { it.sent.id })
+            assertEquals(done.pending.size >= 20, done.ready(0, 20))
+            assertFalse(done.ready(0, 20, allowAutomatic = false))
+        }
+    }
+
+    @Test fun bothTrackRequestsContainOnlyTheSelectedPendingMessagesAcrossPayloadSplits() {
+        val config = ReplySettings.fromInput("https://example.org/v1", "test", "chat")
+        val rows = (1L..90L).map { id ->
+            val row = flat(id, if (id % 2L == 0L) "我" else "对方", previousId = id - 1)
+            row.copy(sent = row.sent.copy(text = "这是一条较长的聊天消息。".repeat(135)))
+        }
+        for (track in LearningTrack.entries) {
+            val eligible = if (track == LearningTrack.STYLE) ContactLearning.styleOnlyRows(rows) else rows
+            val expected = eligible.takeLast(20).map { it.sent.id }
+            var queue = ConversationQueue().append(90, eligible).flush(20)
+            val sent = mutableListOf<Long>()
+            var requests = 0
+            while (queue.ready(0, allowAutomatic = false)) {
+                val batch = queue.started().batch()
+                val request = ContactModelRequest.prepare(config, batch, emptyList(), "", track = track)
+                val evidence = JSONObject(request.payload.getJSONArray("messages").getJSONObject(1).getString("content"))
+                    .getJSONArray("messages").objects()
+                val ids = evidence.map { it.getLong("id") }
+                assertTrue(ids.isNotEmpty() && expected.containsAll(ids))
+                assertTrue(evidence.all { !it.has("previous_id") || it.getLong("previous_id") in ids })
+                assertTrue(sent.none { it in ids })
+                sent.addAll(ids)
+                queue = ConversationQueue.read(queue.finished(request.batch).json())
+                requests++
+            }
+            assertTrue(requests > 1)
+            assertEquals(expected, sent)
+            assertTrue(queue.ready(0))
+        }
+    }
+
+    @Test fun allAndShortManualSelectionsReportTheActualCountAndLeaveAutomaticBatchesAlone() {
+        val rows = (1L..12L).map { flat(it) }
+        val queue = ConversationQueue().append(12, rows)
+        assertFalse(queue.ready(0))
+        for (limit in listOf(0, 20, 100)) {
+            val manual = queue.flush(limit)
+            assertEquals(12, manual.manualIds.size)
+            val arrived = manual.append(13, listOf(flat(13)))
+            assertEquals((1L..12L).toList(), arrived.batch().messages().map { it.id })
+            val remaining = arrived.finished(arrived.batch())
+            assertEquals(listOf(13L), remaining.pending.map { it.sent.id })
+            assertFalse(remaining.ready(0))
+        }
+        assertTrue(ConversationQueue().flush(100).manualIds.isEmpty())
+        val automatic = queue.append(24, (13L..24L).map { flat(it) }).started(20)
+        val inFlight = automatic.batch(20)
+        val queued = automatic.flush(10, inFlight.messages().map { it.id }.toSet())
+        val next = queued.finished(inFlight)
+        assertEquals((21L..24L).toSet(), next.manualIds)
+        assertEquals((21L..24L).toList(), next.batch().messages().map { it.id })
+    }
+
+    @Test fun manualMessageLimitSplitsLegacyNeighborsAndCountsOnlyOutstandingSupplementalEvidence() {
+        val row = sample(3, before = peer(2), after = peer(4))
+        val queue = ConversationQueue().append(4, listOf(row))
+        val onlyReply = queue.flush(1)
+        assertEquals(listOf(4L), onlyReply.batch().messages().map { it.id })
+        val rest = onlyReply.finished(onlyReply.batch()).append(4, listOf(row))
+        assertEquals(listOf(2L, 3L), rest.pendingDetails().map { it.message.id })
+        val sent = rest.flush(1)
+        val older = ConversationQueue.read(sent.finished(sent.batch()).json())
+        assertEquals(listOf(2L), older.pendingDetails().map { it.message.id })
+
+        val legacy = sample(10)
+        val processed = ConversationQueue().append(10, listOf(legacy)).finished(ContactBatch(listOf(legacy), emptyList()))
+        val late = processed.append(10, listOf(legacy.copy(after = peer(11)))).flush(100)
+        assertEquals(setOf(11L), late.manualIds)
+        assertEquals(listOf(11L), late.batch().messages().map { it.id })
+        assertTrue(late.finished(late.batch()).pendingDetails().isEmpty())
     }
 
     @Test fun noPreConsentNeighborsOrUnprovenAuthorship() {

@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -34,7 +35,9 @@ enum class LearningTrack(
 /** Receives observed chat bubbles. Each job belongs to one conversation, track, and consent epoch. */
 object ContactLearning {
     private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val jobs = mutableMapOf<String, Job>()
+    // One worker per track. A manual-only run can also receive an independent automatic trigger.
+    private class Run(val job: Job, var allowAutomatic: Boolean, var inFlight: ContactBatch? = null)
+    private val runs = mutableMapOf<String, Run>()
     private const val THRESHOLD_KEY = "learning_threshold"
 
     /** 阈值按轨道读本模块的 prefs：新键 → 老键 → 旧的全局键，最后夹到可选区间。 */
@@ -69,15 +72,15 @@ object ContactLearning {
 
     // Called under the MemoryStorage lock after opt-out reaches disk.
     internal fun cancelAll(ctx: Context) {
-        val active = jobs.values.toList()
-        jobs.clear()
+        val active = runs.values.map { it.job }
+        runs.clear()
         active.forEach { it.cancel() }
         ContactRecoveryJob.disarm(ctx)
     }
 
     internal suspend fun recover(ctx: Context) {
         resume(ctx)
-        val active = synchronized(MemoryStorage) { jobs.values.toList() }
+        val active = synchronized(MemoryStorage) { runs.values.map { it.job } }
         try {
             active.joinAll()
         } catch (cancelled: CancellationException) {
@@ -224,17 +227,16 @@ object ContactLearning {
         startIfReady(ctx.applicationContext, key, track, since, next)
     }
 
-    /**
-     * 宿主面板「整理」：把该聊天的待整理队列按当前阈值推入一次整理。
-     * 与 [flush] 同一套落盘与启动逻辑，只是把「能不能开始」的原因带回微信进程。
-     */
+    /** 面板手动整理。limit 为 0（含旧客户端未传）时选择全部待整理消息。 */
     fun dispatchFlush(ctx: Context, uid: Int, account: String?, extras: Bundle?): Bundle = synchronized(MemoryStorage) {
         val args = extras ?: Bundle()
         val talker = args.getString("talker")
         val track = LearningTrack.entries.firstOrNull { it.name == args.getString("track") } ?: LearningTrack.PROFILE
-        fun result(started: Boolean, reason: String = "") = Bundle().apply {
-            putBoolean("started", started); putString("reason", reason)
+        fun result(started: Boolean, reason: String = "", count: Int = 0) = Bundle().apply {
+            putBoolean("started", started); putString("reason", reason); putInt("count", count)
         }
+        val limit = args.getInt("limit", 0)
+        if (limit < 0) return@synchronized result(false, "整理条数无效")
         val since = MemoryStorage.since(ctx)
         if (since == 0L) return@synchronized result(false, "总开关未开启")
         if (talker.isNullOrBlank()) return@synchronized result(false, "联系人未知，请重新打开面板")
@@ -243,11 +245,16 @@ object ContactLearning {
         val row = MemoryStorage.row(ctx, key)
             ?: return@synchronized result(false, "这个聊天还没有积累记录")
         val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
-        if (queue.pending.isEmpty() && queue.supplement.isEmpty()) return@synchronized result(false, "还没有待整理的对话")
-        val next = queue.flush()
+        val active = runs[jobKey(key, track)]
+        if (queue.manualIds.isNotEmpty() && active != null)
+            return@synchronized result(false, "上一次手动整理正在进行")
+        val reserved = active?.inFlight?.messages()?.mapTo(mutableSetOf()) { it.id }.orEmpty()
+        val next = queue.flush(limit, reserved)
+        if (next.manualIds.isEmpty()) return@synchronized result(false,
+            if (reserved.isEmpty()) "还没有待整理的对话" else "待整理的对话已在整理中")
         save(ctx, key, row, track, next)
-        startIfReady(ctx.applicationContext, key, track, since, next)
-        result(true)
+        startIfReady(ctx.applicationContext, key, track, since, next, allowAutomatic = false)
+        result(true, count = next.manualIds.size)
     }
 
     /** 宿主面板「条数」：读两条轨道当前阈值，或写入指定轨道的新阈值。 */
@@ -269,11 +276,16 @@ object ContactLearning {
 
     private fun jobKey(key: String, track: LearningTrack) = "$key:${track.name}"
 
-    private fun startIfReady(ctx: Context, key: String, track: LearningTrack, since: Long, queue: ConversationQueue) {
+    private fun startIfReady(ctx: Context, key: String, track: LearningTrack, since: Long,
+        queue: ConversationQueue, allowAutomatic: Boolean = true) {
         val limit = threshold(ctx, track)
         if (queue.hasAutoWork(limit)) ContactRecoveryJob.arm(ctx)
         val id = jobKey(key, track)
-        if (!queue.ready(System.currentTimeMillis(), limit) || jobs.containsKey(id)) return
+        if (!queue.ready(System.currentTimeMillis(), limit, allowAutomatic)) return
+        runs[id]?.let { active ->
+            if (allowAutomatic) active.allowAutomatic = true
+            return
+        }
         val job = worker.launch(start = CoroutineStart.LAZY) {
             var drained = false
             try {
@@ -285,19 +297,20 @@ object ContactLearning {
                 MoodLog.w("CONTACT_LEARNING_FAILED reason=UNKNOWN")
             } finally {
                 synchronized(MemoryStorage) {
-                    if (MemoryStorage.since(ctx) == since) {
-                        jobs.remove(id)
+                    val active = runs[id]
+                    if (active != null && active.job === coroutineContext[Job] && MemoryStorage.since(ctx) == since) {
+                        runs.remove(id)
                         // A new batch can become ready between the final queue read and this cleanup.
                         if (drained) {
                             val row = MemoryStorage.row(ctx, key)
                             startIfReady(ctx, key, track, since,
-                                ConversationQueue.read(row?.optJSONObject(track.queueField)))
+                                ConversationQueue.read(row?.optJSONObject(track.queueField)), active.allowAutomatic)
                         }
                     }
                 }
             }
         }
-        jobs[id] = job
+        runs[id] = Run(job, allowAutomatic)
         job.start()
     }
 
@@ -306,18 +319,23 @@ object ContactLearning {
 
     private suspend fun drain(ctx: Context, key: String, track: LearningTrack, since: Long) {
         var skippedInRun = false
+        val id = jobKey(key, track)
+        val job = currentCoroutineContext()[Job]
         while (true) {
             val task = synchronized(MemoryStorage) {
-                if (MemoryStorage.since(ctx) != since) return
+                val active = runs[id] ?: return
+                if (active.job !== job || MemoryStorage.since(ctx) != since) return
                 val row = MemoryStorage.row(ctx, key) ?: return
                 val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
                 val limit = threshold(ctx, track)
-                if (!queue.ready(System.currentTimeMillis(), limit)) return
+                if (!queue.ready(System.currentTimeMillis(), limit, active.allowAutomatic)) return
                 val started = queue.started(limit)
                 save(ctx, key, row, track, started)
                 val talker = row.optString("talker")
                 val label = row.optString("alias").ifBlank { row.optString("name").ifBlank { talker } }
-                Request(started.batch(limit), MemoryStorage.book(row).facts.values.toList(),
+                val batch = started.batch(limit)
+                active.inFlight = batch
+                Request(batch, MemoryStorage.book(row).facts.values.toList(),
                     row.optString("ownStyle"), talker, label)
             }
             var failure = "整理失败，稍后重试"
@@ -351,7 +369,9 @@ object ContactLearning {
                 null
             }
             synchronized(MemoryStorage) {
-                if (MemoryStorage.since(ctx) != since) return
+                val active = runs[id] ?: return
+                if (MemoryStorage.since(ctx) != since || active.inFlight !== task.batch) return
+                active.inFlight = null
                 val row = MemoryStorage.row(ctx, key) ?: return
                 val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
                 if (result == null) {

@@ -29,6 +29,11 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
             authored = authored && newer.authored, before = before ?: newer.before, after = after ?: newer.after)
     }
 
+    fun withoutNeighbors(ids: Set<Long>): ContactSample {
+        if (before?.id !in ids && after?.id !in ids) return this
+        return copy(before = before?.takeUnless { it.id in ids }, after = after?.takeUnless { it.id in ids })
+    }
+
     companion object {
         private val imageToken = Regex("[0-9a-f]{64}")
 
@@ -71,13 +76,16 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
     }
 }
 
-internal data class ContactBatch(val samples: List<ContactSample>, val supplements: List<ContactSample>) {
+private fun MemoryMessage.asLegacyNeighbor() = ContactSample(this, false, null, null, "text", time)
+
+internal data class ContactBatch(val samples: List<ContactSample>, val supplements: List<ContactSample>,
+    val manualSelection: Boolean = false) {
     private val evidence = supplements + samples
     val authoredOwn = evidence.filter { it.authored }.map { it.sent.id }.toSet()
 
     /** Prefer outstanding boundary evidence first. Always make progress on at least one row. */
     fun fitting(fits: (ContactBatch) -> Boolean): ContactBatch {
-        var selected = ContactBatch(emptyList(), emptyList())
+        var selected = copy(samples = emptyList(), supplements = emptyList())
         for ((index, row) in evidence.withIndex()) {
             val next = if (index < supplements.size) selected.copy(supplements = selected.supplements + row)
                 else selected.copy(samples = selected.samples + row)
@@ -99,7 +107,9 @@ internal data class ContactBatch(val samples: List<ContactSample>, val supplemen
             add(row.sent, row.before?.id ?: row.sent.previousId)
             row.after?.let { add(it, row.sent.id) }
         }
-        return records.values.sortedWith(compareBy({ it.time }, { it.id }))
+        val ordered = records.values.sortedWith(compareBy({ it.time }, { it.id }))
+        if (!manualSelection) return ordered
+        return ordered.map { if (it.previousId == 0L || it.previousId in records) it else it.copy(previousId = 0) }
     }
 }
 
@@ -110,7 +120,8 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
     val supplement: List<ContactSample> = emptyList(),
     val flushUntil: Long = 0, val failures: Int = 0, val retryAt: Long = 0, val status: String = "",
     // Zero means complete. A timestamp allows one subsequently observed, adjacent peer response.
-    val receipts: Map<Long, Long> = emptyMap()) {
+    val receipts: Map<Long, Long> = emptyMap(),
+    val manualIds: Set<Long> = emptySet()) {
 
     fun append(until: Long, rows: List<ContactSample>): ConversationQueue {
         require(until >= 0)
@@ -130,7 +141,7 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
             val old = queued[id]
             when {
                 old != null -> {
-                    val merged = old.merge(row)
+                    val merged = old.merge(row.withoutNeighbors(updated.keys))
                     queued[id] = merged
                     remember(merged)
                 }
@@ -153,19 +164,43 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
 
     fun flush() = copy(flushUntil = cursor, failures = 0, retryAt = 0)
 
+    /** Freeze the newest outstanding message IDs at menu selection time. Zero selects all. */
+    fun flush(limit: Int, inFlight: Set<Long> = emptySet()): ConversationQueue {
+        require(limit >= 0)
+        val available = ContactBatch(pending, supplement).messages().map { it.id }
+            .filter { it !in receipts && it !in inFlight }.sortedDescending()
+        val selected = if (limit == 0) available else available.take(limit)
+        return copy(manualIds = selected.toSet(), flushUntil = if (inFlight.isEmpty()) 0 else flushUntil,
+            failures = 0, retryAt = 0)
+    }
+
     val paused: Boolean get() = failures >= MAX_AUTO_FAILURES
 
-    fun hasWork(threshold: Int = MIN_THRESHOLD) = pending.size >= threshold || (flushUntil > 0 &&
+    fun hasWork(threshold: Int = MIN_THRESHOLD) = manualIds.isNotEmpty() || pending.size >= threshold || (flushUntil > 0 &&
         (pending.firstOrNull()?.sent?.id?.let { it <= flushUntil } == true || supplement.isNotEmpty()))
 
     fun hasAutoWork(threshold: Int = MIN_THRESHOLD) = !paused && hasWork(threshold)
 
-    fun ready(now: Long, threshold: Int = MIN_THRESHOLD) = !paused && now >= retryAt && hasWork(threshold)
+    fun ready(now: Long, threshold: Int = MIN_THRESHOLD, allowAutomatic: Boolean = true) =
+        !paused && now >= retryAt && (if (allowAutomatic) hasWork(threshold) else manualIds.isNotEmpty())
 
-    fun started(threshold: Int = MIN_THRESHOLD) = copy(flushUntil = if (flushUntil > 0) flushUntil else pending.getOrNull(threshold - 1)?.sent?.id ?: 0,
+    fun started(threshold: Int = MIN_THRESHOLD) = copy(flushUntil = if (flushUntil > 0 || manualIds.isNotEmpty())
+        flushUntil else pending.getOrNull(threshold - 1)?.sent?.id ?: 0,
         status = "正在整理")
 
-    fun batch(threshold: Int = MIN_THRESHOLD) = ContactBatch(pending.take(threshold).takeWhile { flushUntil == 0L || it.sent.id <= flushUntil }, supplement)
+    fun batch(threshold: Int = MIN_THRESHOLD): ContactBatch {
+        if (manualIds.isEmpty()) return ContactBatch(
+            pending.take(threshold).takeWhile { flushUntil == 0L || it.sent.id <= flushUntil }, supplement)
+        // A legacy row can contain three messages. Count and submit each selected ID exactly once.
+        val originals = pending.associateBy { it.sent.id }
+        val selected = ContactBatch(pending, supplement).messages().filter { it.id in manualIds }.map { message ->
+            val original = originals[message.id]
+            if (original == null) message.asLegacyNeighbor() else
+                original.copy(sent = original.sent.copy(previousId = original.before?.id ?: message.previousId),
+                    before = null, after = null)
+        }
+        return ContactBatch(selected, emptyList(), manualSelection = true)
+    }
 
     fun pendingDetails(): List<PendingDetail> {
         val replies = supplement.mapNotNull { it.after?.id }.toSet()
@@ -175,27 +210,36 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
     fun finished(batch: ContactBatch): ConversationQueue {
         val ids = batch.samples.map { it.sent.id }.toSet()
         val current = pending.associateBy { it.sent.id }
-        val late = supplement.filterNot { it in batch.supplements }.toMutableList()
+        val late = supplement.filterNot { it in batch.supplements || (batch.manualSelection && it.after?.id in ids) }.toMutableList()
         val updated = receipts.toMutableMap()
         // Neighbors in an old row were also submitted. Remember their IDs so a later flat
         // capture cannot count or submit the same message again after the upgrade.
         batch.messages().forEach { updated[it.id] = 0 }
-        val remaining = pending.filterNot { it.sent.id in ids }
+        val remaining = pending.filterNot { it.sent.id in ids }.toMutableList()
+        if (batch.manualSelection) remaining.replaceAll { it.withoutNeighbors(ids) }
         val retainedIds = ContactBatch(remaining, late).messages().mapTo(mutableSetOf()) { it.id }
         retainedIds.addAll(updated.keys)
         for (sample in batch.samples) {
             val latest = current[sample.sent.id] ?: continue
-            if (sample.kind == null && sample.after == null && latest.after?.speaker == "对方" &&
+            // A selection can split a legacy row. Keep its unselected neighbors available.
+            val before = latest.before
+            if (before != null && (batch.manualSelection || before.id in manualIds) && retainedIds.add(before.id)) {
+                remaining.add(before.asLegacyNeighbor())
+            }
+            if (sample.kind == null && sample.after == null && latest.after != null &&
+                (batch.manualSelection || latest.after.id in manualIds || latest.after.speaker == "对方") &&
                 latest.after.id !in retainedIds) {
                 late.add(latest.copy(before = null))
                 retainedIds.add(latest.after.id)
             }
             updated[sample.sent.id] = if (latest.kind == null && latest.after == null) sample.sent.time else 0
         }
-        val manual = if (remaining.firstOrNull()?.sent?.id?.let { it <= flushUntil } == true ||
+        if (manualIds.isNotEmpty()) remaining.sortBy { it.sent.id }
+        val until = if (remaining.firstOrNull()?.sent?.id?.let { it <= flushUntil } == true ||
             (late.isNotEmpty() && batch.samples.isEmpty() && flushUntil > 0)) flushUntil else 0
+        val outstanding = manualIds.filterTo(mutableSetOf()) { it in retainedIds && it !in updated }
         return copy(pending = remaining, supplement = late, receipts = updated,
-            flushUntil = manual, failures = 0, retryAt = 0, status = "")
+            manualIds = outstanding, flushUntil = until, failures = 0, retryAt = 0, status = "")
     }
 
     fun failed(now: Long, reason: String): ConversationQueue {
@@ -212,6 +256,7 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
     fun json(): JSONObject = JSONObject().put("cursor", cursor)
         .put("pending", JSONArray(pending.map { it.json() })).put("supplement", JSONArray(supplement.map { it.json() }))
         .put("flushUntil", flushUntil)
+        .apply { if (manualIds.isNotEmpty()) put("manualIds", JSONArray(manualIds.toList())) }
         .put("failures", failures).put("retryAt", retryAt).put("status", status)
         .put("receipts", encodeReceipts())
 
@@ -269,7 +314,7 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
             return ConversationQueue(row.optLong("cursor"), samples("pending"), samples("supplement"),
                 row.optLong("flushUntil"),
                 row.optInt("failures"), row.optLong("retryAt"), row.optString("status"),
-                readReceipts(row))
+                readReceipts(row), row.optJSONArray("manualIds")?.ids()?.toSet().orEmpty())
         }
     }
 }
