@@ -20,13 +20,19 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
     private val sessionCache: ReplyConversationCache? = ReplyConversationCache.shared) {
     suspend fun generate(settings: ReplySettings, context: ReplyContext, draft: String, direction: String,
         knowledge: String, previous: String = "", focusMessageId: Long? = null,
-        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = ""): ReplySuggestion {
+        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = "",
+        generalStyle: String = ""): ReplySuggestion {
         check(settings.isConfigured) { "请先在言外的「回复建议」中保存地址、API Key 和模型名" }
+        // 联系人专属口吻为空、通用口吻非空时，真正进系统提示词的是通用口吻；
+        // 缓存键里的口吻指纹也要按「实际生效的口吻」算，否则改了通用口吻还会命中旧前缀。
+        // 两者都为空时 styled 与 context 相同，键与请求体都不变。
+        val styled = if (context.personalStyle.isBlank() && generalStyle.isNotBlank())
+            context.copy(personalStyle = generalStyle) else context
         // 先看同会话前缀能不能复用；任何不确定都退回下面的一次性完整请求。
         val cache = sessionCache
-        val key = cache?.keyFor(settings, context, relationship, customRelationship)
+        val key = cache?.keyFor(settings, styled, relationship, customRelationship)
         if (cache != null && key != null) {
-            val continuation = cache.tryContinuation(key, settings, context, draft, direction, knowledge, previous, focusMessageId)
+            val continuation = cache.tryContinuation(key, settings, styled, draft, direction, knowledge, previous, focusMessageId)
             if (continuation != null) {
                 var assistantContent = ""
                 try {
@@ -47,13 +53,14 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
                 }
             }
         }
-        val payload = ReplyProtocol.payload(settings, context, draft, direction, knowledge, previous, focusMessageId, relationship, customRelationship)
+        val payload = ReplyProtocol.payload(settings, styled, draft, direction, knowledge, previous, focusMessageId,
+            relationship, customRelationship, generalStyle)
         var assistantContent = ""
         val result = request(settings, payload) { body ->
             assistantContent = runCatching { ReplyProtocol.responseObject(body).toString() }.getOrDefault("")
             ReplyProtocol.parse(body, settings.variants)
         }
-        if (cache != null && key != null) cache.recordInitial(key, payload, context, assistantContent)
+        if (cache != null && key != null) cache.recordInitial(key, payload, styled, assistantContent)
         return result
     }
 

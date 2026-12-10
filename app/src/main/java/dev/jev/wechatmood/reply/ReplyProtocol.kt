@@ -50,11 +50,19 @@ object ReplyProtocol {
      *
      * [personalStyle] 为空（没有口吻数据，或总开关关闭）时同样不追加任何字符：
      * 默认值路径的输出与移植前的 `systemPrompt(knowledge, variants, relationship)` 完全一致。
+     *
+     * [generalStyle] 是面板里手写的「通用口吻」。回落只发生在联系人专属口吻为空时：
+     * 专属口吻有内容就只看专属，绝不把两段拼在一起；两段都为空时依旧不追加任何字符，
+     * 因此请求体与加入通用口吻之前逐字节相同（golden 用例覆盖）。
      */
     fun systemPrompt(knowledge: String, variants: Int,
-        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, personalStyle: String = ""): String {
+        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED,
+        personalStyle: String = "",
+        generalStyle: String = ""): String {
         val base = "${instructions(relationship)}\n\n$knowledge"
-        val styled = if (personalStyle.isBlank()) base else "$base\n\n${styleSection(personalStyle)}"
+        // 口吻注入：联系人专属口吻优先，为空才回落到通用口吻（两者不叠加）。
+        val style = personalStyle.ifBlank { generalStyle }
+        val styled = if (style.isBlank()) base else "$base\n\n${styleSection(style)}"
         val count = ReplySettings.variantsOf(variants)
         return if (count <= 1) styled else "$styled\n\n${candidateSection(count)}"
     }
@@ -85,7 +93,8 @@ object ReplyProtocol {
 
     fun payload(settings: ReplySettings, context: ReplyContext, draft: String, direction: String, knowledge: String,
         previous: String = "", focusMessageId: Long? = null,
-        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = ""): JSONObject {
+        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = "",
+        generalStyle: String = ""): JSONObject {
         val variants = settings.variants
         // 直接用有序序列化结果当 user 消息，顺序在 Android 与 JVM 上都稳定。
         val evidence = orderedEvidence(context, draft, direction, previous, focusMessageId, relationship, customRelationship)
@@ -94,7 +103,7 @@ object ReplyProtocol {
         if (variants > 1) request.put("max_tokens", maxTokens(variants))
         return AnalysisThinking.apply(settings, request.put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content",
-                systemPrompt(knowledge, variants, relationship, context.personalStyle)))
+                systemPrompt(knowledge, variants, relationship, context.personalStyle, generalStyle)))
             .put(JSONObject().put("role", "user").put("content", evidence.toString()))))
     }
 

@@ -10,6 +10,13 @@
                 <com.google.android.material.button.MaterialButton android:id="@+id/voiceStyleEntry" style="@style/Yanwai.Button.Outline" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="口吻" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/voiceProfileEntry" style="@style/Yanwai.Button.Outline" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:layout_weight="1" android:text="用户档案" />
             </LinearLayout>
+            <!-- 自动整理条数：口吻与档案分开配置，键分别是 style_learn_threshold / profile_learn_threshold，面板只读不写档案这条。 -->
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <com.google.android.material.button.MaterialButton android:id="@+id/voiceStyleThreshold" style="@style/Yanwai.Button.Text" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="口吻自动整理：20 条" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/voiceProfileThreshold" style="@style/Yanwai.Button.Text" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="档案自动整理：20 条" />
+            </LinearLayout>
+            <!-- 通用口吻：从宿主面板搬来；联系人专属口吻为空时宿主生成用它兜底，键 voice_general_style。 -->
+            <com.google.android.material.button.MaterialButton android:id="@+id/voiceGeneralStyle" style="@style/Yanwai.Button.Outline" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:text="通用口吻（兜底）" />
             <TextView android:id="@+id/voiceListTitle" style="@style/Yanwai.Section" android:text="口吻" />
             <TextView android:id="@+id/voiceListStatus" style="@style/Yanwai.Caption" android:accessibilityLiveRegion="polite" />
             <com.google.android.material.progressindicator.LinearProgressIndicator android:id="@+id/voiceProgress" android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="12dp" android:indeterminate="true" android:visibility="gone" android:contentDescription="正在读取或整理口吻" />

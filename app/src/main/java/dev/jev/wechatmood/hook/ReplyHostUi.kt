@@ -11,6 +11,7 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
 import android.text.Editable
@@ -26,6 +27,7 @@ import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ReplyIdentityBridge
 import dev.jev.wechatmood.core.ReplyLimitBridge
+import dev.jev.wechatmood.core.SettingsTransport
 import dev.jev.wechatmood.reply.*
 import kotlinx.coroutines.*
 
@@ -214,34 +216,208 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         preferenceRow.addView(effortButton, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
         preferenceRow.addView(variantButton, LinearLayout.LayoutParams(0, -2, 1f))
 
-        // 口吻 / 用户档案：面板顶部第三行，查看当前聊天已积累的内容。
-        val styleButton = action("我的口吻 ▾")
-        val profileButton = action("用户档案 ▾")
-        listOf(styleButton, profileButton).forEach { it.textSize = 13f; it.setPadding(dp(8), dp(6), dp(8), dp(6)) }
-        val thirdRow = LinearLayout(activity)
-        thirdRow.addView(styleButton, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-        thirdRow.addView(profileButton, LinearLayout.LayoutParams(0, -2, 1f))
-        results.addView(thirdRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        // 口吻行 5 个控件（累计 · 整理 · 查看 · 清空 · 自动整理条数），档案行 4 个（累计 · 整理 · 查看 · 清空）。
+        // 「累计」= 这个聊天的采集开关；2.7.7 的 captureSince 只有一个、不分轨道，两个按钮同步显示同一状态。
+        // 两条轨道都能在面板手动「整理」；档案的自动整理条数在模块 App「口吻与档案」页设置（profile_learn_threshold 仍被模块读取）。
+        var styleThreshold = dev.jev.wechatmood.memory.ConversationQueue.MIN_THRESHOLD
+        var captureEnabled = false
+        val styleCapture = action("累计 ▾")
+        val styleTidy = action("整理 ▾")
+        val styleButton = action("查看 ▾")
+        val styleClear = action("清空 ▾")
+        val styleThresholdButton = action("自动整理条数:$styleThreshold ▾")
+        val profileCapture = action("累计 ▾")
+        val profileTidy = action("整理 ▾")
+        val profileButton = action("查看 ▾")
+        val profileClear = action("清空 ▾")
+        val styleRow = LinearLayout(activity)
+        val profileRow = LinearLayout(activity)
+        // 权重按行分别给：口吻行 1:1:1:1:1.4（条数稍宽，避免「自动整理条数:20 ▾」被省略号吃掉），档案行 1:1:1:1。
+        val styleWeights = listOf(1f, 1f, 1f, 1f, 1.4f)
+        listOf(styleCapture, styleTidy, styleButton, styleClear, styleThresholdButton).forEachIndexed { index, control ->
+            control.textSize = 12f; control.maxLines = 1
+            control.ellipsize = android.text.TextUtils.TruncateAt.END
+            control.setPadding(dp(4), dp(6), dp(4), dp(6))
+            styleRow.addView(control, LinearLayout.LayoutParams(0, -2, styleWeights[index]).apply {
+                if (index < styleWeights.lastIndex) rightMargin = dp(6)
+            })
+        }
+        listOf(profileCapture, profileTidy, profileButton, profileClear).forEachIndexed { index, control ->
+            control.textSize = 12f; control.maxLines = 1
+            control.ellipsize = android.text.TextUtils.TruncateAt.END
+            control.setPadding(dp(4), dp(6), dp(4), dp(6))
+            profileRow.addView(control, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (index < 3) rightMargin = dp(6)
+            })
+        }
+        styleCapture.tag = "reply_style_capture"
+        styleTidy.tag = "reply_style_tidy"
+        styleButton.tag = "reply_style_view"
+        styleClear.tag = "reply_style_clear"
+        styleThresholdButton.tag = "reply_style_threshold"
+        profileCapture.tag = "reply_profile_capture"
+        profileTidy.tag = "reply_profile_tidy"
+        profileButton.tag = "reply_profile_view"
+        profileClear.tag = "reply_profile_clear"
+
+        // 跨进程读写都走 SettingsProvider：面板在微信进程里，碰不到模块自己的 prefs 与文件。
+        fun memoryCall(method: String, extras: Bundle?): Bundle? =
+            SettingsTransport.call(activity, method, owner.account, extras)
+        fun memoryArgs(track: String) = Bundle().apply {
+            putString("talker", owner.talker); putString("track", track)
+        }
+        fun tidy(track: String, label: String, button: TextView) {
+            if (!ownsDrawer()) return
+            button.isEnabled = false
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { memoryCall("memory_flush", memoryArgs(track)) }.getOrNull()
+                }
+                button.isEnabled = true
+                if (!ownsDrawer()) return@launch
+                when {
+                    result == null -> toast("整理${label}失败：设置服务暂时不可用，请稍后重试")
+                    result.getBoolean("started") -> toast("已开始整理")
+                    else -> toast("整理${label}失败：" + result.getString("reason").orEmpty().ifBlank { "稍后重试" })
+                }
+            }
+        }
+        fun wipe(track: String, label: String) {
+            if (!ownsDrawer()) return
+            AlertDialog.Builder(activity)
+                .setTitle("清空${label}？")
+                .setMessage("只清除本机保存的这份${label}，不影响聊天本身，也不影响另一项。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清空") { _, _ ->
+                    if (!ownsDrawer()) return@setPositiveButton
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { memoryCall("memory_clear", memoryArgs(track)) }.getOrNull()
+                        }
+                        if (!ownsDrawer()) return@launch
+                        when {
+                            result == null -> toast("清空失败：设置服务暂时不可用，请稍后重试")
+                            result.getBoolean("cleared") -> toast("已清空${label}")
+                            else -> toast("清空失败：" + result.getString("reason").orEmpty().ifBlank { "请重试" })
+                        }
+                    }
+                }.show()
+        }
+        fun chooseThreshold(track: String, current: Int, button: TextView, update: (Int) -> Unit) {
+            PopupMenu(activity, button).apply {
+                dev.jev.wechatmood.memory.ConversationQueue.THRESHOLD_OPTIONS.forEach { value ->
+                    menu.add(0, value, value, "$value 条").isChecked = value == current
+                }
+                menu.setGroupCheckable(0, true, true)
+                setOnMenuItemClickListener { item ->
+                    if (!ownsDrawer()) return@setOnMenuItemClickListener true
+                    val picked = item.itemId
+                    button.isEnabled = false
+                    scope.launch {
+                        val saved = withContext(Dispatchers.IO) {
+                            runCatching {
+                                memoryCall("memory_threshold_put", memoryArgs(track).apply { putInt("value", picked) })
+                                    ?.getInt("saved", picked)
+                            }.getOrNull()
+                        }
+                        button.isEnabled = true
+                        if (!ownsDrawer()) return@launch
+                        if (saved == null) toast("条数保存失败：设置服务暂时不可用")
+                        else { update(saved); toast("自动整理条数：$saved") }
+                    }
+                    true
+                }
+                show()
+            }
+        }
 
         styleButton.setOnClickListener {
-            val style = runCatching {
-                dev.jev.wechatmood.memory.HostVoiceStyle.read(activity, owner.account, owner.talker)
-            }.getOrNull().orEmpty()
-            android.app.AlertDialog.Builder(activity)
-                .setTitle("我的口吻")
-                .setMessage(if (style.isBlank())
-                    "还没有积累到口吻。先在模块 App 打开「口吻与档案」总开关，并在该聊天开启积累；聊满 20 条会自动整理。"
-                else style)
-                .setPositiveButton("好", null).show()
+            if (!ownsDrawer()) return@setOnClickListener
+            if (owner.account.isNullOrBlank()) { toast("账号尚未确认，请重新打开面板"); return@setOnClickListener }
+            styleButton.isEnabled = false
+            scope.launch {
+                val style = withContext(Dispatchers.IO) {
+                    runCatching {
+                        dev.jev.wechatmood.memory.HostVoiceStyle.read(activity, owner.account, owner.talker)
+                    }.getOrNull().orEmpty()
+                }
+                styleButton.isEnabled = true
+                if (!ownsDrawer()) return@launch
+                AlertDialog.Builder(activity)
+                    .setTitle("我的口吻")
+                    .setMessage(if (style.isBlank())
+                        "还没有积累到口吻。先在「言外 → 回复 → 口吻与档案」打开总开关，再点本行的「累计」开启；" +
+                            "每满 $styleThreshold 条会自动整理，也可以点「整理」立即整理。"
+                    else style)
+                    .setPositiveButton("好", null).show()
+            }
         }
         profileButton.setOnClickListener {
-            android.app.AlertDialog.Builder(activity)
-                .setTitle("用户档案")
-                .setMessage("档案在模块 App 里查看与整理：设置 → 回复与话题 → 口吻与档案 → 用户档案。" +
-                    "\n\n需要先打开总开关，并在该聊天点「开始积累」。")
-                .setPositiveButton("好", null).show()
+            if (!ownsDrawer()) return@setOnClickListener
+            if (owner.account.isNullOrBlank()) { toast("账号尚未确认，请重新打开面板"); return@setOnClickListener }
+            profileButton.isEnabled = false
+            scope.launch {
+                val facts = withContext(Dispatchers.IO) { readProfileFacts(owner.account, owner.talker) }
+                profileButton.isEnabled = true
+                if (!ownsDrawer()) return@launch
+                AlertDialog.Builder(activity)
+                    .setTitle("用户档案")
+                    .setMessage(when {
+                        facts == null -> "读不到用户档案：设置服务暂时不可用，请稍后重试。"
+                        !facts.enabled -> "「口吻与档案」总开关还没打开：言外 → 回复 → 口吻与档案 → 打开总开关，并在该聊天点「开始积累」。"
+                        facts.items.isEmpty() -> "还没有积累到档案。先点本行的「累计」开启积累，点「整理」立即整理；自动整理条数在模块 App 的「口吻与档案」页设置，达到条数会自动整理。"
+                        else -> facts.items.joinToString("\n\n")
+                    })
+                    .setPositiveButton("好", null).show()
+            }
         }
-        results.addView(preferenceRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        // 「累计」是这个聊天的采集开关：读取 capture_get，切换 capture_put。
+        // 2.7.7 的 captureSince 只有一个、不分轨道，所以两个按钮只是同一状态的两处显示；
+        // 总开关关闭时 provider 回 available=false，这里只提示，不假装切换成功。
+        fun applyCapture(enabled: Boolean) {
+            captureEnabled = enabled
+            val label = if (enabled) "累计中 ✓" else "累计 ▾"
+            val describe = if (enabled) "本聊天正在积累，点按停止" else "本聊天未积累，点按开始"
+            listOf(styleCapture, profileCapture).forEach { button ->
+                button.text = label; button.contentDescription = describe
+            }
+        }
+        fun toggleCapture(source: TextView) {
+            if (!ownsDrawer()) return
+            if (owner.account.isNullOrBlank()) { toast("账号尚未确认，请重新打开面板"); return }
+            val target = !captureEnabled
+            source.isEnabled = false
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        memoryCall("capture_put", Bundle().apply {
+                            putString("talker", owner.talker); putBoolean("enabled", target)
+                        })
+                    }.getOrNull()
+                }
+                source.isEnabled = true
+                if (!ownsDrawer()) return@launch
+                when {
+                    result == null -> toast("切换积累失败：设置服务暂时不可用，请稍后重试")
+                    !result.getBoolean("available", true) -> toast(result.getString("reason").orEmpty()
+                        .ifBlank { "「口吻与档案」总开关还没打开，先到 App 里打开" })
+                    result.getBoolean("enabled", target) != target ->
+                        toast("切换积累失败：" + result.getString("reason").orEmpty().ifBlank { "请重试" })
+                    else -> { applyCapture(target); toast(if (target) "已开始积累" else "已停止积累") }
+                }
+            }
+        }
+        styleTidy.setOnClickListener { tidy("STYLE", "口吻", styleTidy) }
+        styleClear.setOnClickListener { wipe("STYLE", "口吻") }
+        styleThresholdButton.setOnClickListener {
+            chooseThreshold("STYLE", styleThreshold, styleThresholdButton) { value ->
+                styleThreshold = value; styleThresholdButton.text = "自动整理条数:$value ▾"
+            }
+        }
+        styleCapture.setOnClickListener { toggleCapture(styleCapture) }
+        profileCapture.setOnClickListener { toggleCapture(profileCapture) }
+        profileTidy.setOnClickListener { tidy("PROFILE", "档案", profileTidy) }
+        profileClear.setOnClickListener { wipe("PROFILE", "档案") }
 
         effortButton.setOnClickListener {
             val current = dev.jev.wechatmood.reply.ThinkingEffort.resolve(
@@ -277,6 +453,10 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 show()
             }
         }
+        // 顶部四行的顺序：身份/参考、思考/条数、口吻一行、档案一行。
+        results.addView(preferenceRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        results.addView(styleRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        results.addView(profileRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
         var instructionExpanded = false
         val roleToggle = action("角色背景 ▾", quiet = true)
@@ -832,18 +1012,22 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                         state.text = "配置已改变，请重试"; return@launch
                     }
                     // 口吻只在这里接一次：没有数据时 personalStyle 为空串，请求体与本改动之前逐字节相同。
+                    // 通用口吻（面板手写）作为兜底一起读；联系人专属口吻非空时它不参与请求。
                     // 用量记账同样只接数据：动作名区分「生成」与「找话题」，联系人标签在微信进程里解析。
-                    // 两件事都要读本地 DB / 设置，统一放到 IO 线程，避免生成前的最后一次主线程读盘。
-                    val (styled, usageRecorder) = withContext(Dispatchers.IO) {
-                        current.copy(personalStyle = dev.jev.wechatmood.memory.HostVoiceStyle.read(activity,
-                            owner.account, current.talker)) to
+                    // 这三件事都要读设置，统一放到 IO 线程，避免生成前的最后一次主线程读盘。
+                    val (styled, generalStyle, usageRecorder) = withContext(Dispatchers.IO) {
+                        Triple(
+                            current.copy(personalStyle = dev.jev.wechatmood.memory.HostVoiceStyle.read(activity,
+                                owner.account, current.talker)),
+                            dev.jev.wechatmood.memory.HostVoiceStyle.readGeneral(activity),
                             dev.jev.wechatmood.usage.UsageScope.host(owner.account, current.talker,
-                                if (findTopics) "找话题" else "帮我回").recorder()
+                                if (findTopics) "找话题" else "帮我回").recorder())
                     }
                     val client = ReplyHttpClient(recordUsage = usageRecorder)
                     val topics = if (findTopics) client.findTopics(config, styled, baselineDraft, notes, knowledge, relationship,
                         requireNotNull(time), previousTopics, customRelationship) else null
-                    val suggestion = if (findTopics) null else client.generate(config, styled, baselineDraft, direction, knowledge, previous, focusId, relationship, customRelationship)
+                    val suggestion = if (findTopics) null else client.generate(config, styled, baselineDraft, direction, knowledge,
+                        previous, focusId, relationship, customRelationship, generalStyle)
                     val activeConfig = ModulePrefs.replySettings()
                     if (!session.accepts(ticket, MessageSniffer.currentReplyTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply) return@launch
                     if (!verifyAccount()) { window.dismiss(); return@launch }
@@ -900,7 +1084,57 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         fitWindow()
         body.requestFocus(); updateNotice()
         if (reference.context == null && canGenerate()) prepareHistory(composition.historyLimit)
+        // 打开后异步取一次口吻轨道的真实阈值；取不到就保留默认 20，不发任何跨进程写。
+        // 档案轨道的阈值在模块 App「口吻与档案」页维护（profile_learn_threshold），面板不再展示。
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { memoryCall("memory_threshold_get", null) }.getOrNull()
+            } ?: return@launch
+            if (!ownsDrawer()) return@launch
+            styleThreshold = saved.getInt("style", styleThreshold).coerceAtLeast(1)
+            styleThresholdButton.text = "自动整理条数:$styleThreshold ▾"
+        }
+        // 同一次打开里再取一次「累计」状态：两个按钮都按会话级 captureSince 显示，不分轨道。
+        if (!owner.account.isNullOrBlank()) scope.launch {
+            val state = withContext(Dispatchers.IO) {
+                runCatching {
+                    memoryCall("capture_get", Bundle().apply { putString("talker", owner.talker) })
+                }.getOrNull()
+            } ?: return@launch
+            if (!ownsDrawer()) return@launch
+            applyCapture(state.getBoolean("enabled"))
+        }
         return true
+    }
+    /** 档案读取结果：enabled=false 表示模块侧总开关关着，和「读不到通道」区分开。 */
+    private data class ProfileFacts(val enabled: Boolean, val items: List<String>)
+
+    /**
+     * 宿主读档案：与生成时同一条 memory_read 通道，只取事实、不要口吻。
+     * 返回 null 表示通道不可用；enabled=false 表示总开关关闭；items 为空表示还没积累。
+     */
+    private fun readProfileFacts(account: String?, talker: String): ProfileFacts? {
+        if (account.isNullOrBlank() || talker.isBlank()) return null
+        val data = SettingsTransport.call(activity, "memory_read", account, Bundle().apply {
+            putString("talker", talker)
+            putString("search", "")
+            putLong("at", System.currentTimeMillis())
+            putBoolean("includeStyle", false)
+        }) ?: return null
+        if (!data.getBoolean("enabled")) return ProfileFacts(false, emptyList())
+        val facts = runCatching { org.json.JSONArray(data.getString("facts").orEmpty()) }.getOrNull()
+            ?: return ProfileFacts(true, emptyList())
+        val items = (0 until facts.length()).mapNotNull { index ->
+            val row = facts.optJSONObject(index) ?: return@mapNotNull null
+            val topic = row.optString("topic").trim()
+            val text = row.optString("text").trim()
+            when {
+                topic.isBlank() && text.isBlank() -> null
+                topic.isBlank() -> text
+                else -> "$topic：$text"
+            }
+        }
+        return ProfileFacts(true, items)
     }
     private fun canGenerate() = ModulePrefs.canGenerateReply
     private fun configure() {

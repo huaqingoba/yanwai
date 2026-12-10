@@ -168,6 +168,26 @@ object MemoryStorage {
         if (track == LearningTrack.PROFILE) MemoryImages.prune(ctx, key, ConversationQueue())
     }
 
+    /**
+     * 宿主面板「清空」：面板在微信进程里，拿不到本模块的 prefs，
+     * 所以由 Provider 落到模块进程后仍然调用上面这个 [clear]。
+     */
+    @Synchronized fun dispatchClear(ctx: Context, uid: Int, method: String, account: String?, extras: Bundle?): Bundle {
+        require(method == "memory_clear")
+        val args = extras ?: Bundle()
+        val talker = args.getString("talker")
+        val track = LearningTrack.entries.firstOrNull { it.name == args.getString("track") } ?: LearningTrack.PROFILE
+        fun result(cleared: Boolean, reason: String = "") = Bundle().apply {
+            putBoolean("cleared", cleared); putString("reason", reason)
+        }
+        if (talker.isNullOrBlank()) return result(false, "联系人未知，请重新打开面板")
+        val contactKey = runCatching { key(uid, account, talker) }.getOrNull()
+            ?: return result(false, "无法定位这个聊天")
+        if (row(ctx, contactKey) == null) return result(false, "这个聊天还没有可清空的记录")
+        clear(ctx, contactKey, track)
+        return result(true)
+    }
+
     @Synchronized fun correct(ctx: Context, contact: String, expected: MemoryFact, text: String?): Boolean {
         val row = row(ctx, contact) ?: return false
         val book = book(row)

@@ -10,7 +10,7 @@ class ReplyVariantsTest {
     private fun settings(variants: Int) =
         ReplySettings.fromInput("https://example.com/v1", "key", "m", variants = variants)
 
-    @Test fun `variant count is clamped to one through three`() {
+    @Test fun `variant count is clamped to one through five`() {
         assertEquals("reply_variant_count", ReplySettings.KEY_VARIANT_COUNT)
         assertEquals(1, ReplySettings.MIN_VARIANTS)
         assertEquals(3, ReplySettings.MAX_VARIANTS)

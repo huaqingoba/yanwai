@@ -52,9 +52,22 @@ class SettingsProvider : ContentProvider() {
                     result
                 }
                 "memory_read" -> dev.jev.wechatmood.memory.MemoryStorage.dispatch(ctx, caller, method, arg, extras)
+                // 面板「整理」：手动把该聊天的待整理队列推入一次整理，回传 started + 原因。
+                "memory_flush" -> dev.jev.wechatmood.memory.ContactLearning.dispatchFlush(ctx, caller, arg, extras)
+                // 面板「清空」：落到模块进程后仍然由 MemoryStorage.clear 执行，只清这一条轨道。
+                "memory_clear" -> dev.jev.wechatmood.memory.MemoryStorage.dispatchClear(ctx, caller, method, arg, extras)
+                // 面板「条数」：自动整理阈值按轨道读写，跨进程读不到就由这里带回去。
+                "memory_threshold_get", "memory_threshold_put" ->
+                    dev.jev.wechatmood.memory.ContactLearning.dispatchThreshold(ctx, method, extras)
+                // 面板「累计」：读/写这个聊天的采集开关；2.7.7 只有会话级 captureSince，不分轨道。
+                "capture_get", "capture_put" ->
+                    dev.jev.wechatmood.memory.ContactLearning.dispatchCapture(ctx, caller, method, arg, extras)
                 // 口吻只读通道：宿主生成回复前拿这个联系人的口吻说明；开关关闭时返回空。
                 "style_read" -> dev.jev.wechatmood.memory.MemoryStorage.styleRead(ctx, caller, arg,
                     extras?.getString("talker"))
+                // 通用口吻：面板读写的专用键，存在模块 prefs；联系人没有专属口吻时宿主用它兜底。
+                "style_general_get" -> dev.jev.wechatmood.memory.VoiceGeneralStyle.dispatchGet(ctx)
+                "style_general_put" -> dev.jev.wechatmood.memory.VoiceGeneralStyle.dispatchPut(ctx, extras)
                 "conversation_state", "conversation_collect" -> dev.jev.wechatmood.memory.ContactLearning.dispatch(ctx, caller, method, arg, extras)
                 "cache_get", "cache_put" -> AnalysisCacheProvider.call(ctx, caller, method, arg, extras)
                 // 用量投递：微信进程写完本地行后经这里落到本应用账本，回执 saved 才删本地行。

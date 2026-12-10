@@ -22,8 +22,13 @@ enum class LearningTrack(
     val lastOrganizedField: String,
     val noticeField: String,
 ) {
-    PROFILE("learning", "profile_learning_threshold", "lastOrganized", "lastNotice"),
-    STYLE("styleLearning", "style_learning_threshold", "styleLastOrganized", "styleLastNotice"),
+    PROFILE("learning", "profile_learn_threshold", "lastOrganized", "lastNotice"),
+    STYLE("styleLearning", "style_learn_threshold", "styleLastOrganized", "styleLastNotice"),
+    ;
+
+    /** 面板上一版写过的键名；老用户的值要能继续生效，读到新键为空时回落。 */
+    val legacyThresholdKey: String
+        get() = if (this == PROFILE) "profile_learning_threshold" else "style_learning_threshold"
 }
 
 /** Receives observed chat bubbles. Each job belongs to one conversation, track, and consent epoch. */
@@ -32,20 +37,31 @@ object ContactLearning {
     private val jobs = mutableMapOf<String, Job>()
     private const val THRESHOLD_KEY = "learning_threshold"
 
+    /** 阈值按轨道读本模块的 prefs：新键 → 老键 → 旧的全局键，最后夹到可选区间。 */
     internal fun threshold(ctx: Context, track: LearningTrack = LearningTrack.PROFILE): Int {
         val prefs = MemoryStorage.prefs(ctx)
-        val raw = if (prefs.contains(track.thresholdKey)) {
-            prefs.getInt(track.thresholdKey, ConversationQueue.MIN_THRESHOLD)
-        } else {
-            prefs.getInt(THRESHOLD_KEY, ConversationQueue.MIN_THRESHOLD)
+        val raw = when {
+            prefs.contains(track.thresholdKey) -> prefs.getInt(track.thresholdKey, ConversationQueue.MIN_THRESHOLD)
+            prefs.contains(track.legacyThresholdKey) -> prefs.getInt(track.legacyThresholdKey, ConversationQueue.MIN_THRESHOLD)
+            else -> prefs.getInt(THRESHOLD_KEY, ConversationQueue.MIN_THRESHOLD)
         }
-        return raw.coerceIn(ConversationQueue.MIN_THRESHOLD, ConversationQueue.MAX_THRESHOLD)
+        return raw.coerceIn(ConversationQueue.LOWEST_THRESHOLD, ConversationQueue.MAX_THRESHOLD)
     }
 
     internal fun setThreshold(ctx: Context, value: Int, track: LearningTrack = LearningTrack.PROFILE) {
-        require(value in ConversationQueue.MIN_THRESHOLD..ConversationQueue.MAX_THRESHOLD step ConversationQueue.THRESHOLD_STEP)
+        require(value in ConversationQueue.LOWEST_THRESHOLD..ConversationQueue.MAX_THRESHOLD step ConversationQueue.THRESHOLD_STEP)
         if (threshold(ctx, track) == value) return
         MemoryStorage.prefs(ctx).edit().putInt(track.thresholdKey, value).apply()
+    }
+
+    /** 宿主面板写阈值：立即落盘并让新阈值参与已有队列的再判定，不用等下一次采集。 */
+    internal fun storeThreshold(ctx: Context, track: LearningTrack, value: Int): Int {
+        val clamped = value.coerceIn(ConversationQueue.LOWEST_THRESHOLD, ConversationQueue.MAX_THRESHOLD)
+        val prefs = MemoryStorage.prefs(ctx)
+        if (!prefs.contains(track.thresholdKey) || threshold(ctx, track) != clamped)
+            check(prefs.edit().putInt(track.thresholdKey, clamped).commit())
+        resume(ctx)
+        return threshold(ctx, track)
     }
 
     internal fun styleOnlyRows(rows: List<ContactSample>): List<ContactSample> =
@@ -143,6 +159,41 @@ object ContactLearning {
             state(since, profileQueue.cursor, true)
         }
 
+    /**
+     * 会话级采集开关（面板「累计」）。2.7.7 的 `captureSince` 只有一份、不区分口吻/档案轨道，
+     * 所以两个按钮只能同步反映同一状态；总开关关闭时如实回 available=false。
+     * 读：没有任何记录 = 这个聊天还没单独开启过积累，回 false；有记录按 captureSince 的符号判。
+     */
+    internal fun captureState(globalSince: Long, row: JSONObject?): Boolean =
+        row != null && MemoryStorage.captureSince(globalSince, row) > 0
+
+    fun dispatchCapture(ctx: Context, uid: Int, method: String, account: String?, extras: Bundle?): Bundle =
+        synchronized(MemoryStorage) {
+            require(method == "capture_get" || method == "capture_put")
+            fun result(enabled: Boolean, available: Boolean, reason: String = "") = Bundle().apply {
+                putBoolean("enabled", enabled); putBoolean("available", available); putString("reason", reason)
+            }
+            val args = extras ?: Bundle()
+            val talker = args.getString("talker")
+            if (talker.isNullOrBlank()) return@synchronized result(false, false, "联系人未知，请重新打开面板")
+            if (account.isNullOrBlank()) return@synchronized result(false, false, "账号尚未确认，请重新打开面板")
+            val global = MemoryStorage.since(ctx)
+            val key = runCatching { MemoryStorage.key(uid, account, talker) }.getOrNull()
+                ?: return@synchronized result(false, false, "无法定位这个聊天")
+            val existing = MemoryStorage.row(ctx, key)
+            if (method == "capture_get") return@synchronized result(captureState(global, existing), global > 0)
+            if (global == 0L) return@synchronized result(false, false, "「口吻与档案」总开关还没打开")
+            val want = args.getBoolean("enabled")
+            existing ?: JSONObject().put("talker", talker)
+                .put("account", AnalysisCacheKey.digest(uid.toString(), account).take(8))
+                .put("name", args.getString("name").orEmpty().take(64)).put("captureSince", 0)
+                .also { MemoryStorage.save(ctx, key, it) }
+            MemoryStorage.setCapture(ctx, key, want)
+            val after = captureState(global, MemoryStorage.row(ctx, key))
+            if (after != want) return@synchronized result(after, true, "切换未生效，请重试")
+            result(after, true)
+        }
+
     private fun state(since: Long, from: Long, success: Boolean) = Bundle().apply {
         putLong("since", since)
         putLong("from", from)
@@ -171,6 +222,44 @@ object ContactLearning {
         val next = queue.flush()
         save(ctx, key, row, track, next)
         startIfReady(ctx.applicationContext, key, track, since, next)
+    }
+
+    /**
+     * 宿主面板「整理」：把该聊天的待整理队列按当前阈值推入一次整理。
+     * 与 [flush] 同一套落盘与启动逻辑，只是把「能不能开始」的原因带回微信进程。
+     */
+    fun dispatchFlush(ctx: Context, uid: Int, account: String?, extras: Bundle?): Bundle = synchronized(MemoryStorage) {
+        val args = extras ?: Bundle()
+        val talker = args.getString("talker")
+        val track = LearningTrack.entries.firstOrNull { it.name == args.getString("track") } ?: LearningTrack.PROFILE
+        fun result(started: Boolean, reason: String = "") = Bundle().apply {
+            putBoolean("started", started); putString("reason", reason)
+        }
+        val since = MemoryStorage.since(ctx)
+        if (since == 0L) return@synchronized result(false, "总开关未开启")
+        if (talker.isNullOrBlank()) return@synchronized result(false, "联系人未知，请重新打开面板")
+        val key = runCatching { MemoryStorage.key(uid, account, talker) }.getOrNull()
+            ?: return@synchronized result(false, "无法定位这个聊天")
+        val row = MemoryStorage.row(ctx, key)
+            ?: return@synchronized result(false, "这个聊天还没有积累记录")
+        val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
+        if (queue.pending.isEmpty() && queue.supplement.isEmpty()) return@synchronized result(false, "还没有待整理的对话")
+        val next = queue.flush()
+        save(ctx, key, row, track, next)
+        startIfReady(ctx.applicationContext, key, track, since, next)
+        result(true)
+    }
+
+    /** 宿主面板「条数」：读两条轨道当前阈值，或写入指定轨道的新阈值。 */
+    fun dispatchThreshold(ctx: Context, method: String, extras: Bundle?): Bundle = synchronized(MemoryStorage) {
+        if (method == "memory_threshold_get") return@synchronized Bundle().apply {
+            putInt("style", threshold(ctx, LearningTrack.STYLE))
+            putInt("profile", threshold(ctx, LearningTrack.PROFILE))
+        }
+        require(method == "memory_threshold_put")
+        val args = extras ?: Bundle()
+        val track = LearningTrack.entries.firstOrNull { it.name == args.getString("track") } ?: LearningTrack.PROFILE
+        Bundle().apply { putInt("saved", storeThreshold(ctx, track, args.getInt("value", ConversationQueue.MIN_THRESHOLD))) }
     }
 
     private fun save(ctx: Context, key: String, row: JSONObject, track: LearningTrack, queue: ConversationQueue) {

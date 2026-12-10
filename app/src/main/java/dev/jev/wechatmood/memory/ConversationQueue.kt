@@ -234,9 +234,14 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
     }
 
     companion object {
+        /** 默认阈值：没写过任何阈值时按 20 条判定，也是历史测试的基线。 */
         const val MIN_THRESHOLD = 20
+        /** 面板可选的最低阈值：10 条也算一次有效整理，不再被 MIN_THRESHOLD 抬回 20。 */
+        const val LOWEST_THRESHOLD = 10
         const val MAX_THRESHOLD = 200
         const val THRESHOLD_STEP = 10
+        /** 面板「条数」菜单的选项（口吻 / 档案两条轨道共用）。 */
+        val THRESHOLD_OPTIONS = listOf(10, MIN_THRESHOLD, 30, 50)
         const val MAX_AUTO_FAILURES = 4
         private fun readReceipts(row: JSONObject): Map<Long, Long> {
             val result = mutableMapOf<Long, Long>()
