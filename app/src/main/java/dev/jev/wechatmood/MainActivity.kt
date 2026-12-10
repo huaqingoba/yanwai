@@ -1,8 +1,6 @@
 package dev.jev.wechatmood
 
 import android.content.Intent
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.SharedPreferences
 import android.graphics.Rect
 import android.net.Uri
@@ -16,7 +14,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.lifecycle.Lifecycle
 import dev.jev.wechatmood.analysis.ChatAnalysis
 import dev.jev.wechatmood.analysis.JevHttpClient
 import dev.jev.wechatmood.core.ModulePrefs
@@ -30,7 +27,6 @@ import dev.jev.wechatmood.core.Diagnostics
 import dev.jev.wechatmood.core.SettingsProvider
 import dev.jev.wechatmood.databinding.ActivityMainBinding
 import dev.jev.wechatmood.reply.ReplyKnowledgeMode
-import dev.jev.wechatmood.updates.UpdateNotice
 import dev.jev.wechatmood.ui.ProbeState
 import dev.jev.wechatmood.ui.ReportListActivity
 import dev.jev.wechatmood.ui.SetupPresenter
@@ -42,7 +38,6 @@ import androidx.core.widget.doAfterTextChanged
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private lateinit var updateNotice: UpdateNotice
     private var syncingSwitches = false
     private var selectedProvider = JevProvider.TYPESAFE
     private var bindingInputs = false
@@ -99,21 +94,19 @@ class MainActivity : AppCompatActivity() {
         binding.entryUsage.setOnClickListener { openUsage() }
         binding.entryGuide.setOnClickListener { showSetupGuide(true); scrollTo(binding.setupGuidePanel) }
         bindDisplaySettings()
-        binding.toggleContact.setOnClickListener {
-            val open = binding.contactPanel.visibility != View.VISIBLE
-            binding.contactPanel.visibility = if (open) View.VISIBLE else View.GONE
-            binding.toggleContact.text = if (open) "联系作者  ▴" else "联系作者  ▾"
-        }
+        val repository = getString(R.string.project_repository)
+        binding.sourceDetails.text = getString(R.string.about_source_details, BuildConfig.VERSION_NAME, repository)
+        binding.buttonOpenSource.setOnClickListener { openHelp(repository) }
         binding.toggleSource.setOnClickListener {
             val open = binding.sourcePanel.visibility != View.VISIBLE
             binding.sourcePanel.visibility = if (open) View.VISIBLE else View.GONE
             binding.toggleSource.text = if (open) "免费与开源  ▴" else "免费与开源  ▾"
         }
-        binding.knowledgeSource.setOnClickListener { openHelp(dev.jev.wechatmood.reply.ReplyKnowledge.SOURCE_URL) }
         binding.knowledgeLicense.setOnClickListener {
             com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("狗头军师 · MIT License")
                 .setMessage(assets.open("goutoujunshi/LICENSE").bufferedReader().use { it.readText() })
                 .setPositiveButton("关闭", null).show()
+                .findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
         }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
@@ -201,16 +194,7 @@ class MainActivity : AppCompatActivity() {
         binding.buttonRefreshLog.setOnClickListener { refresh() }
         binding.buttonCopyLog.setOnClickListener { Diagnostics.copy(this) }
         binding.buttonExportLog.setOnClickListener { Diagnostics.export(this) }
-        binding.buttonOpenSource.setOnClickListener { openHelp("https://github.com/YIRC99/yanwai") }
-        binding.buttonCopyAuthor.setOnClickListener {
-            runCatching {
-                (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
-                    .setPrimaryClip(ClipData.newPlainText("作者微信号", "YIRC99"))
-            }.onSuccess { Toast.makeText(this, "已复制微信号 YIRC99", Toast.LENGTH_SHORT).show() }
-                .onFailure { Toast.makeText(this, "复制失败，请长按上方微信号手动复制", Toast.LENGTH_LONG).show() }
-        }
         binding.buttonTestModel.setOnClickListener { testModel() }
-        updateNotice = UpdateNotice(this, binding, uiScope, ::openHelp)
     }
 
     private fun save(key: String, value: Boolean) {
@@ -303,12 +287,6 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refresh()
         if (currentPage == R.id.tabReply) { roleManagerUi?.onShown(); voiceProfileUi?.onShown() }
-        // Lifecycle dispatch finishes after onResume; cached notices also need RESUMED.
-        binding.root.post {
-            if (!isFinishing && !isDestroyed && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                updateNotice.onResume()
-            }
-        }
     }
 
     override fun onStart() {

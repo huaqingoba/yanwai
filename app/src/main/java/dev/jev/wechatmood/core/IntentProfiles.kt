@@ -5,6 +5,7 @@ import dev.jev.wechatmood.reply.*
 /** Reuse provider validation/catalog while keeping every intent credential separate. */
 object IntentProfiles {
     const val KEY_PROVIDER = "intent_provider"
+    const val KEY_PRESET_SELECTED = "intent_preset_selected"
     private fun intentKey(key: String) = if (key == ReplySettings.KEY_THINKING_EFFORT) key else key.replaceFirst("reply_", "intent_")
     fun load(provider: ReplyProvider, read: (String) -> String?) = ReplyProfiles.load(provider) { read(intentKey(it)) }
     fun valuesToSave(provider: ReplyProvider, settings: ReplySettings, read: (String) -> String?) =

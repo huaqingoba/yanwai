@@ -39,7 +39,6 @@ class ReplyKnowledge internal constructor(readText: (String) -> String) {
     }
 
     companion object {
-        const val SOURCE_URL = "https://github.com/shengjidaguai-china/goutoujunshi"
         const val REVISION = "6db7354a4002dc7c448a9c87ffdad8132570c9d3"
         private var cached: ReplyKnowledge? = null
 

@@ -9,11 +9,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Provider-shaped controls; custom gateways get a single, cached compatibility fallback. */
 object AnalysisThinking {
-    private enum class Backend { OPENAI, DASHSCOPE, ANTHROPIC, GEMINI, DOMESTIC, GATEWAY, NO_REASONING }
+    private enum class Backend { OPENAI, DASHSCOPE, ANTHROPIC, GEMINI, GEMINI_OPENAI, DOMESTIC, GATEWAY, NO_REASONING }
     // Full normalized endpoint (including path), shared by all clients in this process; no credentials.
     private val unsupportedEndpoints = ConcurrentHashMap.newKeySet<String>()
     private val openAiModel = Regex("^(gpt-[56](?:[.-].*)?|o[0-9]+(?:-.*)?)$")
     private val rejectedField = Regex("reasoning|thinking|unknown[ _-]+field", RegexOption.IGNORE_CASE)
+    // These official GLM endpoints reject thinking.type=disabled for the 5.3 presets.
+    private val alwaysThinkingGlm = setOf("glm-5.3", "glm-5.3-flash")
 
     private fun backend(settings: ReplySettings): Backend {
         val url = settings.endpoint.toHttpUrlOrNull() ?: return Backend.NO_REASONING
@@ -24,7 +26,8 @@ object AnalysisThinking {
             domain("dashscope.aliyuncs.com") || domain("dashscope-intl.aliyuncs.com") ||
                 domain("maas.aliyuncs.com") -> Backend.DASHSCOPE
             host == "api.anthropic.com" || url.encodedPath.trimEnd('/').endsWith("/v1/messages") -> Backend.ANTHROPIC
-            host == "generativelanguage.googleapis.com" -> Backend.GEMINI
+            host == "generativelanguage.googleapis.com" ->
+                if (url.encodedPath.endsWith("/openai/chat/completions")) Backend.GEMINI_OPENAI else Backend.GEMINI
             (host.startsWith("ark.") && domain("volces.com")) || domain("deepseek.com") ||
                 domain("moonshot.cn") || domain("moonshot.ai") || domain("bigmodel.cn") ||
                 domain("z.ai") || domain("xiaomimimo.com") -> Backend.DOMESTIC
@@ -61,7 +64,16 @@ object AnalysisThinking {
                 val config = payload.optJSONObject("generationConfig") ?: JSONObject().also { payload.put("generationConfig", it) }
                 config.put("thinkingConfig", JSONObject().put("thinkingBudget", effort.budget))
             }
-            Backend.DOMESTIC -> if (minimum) payload.put("thinking", disabled())
+            Backend.GEMINI_OPENAI -> payload.put("reasoning_effort", when {
+                effort != ThinkingEffort.OFF -> effort.name.lowercase(Locale.ROOT)
+                settings.model.startsWith("gemini-2.5-flash") -> "none"
+                else -> "minimal"
+            })
+            Backend.DOMESTIC -> if (minimum) {
+                val requiresThinking = settings.model.lowercase(Locale.ROOT) in alwaysThinkingGlm &&
+                    settings.endpoint.toHttpUrlOrNull()?.host in setOf("open.bigmodel.cn", "api.z.ai")
+                if (!requiresThinking) payload.put("thinking", disabled())
+            }
             Backend.GATEWAY -> {
                 payload.put("reasoning_effort", if (minimum) "minimal" else effort.name.lowercase(Locale.ROOT))
                 if (minimum) payload.put("thinking", disabled())

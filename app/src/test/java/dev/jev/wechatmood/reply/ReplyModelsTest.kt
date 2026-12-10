@@ -1,12 +1,29 @@
 package dev.jev.wechatmood.reply
 
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
 
 class ReplyModelsTest {
+    @Test fun `Claude preset uses the native model list headers at the sibling route`() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"data":[{"id":"claude-sonnet-4-6"}]}"""))
+            val local = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).build())
+            }.build()
+            val settings = ReplySettings.fromInput(ReplyProvider.ANTHROPIC.endpoint, "test-key", "")
+            assertEquals(listOf("claude-sonnet-4-6"), ReplyModelsClient(local).list(settings))
+            val request = server.takeRequest()
+            assertEquals("/v1/models", request.path)
+            assertEquals("test-key", request.getHeader("x-api-key"))
+            assertEquals("2023-06-01", request.getHeader("anthropic-version"))
+        }
+    }
+
     @Test fun `list uses sibling models route and key without requiring chosen model`() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"data":[{"id":"chat-b"},{"id":"chat-a"},{"id":"chat-b"}]}"""))

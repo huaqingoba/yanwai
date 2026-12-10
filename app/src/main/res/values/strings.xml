@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_title_version">言外 v%1$s</string>
+    <string name="project_repository" translatable="false">https://github.com/huaqingoba/yanwai-private</string>
+    <string name="about_source_details">言外 v%1$s\n项目仓库：%2$s\n\n本版本基于上游 YIRC99/yanwai 2.33.0 的后端能力 + 2.7.7 的界面，按个人需要改造。\n上游作者：YIRC99。本改版仅供个人使用。\n\n言外完全免费，没有会员或付费解锁。第三方模型服务可能按其规则收费，费用不属于言外。\n\n回复流程与知识资料来自狗头军师（goutoujunshi），知识版本：6db7354。\nMIT License · Copyright (c) 2026 powerycy</string>
     <string name="app_name">言外</string>
     <string name="xposed_description">结合聊天前文解读情绪，手动生成回复建议。消息片段发送至用户配置的模型，建议仅供复制，由用户自行粘贴发送。</string>
 

@@ -159,29 +159,11 @@
                     <com.google.android.material.button.MaterialButton android:id="@+id/buttonCopyLog" style="@style/Yanwai.Button.Text" android:text="复制完整日志" />
                     <TextView android:id="@+id/textLog" style="@style/Yanwai.Caption" android:textIsSelectable="true" android:fontFamily="monospace" />
                 </LinearLayout>
-                <TextView style="@style/Yanwai.Section" android:layout_marginTop="24dp" android:text="版本与更新" />
-                <TextView android:id="@+id/textUpdateStatus" style="@style/Yanwai.Caption" android:accessibilityLiveRegion="polite" />
-                <com.google.android.material.button.MaterialButton android:id="@+id/buttonCheckUpdate" style="@style/Yanwai.Button.Text" android:text="检查更新" />
-                <com.google.android.material.button.MaterialButton android:id="@+id/buttonReleasePage" style="@style/Yanwai.Button.Text" android:text="GitHub 发布页 ↗" />
-                <com.google.android.material.button.MaterialButton android:id="@+id/toggleContact" style="@style/Yanwai.Button.Text" android:text="联系作者  ▾" />
-                <LinearLayout android:id="@+id/contactPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                    <TextView style="@style/Yanwai.Body" android:text="使用反馈或交流建议，可以添加作者微信。" />
-                    <ImageView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:adjustViewBounds="true" android:maxHeight="280dp" android:scaleType="fitCenter" android:src="@drawable/author_wechat_qr" android:contentDescription="作者微信二维码，微信号 YIRC99" />
-                    <TextView style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:gravity="center" android:text="作者微信：YIRC99" android:textColor="@color/text_primary" android:fontFamily="sans-serif-medium" android:textIsSelectable="true" />
-                    <com.google.android.material.button.MaterialButton android:id="@+id/buttonCopyAuthor" style="@style/Yanwai.Button.Text" android:text="复制作者微信号" />
-                </LinearLayout>
+                <TextView style="@style/Yanwai.Section" android:layout_marginTop="24dp" android:text="关于" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/toggleSource" style="@style/Yanwai.Button.Text" android:text="免费与开源  ▾" />
                 <LinearLayout android:id="@+id/sourcePanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                    <TextView style="@style/Yanwai.Badge" android:text="言外完全免费" android:textColor="@color/status_success" android:backgroundTint="@color/status_success_bg" />
-                    <TextView style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="本项目不收费，没有会员或付费解锁。\n第三方模型服务可能按其规则收费，费用不属于言外。" />
-                    <TextView style="@style/Yanwai.Caption" android:layout_marginTop="16dp" android:text="项目开源地址" />
-                    <TextView style="@style/Yanwai.Body" android:layout_marginTop="4dp" android:text="https://github.com/YIRC99/yanwai" android:textColor="@color/brand_primary" android:textIsSelectable="true" />
-                    <com.google.android.material.button.MaterialButton android:id="@+id/buttonOpenSource" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="查看开源代码 ↗" />
-                    <TextView style="@style/Yanwai.Caption" android:layout_marginTop="16dp" android:text="理解多一种可能，不替你下结论。\n模型判断仅供参考。" android:gravity="center" />
-                    <TextView style="@style/Yanwai.Section" android:text="回复逻辑来自狗头军师" />
-                    <TextView style="@style/Yanwai.Body" android:text="基于开源项目 goutoujunshi 的回复流程与知识资料。原始知识完整随应用打包，生成时按知识库档位发送资料，并结合对方身份调整口吻。由你配置的模型生成，言外负责上下文和交互适配。" />
-                    <com.google.android.material.button.MaterialButton android:id="@+id/knowledgeSource" style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:text="了解狗头军师 ↗" />
-                    <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="MIT License · Copyright (c) 2026 powerycy\n知识版本：6db7354 · 模型建议仅供参考。" />
+                    <TextView android:id="@+id/sourceDetails" style="@style/Yanwai.Body" android:textIsSelectable="true" />
+                    <com.google.android.material.button.MaterialButton android:id="@+id/buttonOpenSource" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="查看项目仓库 ↗" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/knowledgeLicense" style="@style/Yanwai.Button.Text" android:text="查看开源许可" />
                 </LinearLayout>
             </LinearLayout>

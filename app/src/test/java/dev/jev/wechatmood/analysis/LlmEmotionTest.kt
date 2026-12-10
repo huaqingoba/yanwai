@@ -104,7 +104,7 @@ class LlmEmotionTest {
         fun payload(endpoint: String, model: String) = LlmEmotionProtocol.payload(input, ReplySettings.fromInput(endpoint, "fake", model))
         assertEquals("minimal", payload("https://api.openai.com/v1", "gpt-5.4").getString("reasoning_effort"))
         assertEquals("minimal", payload("https://api.openai.com/v1", "gpt-6-astra").getString("reasoning_effort"))
-        assertEquals("disabled", payload("https://open.bigmodel.cn/api/paas/v4", "glm-5.3").getJSONObject("thinking").getString("type"))
+        assertFalse(payload("https://open.bigmodel.cn/api/paas/v4", "glm-5.3").has("thinking"))
         assertEquals("disabled", payload("https://open.bigmodel.cn/api/paas/v4", "glm-5.2").getJSONObject("thinking").getString("type"))
         assertEquals("disabled", payload("https://ark.cn-beijing.volces.com/api/v3", "doubao-seed-2-1-pro-260628").getJSONObject("thinking").getString("type"))
         assertEquals("disabled", payload("https://ark.cn-beijing.volces.com/api/v3", "ep-unknown").getJSONObject("thinking").getString("type"))

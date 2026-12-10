@@ -84,6 +84,22 @@ class AnalysisThinkingTest {
         }
     }
 
+    @Test fun `Gemini chat completions presets use the OpenAI compatible thinking field`() {
+        val endpoint = ReplyProvider.GEMINI.endpoint
+        for (model in ReplyProvider.GEMINI.referenceModels) {
+            for (effort in ThinkingEffort.entries) {
+                val body = payload(endpoint, model, effort)
+                val expected = when {
+                    effort != ThinkingEffort.OFF -> effort.name.lowercase()
+                    model == "gemini-2.5-flash" -> "none"
+                    else -> "minimal"
+                }
+                assertEquals(expected, body.getString("reasoning_effort"))
+                assertFalse(body.has("generationConfig"))
+            }
+        }
+    }
+
     @Test fun `domestic hosts disable without model whitelist and HIGH removes stale switches`() {
         for (endpoint in listOf("https://ark.cn-beijing.volces.com/api/v3", "https://ark.cn-shanghai.volces.com/api/v3",
             "https://api.deepseek.com/v1", "https://api.moonshot.cn/v1", "https://api.moonshot.ai/v1",
@@ -94,6 +110,14 @@ class AnalysisThinkingTest {
             AnalysisThinking.apply(settings(endpoint, effort = ThinkingEffort.HIGH), body)
             assertEquals(0, body.length())
         }
+    }
+
+    @Test fun `GLM presets with required thinking omit the rejected disabled switch`() {
+        val endpoint = ReplyProvider.GLM.endpoint
+        for (model in listOf("glm-5.3", "glm-5.3-flash")) {
+            assertFalse(payload(endpoint, model).has("thinking"))
+        }
+        assertEquals("disabled", payload(endpoint, "glm-5.2").getJSONObject("thinking").getString("type"))
     }
 
     @Test fun `unknown gateway requests minimum and rejection strips only thinking from a copy and caches endpoint`() {

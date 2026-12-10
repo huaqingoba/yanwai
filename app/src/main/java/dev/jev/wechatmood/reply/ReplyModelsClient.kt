@@ -14,7 +14,13 @@ class ReplyModelsClient(private val client: Call.Factory = dev.jev.wechatmood.co
         require(settings.endpoint.isNotBlank() && settings.apiKey.isNotBlank()) { "请先填写 API 地址和 Key" }
         val url = settings.endpoint.removeSuffix("/chat/completions") + "/models"
         return suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(Request.Builder().url(url).header("Authorization", "Bearer ${settings.apiKey}").get().build())
+            val request = Request.Builder().url(url).get()
+            if (settings.endpoint == ReplyProvider.ANTHROPIC.chatEndpoint) {
+                request.header("x-api-key", settings.apiKey).header("anthropic-version", "2023-06-01")
+            } else {
+                request.header("Authorization", "Bearer ${settings.apiKey}")
+            }
+            val call = client.newCall(request.build())
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
