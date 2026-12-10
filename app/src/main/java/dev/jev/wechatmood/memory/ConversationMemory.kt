@@ -254,8 +254,7 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
         capture(ops)
     }
 
-    internal fun capture(ops: JSONArray): Set<JSONObject> {
-        val limit = if (batch) 20 else 5
+    internal fun capture(ops: JSONArray, limit: Int = if (batch) 20 else 5): Set<JSONObject> {
         val consumed = mutableSetOf<JSONObject>()
         val parsed = ops.objects().take(limit).mapNotNull { obj ->
             val op = when (val value = obj.optString("op")) {

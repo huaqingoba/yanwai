@@ -7,38 +7,46 @@ import dev.jev.wechatmood.voice.VoiceSource
 import java.util.concurrent.CancellationException
 
 internal object TidyHistoryReader {
-    data class Result(val rows: List<ContactSample>, val available: Boolean) {
+    const val CHAT_COUNT_SQL = "SELECT COUNT(*), MAX(msgId) FROM message WHERE talker = ?"
+
+    data class Result(val rows: List<ContactSample>, val available: Boolean, val chatCount: Long? = null, private val sizeRows: List<TidySize>? = null) {
+        fun sizes(track: LearningTrack) = TidySizePage(sizeRows ?: rows.map { TidySize.of(it.sent, track, it.authored) }, available, chatCount)
+
         fun including(other: List<ContactSample>, limit: Int) = if (other.isEmpty()) this else
             copy(rows = (rows + other).distinctBy { it.sent.id }.sortedByDescending { it.sent.id }.take(limit))
     }
 
     fun read(talker: String, track: LearningTrack, limit: Int, reserved: Set<Long>, source: ReplyHistoryQuery,
         fills: FilledReplyEvidence, voiceText: (VoiceSource) -> String?, after: Long = 0, through: Long = Long.MAX_VALUE,
-        checkActive: () -> Unit = {}): Result {
-        require(limit in 1..ManualTidy.ALL_HISTORY_LIMIT)
+        sizesOnly: Boolean = false, checkActive: () -> Unit = {}): Result {
+        require(limit in 1..ManualTidy.MAX_MESSAGES)
         val pageSize = minOf(100, limit)
         val eligible = if (track == LearningTrack.STYLE) "type = 1 AND isSend = 1 AND msgSvrId != 0"
             else "type IN (1, 34) AND (isSend = 0 OR (isSend = 1 AND msgSvrId != 0))"
         val sql = "SELECT msgId, type, isSend, content, talker, createTime, imgPath, msgSvrId FROM message " +
             "WHERE talker = ? AND msgId > ? AND msgId <= ? AND createTime > 0 AND $eligible " +
             "AND (type = 34 OR length(trim(content)) > 0) ORDER BY msgId DESC LIMIT $pageSize"
-        val selected = linkedMapOf<Long, ContactSample>()
+        val seen = hashSetOf<Long>()
+        val rows = mutableListOf<ContactSample>()
+        val sizes = if (sizesOnly) mutableListOf<TidySize>() else null
+        fun result(ok: Boolean) = Result(rows, ok, sizeRows = sizes)
         var upper = through
-        while (selected.size < limit && upper > after) {
+        while (seen.size < limit && upper > after) {
             checkActive()
             val page = try { source.query(sql, arrayOf(talker, after.toString(), upper.toString())) }
                 catch (e: CancellationException) { throw e }
-                catch (_: Exception) { return Result(selected.values.toList(), false) }
+                catch (_: Exception) { return result(false) }
             if (page.isEmpty()) break
-            if (page.any { it.talker != talker || it.messageId <= after || it.messageId > upper }) return Result(selected.values.toList(), false)
+            if (page.any { it.talker != talker || it.messageId <= after || it.messageId > upper }) return result(false)
             for (row in samples(talker, track, page, reserved, fills, voiceText)) {
-                selected.putIfAbsent(row.sent.id, row)
-                if (selected.size == limit) break
+                if (!seen.add(row.sent.id)) continue
+                if (sizes != null) sizes += TidySize.of(row.sent, track, row.authored) else rows += row
+                if (seen.size == limit) break
             }
             if (page.size < pageSize) break
             upper = page.minOf { it.messageId } - 1
         }
-        return Result(selected.values.toList(), true)
+        return result(true)
     }
 
     fun samples(talker: String, track: LearningTrack, records: List<MessageMetadata>, reserved: Set<Long>,
@@ -50,8 +58,8 @@ internal object TidyHistoryReader {
             ConversationCapture.Row(null, message, voiceText = message.voiceSource()?.let(voiceText))
         }
         val authored = candidates.filter { it.message.isSend == 1 }.mapTo(hashSetOf()) { it.message.messageId }
-        val encoded = ConversationCapture.encode(talker, "", candidates, 1, authored, filled = matches)
-        val rows = encoded.objects().mapNotNull { ContactSample.read(it, 1) }
+        val encoded = ConversationCapture.encode(talker, "", candidates, 1, authored, filled = matches, textLimit = TidyEstimate.BATCH_CHARS)
+        val rows = encoded.objects().mapNotNull { ContactSample.read(it, 1, TidyEstimate.BATCH_CHARS) }
         return if (track == LearningTrack.STYLE) ContactLearning.styleOnlyRows(rows) else rows
     }
 }

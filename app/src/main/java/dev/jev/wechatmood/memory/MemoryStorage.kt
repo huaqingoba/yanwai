@@ -81,7 +81,7 @@ object MemoryStorage {
 
     internal fun processed(row: JSONObject, track: LearningTrack) = when (track) {
         LearningTrack.PROFILE -> ProcessedMessages.profile(row) { row.optString("book").takeIf { it.isNotEmpty() }?.let(::JSONObject) }
-        LearningTrack.STYLE -> row.optJSONObject("styleProcessed")?.let(ProcessedMessages::read) ?: ProcessedMessages()
+        LearningTrack.STYLE -> ProcessedMessages.read(row.optJSONObject("styleProcessed") ?: JSONObject(), row.optJSONObject(track.queueField))
     }
 
     internal fun storeBook(row: JSONObject, book: MemoryBook): JSONObject {
@@ -92,8 +92,9 @@ object MemoryStorage {
     internal fun applyProfileBatch(row: JSONObject, changes: List<MemoryChange>, consumed: List<Long>,
         now: Long, isGroup: Boolean, fromStart: Boolean = false): List<MemoryChange> {
         val book = book(row)
+        val replay = !fromStart && consumed.isNotEmpty() && consumed.all { it in book.processed }
         val applied = book.apply(changes, consumed, fromStart)
-        book.compact(now, isGroup)
+        if (!replay || applied.isNotEmpty()) book.compact(now, isGroup)
         storeBook(row, book)
         return applied
     }
@@ -213,6 +214,7 @@ object MemoryStorage {
         row.remove(track.queueField)
         row.remove(track.historyField)
         row.remove(track.planField)
+        row.remove(track.resultField)
         row.remove(track.checkpointField)
         row.remove(track.lastOrganizedField)
         row.remove(track.noticeField)

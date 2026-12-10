@@ -32,6 +32,8 @@ import dev.jev.wechatmood.core.ReplyLimitBridge
 import dev.jev.wechatmood.core.SettingsTransport
 import dev.jev.wechatmood.memory.ConversationQueue
 import dev.jev.wechatmood.memory.LearningTrack
+import dev.jev.wechatmood.memory.TidySize
+import dev.jev.wechatmood.memory.TidyHistoryReader
 import dev.jev.wechatmood.memory.TidyHistoryTransfer
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.*
@@ -289,20 +291,19 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             results.addView(row, spacedRow())
         }
 
-        var autoThreshold: Int? = null
         val captureEnabled = mutableMapOf<LearningTrack, Boolean>()
         val styleCapture = action("读取中…").apply { isEnabled = false }
         val styleTidy = action("整理", chevron = true)
         val styleButton = action("查看")
         val styleClear = action("清空", destructive = true)
-        fun thresholdLabel() = autoThreshold?.let(ConversationQueue::thresholdLabel) ?: "自动整理条数"
-        fun thresholdButtonText() = if (autoThreshold == ConversationQueue.ALL_THRESHOLD) thresholdLabel() else pickerLabel(thresholdLabel())
-        val thresholdButton = action(thresholdLabel(), chevron = true).apply {
+        fun thresholdButton(label: String) = action("读取中…").apply {
             isEnabled = false
             textSize = 13f
             minHeight = dp(44)
-            contentDescription = "设置口吻与档案的自动整理条数"
+            contentDescription = "设置${label}的自动整理条数"
         }
+        val styleThreshold = thresholdButton("口吻")
+        val profileThreshold = thresholdButton("档案")
         val profileCapture = action("读取中…").apply { isEnabled = false }
         val profileTidy = action("整理", chevron = true)
         val profileButton = action("查看")
@@ -311,14 +312,15 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         styleTidy.tag = "reply_style_tidy"
         styleButton.tag = "reply_style_view"
         styleClear.tag = "reply_style_clear"
-        thresholdButton.tag = "reply_tidy_threshold"
+        styleThreshold.tag = "reply_tidy_threshold"
+        profileThreshold.tag = "reply_profile_tidy_threshold"
         profileCapture.tag = "reply_profile_capture"
         profileTidy.tag = "reply_profile_tidy"
         profileButton.tag = "reply_profile_view"
         profileClear.tag = "reply_profile_clear"
 
         fun learningSection(label: String, accent: Int, fill: Int, capture: TextView, tidy: TextView,
-            view: TextView, clear: TextView, threshold: TextView? = null) = LinearLayout(activity).apply {
+            view: TextView, clear: TextView, threshold: TextView) = LinearLayout(activity).apply {
             isBaselineAligned = false
             setPadding(gap, gap, gap, gap)
             background = theme.shape(fill, 14, theme.border)
@@ -332,16 +334,16 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 column.addView(buttonRow(capture, tidy))
                 column.addView(buttonRow(view, clear), spacedRow())
             } else column.addView(buttonRow(capture, tidy, view, clear, firstWeight = 1.4f))
-            threshold?.let { column.addView(it, spacedRow()) }
+            column.addView(threshold, spacedRow())
             addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = gap })
             tidy.contentDescription = "整理${label}，选择对话条数"
             view.contentDescription = "查看${label}"
             clear.contentDescription = "清空${label}"
         }
         results.addView(learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleButton,
-            styleClear, thresholdButton), spacedRow(dp(10)))
+            styleClear, styleThreshold), spacedRow(dp(10)))
         results.addView(learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileButton,
-            profileClear), spacedRow())
+            profileClear, profileThreshold), spacedRow())
 
         // 跨进程读写都走 SettingsProvider：面板在微信进程里，碰不到模块自己的 prefs 与文件。
         fun memoryCall(method: String, extras: Bundle?): Bundle? =
@@ -356,14 +358,19 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             if (!ownsDrawer()) return
             val account = owner.account ?: run { toast("账号尚未确认，请重新打开面板"); return }
             tidyMenu?.dismiss()
+            suspend fun history(limit: Int, reserved: Set<Long>, through: Long, sizesOnly: Boolean = false):
+                TidyHistoryReader.Result {
+                val page = MessageSniffer.replyPage(requireBottom = false)
+                check(ownsDrawer() && page.context.talker == owner.talker) { "当前聊天已变化" }
+                return ReplyDatabaseHistory.loadForTidy(activity, page, account, track, limit, reserved, through, sizesOnly)
+            }
             tidyMenu = ManualTidyMenu(activity, drawerScope, ::ownsDrawer, track, dispatch = { args, rows ->
                 args.putAll(memoryArgs(track))
                 TidyHistoryTransfer.send(rows, args) { memoryCall("memory_flush", it) }
-            }, read = { limit, reserved, through ->
-                val page = MessageSniffer.replyPage(requireBottom = false)
-                check(ownsDrawer() && page.context.talker == owner.talker) { "当前聊天已变化" }
-                ReplyDatabaseHistory.loadForTidy(activity, page, account, track, limit, reserved, through)
-            }, verify = ::verifyAccount).also { it.show(button, label) }
+            }, read = { limit, reserved, through -> history(limit, reserved, through) },
+                historySizes = { reserved, through ->
+                    history(TidySize.PAGE, reserved, through, sizesOnly = true).sizes(track)
+                }, verify = ::verifyAccount).also { it.show(button, label) }
         }
         fun wipe(track: LearningTrack, label: String) {
             if (!ownsDrawer()) return
@@ -386,36 +393,39 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     }
                 }.show()
         }
-        fun chooseThreshold() {
-            PopupMenu(activity, thresholdButton).apply {
-                ConversationQueue.thresholdOptions(autoThreshold).forEachIndexed { order, value ->
-                    menu.add(0, value, order, ConversationQueue.thresholdOption(value)).isChecked = value == autoThreshold
-                }
-                menu.setGroupCheckable(0, true, true)
-                setOnMenuItemClickListener { item ->
-                    if (!ownsDrawer()) return@setOnMenuItemClickListener true
-                    val picked = item.itemId
-                    thresholdButton.isEnabled = false
-                    scope.launch {
-                        val saved = withContext(Dispatchers.IO) {
-                            runCatching {
-                                memoryCall("memory_threshold_put", Bundle().apply { putInt("value", picked) })
-                                    ?.takeIf { it.containsKey("saved") }?.getInt("saved")
-                            }.getOrNull()
-                        }
-                        thresholdButton.isEnabled = true
-                        if (!ownsDrawer()) return@launch
-                        if (saved == null) toast("条数保存失败：设置服务暂时不可用")
-                        else {
-                            autoThreshold = saved
-                            thresholdButton.text = thresholdButtonText()
-                            toast(ConversationQueue.thresholdLabel(saved))
-                        }
+        fun bindThreshold(track: LearningTrack, button: TextView) {
+            var value: Int? = null
+            fun request(picked: Int?) {
+                button.isEnabled = false
+                val requestScope = if (picked == null) drawerScope else scope
+                requestScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val args = memoryArgs(track)
+                            if (picked == null) memoryCall("memory_threshold_get", args)
+                            else memoryCall("memory_threshold_put", args.apply { putInt("value", picked) })
+                        }.getOrNull()
                     }
-                    true
+                    if (!ownsDrawer()) return@launch
+                    val field = if (picked == null) "value" else "saved"
+                    if (result?.containsKey(field) == true) value = result.getInt(field)
+                    else if (picked != null) toast("条数保存失败，请重试")
+                    button.text = value?.let { pickerLabel(ConversationQueue.thresholdLabel(it)) } ?: "重试读取自动整理条数"
+                    button.isEnabled = true
                 }
-                show()
             }
+            button.setOnClickListener {
+                if (!ownsDrawer()) return@setOnClickListener
+                if (value == null) { request(null); return@setOnClickListener }
+                PopupMenu(activity, button).apply {
+                    ConversationQueue.THRESHOLD_OPTIONS.forEachIndexed { order, option ->
+                        menu.add(0, option, order, ConversationQueue.thresholdOption(option)).isChecked = option == value
+                    }
+                    menu.setGroupCheckable(0, true, true)
+                    setOnMenuItemClickListener { item -> if (ownsDrawer()) request(item.itemId); true }
+                }.show()
+            }
+            request(null)
         }
 
         fun editContact(track: LearningTrack, title: String, button: TextView) {
@@ -472,7 +482,6 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         styleTidy.setOnClickListener { chooseTidy(LearningTrack.STYLE, "口吻", styleTidy) }
         styleClear.setOnClickListener { wipe(LearningTrack.STYLE, "口吻") }
-        thresholdButton.setOnClickListener { chooseThreshold() }
         profileTidy.setOnClickListener { chooseTidy(LearningTrack.PROFILE, "档案", profileTidy) }
         profileClear.setOnClickListener { wipe(LearningTrack.PROFILE, "档案") }
 
@@ -1164,15 +1173,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         fitWindow()
         body.requestFocus(); updateNotice()
         if (reference.context == null && canGenerate()) prepareHistory(composition.historyLimit)
-        scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                runCatching { memoryCall("memory_threshold_get", null) }.getOrNull()
-            }
-            if (!ownsDrawer()) return@launch
-            autoThreshold = saved?.takeIf { it.containsKey("value") }?.getInt("value")
-            thresholdButton.text = thresholdButtonText()
-            thresholdButton.isEnabled = true
-        }
+        bindThreshold(LearningTrack.STYLE, styleThreshold)
+        bindThreshold(LearningTrack.PROFILE, profileThreshold)
         bindCapture(LearningTrack.STYLE, "口吻", styleCapture)
         bindCapture(LearningTrack.PROFILE, "档案", profileCapture)
         return true

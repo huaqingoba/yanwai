@@ -19,10 +19,10 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
         val samples = (queued + history).sortedBy { it.sent.id }
         val limited = if (queue.retryBatchSize > 0) samples.take(queue.retryBatchSize) else samples
         val selected = if (track == null || limited.isEmpty()) limited else {
-            val first = TidyEstimate.of(limited.map { TidySize.of(it.sent, track) }, track).windows.first()
+            val first = TidyEstimate.of(limited.map { TidySize.of(it.sent, track, it.authored) }, track).windows.first()
             limited.take(first.count)
         }
-        return ContactBatch(selected, emptyList(), manualSelection = true)
+        return ContactBatch(selected, emptyList(), manualSelection = true, compact = track != null)
     }
 
     /** Facts, receipts, remaining text and the full-history checkpoint share one contact-row commit. */
@@ -91,21 +91,24 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
     }
 
     companion object {
-        const val MAX_MESSAGES = 500
-        const val ALL_HISTORY_LIMIT = 5000
+        const val MAX_MESSAGES = 10_000
+        const val ALL_HISTORY = -1
         val OPTIONS = listOf(10, 20, 50, 100, 300)
         private val LOCAL_LIMITS = setOf(0, 10, 20, 50, 100)
         fun queueOnly(limit: Int) = limit in LOCAL_LIMITS
 
         fun read(queue: ConversationQueue, row: JSONObject, track: LearningTrack) = ManualTidy(queue,
-            row.optJSONArray(track.historyField)?.objects().orEmpty().map { requireNotNull(ContactSample.read(it, 1)) })
+            row.optJSONArray(track.historyField)?.objects().orEmpty().map { requireNotNull(ContactSample.read(it, 1, TidyEstimate.BATCH_CHARS)) })
 
         /** The queue has already frozen up to limit outstanding IDs, excluding any active request. */
         fun select(queue: ConversationQueue, history: List<ContactSample>, limit: Int, inFlight: Set<Long>): ManualTidy {
-            require(limit in 1..ALL_HISTORY_LIMIT)
+            require(limit > 0)
             val extra = history.distinctBy { it.sent.id }.filter { it.sent.id !in queue.manualIds && it.sent.id !in inFlight }
             val newest = newestIds(queue.manualIds, extra.map { it.sent.id }, limit)
-            return ManualTidy(queue.copy(manualIds = queue.manualIds.intersect(newest)), extra.filter { it.sent.id in newest })
+            val selected = queue.manualIds.intersect(newest)
+            val fresh = history.asSequence().filter { it.sent.complete && it.sent.id in selected }.associate { it.sent.id to it.sent }
+            return ManualTidy(queue.copy(manualIds = selected, pending = queue.pending.map { it.refreshIncomplete(fresh) },
+                supplement = queue.supplement.map { it.refreshIncomplete(fresh) }), extra.filter { it.sent.id in newest })
         }
 
         fun newestIds(queued: Set<Long>, history: List<Long>, limit: Int): Set<Long> =

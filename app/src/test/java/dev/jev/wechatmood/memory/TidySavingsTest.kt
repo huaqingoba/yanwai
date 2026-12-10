@@ -67,12 +67,12 @@ class TidySavingsTest {
     }
 
     @Test fun cancelledFullRunResumesOnlyRemainingMessages() {
-        val originals = (1L..350L).map(::own)
+        val originals = (1L..350L).map { id -> own(id).let { it.copy(sent = it.sent.copy(text = it.sent.text.repeat(36))) } }
         for (track in LearningTrack.entries) {
             var row = JSONObject()
             var queue = ConversationQueue().append(350, originals.filter { it.sent.id % 3 == 0L })
             val submitted = mutableListOf<Long>()
-            fun choices() = TidyChoices(queue.flush(0).manualIds.map { TidySize.of(own(it).sent, track) },
+            fun choices() = TidyChoices(queue.flush(0).manualIds.map { TidySize.of(originals[it.toInt() - 1].sent, track) },
                 originals.map { TidySize.of(it.sent, track) }, track)
             fun submit(onlyPart: Boolean, now: Long) {
                 val plan = requireNotNull(FullTidy.read(row, track))
@@ -112,7 +112,7 @@ class TidySavingsTest {
             val resume = choices().full(seen)
             assertEquals(350 - submitted.size, resume.count)
             val beforeResume = submitted.size
-            FullTidy.start(row, track, resume.windows, emptySet(), true, checkpoint.lastBatchUpTo, 300, 400, seen, resume.skipped)
+            FullTidy.start(row, track, resume.windows, emptySet(), true, checkpoint.lastBatchUpTo, 300, 400, TidyWindow.membership(seen), resume.skipped)
             while (FullTidy.read(row, track) != null) submit(false, 500)
             assertTrue(submitted.drop(beforeResume).all { it > checkpoint.lastBatchUpTo })
             assertEquals((1L..350L).toList(), submitted.sorted())
@@ -148,13 +148,13 @@ class TidySavingsTest {
     }
 
     @Test fun estimatedTokensMatchTextAndPerBatchPromptAndUseCurrentPrice() {
-        val rows = (1L..300L).map { own(it).copy(sent = own(it).sent.copy(text = "字".repeat(32))) }
+        val rows = (1L..300L).map { own(it).copy(sent = own(it).sent.copy(text = "字".repeat(256))) }
         for (track in LearningTrack.entries) {
             val sizes = rows.map { TidySize.of(it.sent, track) }
             val estimate = TidyChoices(sizes.take(10), sizes, track).estimate(300)
             val prompt = ConversationBatchProtocol.request(config, emptyList(), emptySet(), emptyList(), "", track)
                 .getJSONArray("messages").getJSONObject(0).getString("content")
-            val expected = (300 * 32 + estimate.windows.size * prompt.length) * 1.2
+            val expected = (300 * 256 + estimate.windows.size * prompt.length) * 1.2
             assertEquals(300, estimate.count)
             assertTrue(estimate.windows.size > 1)
             assertEquals(expected, estimate.tokens.toDouble(), expected * 0.2)
@@ -166,5 +166,79 @@ class TidySavingsTest {
             assertTrue(estimate.label(null).endsWith("token · 未设单价"))
             assertEquals(0L, TidyEstimate.of(emptyList(), track).tokens)
         }
+    }
+
+    @Test fun tenWindowsCommitAll18342IdsAndMergeTheSameTopicAcrossWindows() {
+        val rows = (1L..18_342L).map { id ->
+            ContactSample(MemoryMessage(id, id, "对方", "好"), false, null, null, "text", 100_000)
+        }
+        val sizes = rows.map { TidySize.of(it.sent, profile, it.authored) }
+        val choices = TidyChoices(sizes.take(200), sizes, profile)
+        val estimate = choices.full()
+        assertEquals(18_342, estimate.count)
+        assertEquals(List(9) { 2000 } + 342, estimate.windows.map { it.count })
+        assertEquals((8343L..18_342L).toList().reversed(), choices.recentIds(10_000))
+        val row = JSONObject()
+        FullTidy.start(row, profile, estimate.windows, emptySet(), false, 0, 0, 1)
+        val sent = mutableListOf<Long>()
+        for ((i, window) in estimate.windows.withIndex()) {
+            val plan = requireNotNull(FullTidy.read(row, profile))
+            assertEquals("第 ${i + 1}/10 批", plan.progress(row, profile))
+            val work = requireNotNull(plan.selection(ConversationQueue(), rows.subList(sent.size, sent.size + window.count)))
+            val request = ContactModelRequest.prepare(config, work.batch(20, profile), MemoryStorage.book(row).facts.values.toList(), "", track = profile)
+            val parts = request.payload.getJSONArray("messages")
+            assertTrue((0 until parts.length()).sumOf { parts.getJSONObject(it).getString("content").length } <= 60_000)
+            sent += request.messages.map { it.id }
+            val last = request.messages.last()
+            val change = MemoryChange(MemoryFact("城市", "记录${last.id}", last.text, last.speaker, last.id, last.time))
+            work.finishProfile(row, request, BatchInsights(listOf(change), ""), 100_000, false)
+        }
+        assertEquals(rows.map { it.sent.id }, sent)
+        assertNull(FullTidy.read(row, profile))
+        assertEquals("已完成 10/10 批", row.getJSONObject(profile.resultField).getString("message"))
+        val reopened = JSONObject(row.toString())
+        assertEquals(18_342L, MemoryStorage.book(reopened).facts.values.single().messageId)
+        val processed = MemoryStorage.processed(reopened, profile)
+        assertEquals(18_342, processed.count)
+        assertFalse(processed.lowerBound)
+        assertEquals(0, MemoryStorage.processed(reopened, style).count)
+        for (limit in listOf(100, 300)) {
+            val ids = choices.recentIds(limit)
+            val confirmation = requireNotNull(processed.repeatConfirmation(ids, null))
+            assertNull(processed.repeatConfirmation(ids, confirmation))
+            assertNull(processed.repeatConfirmation(ids + 50_000L, null))
+            for (changed in listOf((1L..limit.toLong()).toList(), ids + 50_000L)) {
+                assertThrows(IllegalStateException::class.java) { processed.repeatConfirmation(changed, confirmation) }
+            }
+        }
+        processed.record(sent)
+        assertEquals(18_342, processed.count)
+    }
+
+    @Test fun legacyQueueReceiptsAndSeenIdsAreCountedOnceAndNeverInferredFromTheCursor() {
+        val row = JSONObject().put("seenRecent", JSONArray(listOf(3, 6))).put("processedUpTo", 100)
+            .put(profile.queueField, ConversationQueue(receipts = mapOf(1L to 0L, 3L to 0L)).json())
+            .put(style.queueField, ConversationQueue(receipts = mapOf(5L to 0L)).json())
+        val before = row.toString()
+        assertEquals(setOf(1L, 3L, 6L), MemoryStorage.processed(row, profile).through(100))
+        assertEquals(setOf(5L), MemoryStorage.processed(row, style).through(100))
+        assertEquals(before, row.toString())
+        MemoryStorage.applyProfileBatch(row, emptyList(), listOf(3L, 7L), 10, false)
+        assertEquals(4, MemoryStorage.processed(JSONObject(row.toString()), profile).count)
+        MemoryStorage.clearTrack(row, profile)
+        assertEquals(0, MemoryStorage.processed(row, profile).count)
+        assertEquals(1, MemoryStorage.processed(row, style).count)
+    }
+
+    @Test fun recentPlanKeepsItsConfirmedIdsWhenAnEarlierAutomaticReservationFinishes() {
+        val row = JSONObject()
+        val ids = setOf(100L, 102L, 104L)
+        val windows = listOf(TidyWindow.of(ids.sorted()))
+        FullTidy.start(row, style, windows, emptySet(), false, 0, 0, 1, selectedIds = ids)
+        val plan = requireNotNull(FullTidy.read(JSONObject(row.toString()), style))
+        val history = (90L..110L).map(::own)
+        val work = requireNotNull(plan.selection(ConversationQueue(), history))
+        assertEquals(ids, work.batch(20, style).messages().map { it.id }.toSet())
+        assertFalse(plan.fromStart)
     }
 }

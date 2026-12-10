@@ -73,7 +73,7 @@ class SettingsProvider : ContentProvider() {
                 "memory_flush" -> dev.jev.wechatmood.memory.ContactLearning.dispatchFlush(ctx, caller, arg, extras)
                 // 面板「清空」：落到模块进程后仍然由 MemoryStorage.clear 执行，只清这一条轨道。
                 "memory_clear" -> dev.jev.wechatmood.memory.MemoryStorage.dispatchClear(ctx, caller, method, arg, extras)
-                // 口吻与档案共用一个自动整理阈值。
+                // 按轨道读写自动整理阈值。
                 "memory_threshold_get", "memory_threshold_put" ->
                     dev.jev.wechatmood.memory.ContactLearning.dispatchThreshold(ctx, method, extras)
                 // 面板「累计」按联系人和轨道读写。

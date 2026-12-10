@@ -85,7 +85,8 @@ class ManualTidyTest {
     private fun message(id: Long, sent: Int = 0, talker: String = "chat") =
         MessageMetadata(1, sent, "消息$id", talker, id, 10_000L - id, serverId = id + 100)
 
-    private fun withHistory(rows: List<MessageMetadata>, test: (ReplyHistoryQuery) -> Unit) {
+    private fun withHistory(rows: List<MessageMetadata>, inspect: (java.sql.Connection) -> Unit = {},
+        test: (ReplyHistoryQuery) -> Unit) {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
             db.createStatement().use { it.execute("CREATE TABLE message (msgId INTEGER, type INTEGER, isSend INTEGER, " +
                 "content TEXT, talker TEXT, createTime INTEGER, imgPath TEXT, msgSvrId INTEGER)") }
@@ -97,6 +98,7 @@ class ManualTidyTest {
                 }
                 insert.executeBatch()
             }
+            inspect(db)
             test(ReplyHistoryQuery { sql, args ->
                 db.prepareStatement(sql).use { query ->
                     args.forEachIndexed { index, arg -> query.setString(index + 1, arg) }
@@ -168,30 +170,48 @@ class ManualTidyTest {
         assertFalse(profile.first().authored)
     }
 
-    @Test fun customLimitsAndSharedThresholdUpgrade() {
+    @Test fun customLimitsIncludeBothEndpoints() {
         assertEquals(listOf(10, 20, 50, 100, 300), ManualTidy.OPTIONS)
-        for (n in listOf(1, 101, 499, 500)) assertEquals(n, parseMessageCount(" $n ", ManualTidy.MAX_MESSAGES))
-        for (s in listOf("", " ", "0", "501", "1.5", "+1", "-1", "1e2", "十", "9".repeat(20)))
+        for (n in listOf(1, 101, 499, 500, 501, 9999, 10000)) assertEquals(n, parseMessageCount(" $n ", ManualTidy.MAX_MESSAGES))
+        for (s in listOf("", " ", "0", "10001", "1.5", "+1", "-1", "1e2", "十", "9".repeat(20)))
             assertThrows(IllegalArgumentException::class.java) { parseMessageCount(s, ManualTidy.MAX_MESSAGES) }
-        val prefs = mutableMapOf<String, Int>()
-        fun threshold() = ContactLearning.sharedThreshold(prefs::get)
-        assertEquals(20, threshold())
-        prefs["learning_threshold"] = 30
-        assertEquals(30, threshold())
-        prefs["profile_learning_threshold"] = 100
-        assertEquals(100, threshold())
-        prefs["style_learn_threshold"] = 200
-        assertEquals(200, threshold())
-        prefs["shared_learn_threshold"] = 50
-        assertEquals(50, threshold())
+        assertEquals("请输入 1–10000 之间的整数", assertThrows(IllegalArgumentException::class.java) {
+            parseMessageCount("10001", ManualTidy.MAX_MESSAGES)
+        }.message)
+    }
+
+    @Test fun independentThresholdsMigrateOnceAndDriveOnlyTheirOwnQueues() {
+        val style = LearningTrack.STYLE
+        val profile = LearningTrack.PROFILE
+        val prefs = mutableMapOf("style_learn_threshold" to 200, "profile_learning_threshold" to 100)
+        fun read(track: LearningTrack) = ContactLearning.threshold(track, prefs::get)
+        fun save(track: LearningTrack, value: Int) = ContactLearning.updateThreshold(track, value, prefs::get) { key, n ->
+            if (n == null) prefs.remove(key) else prefs[key] = n
+        }
+        assertEquals(200, read(style))
+        assertEquals(100, read(profile))
+        prefs["shared_learn_threshold"] = 200
+        assertEquals(200, read(profile))
+        save(profile, 10)
+        assertEquals(10, prefs["profile_learn_threshold"])
+        assertEquals(200, read(style))
+        val queue = ConversationQueue().append(10, (1L..10L).map { sample(it) })
+        assertTrue(queue.ready(0, read(profile)))
+        assertFalse(queue.ready(0, read(style)))
+        save(style, 0)
+        assertEquals(0, prefs["style_learn_threshold"])
+        val reopened = prefs.toMap()
+        assertEquals(0, ContactLearning.threshold(style, reopened::get))
+        assertEquals(10, ContactLearning.threshold(profile, reopened::get))
+        assertFalse(prefs.containsKey("shared_learn_threshold"))
     }
 
     @Test fun allThresholdRoundTripsAndDrainsTheWholeAvailableQueue() {
-        val all = ContactLearning.sharedThreshold(mapOf("shared_learn_threshold" to 0, "learning_threshold" to 50)::get)
+        val all = ContactLearning.threshold(LearningTrack.PROFILE, mapOf("shared_learn_threshold" to 0, "learning_threshold" to 50)::get)
         assertEquals(ConversationQueue.ALL_THRESHOLD, all)
         assertEquals("自动整理条数:全部", ConversationQueue.thresholdLabel(all))
-        assertEquals(listOf(10, 20, 30, 35, 50, 100, 200, all), ConversationQueue.thresholdOptions(35))
-        assertEquals(10, ContactLearning.sharedThreshold(mapOf("learning_threshold" to 0)::get))
+        assertEquals(listOf(10, 20, 30, 50, all), ConversationQueue.THRESHOLD_OPTIONS)
+        assertEquals(10, ContactLearning.threshold(LearningTrack.PROFILE, mapOf("learning_threshold" to 0)::get))
         assertFalse(ConversationQueue().ready(0, all))
         assertTrue(ConversationQueue(pending = listOf(sample(1))).ready(0, all))
         val backlog = (1L..350).map { sample(it) }
@@ -213,9 +233,9 @@ class ManualTidyTest {
         withHistory((1L..1240).map { message(it, 1) }) { db ->
             for (track in LearningTrack.entries) {
                 val reserved = setOf(1239L)
-                val history = TidyHistoryReader.read("chat", track, ManualTidy.ALL_HISTORY_LIMIT, reserved, db, FilledReplyEvidence(), { null })
-                val menuIds = ManualTidy.newestIds(pending.manualIds, history.rows.map { it.sent.id }, ManualTidy.ALL_HISTORY_LIMIT)
-                val work = ManualTidy.select(pending, history.rows, ManualTidy.ALL_HISTORY_LIMIT, reserved)
+                val history = TidyHistoryReader.read("chat", track, ManualTidy.MAX_MESSAGES, reserved, db, FilledReplyEvidence(), { null })
+                val menuIds = ManualTidy.newestIds(pending.manualIds, history.rows.map { it.sent.id }, ManualTidy.MAX_MESSAGES)
+                val work = ManualTidy.select(pending, history.rows, ManualTidy.MAX_MESSAGES, reserved)
                 assertEquals(1240, work.count)
                 assertEquals(menuIds.toList(), menuIds.sortedDescending())
                 val batch = work.batch(20)
@@ -227,23 +247,34 @@ class ManualTidyTest {
         }
     }
 
-    @Test fun allChatHistoryCapsTheMergedSelectionAtTheNewest5000Ids() {
-        val limit = ManualTidy.ALL_HISTORY_LIMIT
-        withHistory((1L..5_100).map { message(it) }) { db ->
+    @Test fun customSelectionReadsExactlyTheNewest10000Ids() {
+        val limit = ManualTidy.MAX_MESSAGES
+        withHistory((1L..10_100).map { message(it).copy(createdAt = 20_000 - it) }) { db ->
             val history = TidyHistoryReader.read("chat", LearningTrack.PROFILE, limit, emptySet(), db, FilledReplyEvidence(), { null })
-            assertEquals((5_100L downTo 101).toList(), history.rows.map { it.sent.id })
-            val queue = ConversationQueue().append(5_101, listOf(sample(1), sample(2_500), sample(5_101))).flush(limit)
+            assertEquals((10_100L downTo 101).toList(), history.rows.map { it.sent.id })
+            val queue = ConversationQueue().append(10_101, listOf(sample(1), sample(2_500), sample(10_101))).flush(limit)
             val work = ManualTidy.select(queue, history.rows, limit, emptySet())
             assertEquals(limit, work.count)
-            assertEquals(setOf(2_500L, 5_101L), work.queue.manualIds)
-            assertEquals((102L..5_101).toSet(), work.batch(20).messages().map { it.id }.toSet())
+            assertEquals(setOf(2_500L, 10_101L), work.queue.manualIds)
+            assertEquals((102L..10_101).toSet(), work.batch(20).messages().map { it.id }.toSet())
         }
     }
 
-    @Test fun fullHistoryPagesPast5000AndLoadsOnlyTheResumedIdRange() {
+    @Test fun fullHistoryPagesPast10000AndLoadsOnlyTheResumedIdRange() {
         val total = 18_342L
         val cutoff = 12_000L
-        withHistory((1L..total).map { message(it, 1).copy(createdAt = total + 1 - it) }) { db ->
+        val records = (1L..total).map { message(it, 1).copy(createdAt = total + 1 - it) } +
+            listOf(message(total + 1).copy(type = 3, createdAt = 1), message(total + 2, talker = "other").copy(createdAt = 2))
+        withHistory(records, inspect = { database ->
+            database.prepareStatement(TidyHistoryReader.CHAT_COUNT_SQL).use { statement ->
+                statement.setString(1, "chat")
+                statement.executeQuery().use { cursor ->
+                    assertTrue(cursor.next())
+                    assertEquals(total + 1, cursor.getLong(1)) // includes the image, excludes the other chat
+                    assertEquals(total + 1, cursor.getLong(2))
+                }
+            }
+        }) { db ->
             val track = LearningTrack.STYLE
             val sizes = mutableListOf<TidySize>()
             val fills = FilledReplyEvidence()
@@ -263,7 +294,7 @@ class ManualTidyTest {
             val firstAfterCutoff = remaining.windows.indexOfFirst { it.upTo > cutoff }
             val next = remaining.windows[firstAfterCutoff]
             val after = remaining.windows[firstAfterCutoff - 1].upTo
-            val history = TidyHistoryReader.read("chat", track, ManualTidy.ALL_HISTORY_LIMIT, seen,
+            val history = TidyHistoryReader.read("chat", track, ManualTidy.MAX_MESSAGES, seen,
                 db, fills, { null }, after = after, through = next.upTo)
             val run = FullTidy(remaining.windows.drop(firstAfterCutoff), after, seen)
             val work = requireNotNull(run.selection(ConversationQueue(), history.rows))
@@ -280,5 +311,34 @@ class ManualTidyTest {
         assertEquals(rows, TidyHistoryTransfer.decode(bytes(json), sizes))
         assertEquals(rows.take(20), TidyHistoryTransfer.decode(bytes(json.take(20)), null))
         assertThrows(IllegalArgumentException::class.java) { TidyHistoryTransfer.decode(bytes(json), sizes.copyOf(20)) }
+    }
+
+    @Test fun longOriginalsShrinkTheWindowAndSurviveHistoryTransferAndQueueOverlap() {
+        val profile = LearningTrack.PROFILE
+        val body = "很长的一段原话".repeat(1200)
+        withHistory((1L..32L).map { message(it).copy(content = body) }) { db ->
+            val sizes = TidyHistoryReader.read("chat", profile, 100, emptySet(), db, FilledReplyEvidence(),
+                { null }, sizesOnly = true)
+            assertTrue(sizes.rows.isEmpty())
+            val history = TidyHistoryReader.read("chat", profile, 100, emptySet(), db, FilledReplyEvidence(), { null })
+            val original = history.rows.last()
+            assertEquals(body, original.sent.text)
+            val cut = original.copy(sent = original.sent.copy(text = body.take(2000), complete = false))
+            val queue = ConversationQueue().append(1, listOf(cut))
+            val estimate = TidyChoices(listOf(TidySize.of(cut.sent, profile)), sizes.sizes(profile).rows, profile).full()
+            assertEquals(32, estimate.count)
+            assertTrue(estimate.windows.size > 1)
+            val rows = history.rows.map { it.json().toString() }
+            val wire = ByteBuffer.wrap(rows.joinToString(",", "[", "]").toByteArray())
+            val decoded = TidyHistoryTransfer.decode(wire, rows.map { it.toByteArray().size }.toIntArray())
+            val row = JSONObject()
+            val run = FullTidy.start(row, profile, estimate.windows, emptySet(), false, 0, 0, 1)
+            val work = requireNotNull(run.selection(queue, decoded))
+            work.saveHistory(row, profile)
+            val loaded = ManualTidy.read(ConversationQueue.read(work.queue.json()), row, profile)
+            val batch = loaded.batch(20, profile)
+            assertEquals(estimate.windows.first().count, batch.samples.size)
+            assertTrue(batch.messages().all { it.complete && it.text == body })
+        }
     }
 }

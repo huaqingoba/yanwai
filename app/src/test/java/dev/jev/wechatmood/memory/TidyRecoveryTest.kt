@@ -3,6 +3,7 @@ package dev.jev.wechatmood.memory
 import dev.jev.wechatmood.hook.MessageMetadata
 import dev.jev.wechatmood.reply.ReplyHttpClient
 import dev.jev.wechatmood.reply.ReplySettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -63,7 +64,7 @@ class TidyRecoveryTest {
             val estimate = choices.full(seen)
             assertEquals(2, estimate.count)
             val resume = FullTidy.start(row, track, estimate.windows, emptySet(), true,
-                saved.lastBatchUpTo, saved.lastBatchAt, 1100, seen, estimate.skipped)
+                saved.lastBatchUpTo, saved.lastBatchAt, 1100, TidyWindow.membership(seen), estimate.skipped)
             val window = requireNotNull(resume.selection(queue, history))
             val request = prepare(window)
             assertEquals(setOf(101L, 103L), request.messages.map { it.id }.toSet())
@@ -91,7 +92,7 @@ class TidyRecoveryTest {
         val seen = FullTidy.seenAtCheckpoint(row, track, checkpoint)
         val remaining = choices.full(seen)
         assertEquals(0, remaining.count)
-        FullTidy.start(row, track, remaining.windows, emptySet(), true, 102, 10, 20, seen, remaining.skipped)
+        FullTidy.start(row, track, remaining.windows, emptySet(), true, 102, 10, 20, TidyWindow.membership(seen), remaining.skipped)
         assertNull(FullTidy.read(row, track))
         row.put(track.noticeField, "后续自动批次的提示")
         assertTrue(FullTidy.notice(row, track).startsWith("本次跳过了 2 条"))
@@ -138,7 +139,7 @@ class TidyRecoveryTest {
         }
     }
 
-    @Test fun sparseWritesStayBoundedAndEvictedIdsRemainEligible() {
+    @Test fun sparseArchiveRetainsExactPositiveIdsAcrossReopen() {
         val ids = (1L..19_999 step 2).map { Long.MAX_VALUE - 20_000 + it }
         val gaps = JSONArray().apply { for (id in ids.dropLast(1)) put(id + 1).put(id + 1) }
         val row = JSONObject().put("unprocessedRanges", gaps)
@@ -147,10 +148,11 @@ class TidyRecoveryTest {
         processed.write(row)
         assertFalse(row.has("unprocessedRanges"))
         assertEquals(ids.takeLast(2048), row.getJSONArray("seenRecent").ids())
-        assertTrue(row.toString().toByteArray().size < 42_000)
+        assertTrue(row.toString().toByteArray().size < 60_000)
         val restored = ProcessedMessages.read(JSONObject(row.toString()))
         assertFalse(ids.first() + 1 in restored)
-        assertFalse(ids.first() in restored)
+        assertTrue(ids.first() in restored)
+        assertEquals(ids.size, restored.count)
         assertTrue(ids.last() in restored)
         restored.record(listOf(ids.first() + 1))
         assertTrue(ids.first() + 1 in restored)
@@ -305,5 +307,68 @@ class TidyRecoveryTest {
         finish(window, row, prepare(window))
         assertNull(FullTidy.read(row, track))
         assertEquals((40L..43).toSet(), MemoryStorage.book(row).facts.values.map { it.messageId }.toSet())
+    }
+
+    @Test fun aFailedSeventhWindowHasTwoHttpAttemptsAndKeepsSixCommittedWindows() = runBlocking {
+        val row = JSONObject()
+        val ids = (1L..10L).toList()
+        FullTidy.start(row, track, ids.map { TidyWindow.of(listOf(it)) }, emptySet(), false, 0, 0, 1)
+        for (id in ids.take(6)) {
+            val plan = requireNotNull(FullTidy.read(row, track))
+            val work = requireNotNull(plan.selection(ConversationQueue(), listOf(sample(id))))
+            finish(work, row, prepare(work))
+        }
+        val plan = requireNotNull(FullTidy.read(row, track))
+        assertEquals("第 7/10 批", plan.progress(row, track))
+        val work = requireNotNull(plan.selection(ConversationQueue(), listOf(sample(7))))
+        val request = prepare(work)
+        val before = row.toString()
+        MockWebServer().use { server ->
+            val actual = ReplySettings.fromInput(server.url("/v1").toString(), "test", "chat")
+            repeat(2) { server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0")) }
+            val client = ReplyHttpClient(recordUsage = { _, _ -> })
+            val error = runCatching { FullTidy.attempt(true) {
+                ConversationBatchProtocol.extract(client, actual, request, emptyList(), track, singleAttempt = true)
+            } }.exceptionOrNull()
+            assertNotNull(error)
+            assertEquals(2, server.requestCount)
+            assertEquals(before, row.toString())
+            val failure = plan.failure(row, track, "服务暂不可用")
+            assertEquals("已完成 6/10 批，第 7 批失败（服务暂不可用）", failure)
+            plan.recordResult(row, track, failure)
+            FullTidy.interrupt(row, track, work.queue)
+            assertEquals((1L..6L).toSet(), MemoryStorage.processed(JSONObject(row.toString()), track).through(10))
+            assertNull(FullTidy.read(row, track))
+        }
+    }
+
+    @Test fun aRetryCanSucceedAndCancellationDoesNotRetryOrCommit() = runBlocking {
+        var attempts = 0
+        val result = FullTidy.attempt(true) {
+            if (++attempts == 1) error("第一次失败")
+            "成功"
+        }
+        assertEquals("成功", result)
+        assertEquals(2, attempts)
+        attempts = 0
+        val cancellation = runCatching { FullTidy.attempt(true) {
+            attempts++
+            throw CancellationException("用户取消")
+        } }.exceptionOrNull()
+        assertTrue(cancellation is CancellationException)
+        assertEquals(1, attempts)
+    }
+
+    @Test fun completeWindowValidatesEveryReturnedFactBeforeTopicRetention() {
+        for (speaker in listOf("对方", "群成员 · 小林")) {
+            val messages = (1L..25L).map { sample(it, speaker).sent }
+            val body = response(messages.map { op(it) })
+            val insights = ConversationBatchProtocol.parse(body, messages, emptySet(), emptyList(), track, wholeWindow = true)
+            assertNull(insights.unfinished)
+            assertEquals(messages.map { it.id }.toSet(), insights.changes.map { it.fact.messageId }.toSet())
+            val incomplete = ConversationBatchProtocol.parse(response(messages.map { op(it) }, claimed = 26),
+                messages, emptySet(), emptyList(), track, wholeWindow = true)
+            assertNotNull(incomplete.unfinished)
+        }
     }
 }

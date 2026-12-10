@@ -32,7 +32,7 @@ internal object SettingsTidyHistory {
                 val talker = intent.getStringExtra("talker") ?: return
                 val track = LearningTrack.entries.find { it.name == intent.getStringExtra("track") } ?: return
                 val limit = intent.getIntExtra("limit", 0)
-                if (limit !in 1..ManualTidy.ALL_HISTORY_LIMIT || !ModulePrefs.conversationLearning) return
+                if (limit !in 1..ManualTidy.MAX_MESSAGES || !ModulePrefs.conversationLearning) return
                 val reserved = intent.getLongArrayExtra("reserved")?.toSet().orEmpty()
                 val sizesOnly = intent.getBooleanExtra("sizesOnly", false)
                 val after = intent.getLongExtra("after", 0)
@@ -41,12 +41,14 @@ internal object SettingsTidyHistory {
                 // Acknowledge the broadcast immediately. Deliver the read-only FD directly to this request.
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
-                        val history = ReplyDatabaseHistory.loadForContact(ctx, key, talker, track, limit, reserved, after, through)
+                        val history = ReplyDatabaseHistory.loadForContact(ctx, key, talker, track, limit, reserved, after, through,
+                            sizesOnly = sizesOnly)
                         val data = Bundle().apply { putBoolean("available", history.available) }
                         when {
                             !ModulePrefs.conversationLearning -> reply.send(Activity.RESULT_CANCELED, null)
                             sizesOnly -> {
-                                TidySize.put(data, history.rows.map { TidySize.of(it.sent, track) })
+                                TidySize.put(data, history.sizes(track).rows)
+                                history.chatCount?.let { data.putLong("chatCount", it) }
                                 reply.send(Activity.RESULT_OK, data)
                             }
                             intent.getBooleanExtra("idsOnly", false) -> {
@@ -74,7 +76,8 @@ internal object SettingsTidyHistory {
     suspend fun sizes(ctx: Context, contact: MemoryStorage.Contact, track: LearningTrack, reserved: Set<Long>,
         through: Long) = request(ctx, contact.key, contact.talker, track, TidySize.PAGE, reserved, 0, through, true,
             TidySizePage(emptyList(), false)) { data, _ ->
-            TidySizePage(TidySize.get(data), data.getBoolean("available"))
+            TidySizePage(TidySize.get(data), data.getBoolean("available"),
+                if (data.containsKey("chatCount")) data.getLong("chatCount") else null)
         }
 
     private suspend fun <T> request(ctx: Context, key: String, talker: String, track: LearningTrack, limit: Int,

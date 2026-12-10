@@ -48,7 +48,7 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
     companion object {
         private val imageToken = Regex("[0-9a-f]{64}")
 
-        fun read(row: JSONObject, since: Long): ContactSample? {
+        fun read(row: JSONObject, since: Long, textLimit: Int = 2000): ContactSample? {
             if (row.has("kind")) {
                 val kind = row.optString("kind")
                 if (kind !in setOf("text", "image", "voice")) return null
@@ -61,10 +61,10 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
                     (speaker !in setOf("我", "对方", "群成员") && !namedMember)) return null
                 val image = if (kind == "image") row.optString("image").takeIf(imageToken::matches) ?: return null else null
                 val raw = row.optString("text")
-                val text = raw.trim().take(2000).ifEmpty { if (image != null) "图片" else return null }
+                val text = raw.trim().take(textLimit).ifEmpty { if (image != null) "图片" else return null }
                 val previousId = row.optLong("previousId").takeIf { it > 0 && it < id } ?: 0
                 val message = MemoryMessage(id, time, speaker, text, previousId,
-                    complete = row.optBoolean("complete", true) && raw.length <= 2000, image = image,
+                    complete = row.optBoolean("complete", true) && raw.length <= textLimit, image = image,
                     voice = kind == "voice", candidateBeforeEdit = (row.opt("candidateBeforeEdit") as? String)?.takeIf {
                         kind == "text" && speaker == "我" && row.optBoolean("authored") && it.isNotBlank() && it.length <= 2000
                     })
@@ -75,9 +75,9 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
                 val id = obj.optLong("id")
                 val time = obj.optLong("time")
                 val raw = obj.optString("text")
-                val text = raw.trim().take(2000)
+                val text = raw.trim().take(textLimit)
                 if (id <= 0 || time < since || time <= 0 || text.isEmpty() || speaker !in setOf("我", "对方")) return null
-                return MemoryMessage(id, time, speaker, text, complete = obj.optBoolean("complete", true) && raw.length <= 2000)
+                return MemoryMessage(id, time, speaker, text, complete = obj.optBoolean("complete", true) && raw.length <= textLimit)
             }
             val sent = message(row, "我") ?: return null
             val before = row.optJSONObject("before")?.let { message(it, it.optString("speaker")) }
@@ -92,7 +92,7 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
 private fun MemoryMessage.asLegacyNeighbor() = ContactSample(this, false, null, null, "text", time)
 
 internal data class ContactBatch(val samples: List<ContactSample>, val supplements: List<ContactSample>,
-    val manualSelection: Boolean = false) {
+    val manualSelection: Boolean = false, val compact: Boolean = false) {
     private val evidence = supplements + samples
     val authoredOwn = evidence.filter { it.authored }.map { it.sent.id }.toSet()
 
@@ -312,13 +312,11 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
         const val MAX_THRESHOLD = 200
         const val ALL_THRESHOLD = 0
         /** 面板「条数」菜单的选项（口吻 / 档案两条轨道共用）。 */
-        val THRESHOLD_OPTIONS = listOf(10, MIN_THRESHOLD, 30, 50, 100, MAX_THRESHOLD, ALL_THRESHOLD)
-        fun thresholdOptions(current: Int?) =
-            (THRESHOLD_OPTIONS + listOfNotNull(current)).distinct().filter { it != ALL_THRESHOLD }.sorted() + ALL_THRESHOLD
+        val THRESHOLD_OPTIONS = listOf(10, MIN_THRESHOLD, 30, 50, ALL_THRESHOLD)
         fun thresholdOption(value: Int) = if (value == ALL_THRESHOLD) "全部" else "$value 条"
         fun thresholdLabel(value: Int) = if (value == ALL_THRESHOLD) "自动整理条数:全部" else "每 $value 条自动整理"
         const val MAX_AUTO_FAILURES = 4
-        private fun readReceipts(row: JSONObject): Map<Long, Long> {
+        internal fun readReceipts(row: JSONObject): Map<Long, Long> {
             val result = mutableMapOf<Long, Long>()
             val data = row.optJSONArray("receipts")
             if (data == null) {
@@ -340,7 +338,7 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
         }
         fun read(row: JSONObject?): ConversationQueue {
             if (row == null) return ConversationQueue()
-            fun samples(name: String) = row.optJSONArray(name)?.objects().orEmpty().map { requireNotNull(ContactSample.read(it, 1)) }
+            fun samples(name: String) = row.optJSONArray(name)?.objects().orEmpty().map { requireNotNull(ContactSample.read(it, 1, TidyEstimate.BATCH_CHARS)) }
             return ConversationQueue(row.optLong("cursor"), samples("pending"), samples("supplement"),
                 row.optLong("flushUntil"),
                 row.optInt("failures"), row.optLong("retryAt"), row.optString("status"),

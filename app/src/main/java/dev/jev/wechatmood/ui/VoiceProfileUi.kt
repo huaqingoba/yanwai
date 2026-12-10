@@ -75,7 +75,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                     syncingSwitch = false
                 }
                 records = withContext(Dispatchers.IO) { MemoryStorage.contacts(activity, mode) }
-                showThreshold(withContext(Dispatchers.IO) { ContactLearning.threshold(activity) })
+                showThreshold(withContext(Dispatchers.IO) { ContactLearning.threshold(activity, mode) })
                 render()
             } catch (e: CancellationException) {
                 throw e
@@ -148,28 +148,29 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
 
     private fun chooseThreshold() {
         if (busy) return
+        val track = mode
         scope.launch {
-            val current = withContext(Dispatchers.IO) { ContactLearning.threshold(activity) }
-            if (busy) return@launch
-            val options = ConversationQueue.thresholdOptions(current)
+            val current = withContext(Dispatchers.IO) { ContactLearning.threshold(activity, track) }
+            if (busy || mode != track) return@launch
+            val options = ConversationQueue.THRESHOLD_OPTIONS
             MaterialAlertDialogBuilder(activity)
-                .setTitle("口吻与档案自动整理条数")
+                .setTitle("${trackLabel(track)}自动整理条数")
                 .setSingleChoiceItems(options.map(ConversationQueue::thresholdOption).toTypedArray(), options.indexOf(current)) { dialog, which ->
                     dialog.dismiss()
-                    saveThreshold(options[which])
+                    saveThreshold(track, options[which])
                 }
                 .setNegativeButton("取消", null)
                 .show()
         }
     }
 
-    private fun saveThreshold(value: Int) {
+    private fun saveThreshold(track: LearningTrack, value: Int) {
         if (busy) return
         setBusy(true)
         scope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) { ContactLearning.storeThreshold(activity, value) }
-                showThreshold(saved)
+                val saved = withContext(Dispatchers.IO) { ContactLearning.storeThreshold(activity, track, value) }
+                if (track == mode) showThreshold(saved)
                 status("已保存，" + ConversationQueue.thresholdLabel(saved), R.color.status_success)
             } catch (e: CancellationException) {
                 throw e
@@ -181,9 +182,10 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         }
     }
 
+    private fun trackLabel(track: LearningTrack) = if (track == LearningTrack.STYLE) "口吻" else "档案"
+
     private fun showThreshold(value: Int) {
-        binding.voiceThreshold.text = ConversationQueue.thresholdLabel(value) +
-            if (value == ConversationQueue.ALL_THRESHOLD) "" else "口吻与档案"
+        binding.voiceThreshold.text = "${trackLabel(mode)} · ${ConversationQueue.thresholdLabel(value)}"
     }
 
     /**

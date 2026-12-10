@@ -28,7 +28,8 @@ internal object ConversationCapture {
             message.speaker() != "对方（群成员未知）") message.content.substringAfter(":\n") else message.content
 
     internal fun encode(talker: String, name: String, rows: List<Row>, since: Long, authored: Set<Long>,
-        observedAt: Long = System.currentTimeMillis(), filled: Map<Long, FilledReplyEvidence.Match> = emptyMap()): JSONArray {
+        observedAt: Long = System.currentTimeMillis(), filled: Map<Long, FilledReplyEvidence.Match> = emptyMap(),
+        textLimit: Int = 2000): JSONArray {
         if (since <= 0 || observedAt < since) return JSONArray()
         val eligible = rows.filter { row ->
             recordable(row.message, talker) && when (row.message.type) {
@@ -65,7 +66,7 @@ internal object ConversationCapture {
             val match = filled[m.messageId]
             JSONObject().put("talker", talker).put("name", name.take(64)).put("id", m.messageId)
                 .put("time", m.createdAt).put("observedAt", observedAt).put("speaker", speaker)
-                .put("text", body.take(2000)).put("complete", body.length <= 2000)
+                .put("text", body.take(textLimit)).put("complete", body.length <= textLimit)
                 .put("previousId", previous?.messageId ?: 0).put("kind", kind)
                 .put("authored", ownText && (match == null || match.candidateBeforeEdit != null))
                 .apply {

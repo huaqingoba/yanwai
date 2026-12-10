@@ -11,11 +11,13 @@ internal data class ContactModelRequest(val batch: ContactBatch, val messages: L
         const val MAX_IMAGES = 4
         private const val MAX_IMAGE_CHARS = 200_000
         private const val MAX_BATCH_IMAGE_CHARS = 600_000
+        const val MANUAL_IMAGES = MAX_BATCH_IMAGE_CHARS / MAX_IMAGE_CHARS
         private val imageHeaders = setOf("data:image/jpeg;base64", "data:image/png;base64", "data:image/webp;base64")
         fun prepare(config: ReplySettings, candidates: ContactBatch, facts: List<MemoryFact>,
             own: String, includeImages: Boolean = true,
             track: LearningTrack? = null,
             imageLoader: (String) -> String? = { null }): ContactModelRequest {
+            val manual = candidates.compact && track != null
             val known = if (track == LearningTrack.STYLE) emptyList() else {
                 val chosen = if (facts.size <= MemoryTurn.STABLE_FACT_LIMIT) {
                     facts
@@ -27,7 +29,8 @@ internal data class ContactModelRequest(val batch: ContactBatch, val messages: L
                 var left = 2400
                 stable.filter { fact ->
                     // Compact wire format drops raw quote, so estimate by topic + text + metadata.
-                    val size = fact.topic.length + fact.text.length + 48
+                    val size = if (manual) MemoryTurn(listOf(fact), emptyList()).contextPrefixJson().toString().length
+                        else fact.topic.length + fact.text.length + 48
                     if (size > left) false else { left -= size; true }
                 }
             }
@@ -40,13 +43,25 @@ internal data class ContactModelRequest(val batch: ContactBatch, val messages: L
                 return images[token]
             }
             fun payload(batch: ContactBatch, messages: List<MemoryMessage>, imageData: (String) -> String) =
-                ConversationBatchProtocol.request(config, messages, batch.authoredOwn, known, own, track, imageData)
+                ConversationBatchProtocol.request(config, messages, batch.authoredOwn, known, own, track, compact = manual, imageData = imageData)
             fun submitted(batch: ContactBatch): List<MemoryMessage> {
                 val messages = batch.messages()
                 if (includeImages) return messages
                 val texts = messages.filter { it.image == null }
                 val ids = texts.map { it.id }.toSet()
                 return texts.map { if (it.previousId in ids) it else it.copy(previousId = 0) }
+            }
+            if (manual) {
+                // The frozen window already fits both budgets. Never split a priced window behind the user's back.
+                val messages = submitted(candidates)
+                require(messages.size <= TidyEstimate.BATCH_MESSAGES && messages.count { it.image != null } <= MANUAL_IMAGES)
+                val request = payload(candidates, messages) { load(it) ?: throw MemoryRequestFailure("图片不可用") }
+                val parts = request.getJSONArray("messages")
+                val user = parts.getJSONObject(1)
+                val text = user.optJSONArray("content")?.getJSONObject(0)?.getString("text") ?: user.getString("content")
+                if (text.length + parts.getJSONObject(0).getString("content").length > TidyEstimate.BATCH_CHARS)
+                    throw MemoryRequestFailure("本批文本超过 ${TidyEstimate.BATCH_CHARS} 字符，无法完整提交")
+                return ContactModelRequest(candidates, messages, known, request)
             }
             // Empty image_url values measure the actual escaped JSON overhead without charging pixels as text.
             val batch = candidates.fitting { candidate ->

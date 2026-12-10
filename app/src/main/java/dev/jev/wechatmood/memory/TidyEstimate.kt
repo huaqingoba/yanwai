@@ -7,38 +7,46 @@ import dev.jev.wechatmood.usage.TokenUsage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.roundToLong
 
-internal data class TidySizePage(val rows: List<TidySize>, val available: Boolean)
+internal data class TidySizePage(val rows: List<TidySize>, val available: Boolean, val chatCount: Long? = null)
 
-internal class TidyChoices(queued: List<TidySize>, history: Collection<TidySize>, val track: LearningTrack) {
-    private val pending = queued.sortedByDescending { it.id }
-    private val all = (queued + history).distinctBy { it.id }.sortedByDescending { it.id }
+internal class TidyChoices(queued: List<TidySize>, history: Collection<TidySize>, val track: LearningTrack,
+    private val reserved: Set<Long> = emptySet()) {
+    private val pending = queued.filterNot { it.id in reserved }.sortedByDescending { it.id }
+    private val all = buildMap<Long, TidySize> {
+        for (row in queued) put(row.id, row)
+        for (row in history) {
+            val local = get(row.id)
+            if (local == null || (local.flags and TidySize.INCOMPLETE != 0 && row.flags and TidySize.INCOMPLETE == 0)) put(row.id, row)
+        }
+    }.values.sortedByDescending { it.id }
 
     fun full(exclude: Set<Long> = emptySet()): TidyEstimate {
         val rows = all.filterNot { it.id in exclude }
         return TidyEstimate.of(rows, track).copy(skipped = all.size - rows.size)
     }
 
+    fun recentIds(limit: Int) = all.asSequence().map { it.id }.filterNot { it in reserved }.take(limit).toList()
+
     fun estimate(limit: Int, queueOnly: Boolean = false): TidyEstimate {
         val rows = when {
             limit == 0 -> pending
-            queueOnly || pending.size >= limit -> pending.take(limit)
-            else -> all.take(limit)
+            queueOnly -> pending.take(limit)
+            else -> all.asSequence().filterNot { it.id in reserved }.take(limit).toList()
         }
         return TidyEstimate.of(rows, track)
     }
 
     companion object {
         /** Publish local prices before the first host read, then price history-backed choices in pages. */
-        suspend fun load(queued: List<TidySize>, track: LearningTrack, readPage: suspend (Long) -> TidySizePage,
+        suspend fun load(queued: List<TidySize>, track: LearningTrack, reserved: Set<Long> = emptySet(), readPage: suspend (Long) -> TidySizePage,
             publish: (TidyChoices, Boolean) -> Unit): TidyChoices {
-            val local = TidyChoices(queued, emptyList(), track)
+            val local = TidyChoices(queued, emptyList(), track, reserved)
             publish(local, false)
             val history = mutableListOf<TidySize>()
             var through = Long.MAX_VALUE
@@ -47,14 +55,14 @@ internal class TidyChoices(queued: List<TidySize>, history: Collection<TidySize>
                 check(page.available) { "历史暂不可用" }
                 history.addAll(page.rows)
                 if (through == Long.MAX_VALUE) {
-                    val first = TidyChoices(queued, history, track)
+                    val first = TidyChoices(queued, history, track, reserved)
                     publish(first, true)
                     if (page.rows.size < TidySize.PAGE) return first
                 }
                 if (page.rows.size < TidySize.PAGE) break
                 through = page.rows.minOf { it.id } - 1
             } while (through > 0)
-            return withContext(Dispatchers.Default) { TidyChoices(queued, history, track) }
+            return withContext(Dispatchers.Default) { TidyChoices(queued, history, track, reserved) }
         }
     }
 }
@@ -66,17 +74,18 @@ internal data class TidySize(val id: Long, val chars: Int, val wireChars: Int, v
         const val VOICE = 2
         const val IMAGE = 4
         const val EDIT = 8
+        const val INCOMPLETE = 16
         const val PAGE = 1000
 
-        fun of(message: MemoryMessage, track: LearningTrack): TidySize {
-            val edit = message.candidateBeforeEdit?.takeIf { track == LearningTrack.STYLE && message.complete }
+        fun of(message: MemoryMessage, track: LearningTrack, authored: Boolean = message.speaker == "我"): TidySize {
+            val edit = message.candidateBeforeEdit?.takeIf { track == LearningTrack.STYLE && authored && message.complete }
             val flags = (if (message.speaker.startsWith("群成员")) GROUP else 0) or
                 (if (message.voice) VOICE else 0) or (if (message.image != null) IMAGE else 0) or
-                (if (edit != null) EDIT else 0)
-            // The evidence JSON is itself a string in the request JSON. Include both levels of escaping.
-            fun escaped(text: String) = JSONObject.quote(JSONObject.quote(text)).length
+                (if (edit != null) EDIT else 0) or (if (!message.complete) INCOMPLETE else 0)
+            val row = ConversationBatchProtocol.compactRow(message, authored && !message.voice && message.image == null, track)
+            val imageIdChars = if (message.image == null) 0 else message.id.toString().length + 1
             return TidySize(message.id, message.text.length + (edit?.length ?: 0),
-                128 + message.speaker.length + escaped(message.text) + (edit?.let(::escaped) ?: 0), flags)
+                row.toString().length + 1 + imageIdChars, flags)
         }
 
         fun put(bundle: Bundle, rows: List<TidySize>) {
@@ -103,6 +112,7 @@ internal data class TidySize(val id: Long, val chars: Int, val wireChars: Int, v
 internal data class TidyWindow(val upTo: Long, val count: Int, val signature: Long) {
     fun json() = JSONArray().put(upTo).put(count).put(signature)
     companion object {
+        fun membership(ids: Collection<Long>) = if (ids.isEmpty()) null else of(ids.sorted())
         fun of(sortedIds: List<Long>): TidyWindow {
             val bytes = ByteBuffer.allocate(sortedIds.size * Long.SIZE_BYTES)
             sortedIds.forEach(bytes::putLong)
@@ -132,6 +142,10 @@ internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long
     }
 
     companion object {
+        const val BATCH_MESSAGES = 2_000
+        const val BATCH_CHARS = 60_000
+        private const val CONTEXT_AND_HEADERS = 3_200
+
         fun of(rows: List<TidySize>, track: LearningTrack): TidyEstimate {
             val windows = mutableListOf<TidyWindow>()
             val prompts = mutableMapOf<Int, Int>()
@@ -140,6 +154,7 @@ internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long
                     flags and TidySize.VOICE != 0, flags and TidySize.IMAGE != 0, flags and TidySize.EDIT != 0).length
             }
             var chars = 0L
+            var metadata = 0L
             var wire = 0
             var flags = 0
             var images = 0
@@ -156,16 +171,17 @@ internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long
             for (row in rows.sortedBy { it.id }) {
                 val image = row.flags and TidySize.IMAGE != 0
                 // Leave room for the existing contact context and the request envelope.
-                if (wire + row.wireChars + prompt(flags or row.flags) + 2600 > ContactModelRequest.MAX_CHARS ||
-                    (image && images == ContactModelRequest.MAX_IMAGES)) finish()
+                if (ids.size == BATCH_MESSAGES || wire + row.wireChars + prompt(flags or row.flags) + CONTEXT_AND_HEADERS > BATCH_CHARS ||
+                    (image && images == ContactModelRequest.MANUAL_IMAGES)) finish()
                 chars += row.chars
+                metadata += row.wireChars - row.chars
                 wire += row.wireChars
                 flags = flags or row.flags
                 if (image) images++
                 ids += row.id
             }
             finish()
-            return TidyEstimate(windows, (chars * 1.2).roundToLong())
+            return TidyEstimate(windows, (chars * 1.2 + metadata * 0.4).roundToLong())
         }
     }
 }

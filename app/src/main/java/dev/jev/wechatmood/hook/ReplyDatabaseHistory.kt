@@ -183,32 +183,39 @@ object ReplyDatabaseHistory {
     }
 
     internal suspend fun loadForTidy(ctx: Context, page: MessageSniffer.ReplyPage, account: String, track: LearningTrack,
-        limit: Int, reserved: Set<Long>, through: Long = Long.MAX_VALUE): TidyHistoryReader.Result = withContext(Dispatchers.IO) {
+        limit: Int, reserved: Set<Long>, through: Long = Long.MAX_VALUE, sizesOnly: Boolean = false): TidyHistoryReader.Result = withContext(Dispatchers.IO) {
         if (replyAccount(page.context) != account) return@withContext TidyHistoryReader.Result(emptyList(), false)
-        readTidy(ctx, account, page.context.talker, track, limit, reserved, page.records, 0, through)
+        readTidy(ctx, account, page.context.talker, track, limit, reserved, page.records, 0, through, sizesOnly)
     }
 
     /** A settings-page contact carries the full UID/account/talker document key, including on older installs. */
     internal suspend fun loadForContact(ctx: Context, key: String, talker: String, track: LearningTrack,
-        limit: Int, reserved: Set<Long>, after: Long, through: Long): TidyHistoryReader.Result = withContext(Dispatchers.IO) {
+        limit: Int, reserved: Set<Long>, after: Long, through: Long, sizesOnly: Boolean = false): TidyHistoryReader.Result = withContext(Dispatchers.IO) {
         val databases = synchronized(this@ReplyDatabaseHistory) { handles.mapNotNull { it.get() } }
         val account = databases.mapNotNull { runCatching { scope(it) }.getOrNull() }.distinct().singleOrNull {
             MemoryStorage.key(android.os.Process.myUid(), it, talker) == key
         } ?: return@withContext TidyHistoryReader.Result(emptyList(), false)
-        readTidy(ctx, account, talker, track, limit, reserved, emptyList(), after, through)
+        readTidy(ctx, account, talker, track, limit, reserved, emptyList(), after, through, sizesOnly)
     }
 
     private suspend fun readTidy(ctx: Context, account: String, talker: String, track: LearningTrack,
-        limit: Int, reserved: Set<Long>, visibleRecords: List<MessageMetadata>, after: Long, through: Long): TidyHistoryReader.Result {
+        limit: Int, reserved: Set<Long>, visibleRecords: List<MessageMetadata>, after: Long, through: Long, sizesOnly: Boolean): TidyHistoryReader.Result {
         val active = kotlinx.coroutines.currentCoroutineContext()
         var best = TidyHistoryReader.Result(emptyList(), false)
         val databases = synchronized(this@ReplyDatabaseHistory) { handles.mapNotNull { it.get() } }
             .filter { runCatching { scope(it) }.getOrNull() == account }
         for (db in databases) {
+            // Count every message type in this chat and freeze the upper ID for the first size page.
+            val snapshot = if (sizesOnly && through == Long.MAX_VALUE) runCatching {
+                query(db, TidyHistoryReader.CHAT_COUNT_SQL, arrayOf(talker)).use {
+                    check(it.moveToFirst())
+                    it.getLong(0) to it.getLong(1)
+                }
+            }.getOrNull() ?: continue else null
             val result = TidyHistoryReader.read(talker, track, limit, reserved,
                 source(db, limit) { active.ensureActive() }, FilledReplyEvidence.snapshot(ctx, account),
-                { voice -> storedTranscript(db, voice) }, after, through) { active.ensureActive() }.including(best.rows, limit)
-            if (result.available) return result
+                { voice -> storedTranscript(db, voice) }, after, snapshot?.second ?: through, sizesOnly) { active.ensureActive() }.including(best.rows, limit)
+            if (result.available) return result.copy(chatCount = snapshot?.first)
             best = result
         }
         val visible = TidyHistoryReader.samples(talker, track, visibleRecords.filter { it.messageId > after && it.messageId <= through }, reserved,

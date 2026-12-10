@@ -88,9 +88,24 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
     private fun currentMinuteTime(): String = java.time.OffsetDateTime.now()
         .truncatedTo(java.time.temporal.ChronoUnit.MINUTES).toString()
 
+    // Column names are sent once per manual batch. Optional metadata preserves evidence and authorship.
+    internal fun compactRow(msg: MemoryMessage, authored: Boolean, track: LearningTrack?): JSONArray {
+        val row = JSONArray().put(msg.id).put(msg.time / 1000).put(msg.speaker).put(msg.text)
+        val extra = JSONObject()
+        if (!msg.complete) extra.put("complete", false)
+        if (msg.previousId > 0) extra.put("previous_id", msg.previousId)
+        if (msg.image != null || msg.voice) extra.put("message_source", if (msg.voice) "voice_transcript" else "image")
+        if (msg.speaker == "我" && !authored) extra.put("authored", false)
+        if (track == LearningTrack.STYLE && authored && msg.complete)
+            msg.candidateBeforeEdit?.let { extra.put("candidate_before_edit", it) }
+        if (extra.length() > 0) row.put(extra)
+        return row
+    }
+
     fun request(config: ReplySettings, messages: List<MemoryMessage>, authoredOwn: Set<Long>,
         known: List<MemoryFact>, ownStyle: String,
         track: LearningTrack? = null,
+        compact: Boolean = false,
         imageData: (String) -> String = { error("缺少待整理图片") }): JSONObject {
         val pictures = if (track == LearningTrack.STYLE) emptyList() else messages.filter { it.image != null }
         val group = isGroup(messages)
@@ -98,7 +113,14 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         val injectedStyle = if (track == LearningTrack.PROFILE) "" else ownStyle
         val evidence = MemoryTurn(injectedKnown, emptyList(), ownStyle = injectedStyle).contextPrefixJson()
         var hasEdits = false
-        evidence.put("messages", messages.map { msg ->
+        if (compact) {
+            evidence.put("message_columns", "id, Unix时间(秒), speaker, text, 可选元数据。默认complete=true，只有我发的文字默认authored=true。")
+            evidence.put("messages", messages.map { msg ->
+                val authored = msg.image == null && !msg.voice && msg.id in authoredOwn
+                if (track == LearningTrack.STYLE && authored && msg.complete && msg.candidateBeforeEdit != null) hasEdits = true
+                compactRow(msg, authored, track)
+            })
+        } else evidence.put("messages", messages.map { msg ->
             OrderedJson().put("id", msg.id).put("speaker", msg.speaker).put("text", msg.text).put("complete", msg.complete)
                 .put("time", ReplyProtocol.formatTime(msg.time)).put("authored", msg.image == null && !msg.voice && msg.id in authoredOwn)
                 .apply {
@@ -144,11 +166,11 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
     }
 
     suspend fun extract(client: ReplyHttpClient, config: ReplySettings, request: ContactModelRequest,
-        known: List<MemoryFact>, track: LearningTrack): BatchInsights {
+        known: List<MemoryFact>, track: LearningTrack, singleAttempt: Boolean = false): BatchInsights {
         if (request.messages.isEmpty()) return BatchInsights(emptyList(), "")
         return try {
-            client.request(config, request.payload) { body ->
-                parse(body, request.messages, request.batch.authoredOwn, known, track)
+            client.request(config, request.payload, singleAttempt) { body ->
+                parse(body, request.messages, request.batch.authoredOwn, known, track, wholeWindow = request.batch.compact)
             }
         } catch (e: ReplyRequestFailure) {
             if (track != LearningTrack.PROFILE || e.kind != ReplyFailureKind.TRUNCATED) throw e
@@ -158,7 +180,7 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
     }
 
     fun parse(body: String, messages: List<MemoryMessage>, authoredOwn: Set<Long>, known: List<MemoryFact>,
-        track: LearningTrack? = null): BatchInsights {
+        track: LearningTrack? = null, wholeWindow: Boolean = false): BatchInsights {
         val result = ReplyProtocol.responseObject(body)
         val text = messages.filter { it.image == null }
         val complete = text.filter { it.complete }
@@ -167,8 +189,10 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         val changes = if (track == LearningTrack.STYLE) emptyList() else {
             val operations = result.getJSONArray("memory_changes")
             val consumed = mutableSetOf<JSONObject>()
-            val changes = if (group) memberChanges(complete, operations, known, consumed) else
-                MemoryTurn(known, complete, batch = true).apply { consumed.addAll(capture(operations)) }.changes
+            // Validate the entire returned window before committing it. Retention still runs after the topic merge.
+            val limit = if (wholeWindow) operations.length() else 20
+            val changes = if (group) memberChanges(complete, operations, known, consumed, limit) else
+                MemoryTurn(known, complete, batch = true).apply { consumed.addAll(capture(operations, limit)) }.changes
             if (track == LearningTrack.PROFILE) {
                 retryFrom = firstUnconsumed(messages, operations, consumed, result.optInt("memory_changes_count", operations.length()))
             }
@@ -218,8 +242,8 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
     private fun isGroup(messages: List<MemoryMessage>) = messages.any { it.speaker != "我" && it.speaker != "对方" }
 
     private fun memberChanges(messages: List<MemoryMessage>, operations: JSONArray, known: List<MemoryFact>,
-        consumed: MutableSet<JSONObject>): List<MemoryChange> {
-        val ops = operations.objects().take(20).filter { it.optString("subject") == "contact" && !it.has("question_id") }
+        consumed: MutableSet<JSONObject>, limit: Int): List<MemoryChange> {
+        val ops = operations.objects().take(limit).filter { it.optString("subject") == "contact" && !it.has("question_id") }
         val allTexts = messages.associate { it.id to it.text }
         val speakers = messages.filter {
             it.speaker.startsWith(GROUP_MEMBER_PREFIX) &&
@@ -240,7 +264,7 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
                 }
             }
             val turn = MemoryTurn(records, memberMessages.map { it.copy(speaker = "对方", previousId = 0) }, batch = true)
-            consumed.addAll(turn.capture(JSONArray(memberOps)))
+            consumed.addAll(turn.capture(JSONArray(memberOps), limit))
             turn.changes.map { change ->
                 val fact = change.fact
                 val formattedText = if (fact.text.startsWith(memberName) || fact.text.startsWith(speaker)) fact.text
