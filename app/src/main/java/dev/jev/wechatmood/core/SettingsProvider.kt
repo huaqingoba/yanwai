@@ -32,14 +32,12 @@ class SettingsProvider : ContentProvider() {
                 throw SecurityException("Caller is not allowed: uid=$caller")
             }
             return when (method) {
+                ReplyWeatherBridge.STATUS, ReplyWeatherBridge.REFRESH -> ReplyWeatherBridge.dispatch(ctx, method, arg)
                 REPLY_WEATHER -> Bundle().apply {
                     val enabled = ModulePrefs.localWeatherEnabled(ctx)
                     putBoolean(ModulePrefs.KEY_WEATHER_ENABLED, enabled)
                     if (arg == null && enabled && ReplyEnvironment.permitted(ctx)) {
-                        val ambient = ReplyEnvironment.snapshot(ctx)
-                        putString("city", ambient.city)
-                        putLong("located_at", ambient.locatedAt)
-                        ambient.weather?.let { putString("weather", it.encode().toString()) }
+                        putAll(ReplyEnvironment.asBundle(ReplyEnvironment.snapshot(ctx)))
                     }
                 }
                 ReportBridge.SAVE -> ReportBridge.receive(ctx, requireNotNull(arg), requireNotNull(extras))

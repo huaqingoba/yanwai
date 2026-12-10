@@ -39,7 +39,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
-/** Only refresh() accesses location, from the app's visible activity. The IPC path reads a snapshot. */
+/** Location is requested only by refresh(), under the module's foreground location grant. */
 object ReplyEnvironment {
     private const val FILE = "reply_environment"
     private const val WEATHER_INTERVAL = 15 * 60_000L
@@ -61,21 +61,26 @@ object ReplyEnvironment {
         return runCatching { LocalArea.decode(JSONObject(json)) }.getOrDefault(LocalArea())
     }
 
-    fun snapshot(context: Context): ReplyAmbient {
+    internal fun cachedSnapshot(context: Context): ReplyAmbient {
         if (!permitted(context)) {
             val stored = prefs(context)
             if (stored.contains("area")) stored.edit().remove("area").apply()
             return ReplyAmbient()
         }
-        return load(context).ambient.fresh(System.currentTimeMillis())
+        return load(context).ambient
+    }
+
+    fun snapshot(context: Context): ReplyAmbient = cachedSnapshot(context).fresh(System.currentTimeMillis())
+
+    internal fun asBundle(data: ReplyAmbient) = Bundle().apply {
+        putString("city", data.city)
+        putLong("located_at", data.locatedAt)
+        data.weather?.let { putString("weather", it.encode().toString()) }
     }
 
     fun bundle(context: Context): Bundle {
         val data = snapshot(context)
-        return Bundle().apply {
-            putString("city", data.city)
-            putLong("located_at", data.locatedAt)
-            data.weather?.let { putString("weather", it.encode().toString()) }
+        return asBundle(data).apply {
             val now = System.currentTimeMillis()
             if (permitted(context) && data.weather == null && mayRefreshFromChat(context, now)) {
                 // 2.7.7 没有 ui/ReplyWeatherRefreshActivity（ui 禁改），刷新入口指向模块主界面，不新建任何组件。
@@ -103,7 +108,7 @@ object ReplyEnvironment {
             .fresh(System.currentTimeMillis())
     }
 
-    suspend fun refresh(ctx: Context): Boolean = refreshLock.withLock {
+    suspend fun refresh(ctx: Context, requireWeather: Boolean = false): Boolean = refreshLock.withLock {
         if (!permitted(ctx)) return@withLock false
         val fix = position(ctx) ?: return@withLock false
         val now = System.currentTimeMillis()
@@ -114,7 +119,7 @@ object ReplyEnvironment {
             if (permitted(ctx)) prefs(ctx).edit().putString("area", area.encode().toString()).apply()
         }
         save() // Invalidate the old city immediately, even if a new network lookup fails.
-        coroutineScope {
+        val weatherReady = coroutineScope {
             if (area.ambient.city.isEmpty()) launch {
                 val city = cityName(ctx, area.lat, area.lon)
                 ensureActive()
@@ -122,20 +127,18 @@ object ReplyEnvironment {
                 save()
             }
             val cached = area.ambient.weather
-            if ((cached == null || now - cached.time !in 0 until WEATHER_INTERVAL) &&
-                now - area.attemptedAt !in 0 until 60_000L) {
-                area = area.copy(attemptedAt = now)
-                save()
-                val weather = fetchWeather(area.lat, area.lon)
-                ensureActive()
-                if (weather != null) {
-                    area = area.copy(ambient = area.ambient.copy(weather = weather))
-                    save()
-                }
-            }
+            if (cached != null && now - cached.time in 0 until WEATHER_INTERVAL) return@coroutineScope true
+            if (now - area.attemptedAt in 0 until 60_000L) return@coroutineScope false
+            area = area.copy(attemptedAt = now)
+            save()
+            val weather = fetchWeather(area.lat, area.lon) ?: return@coroutineScope false
+            ensureActive()
+            area = area.copy(ambient = area.ambient.copy(weather = weather))
+            save()
+            true
         }
         val current = area.ambient.fresh(System.currentTimeMillis())
-        current.city.isNotBlank() || current.weather != null
+        if (requireWeather) weatherReady && current.weather != null else current.city.isNotBlank() || current.weather != null
     }
 
     @SuppressLint("MissingPermission")

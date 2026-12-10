@@ -219,6 +219,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         body.addView(ReplyReportHeading(activity, theme, ReportRangeDialog.savedRange(prefs),
             onGenerate = { reportRange(it) }, onChoose = ::reportRange,
             onHistory = ::openReportHistory, onClose = window::dismiss))
+        body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(38)))
         body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 11f, theme.muted))
         val progress = ReplyLoadingView(activity, theme)
         body.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })

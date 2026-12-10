@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
@@ -20,6 +21,11 @@ object SettingsTransport {
 
     fun call(context: Context, method: String, arg: String?, extras: Bundle?): Bundle? {
         val app = context.applicationContext ?: context
+        if (method == ReplyWeatherBridge.REFRESH) {
+            // Keep the visible drawer's binding for the entire while-in-use location request.
+            val capabilities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Context.BIND_INCLUDE_CAPABILITIES else 0
+            return bind(app, Context.BIND_AUTO_CREATE or capabilities).use { it.call(method, arg, extras) }
+        }
         return SettingsTransportRoute.call({
             // Failure to acquire happens BEFORE dispatch, so falling back cannot duplicate a write.
             app.contentResolver.acquireUnstableContentProviderClient(SettingsProvider.URI)?.let { client ->
@@ -31,7 +37,7 @@ object SettingsTransport {
         }, { bind(app) }) { it.call(method, arg, extras) }
     }
 
-    private fun bind(context: Context): Connection {
+    private fun bind(context: Context, flags: Int = Context.BIND_AUTO_CREATE): Connection {
         check(Looper.myLooper() != Looper.getMainLooper()) { "设置备用连接必须在后台读取" }
         val ready = CompletableFuture<IBinder>()
         val connection = object : ServiceConnection {
@@ -50,7 +56,7 @@ object SettingsTransport {
         try {
             val intent = Intent().setComponent(ComponentName("dev.jev.wechatmood",
                 "dev.jev.wechatmood.core.SettingsConnectionService"))
-            check(context.bindService(intent, connection, Context.BIND_AUTO_CREATE)) { "设置服务无法连接" }
+            check(context.bindService(intent, connection, flags)) { "设置服务无法连接" }
             val remote = ISettingsConnection.Stub.asInterface(ready.get(4, TimeUnit.SECONDS))
             synchronized(this) {
                 val now = SystemClock.elapsedRealtime()
