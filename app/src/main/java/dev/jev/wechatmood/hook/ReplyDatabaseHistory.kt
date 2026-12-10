@@ -133,11 +133,12 @@ object ReplyDatabaseHistory {
     /** A voice is tied to the exact open account database before reading text or invoking the host. */
     internal class VerifiedVoice(val db: Any, val source: VoiceSource, val message: Any?)
 
-    internal fun voiceRecord(source: VoiceSource, messageClass: Class<*>?): VerifiedVoice? {
+    internal fun voiceRecord(source: VoiceSource, messageClass: Class<*>?, account: String? = null): VerifiedVoice? {
         if (source.id <= 0 || source.time <= 0 || source.fileToken.isBlank()) return null
         val databases = synchronized(this) { handles.mapNotNull { it.get() } }
         for (db in databases) {
             val verified = runCatching {
+                if (account != null && scope(db) != account) return@runCatching null
                 query(db, "SELECT * FROM message WHERE talker = ? AND msgId = ? AND type = 34 LIMIT 1",
                     arrayOf(source.talker, source.id.toString())).use { cursor ->
                     if (!cursor.moveToFirst() || metadata(cursor).voiceSource() != source) return@use null

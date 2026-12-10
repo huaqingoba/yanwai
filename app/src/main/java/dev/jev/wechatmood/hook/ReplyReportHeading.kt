@@ -1,6 +1,8 @@
 package dev.jev.wechatmood.hook
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.text.Layout
 import android.text.TextPaint
 import android.util.TypedValue
@@ -8,6 +10,7 @@ import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.jev.wechatmood.report.ReportPhase
 import dev.jev.wechatmood.report.ReportRange
 import kotlin.math.ceil
 
@@ -17,6 +20,9 @@ internal class ReplyReportHeading(
     onGenerate: (ReportRange) -> Unit, onChoose: (ReportRange, (ReportRange) -> Unit) -> Unit,
     onHistory: () -> Unit, onClose: () -> Unit,
 ) : LinearLayout(context) {
+    private var unread = false
+    private var phase: String? = null
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.error }
     private var selection = initial
     private val title = theme.label("帮我回", 16f, bold = true).apply { isAccessibilityHeading = true }
     private val titlePaint = TextPaint(title.paint)
@@ -48,6 +54,33 @@ internal class ReplyReportHeading(
         requestLayout()
     }
 
+    fun showStatus(value: String?, hasUnread: Boolean, detail: String?) {
+        val description = listOfNotNull("生成关系报告", detail, "有未读报告".takeIf { hasUnread }).joinToString("，")
+        if (generate.contentDescription != description) generate.contentDescription = description
+        if (phase != value) {
+            phase = value
+            requestLayout()
+        }
+        if (unread != hasUnread) {
+            unread = hasUnread
+            invalidate()
+        }
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        if (unread) {
+            val radius = theme.dp(6) / 2f
+            canvas.drawCircle(generate.right - theme.dp(3) - radius, generate.top + theme.dp(3) + radius, radius, dot)
+        }
+    }
+
+    private fun generateLabel(candidate: ReportHeadingFormat) = when (phase) {
+        ReportPhase.ACTIVE.name -> if (candidate == ReportHeadingFormat.SHORT) "进度" else "报告进度"
+        ReportPhase.CANCELLED.name, ReportPhase.FAILED.name -> if (candidate == ReportHeadingFormat.SHORT) "继续" else "继续报告"
+        else -> candidate.generate
+    }
+
     private fun TextView.widthFor(label: CharSequence, textPaint: TextPaint = paint) =
         maxOf(minimumWidth, ceil(Layout.getDesiredWidth(label, textPaint)).toInt() + compoundPaddingLeft + compoundPaddingRight)
 
@@ -59,14 +92,14 @@ internal class ReplyReportHeading(
             else MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
         val next = ReportHeadingFormat.fitting(available) { candidate ->
             titlePaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, candidate.titleSp, resources.displayMetrics)
-            title.widthFor(title.text, titlePaint) + generate.widthFor(candidate.generate) +
+            title.widthFor(title.text, titlePaint) + generate.widthFor(generateLabel(candidate)) +
                 range.widthFor(candidate.rangeLabel(selection)) + history.widthFor(history.text) + closeWidth(candidate)
         }
         val rangeLabel = next.rangeLabel(selection)
-        if (format != next || range.text != rangeLabel) {
+        if (format != next || range.text != rangeLabel || generate.text != generateLabel(next)) {
             format = next
             title.textSize = next.titleSp
-            generate.text = next.generate
+            generate.text = generateLabel(next)
             range.text = rangeLabel
             close.text = next.close
             for (view in items) {
