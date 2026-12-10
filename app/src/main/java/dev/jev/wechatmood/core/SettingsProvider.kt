@@ -32,6 +32,16 @@ class SettingsProvider : ContentProvider() {
                 throw SecurityException("Caller is not allowed: uid=$caller")
             }
             return when (method) {
+                REPLY_WEATHER -> Bundle().apply {
+                    val enabled = ModulePrefs.localWeatherEnabled(ctx)
+                    putBoolean(ModulePrefs.KEY_WEATHER_ENABLED, enabled)
+                    if (arg == null && enabled && ReplyEnvironment.permitted(ctx)) {
+                        val ambient = ReplyEnvironment.snapshot(ctx)
+                        putString("city", ambient.city)
+                        putLong("located_at", ambient.locatedAt)
+                        ambient.weather?.let { putString("weather", it.encode().toString()) }
+                    }
+                }
                 ReportBridge.SAVE -> ReportBridge.receive(ctx, requireNotNull(arg), requireNotNull(extras))
                 ReportBridge.HISTORY -> ReportBridge.history(ctx, requireNotNull(arg))
                 "reply_limit_get", "reply_limit_put" -> {
@@ -98,6 +108,7 @@ class SettingsProvider : ContentProvider() {
         const val RUNTIME_FILE = "wechat_runtime"
         const val KEY_REVISION = "settings_revision"
         const val KEY_GENERATION = "settings_generation"
+        internal const val REPLY_WEATHER = "reply_weather_get"
         /** 对话记忆学习的总开关；默认关闭（只有 opt-in 后 since>0 才算开启）。 */
         const val CONVERSATION_LEARNING = "conversation_learning"
 

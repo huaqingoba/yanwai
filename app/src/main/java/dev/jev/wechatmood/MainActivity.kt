@@ -1,16 +1,20 @@
 package dev.jev.wechatmood
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.widget.Toast
 import android.widget.TextView
 import android.widget.SeekBar
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -24,6 +28,7 @@ import dev.jev.wechatmood.core.ApiProfiles
 import dev.jev.wechatmood.core.JevProvider
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.Diagnostics
+import dev.jev.wechatmood.core.ReplyEnvironment
 import dev.jev.wechatmood.core.SettingsProvider
 import dev.jev.wechatmood.databinding.ActivityMainBinding
 import dev.jev.wechatmood.reply.ReplyKnowledgeMode
@@ -34,10 +39,13 @@ import dev.jev.wechatmood.ui.SettingsStatus
 import dev.jev.wechatmood.ui.StatusTone
 import kotlinx.coroutines.*
 import androidx.core.widget.doAfterTextChanged
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var weatherJob: Job? = null
+    private val updateWeatherAge = Runnable { if (currentPage == R.id.tabReply) renderWeather() }
     private var syncingSwitches = false
     private var selectedProvider = JevProvider.TYPESAFE
     private var bindingInputs = false
@@ -126,6 +134,7 @@ class MainActivity : AppCompatActivity() {
         prefs.all.filterKeys { it == ModulePrefs.KEY_API_KEY || it.endsWith("_key") }
             .values.filterIsInstance<String>().forEach(MoodLog::protect)
         ModulePrefs.init(this)
+        bindWeatherSettings()
         SettingsProvider.publish(this)
         roleManagerUi = dev.jev.wechatmood.ui.ReplyRoleManagerUi(this, binding.roleManager, uiScope, ::scrollTo)
         voiceProfileUi = dev.jev.wechatmood.ui.VoiceProfileUi(this, binding.voiceProfile, uiScope, ::scrollTo)
@@ -296,6 +305,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        weatherJob?.cancel()
+        binding.weatherStatus.removeCallbacks(updateWeatherAge)
         binding.root.removeCallbacks(refreshAfterSettings)
         getSharedPreferences(SettingsProvider.RUNTIME_FILE, MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(stateListener)
         getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(stateListener)
@@ -304,6 +315,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
+        if (currentPage == R.id.tabReply) renderWeather()
         val knowledgeOption = ReplyKnowledgeMode.global(prefs.all).option
         if (binding.knowledgeMode.text.toString() != knowledgeOption) binding.knowledgeMode.setText(knowledgeOption, false)
         syncingSwitches = true
@@ -443,6 +455,7 @@ class MainActivity : AppCompatActivity() {
         binding.homePanel.visibility = if (id == R.id.tabHome) View.VISIBLE else View.GONE
         binding.emotionPanel.visibility = if (id == R.id.tabEmotion) View.VISIBLE else View.GONE
         binding.replyPanel.visibility = if (id == R.id.tabReply) View.VISIBLE else View.GONE
+        if (id == R.id.tabReply) renderWeather()
         binding.modelsPanel.visibility = if (id == R.id.modelsPanel) View.VISIBLE else View.GONE
         binding.usageStats.root.visibility = if (id == R.id.usageStats) View.VISIBLE else View.GONE
         binding.navigation.visibility = if (fullScreen) View.GONE else View.VISIBLE
@@ -452,6 +465,97 @@ class MainActivity : AppCompatActivity() {
         if (id == R.id.usageStats) usageStatsUi?.onShown()
         binding.aboutPanel.visibility = if (id == R.id.tabAbout) View.VISIBLE else View.GONE
         binding.pageScroll.post { if (currentPage == id) binding.pageScroll.scrollTo(0, pagePositions[id] ?: 0) }
+    }
+
+    private fun bindWeatherSettings() {
+        binding.useLocalWeather.setOnCheckedChangeListener { _, enabled ->
+            if (enabled == ModulePrefs.weatherEnabled) return@setOnCheckedChangeListener
+            if (!SettingsProvider.save(this) { putBoolean(ModulePrefs.KEY_WEATHER_ENABLED, enabled) }) {
+                Toast.makeText(this, "天气开关保存失败，请重试", Toast.LENGTH_SHORT).show()
+            }
+            renderWeather()
+        }
+        binding.refreshWeather.setOnClickListener { fetchWeather() }
+        binding.manageWeatherPermission.setOnClickListener {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            } catch (_: ActivityNotFoundException) {
+                showWeatherPermissionPath()
+            }
+        }
+    }
+
+    private fun renderWeather() {
+        val enabled = ModulePrefs.weatherEnabled
+        if (!enabled) weatherJob?.cancel()
+        binding.useLocalWeather.isChecked = enabled
+        val busy = weatherJob?.isActive == true
+        binding.refreshWeather.isEnabled = enabled && !busy
+        binding.refreshWeather.text = if (busy) "获取中…" else "获取/刷新天气"
+        val granted = ReplyEnvironment.permitted(this)
+        val ambient = if (enabled && granted) ReplyEnvironment.snapshot(this) else null
+        val weather = ambient?.weather
+        binding.weatherStatus.removeCallbacks(updateWeatherAge)
+        binding.weatherStatus.text = when {
+            !granted -> "未授权"
+            weather == null -> "已授权无数据"
+            else -> {
+                val age = (System.currentTimeMillis() - weather.time).coerceAtLeast(0)
+                val minutes = age / 60_000
+                val time = if (minutes == 0L) "刚刚" else "$minutes 分钟前"
+                val city = ambient.city.removeSuffix("市").ifBlank { "附近" }
+                val conditions = listOfNotNull(weather.condition, "${weather.temperatureC.roundToInt()}°C").joinToString(" ")
+                if (currentPage == R.id.tabReply && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                    binding.weatherStatus.postDelayed(updateWeatherAge, 60_000 - age % 60_000)
+                }
+                "$city · $conditions · $time"
+            }
+        }
+    }
+
+    private fun fetchWeather() {
+        if (!ModulePrefs.weatherEnabled || weatherJob?.isActive == true) return
+        if (!ReplyEnvironment.permitted(this)) {
+            val prefs = getPreferences(MODE_PRIVATE)
+            if (prefs.getBoolean(WEATHER_PERMISSION_ASKED, false)) {
+                showWeatherPermissionPath()
+            } else {
+                prefs.edit().putBoolean(WEATHER_PERMISSION_ASKED, true).apply()
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), WEATHER_PERMISSION_REQUEST)
+            }
+            return
+        }
+        weatherJob = uiScope.launch {
+            try {
+                if (!ModulePrefs.weatherEnabled || !ReplyEnvironment.permitted(this@MainActivity)) return@launch
+                if (!ReplyEnvironment.refresh(this@MainActivity)) {
+                    Toast.makeText(this@MainActivity, "未能刷新天气，请稍后重试", Toast.LENGTH_SHORT).show()
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                Toast.makeText(this@MainActivity, "未能刷新天气，请稍后重试", Toast.LENGTH_SHORT).show()
+            } finally {
+                if (weatherJob === coroutineContext.job) weatherJob = null
+                renderWeather()
+            }
+        }
+        renderWeather()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != WEATHER_PERMISSION_REQUEST) return
+        val granted = ReplyEnvironment.permitted(this)
+        if (granted || grantResults.isEmpty()) getPreferences(MODE_PRIVATE).edit().remove(WEATHER_PERMISSION_ASKED).apply()
+        if (ModulePrefs.weatherEnabled) {
+            if (granted) fetchWeather() else if (grantResults.isNotEmpty()) showWeatherPermissionPath()
+        }
+        renderWeather()
+    }
+
+    private fun showWeatherPermissionPath() {
+        Toast.makeText(this, "系统设置 → 应用 → 言外 → 权限 → 位置信息", Toast.LENGTH_LONG).show()
     }
 
     private fun bindDisplaySettings() {
@@ -593,4 +697,9 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
     }
     override fun onDestroy() { uiScope.cancel(); super.onDestroy() }
+
+    private companion object {
+        const val WEATHER_PERMISSION_REQUEST = 31
+        const val WEATHER_PERMISSION_ASKED = "weather_location_permission_asked"
+    }
 }

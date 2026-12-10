@@ -4,6 +4,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import dev.jev.wechatmood.analysis.AnalysisThinking
+import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.usage.TokenUsage
 import dev.jev.wechatmood.usage.UsageScope
 import okhttp3.*
@@ -17,7 +18,13 @@ import org.json.JSONObject
 class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core.HttpClients.shared.newBuilder()
     .connectTimeout(15, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build(),
     private val recordUsage: (String, TokenUsage) -> Unit = UsageScope.app("模型检测").recorder(),
-    private val sessionCache: ReplyConversationCache? = ReplyConversationCache.shared) {
+    private val sessionCache: ReplyConversationCache? = ReplyConversationCache.shared,
+    private val readAmbient: suspend () -> ReplyAmbient = ModulePrefs::replyAmbient) {
+    private suspend fun ReplyContext.withCurrentWeather(): ReplyContext {
+        val current = readAmbient()
+        return if (ambient == current) this else copy(ambient = current)
+    }
+
     suspend fun generate(settings: ReplySettings, context: ReplyContext, draft: String, direction: String,
         knowledge: String, previous: String = "", focusMessageId: Long? = null,
         relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = "",
@@ -26,10 +33,12 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         // 联系人专属口吻为空、通用口吻非空时，真正进系统提示词的是通用口吻；
         // 缓存键里的口吻指纹也要按「实际生效的口吻」算，否则改了通用口吻还会命中旧前缀。
         // 两者都为空时 styled 与 context 相同，键与请求体都不变。
-        val styled = if (context.personalStyle.isBlank() && generalStyle.isNotBlank())
-            context.copy(personalStyle = generalStyle) else context
+        val current = context.withCurrentWeather()
+        val styled = if (current.personalStyle.isBlank() && generalStyle.isNotBlank())
+            current.copy(personalStyle = generalStyle) else current
         // 先看同会话前缀能不能复用；任何不确定都退回下面的一次性完整请求。
-        val cache = sessionCache.takeIf { styled.targetImage == null }
+        // A continuation replays its entire first request. Keep weather out of reusable prefixes.
+        val cache = sessionCache.takeIf { styled.targetImage == null && styled.ambient.city.isBlank() && styled.ambient.weather == null }
         val key = cache?.keyFor(settings, styled, relationship, customRelationship)
         if (cache != null && key != null) {
             val continuation = cache.tryContinuation(key, settings, styled, draft, direction, knowledge, previous, focusMessageId)
@@ -68,7 +77,8 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         knowledge: String, relationship: ReplyRelationship, time: TopicTimeContext,
         previous: List<TopicSuggestion> = emptyList(), customRelationship: String = ""): List<TopicSuggestion> {
         check(settings.isConfigured) { "请先配置回复模型" }
-        return request(settings, TopicProtocol.payload(settings, context, draft, notes, knowledge, relationship, time, previous, customRelationship), TopicProtocol::parse)
+        val current = context.withCurrentWeather()
+        return request(settings, TopicProtocol.payload(settings, current, draft, notes, knowledge, relationship, time, previous, customRelationship), TopicProtocol::parse)
     }
 
     internal suspend fun <T> request(settings: ReplySettings, payload: JSONObject, parse: (String) -> T): T =

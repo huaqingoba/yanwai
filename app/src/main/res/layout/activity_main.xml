@@ -79,6 +79,16 @@
                         <com.google.android.material.button.MaterialButton android:id="@+id/openReplyModel" style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:text="配置回复模型" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
+                <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:accessibilityHeading="true" android:text="环境与天气" />
+                        <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/useLocalWeather" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="使用本地天气" android:saveEnabled="false" />
+                        <TextView style="@style/Yanwai.Caption" android:text="开启后会用大致位置查天气，让回复更贴合；只发送坐标，不发送聊天内容" />
+                        <TextView android:id="@+id/weatherStatus" style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:accessibilityLiveRegion="polite" android:text="未授权" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/refreshWeather" style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:text="获取/刷新天气" android:enabled="false" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/manageWeatherPermission" style="@style/Yanwai.Button.Text" android:text="管理定位权限" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
                 <include android:id="@+id/roleManager" layout="@layout/role_manager" />
                 <include android:id="@+id/voiceProfile" layout="@layout/voice_profile" />
             </LinearLayout>

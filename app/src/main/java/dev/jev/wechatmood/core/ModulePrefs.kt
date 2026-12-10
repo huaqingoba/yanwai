@@ -3,6 +3,9 @@ package dev.jev.wechatmood.core
 import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
+import dev.jev.wechatmood.reply.ReplyAmbient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
 object ModulePrefs {
@@ -12,6 +15,7 @@ object ModulePrefs {
     const val KEY_API_BASE = "api_base"
     const val KEY_API_PROVIDER = "api_provider"
     const val KEY_API_MODEL = "api_model"
+    const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     @Volatile private var context: Context? = null
     @Volatile private var conversations: ConversationSwitches? = null
     private val manualAnalysis = ManualAnalysis()
@@ -168,6 +172,28 @@ object ModulePrefs {
         return localVariants()?.let(current::withVariants) ?: current
     }
     val canGenerateReply get() = session.current?.canGenerateReply == true
+    internal fun localWeatherEnabled(ctx: Context) =
+        ctx.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE).getBoolean(KEY_WEATHER_ENABLED, false)
+
+    /** The setting and location grant belong to the module UID. Host reads use the settings bridge. */
+    val weatherEnabled: Boolean get() {
+        val ctx = context ?: return false
+        return if (ctx.packageName == "com.tencent.mm") readWeather(ctx, KEY_WEATHER_ENABLED)?.getBoolean(KEY_WEATHER_ENABLED) == true
+        else localWeatherEnabled(ctx)
+    }
+
+    private fun readWeather(ctx: Context, field: String? = null): Bundle? = try {
+        SettingsTransport.call(ctx, SettingsProvider.REPLY_WEATHER, field, null)
+    } catch (_: Exception) {
+        null
+    }
+
+    internal suspend fun replyAmbient(): ReplyAmbient {
+        val ctx = context ?: return ReplyAmbient()
+        if (ctx.packageName != "com.tencent.mm") return ReplyAmbient()
+        return withContext(Dispatchers.IO) { ReplyEnvironment.fromBundle(readWeather(ctx)) }
+    }
+
     /** 口吻/档案总开关：没连上设置服务时按关闭处理，宿主因此不采集、不注入。 */
     val conversationLearning get() = session.current?.conversationLearning == true
     val exploreMode get() = session.current?.exploreMode == true
