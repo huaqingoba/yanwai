@@ -10,6 +10,9 @@ import dev.jev.wechatmood.reply.ReplySettings
  * 所以这里做同一个读取：地址 / Key / 模型 / 思考档位，不新增任何存储。
  */
 internal object MemorySettings {
+    fun model(ctx: Context): String = ctx.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
+        .getString(ReplySettings.KEY_MODEL, "").orEmpty()
+
     fun settings(ctx: Context): ReplySettings {
         val prefs = ctx.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
         return ReplySettings.fromInput(

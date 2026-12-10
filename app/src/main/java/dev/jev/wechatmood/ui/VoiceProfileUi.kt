@@ -271,10 +271,12 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         val label = if (track == LearningTrack.STYLE) "口吻" else "档案"
         val tidy = button("整理$label") { anchor ->
             tidyMenu?.dismiss()
-            tidyMenu = ManualTidyMenu(activity, scope, { mode == track && !activity.isDestroyed },
+            tidyMenu = ManualTidyMenu(activity, scope, { mode == track && !activity.isDestroyed }, track,
                 dispatch = { args, rows -> ContactLearning.flushSelection(activity, contact.key, track, args) { rows } },
-                read = { limit, reserved -> SettingsTidyHistory.read(activity, contact, track, limit, reserved) },
-                historyIds = { reserved -> SettingsTidyHistory.ids(activity, contact, track, reserved) },
+                read = { limit, reserved, through ->
+                    SettingsTidyHistory.read(activity, contact.key, contact.talker, track, limit, reserved, 0, through)
+                },
+                historySizes = { reserved, through -> SettingsTidyHistory.sizes(activity, contact, track, reserved, through) },
                 onStarted = ::onShown).also { it.show(anchor, label) }
         }
         actions.addView(tidy, LinearLayout.LayoutParams(0, -2, 1f))

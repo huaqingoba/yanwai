@@ -10,11 +10,17 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
     fun needsOlderHistory(limit: Int, fetched: List<ContactSample>, inFlight: Set<Long>) =
         count < limit && fetched.size == limit && fetched.any { it.sent.id in inFlight }
 
-    fun batch(threshold: Int): ContactBatch {
-        if (history.isEmpty()) return queue.batch(threshold)
+    fun batch(threshold: Int, track: LearningTrack? = null): ContactBatch {
+        if (history.isEmpty() && queue.manualIds.isEmpty()) return queue.batch(threshold)
         val queued = if (queue.manualIds.isEmpty()) emptyList() else queue.batch(threshold).samples
-        val samples = (queued + history).sortedWith(compareBy({ it.sent.time }, { it.sent.id }))
-        return ContactBatch(samples, emptyList(), manualSelection = true)
+        // Split by ID so a successful prefix is a safe resume point even if timestamps are out of order.
+        // ContactBatch.messages() still presents each request to the model in conversation order.
+        val samples = (queued + history).sortedBy { it.sent.id }
+        val selected = if (track == null || samples.isEmpty()) samples else {
+            val first = TidyEstimate.of(samples.map { TidySize.of(it.sent, track) }, track).windows.first()
+            samples.take(first.count)
+        }
+        return ContactBatch(selected, emptyList(), manualSelection = true)
     }
 
     fun capturedPart(batch: ContactBatch): ContactBatch {
@@ -39,7 +45,7 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
     companion object {
         const val MAX_MESSAGES = 500
         const val ALL_HISTORY_LIMIT = 5000
-        val OPTIONS = listOf(10, 20, 50, 100)
+        val OPTIONS = listOf(10, 20, 50, 100, 300)
 
         fun read(queue: ConversationQueue, row: JSONObject, track: LearningTrack) = ManualTidy(queue,
             row.optJSONArray(track.historyField)?.objects().orEmpty().map { requireNotNull(ContactSample.read(it, 1)) })

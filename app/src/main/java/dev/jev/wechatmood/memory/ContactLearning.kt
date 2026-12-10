@@ -2,9 +2,12 @@ package dev.jev.wechatmood.memory
 
 import android.content.Context
 import android.os.Bundle
+import android.os.SharedMemory
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.reply.ReplyHttpClient
+import dev.jev.wechatmood.usage.ModelPrice
+import dev.jev.wechatmood.usage.PricingStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -26,7 +29,9 @@ enum class LearningTrack(
     val noticeField: String,
 ) {
     PROFILE("profileCaptureSince", "learning", "profileTidyHistory", "lastOrganized", "lastNotice"),
-    STYLE("styleCaptureSince", "styleLearning", "styleTidyHistory", "styleLastOrganized", "styleLastNotice"),
+    STYLE("styleCaptureSince", "styleLearning", "styleTidyHistory", "styleLastOrganized", "styleLastNotice");
+    internal val planField get() = historyField + "Plan"
+    internal val checkpointField get() = historyField + "Checkpoint"
 }
 
 /** Receives observed chat bubbles. Each job belongs to one conversation, track, and consent epoch. */
@@ -73,6 +78,11 @@ object ContactLearning {
         runs.clear()
         active.forEach { it.cancel() }
         ContactRecoveryJob.disarm(ctx)
+    }
+
+    internal fun trackCleared(key: String, track: LearningTrack) {
+        historyGeneration = UUID.randomUUID()
+        runs.remove(jobKey(key, track))?.job?.cancel()
     }
 
     internal suspend fun recover(ctx: Context) {
@@ -167,7 +177,8 @@ object ContactLearning {
 
     internal fun hasWork(track: LearningTrack, global: Long, row: JSONObject, queue: ConversationQueue,
         threshold: Int, allowAutomatic: Boolean = true) =
-        global > 0 && queue.hasAutoWork(threshold, row.has(track.historyField), allowAutomatic && captureState(track, global, row))
+        global > 0 && queue.hasAutoWork(threshold, row.has(track.historyField) || row.has(track.planField),
+            allowAutomatic && captureState(track, global, row))
 
     fun dispatchCapture(ctx: Context, uid: Int, method: String, account: String?, extras: Bundle?): Bundle =
         synchronized(MemoryStorage) {
@@ -253,13 +264,15 @@ object ContactLearning {
     /** First try the queue. A short selection requests history from the verified host before starting any work. */
     fun dispatchFlush(ctx: Context, uid: Int, account: String?, extras: Bundle?): Bundle {
         val args = extras ?: Bundle()
-        return TidyHistoryTransfer.open(args).use { region ->
+        return TidyHistoryTransfer.openWindows(args).use { plan ->
             val talker = args.getString("talker")
             val key = runCatching { MemoryStorage.key(uid, account, talker) }.getOrNull()
                 ?: return flushResult(false, "无法定位这个聊天")
             val track = LearningTrack.entries.firstOrNull { it.name == args.getString("track") } ?: LearningTrack.PROFILE
-            flushSelection(ctx, key, track, args, { newContact(uid, requireNotNull(account), requireNotNull(talker), args) }) {
-                TidyHistoryTransfer.read(region, args)
+            TidyHistoryTransfer.open(args).use { region ->
+                flushSelection(ctx, key, track, args, { newContact(uid, requireNotNull(account), requireNotNull(talker), args) }, plan) {
+                    TidyHistoryTransfer.read(region, args)
+                }
             }
         }
     }
@@ -269,7 +282,8 @@ object ContactLearning {
     }
 
     internal fun flushSelection(ctx: Context, key: String, track: LearningTrack, args: Bundle,
-        newRow: () -> JSONObject? = { null }, readHistory: () -> List<ContactSample>): Bundle = synchronized(MemoryStorage) {
+        newRow: () -> JSONObject? = { null }, plan: SharedMemory? = TidyHistoryTransfer.openWindows(args),
+        readHistory: () -> List<ContactSample>): Bundle = synchronized(MemoryStorage) {
         val limit = args.getInt("limit", 0)
         val recent = args.getBoolean("recent")
         val allHistory = args.getBoolean("allHistory")
@@ -287,8 +301,21 @@ object ContactLearning {
             return@synchronized flushResult(false, "整理状态已变化，请重新选择条数")
         val row = MemoryStorage.row(ctx, key) ?: newRow() ?: return@synchronized flushResult(false, "聊天记录已移除")
         val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
-        val active = runs[jobKey(key, track)]
-        if ((queue.manualIds.isNotEmpty() || row.has(track.historyField)) && active != null)
+        val id = jobKey(key, track)
+        val active = runs[id]
+        val fullRun = row.optJSONObject(track.planField)?.getString("runId")
+        if (args.containsKey("cancelFullRun")) {
+            if (fullRun == null || fullRun != args.getString("cancelFullRun"))
+                return@synchronized flushResult(false, "这次整理已结束")
+            val next = FullTidy.interrupt(row, track, queue)
+            save(ctx, key, row, track, next.copy(status = "已取消全量整理"))
+            if (active?.inFlight?.manualSelection != false) runs.remove(id)?.job?.cancel()
+            return@synchronized Bundle().apply { putBoolean("cancelled", true) }
+        }
+        if (active != null && fullRun != null && args.getBoolean("preview") && args.getBoolean("estimate")) {
+            return@synchronized Bundle().apply { putString("activeFullRun", fullRun); putString("menuEpoch", epoch) }
+        }
+        if ((queue.manualIds.isNotEmpty() || row.has(track.historyField) || row.has(track.planField)) && active != null)
             return@synchronized flushResult(false, "上一次手动整理正在进行")
         val reserved = active?.inFlight?.messages()?.mapTo(mutableSetOf()) { it.id }.orEmpty()
         fun requestHistory() = Bundle().apply {
@@ -296,7 +323,32 @@ object ContactLearning {
             putLongArray("reserved", reserved.toLongArray())
         }
         if (args.getBoolean("preview")) return@synchronized requestHistory().apply {
-            putLongArray("queued", queue.flush(ManualTidy.ALL_HISTORY_LIMIT, reserved).manualIds.toLongArray())
+            if (!args.getBoolean("estimate")) {
+                putLongArray("queued", queue.flush(ManualTidy.ALL_HISTORY_LIMIT, reserved).manualIds.toLongArray())
+                return@apply
+            }
+            val until = args.getLong("until", Long.MAX_VALUE)
+            val sizes = ContactBatch(queue.pending, queue.supplement).messages().asSequence()
+                .filter { it.id <= until && it.id !in reserved && it.id !in queue.receipts }
+                .sortedByDescending { it.id }.take(TidySize.PAGE).map { TidySize.of(it, track) }.toList()
+            TidySize.put(this, sizes)
+            val model = MemorySettings.model(ctx)
+            PricingStorage(ctx).prices()[ModelPrice.normalizeKey(model)]?.let { putString("price", it.toJson().toString()) }
+            FullTidy.checkpoint(row, track)?.takeIf { it.fresh(System.currentTimeMillis()) }?.let {
+                putString("checkpoint", it.json().toString())
+            }
+        }
+        if (allHistory && plan != null) {
+            check(args.getLongArray("previewReserved")?.toSet() == reserved) { "待整理队列已变化，请重新选择" }
+            val windows = TidyHistoryTransfer.windows(plan)
+            val count = windows.sumOf { it.count }
+            require(count == args.getInt("expectedCount"))
+            FullTidy.start(row, track, windows, reserved, args.getBoolean("resume"),
+                args.getLong("shownUpTo"), args.getLong("shownAt"), System.currentTimeMillis())
+            val next = queue.copy(manualIds = emptySet(), failures = 0, retryAt = 0, status = "")
+            save(ctx, key, row, track, next)
+            if (count > 0) startIfReady(ctx.applicationContext, key, track, since, row, next, allowAutomatic = false, startFull = true)
+            return@synchronized flushResult(true, count = count)
         }
         val next = queue.flush(limit, reserved)
         if (recent && (allHistory || next.manualIds.size < limit) && !args.containsKey("historyEpoch"))
@@ -316,6 +368,7 @@ object ContactLearning {
             limit > 0 -> "这个聊天最近 ${limit} 条里没有可整理的内容"
             else -> "这个聊天没有可整理的内容"
         })
+        row.remove(track.planField)
         work.saveHistory(row, track)
         save(ctx, key, row, track, work.queue)
         startIfReady(ctx.applicationContext, key, track, since, row, work.queue, allowAutomatic = false)
@@ -341,12 +394,17 @@ object ContactLearning {
     private fun jobKey(key: String, track: LearningTrack) = "$key:${track.name}"
 
     private fun startIfReady(ctx: Context, key: String, track: LearningTrack, since: Long, row: JSONObject,
-        queue: ConversationQueue = ConversationQueue.read(row.optJSONObject(track.queueField)), allowAutomatic: Boolean = true) {
-        val limit = threshold(ctx)
-        if (!hasWork(track, since, row, queue, limit, allowAutomatic)) return
-        ContactRecoveryJob.arm(ctx)
-        if (System.currentTimeMillis() < queue.retryAt) return
+        queue: ConversationQueue = ConversationQueue.read(row.optJSONObject(track.queueField)), allowAutomatic: Boolean = true,
+        startFull: Boolean = false) {
         val id = jobKey(key, track)
+        // A saved plan with no owning worker was interrupted by process death. Offer its checkpoint on the next selection.
+        val ready = if (!startFull && id !in runs && row.has(track.planField)) {
+            FullTidy.interrupt(row, track, queue).also { save(ctx, key, row, track, it) }
+        } else queue
+        val limit = threshold(ctx)
+        if (!hasWork(track, since, row, ready, limit, allowAutomatic)) return
+        ContactRecoveryJob.arm(ctx)
+        if (System.currentTimeMillis() < ready.retryAt) return
         runs[id]?.let { active ->
             if (allowAutomatic) active.allowAutomatic = true
             return
@@ -357,6 +415,14 @@ object ContactLearning {
                 drain(ctx, key, track, since)
                 drained = true
             } catch (e: CancellationException) {
+                synchronized(MemoryStorage) {
+                    if (runs[id]?.job === coroutineContext[Job] && MemoryStorage.since(ctx) == since) {
+                        MemoryStorage.row(ctx, key)?.takeIf { it.has(track.planField) }?.let { row ->
+                            interruptFull(ctx, key, row, track, ConversationQueue.read(row.optJSONObject(track.queueField)),
+                                "整理已取消")
+                        }
+                    }
+                }
                 throw e
             } catch (e: Exception) {
                 MoodLog.w("CONTACT_LEARNING_FAILED reason=UNKNOWN")
@@ -368,7 +434,7 @@ object ContactLearning {
                         // A new batch can become ready between the final queue read and this cleanup.
                         if (drained) {
                             MemoryStorage.row(ctx, key)?.let { latest ->
-                                startIfReady(ctx, key, track, since, latest, allowAutomatic = active.allowAutomatic)
+                                startIfReady(ctx, key, track, since, latest, allowAutomatic = active.allowAutomatic, startFull = true)
                             }
                         }
                     }
@@ -382,11 +448,54 @@ object ContactLearning {
     private data class Request(val batch: ContactBatch, val known: List<MemoryFact>, val own: String,
         val talker: String, val contactName: String)
 
+    private fun interruptFull(ctx: Context, key: String, row: JSONObject, track: LearningTrack,
+        queue: ConversationQueue, reason: String) {
+        val remaining = FullTidy.interrupt(row, track, queue)
+        save(ctx, key, row, track, remaining.failed(System.currentTimeMillis(), reason))
+    }
+
+    /** Fetch the next frozen window outside the store lock, then verify the owner and membership again. */
+    private suspend fun loadWindow(ctx: Context, key: String, id: String, track: LearningTrack, since: Long, job: Job?): Boolean {
+        val (plan, talker) = synchronized(MemoryStorage) {
+            if (runs[id]?.job !== job || MemoryStorage.since(ctx) != since) return false
+            val row = MemoryStorage.row(ctx, key) ?: return false
+            val plan = FullTidy.read(row, track) ?: return true
+            val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
+            if (queue.manualIds.isNotEmpty() || row.has(track.historyField)) return true
+            plan.selection(queue, emptyList())?.let {
+                save(ctx, key, row, track, it.queue)
+                return true
+            }
+            plan to row.getString("talker")
+        }
+        val window = plan.windows.first()
+        val history = try {
+            SettingsTidyHistory.read(ctx, key, talker, track, ManualTidy.ALL_HISTORY_LIMIT, plan.reserved, plan.after, window.upTo)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { TidyHistoryReader.Result(emptyList(), false) }
+        return synchronized(MemoryStorage) {
+            if (runs[id]?.job !== job || MemoryStorage.since(ctx) != since) return@synchronized false
+            val row = MemoryStorage.row(ctx, key) ?: return@synchronized false
+            if (FullTidy.read(row, track) != plan) return@synchronized false
+            val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
+            val work = plan.selection(queue, history.rows)
+            if (work == null) {
+                interruptFull(ctx, key, row, track, queue,
+                    if (history.available) "聊天记录已变化，请重新选择" else "聊天历史暂不可用，请稍后重试")
+                return@synchronized false
+            }
+            work.saveHistory(row, track)
+            save(ctx, key, row, track, work.queue)
+            true
+        }
+    }
+
     private suspend fun drain(ctx: Context, key: String, track: LearningTrack, since: Long) {
         var skippedInRun = false
         val id = jobKey(key, track)
         val job = currentCoroutineContext()[Job]
         while (true) {
+            if (!loadWindow(ctx, key, id, track, since, job)) return
             val task = synchronized(MemoryStorage) {
                 val active = runs[id] ?: return
                 if (active.job !== job || MemoryStorage.since(ctx) != since) return
@@ -399,7 +508,7 @@ object ContactLearning {
                 save(ctx, key, row, track, started)
                 val talker = row.optString("talker")
                 val label = row.optString("alias").ifBlank { row.optString("name").ifBlank { talker } }
-                val batch = ManualTidy.read(started, row, track).batch(limit)
+                val batch = ManualTidy.read(started, row, track).batch(limit, track)
                 active.inFlight = batch
                 Request(batch, MemoryStorage.book(row).facts.values.toList(),
                     row.optString("ownStyle"), talker, label)
@@ -424,7 +533,7 @@ object ContactLearning {
                             ConversationBatchProtocol.parse(body, request.messages, request.batch.authoredOwn, task.known, track = track)
                         }
                     }
-                    request.batch to insights
+                    request to insights
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -441,11 +550,13 @@ object ContactLearning {
                 val row = MemoryStorage.row(ctx, key) ?: return
                 val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
                 if (result == null) {
-                    save(ctx, key, row, track, queue.failed(System.currentTimeMillis(), failure))
+                    if (task.batch.manualSelection && row.has(track.planField)) interruptFull(ctx, key, row, track, queue, failure)
+                    else save(ctx, key, row, track, queue.failed(System.currentTimeMillis(), failure))
                     return
                 }
                 // A later observation can identify a candidate or a truncated source during a request.
-                val (processed, insights) = result
+                val (request, insights) = result
+                val processed = request.batch
                 val work = ManualTidy.read(queue, row, track)
                 val captured = work.capturedPart(processed)
                 val current = queue.pending.associateBy { it.sent.id }
@@ -457,21 +568,19 @@ object ContactLearning {
                 val now = System.currentTimeMillis()
                 row.put("updated", now).put(track.lastOrganizedField, now)
                 if (track == LearningTrack.PROFILE) {
-                    val book = MemoryStorage.book(row)
-                    book.apply(insights.changes, insights.changes.map { it.fact.messageId }.distinct())
-                    book.compact(now, isGroup = task.talker.endsWith("@chatroom"))
-                    row.put("book", book.json())
+                    MemoryStorage.applyProfileBatch(row, insights.changes, request.messages, now, task.talker.endsWith("@chatroom"))
                     skippedInRun = skippedInRun || skippedImages
                     row.put(track.noticeField, if (skippedInRun) "当前模型不支持图片，已跳过本批图片。文字会继续整理。"
                         else if (processed.messages().all { it.image != null }) "图片已整理，暂无可引用的文字档案。"
                         else "")
                 } else {
+                    val styleProcessed = row.optJSONObject("styleProcessed")?.let(ProcessedMessages::read) ?: ProcessedMessages()
                     val facts = MemoryStorage.book(row).facts.values.toList()
-                    if (row.optString("ownStyle") == task.own && insights.ownStyle.isNotBlank() &&
+                    if (insights.styleEvidence.any { it !in styleProcessed } && row.optString("ownStyle") == task.own &&
                         !MemoryTurn.repeatsProfileInStyle(insights.ownStyle, facts)) {
                         row.put("ownStyle", insights.ownStyle)
                     }
-                    val newSamples = processed.messages()
+                    val newSamples = request.messages.filter { it.id !in styleProcessed }
                         .filter { it.image == null && !it.voice && it.complete && it.speaker == "我" && it.id in processed.authoredOwn }
                         .map { it.text.trim() }
                         .filter { MemoryTurn.isGoodStyleSample(it) }
@@ -483,8 +592,12 @@ object ContactLearning {
                         row.put("ownSamples", JSONArray(merged))
                     }
                     row.put(track.noticeField, "")
+                    styleProcessed.record(request.messages.map { it.id })
+                    row.put("styleProcessed", JSONObject().also(styleProcessed::write))
                 }
                 val remaining = work.finished(processed, captured)
+                if (processed.manualSelection) FullTidy.read(row, track)?.finished(row, track,
+                    processed.samples.map { it.sent.id }, remaining, now)
                 remaining.saveHistory(row, track)
                 save(ctx, key, row, track, remaining.queue)
                 if (track == LearningTrack.PROFILE) MemoryImages.prune(ctx, key, remaining.queue)

@@ -35,10 +35,11 @@ object MemoryStorage {
             for ((key, raw) in prefs.all) {
                 if (!key.startsWith("book.") || raw !is String) continue
                 val row = JSONObject(raw)
-                if (LearningTrack.entries.none { row.has(it.queueField) || row.has(it.historyField) }) continue
+                if (LearningTrack.entries.none { row.has(it.queueField) || row.has(it.historyField) || row.has(it.planField) }) continue
                 for (track in LearningTrack.entries) {
                     row.remove(track.queueField)
                     row.remove(track.historyField)
+                    row.remove(track.planField)
                 }
                 edit.putString(key, encodeRow(row, global))
             }
@@ -74,7 +75,21 @@ object MemoryStorage {
     internal fun save(ctx: Context, key: String, row: JSONObject) {
         check(prefs(ctx).edit().putString(key, encodeRow(row, since(ctx))).commit()) { "写入本地存储失败" }
     }
-    internal fun book(row: JSONObject) = MemoryBook.read(row.optString("book").takeIf { it.isNotEmpty() })
+    internal fun book(row: JSONObject) = MemoryBook.read(row.optString("book").takeIf { it.isNotEmpty() }, row)
+
+    internal fun storeBook(row: JSONObject, book: MemoryBook): JSONObject {
+        book.processed.write(row)
+        return row.put("book", book.contents().toString())
+    }
+
+    internal fun applyProfileBatch(row: JSONObject, changes: List<MemoryChange>, submitted: List<MemoryMessage>,
+        now: Long, isGroup: Boolean): List<MemoryChange> {
+        val book = book(row)
+        val applied = book.apply(changes, submitted.map { it.id })
+        book.compact(now, isGroup)
+        storeBook(row, book)
+        return applied
+    }
 
     // Existing contacts inherit the original global start time. New contacts opt in individually.
     internal fun captureSince(track: LearningTrack, globalSince: Long, row: JSONObject?): Long {
@@ -180,20 +195,28 @@ object MemoryStorage {
     /** 「口吻与档案」页的清空：只清这一条轨道的队列与结果，不动另一条轨道。 */
     @Synchronized fun clear(ctx: Context, key: String, track: LearningTrack) {
         val row = row(ctx, key) ?: return
+        clearTrack(row, track)
+        save(ctx, key, row)
+        // 正在跑的整理任务会回写同一份文档，清空后必须先让它们停下。
+        ContactLearning.trackCleared(key, track)
+        if (track == LearningTrack.PROFILE) MemoryImages.prune(ctx, key, ConversationQueue())
+    }
+
+    internal fun clearTrack(row: JSONObject, track: LearningTrack) {
         row.remove(track.queueField)
         row.remove(track.historyField)
+        row.remove(track.planField)
+        row.remove(track.checkpointField)
         row.remove(track.lastOrganizedField)
         row.remove(track.noticeField)
         if (track == LearningTrack.PROFILE) {
+            ProcessedMessages.clear(row)
             row.remove("book")
         } else {
+            row.remove("styleProcessed")
             row.remove("ownStyle")
             row.remove("ownSamples")
         }
-        save(ctx, key, row)
-        // 正在跑的整理任务会回写同一份文档，清空后必须先让它们停下。
-        ContactLearning.cancelAll(ctx)
-        if (track == LearningTrack.PROFILE) MemoryImages.prune(ctx, key, ConversationQueue())
     }
 
     /**
@@ -220,7 +243,7 @@ object MemoryStorage {
         val row = row(ctx, contact) ?: return false
         val book = book(row)
         if (!book.correct(listOf(FactEdit(expected, text)))) return false
-        return prefs(ctx).edit().putString(contact, encodeRow(row.put("book", book.json()), since(ctx))).commit()
+        return prefs(ctx).edit().putString(contact, encodeRow(storeBook(row, book), since(ctx))).commit()
     }
 
     internal fun editStyle(row: JSONObject, expected: String, text: String): String {
@@ -268,7 +291,7 @@ object MemoryStorage {
                     check(book.correct((0 until changes.length()).map { FactEdit.read(changes.getJSONObject(it)) })) {
                         "有档案已更新或删除，请重新查看后再保存"
                     }
-                    save(ctx, key, row.put("book", book.json()))
+                    save(ctx, key, storeBook(row, book))
                     putBoolean("saved", true)
                 }
                 else -> error("未知的编辑操作")

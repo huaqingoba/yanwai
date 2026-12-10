@@ -12,6 +12,33 @@ internal object TidyHistoryTransfer {
     // Per row: two 2,000-character strings (including JSON escapes) and bounded metadata.
     private const val MAX_ROW_BYTES = 26_000
     private const val LENGTHS = "tidyHistoryRowBytes"
+    const val WINDOWS = "tidyWindows"
+    private const val WINDOW_BYTES = 20 // Long upper ID, Int count, Long membership signature
+
+    fun <T> sendWindows(windows: List<TidyWindow>, args: Bundle, call: (Bundle) -> T): T {
+        return SharedMemory.create("yanwai-tidy-plan", Math.addExact(4, Math.multiplyExact(windows.size, WINDOW_BYTES))).use { region ->
+            val buffer = region.mapReadWrite()
+            try {
+                buffer.putInt(windows.size)
+                for (window in windows) buffer.putLong(window.upTo).putInt(window.count).putLong(window.signature)
+            } finally { SharedMemory.unmap(buffer) }
+            check(region.setProtect(OsConstants.PROT_READ))
+            args.putParcelable(WINDOWS, region)
+            try { call(args) } finally { args.remove(WINDOWS) }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun openWindows(args: Bundle): SharedMemory? = args.getParcelable(WINDOWS)
+
+    fun windows(region: SharedMemory): List<TidyWindow> {
+        val buffer = region.mapReadOnly()
+        return try {
+            val count = buffer.int
+            require(count >= 0 && count.toLong() * WINDOW_BYTES == buffer.remaining().toLong())
+            List(count) { TidyWindow(buffer.long, buffer.int, buffer.long) }
+        } finally { SharedMemory.unmap(buffer) }
+    }
 
     fun <T> send(rows: List<ContactSample>, args: Bundle, call: (Bundle) -> T): T {
         if (rows.isEmpty()) return call(args)

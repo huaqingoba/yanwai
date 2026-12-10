@@ -8,7 +8,7 @@ internal data class ContactModelRequest(val batch: ContactBatch, val messages: L
     val known: List<MemoryFact>, val payload: JSONObject) {
     companion object {
         const val MAX_CHARS = 16_000
-        private const val MAX_IMAGES = 4
+        const val MAX_IMAGES = 4
         private const val MAX_IMAGE_CHARS = 200_000
         private const val MAX_BATCH_IMAGE_CHARS = 600_000
         private val imageHeaders = setOf("data:image/jpeg;base64", "data:image/png;base64", "data:image/webp;base64")

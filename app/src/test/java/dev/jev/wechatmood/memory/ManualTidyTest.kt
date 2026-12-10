@@ -169,7 +169,7 @@ class ManualTidyTest {
     }
 
     @Test fun customLimitsAndSharedThresholdUpgrade() {
-        assertEquals(listOf(10, 20, 50, 100), ManualTidy.OPTIONS)
+        assertEquals(listOf(10, 20, 50, 100, 300), ManualTidy.OPTIONS)
         for (n in listOf(1, 101, 499, 500)) assertEquals(n, parseMessageCount(" $n ", ManualTidy.MAX_MESSAGES))
         for (s in listOf("", " ", "0", "501", "1.5", "+1", "-1", "1e2", "十", "9".repeat(20)))
             assertThrows(IllegalArgumentException::class.java) { parseMessageCount(s, ManualTidy.MAX_MESSAGES) }
@@ -237,6 +237,34 @@ class ManualTidyTest {
             assertEquals(limit, work.count)
             assertEquals(setOf(2_500L, 5_101L), work.queue.manualIds)
             assertEquals((102L..5_101).toSet(), work.batch(20).messages().map { it.id }.toSet())
+        }
+    }
+
+    @Test fun fullHistoryPagesPast5000AndLoadsOnlyTheResumedIdRange() {
+        val total = 18_342L
+        val cutoff = 12_000L
+        withHistory((1L..total).map { message(it, 1).copy(createdAt = total + 1 - it) }) { db ->
+            val track = LearningTrack.STYLE
+            val sizes = mutableListOf<TidySize>()
+            val fills = FilledReplyEvidence()
+            var through = Long.MAX_VALUE
+            do {
+                val page = TidyHistoryReader.read("chat", track, TidySize.PAGE, emptySet(), db, fills, { null }, through = through)
+                assertTrue(page.available)
+                sizes += page.rows.map { TidySize.of(it.sent, track) }
+                if (page.rows.isNotEmpty()) through = page.rows.minOf { it.sent.id } - 1
+            } while (page.rows.size == TidySize.PAGE)
+            val menu = TidyChoices(emptyList(), sizes, track)
+            assertEquals(total.toInt(), menu.full().count)
+            val remaining = menu.full(cutoff)
+            assertEquals(6342, remaining.count)
+            val next = remaining.windows.first()
+            val history = TidyHistoryReader.read("chat", track, ManualTidy.ALL_HISTORY_LIMIT, emptySet(),
+                db, fills, { null }, after = cutoff, through = next.upTo)
+            val run = FullTidy(remaining.windows, cutoff, emptySet())
+            val work = requireNotNull(run.selection(ConversationQueue(), history.rows))
+            assertEquals((cutoff + 1..next.upTo).toList(), work.batch(20, track).samples.map { it.sent.id })
+            assertNull(run.selection(ConversationQueue(), history.rows.drop(1)))
         }
     }
 

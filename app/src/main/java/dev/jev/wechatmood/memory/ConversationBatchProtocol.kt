@@ -6,7 +6,7 @@ import dev.jev.wechatmood.reply.ReplySettings
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class BatchInsights(val changes: List<MemoryChange>, val ownStyle: String)
+internal data class BatchInsights(val changes: List<MemoryChange>, val ownStyle: String, val styleEvidence: Set<Long> = emptySet())
 
 internal object ConversationBatchProtocol {
     private const val GROUP_MEMBER_PREFIX = "群成员 · "
@@ -116,28 +116,26 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
                     .put("image_url", JSONObject().put("url", imageData(checkNotNull(pic.image)))))
             }
         }
-        val prompt = when (track) {
-            LearningTrack.STYLE -> if (hasEdits) STYLE_PROMPT +
-                "\ncandidate_before_edit 是模型候选，text 是本人实际发送的版本。只从用户改动的措辞和标点学习，候选原文不能作为本人口吻证据。" else STYLE_PROMPT
-            LearningTrack.PROFILE -> buildString {
-                append(PROFILE_PROMPT)
-                if (group) append(GROUP_GUIDANCE)
-                if (messages.any { it.voice }) append(VOICE_GUIDANCE)
-                if (pictures.isNotEmpty()) append(IMAGE_GUIDANCE)
-            }
-            null -> buildString {
-                append(PROMPT)
-                if (group) append(GROUP_GUIDANCE)
-                if (messages.any { it.voice }) append(VOICE_GUIDANCE)
-                if (pictures.isNotEmpty()) append(IMAGE_GUIDANCE)
-            }
-        }
+        val prompt = systemPrompt(track, group, messages.any { it.voice }, pictures.isNotEmpty(), hasEdits)
         return dev.jev.wechatmood.analysis.AnalysisThinking.apply(
             config,
             JSONObject().put("model", config.model).put("temperature", 0.2).put("max_tokens", 2400)
                 .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", prompt))
                     .put(JSONObject().put("role", "user").put("content", content))),
         )
+    }
+
+    internal fun systemPrompt(track: LearningTrack?, group: Boolean, voice: Boolean, images: Boolean,
+        edits: Boolean): String = buildString {
+        if (track == LearningTrack.STYLE) {
+            append(STYLE_PROMPT)
+            if (edits) append("\ncandidate_before_edit 是模型候选，text 是本人实际发送的版本。只从用户改动的措辞和标点学习，候选原文不能作为本人口吻证据。")
+        } else {
+            append(if (track == LearningTrack.PROFILE) PROFILE_PROMPT else PROMPT)
+            if (group) append(GROUP_GUIDANCE)
+            if (voice) append(VOICE_GUIDANCE)
+            if (images) append(IMAGE_GUIDANCE)
+        }
     }
 
     fun parse(body: String, messages: List<MemoryMessage>, authoredOwn: Set<Long>, known: List<MemoryFact>,
@@ -152,6 +150,7 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
                 MemoryTurn(known, complete, batch = true).apply { capture(operations) }.changes
         }
         val facts = known + changes.map { it.fact }
+        var styleEvidence = emptySet<Long>()
         fun style(field: String, allowed: Set<Long>): String {
             val item = result.optJSONObject(field) ?: return ""
             val summary = item.optString("summary").trim()
@@ -161,13 +160,13 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
             val minRequired = if (allowed.size >= 2) 2 else 1
             return summary.takeIf { it.length in 1..480 && sources.isNotEmpty() &&
                 allowed.containsAll(sources) && validSources.size >= minRequired &&
-                !MemoryTurn.repeatsProfileInStyle(it, facts) }.orEmpty()
+                !MemoryTurn.repeatsProfileInStyle(it, facts) }?.also { styleEvidence = sources }.orEmpty()
         }
         val ownStyle = if (track == LearningTrack.PROFILE) "" else {
             val own = text.filter { !it.voice && it.speaker == "我" && it.id in authoredOwn }.map { it.id }.toSet()
             style("my_style", own)
         }
-        return BatchInsights(changes, ownStyle)
+        return BatchInsights(changes, ownStyle, styleEvidence)
     }
 
     private fun isGroup(messages: List<MemoryMessage>) = messages.any { it.speaker != "我" && it.speaker != "对方" }
