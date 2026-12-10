@@ -21,7 +21,7 @@ class ReplyConversationCache(
     private val ttlMs: Long = SESSION_TTL_MS,
     @Volatile var enabled: Boolean = true,
 ) {
-    /** 会话身份：talker + 角色 + 模型（含端点、背景修订、参考条数与候选条数）。 */
+    /** 会话身份：talker + 角色 + 模型（含端点、背景修订、参考条数、候选条数与口吻指纹）。 */
     internal data class Key(
         val endpoint: String,
         val model: String,
@@ -31,6 +31,8 @@ class ReplyConversationCache(
         val backgroundRevision: String,
         val requestedMessages: Int,
         val variants: Int,
+        /** 口吻说明变了就不能复用旧前缀，否则续写请求会沿用不带口吻的系统提示词。 */
+        val styleHash: String,
     )
 
     internal data class MessageEntry(val role: String, val content: String)
@@ -64,6 +66,7 @@ class ReplyConversationCache(
         backgroundRevision = context.background.revision,
         requestedMessages = context.requestedMessages,
         variants = settings.variants,
+        styleHash = dev.jev.wechatmood.core.AnalysisCacheKey.digest(context.personalStyle.take(2000)),
     )
 
     /** 命中返回可发送的续写请求；否则 null，调用方走原来的一次性完整请求。 */

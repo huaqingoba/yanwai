@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+            <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="口吻与档案" />
+            <TextView style="@style/Yanwai.Caption" android:text="打开开关后，言外才会从聊天里积累你的说话方式和对方近况；数据只存在本机，不会上传，也不会改动聊天界面。" />
+            <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/voiceLearningSwitch" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:minHeight="56dp" android:text="随聊天积累（只收集文字）" android:saveEnabled="false" />
+            <TextView android:id="@+id/voiceLearningHint" style="@style/Yanwai.Caption" android:accessibilityLiveRegion="polite" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:orientation="horizontal">
+                <com.google.android.material.button.MaterialButton android:id="@+id/voiceStyleEntry" style="@style/Yanwai.Button.Outline" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="口吻" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/voiceProfileEntry" style="@style/Yanwai.Button.Outline" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:layout_weight="1" android:text="用户档案" />
+            </LinearLayout>
+            <TextView android:id="@+id/voiceListTitle" style="@style/Yanwai.Section" android:text="口吻" />
+            <TextView android:id="@+id/voiceListStatus" style="@style/Yanwai.Caption" android:accessibilityLiveRegion="polite" />
+            <com.google.android.material.progressindicator.LinearProgressIndicator android:id="@+id/voiceProgress" android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="12dp" android:indeterminate="true" android:visibility="gone" android:contentDescription="正在读取或整理口吻" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <com.google.android.material.button.MaterialButton android:id="@+id/voiceRefresh" style="@style/Yanwai.Button.Text" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="刷新列表" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/voiceClearAll" style="@style/Yanwai.Button.Text" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="清空全部" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/voiceList" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+</LinearLayout>

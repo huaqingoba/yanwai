@@ -798,9 +798,14 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                         state.text = "配置已改变，请重试"; return@launch
                     }
                     val client = ReplyHttpClient()
-                    val topics = if (findTopics) client.findTopics(config, current, baselineDraft, notes, knowledge, relationship,
+                    // 口吻只在这里接一次：没有数据时 personalStyle 为空串，请求体与本改动之前逐字节相同。
+                    val styled = withContext(Dispatchers.IO) {
+                        current.copy(personalStyle = dev.jev.wechatmood.memory.HostVoiceStyle.read(activity,
+                            owner.account, current.talker))
+                    }
+                    val topics = if (findTopics) client.findTopics(config, styled, baselineDraft, notes, knowledge, relationship,
                         requireNotNull(time), previousTopics, customRelationship) else null
-                    val suggestion = if (findTopics) null else client.generate(config, current, baselineDraft, direction, knowledge, previous, focusId, relationship, customRelationship)
+                    val suggestion = if (findTopics) null else client.generate(config, styled, baselineDraft, direction, knowledge, previous, focusId, relationship, customRelationship)
                     val activeConfig = ModulePrefs.replySettings()
                     if (!session.accepts(ticket, MessageSniffer.currentReplyTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply) return@launch
                     if (!verifyAccount()) { window.dismiss(); return@launch }

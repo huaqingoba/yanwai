@@ -16,6 +16,7 @@ import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.ManualAnalysis
+import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.ReplyContext
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.ref.WeakReference
@@ -469,6 +470,13 @@ object MessageSniffer {
             displayedTalker = talker
         }
         val enabled = ModulePrefs.isChatEnabled(talker)
+        // 口吻/档案采集：只加这一处调用。开关关闭时这里是一次布尔读取，连 lambda 都不创建，
+        // 不碰 records、分析队列与卡片状态。
+        if (talker != null && ModulePrefs.conversationLearning) {
+            VisibleChatCapture.observe(activity, talker) {
+                records.mapNotNull { (_, bound) -> bound.metadata?.let { meta -> VisibleChatCapture.Row(bound.position, meta) } }
+            }
+        }
         val messages = records.sortedBy { (view, _) ->
             IntArray(2).also { view.getLocationOnScreen(it) }[1]
         }.mapNotNull { (_, message) -> message.input?.takeIf { it.talker == talker } }

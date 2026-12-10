@@ -52,6 +52,9 @@ class SettingsProvider : ContentProvider() {
                     result
                 }
                 "memory_read" -> dev.jev.wechatmood.memory.MemoryStorage.dispatch(ctx, caller, method, arg, extras)
+                // 口吻只读通道：宿主生成回复前拿这个联系人的口吻说明；开关关闭时返回空。
+                "style_read" -> dev.jev.wechatmood.memory.MemoryStorage.styleRead(ctx, caller, arg,
+                    extras?.getString("talker"))
                 "conversation_state", "conversation_collect" -> dev.jev.wechatmood.memory.ContactLearning.dispatch(ctx, caller, method, arg, extras)
                 "cache_get", "cache_put" -> AnalysisCacheProvider.call(ctx, caller, method, arg, extras)
                 "config" -> snapshot(ctx)

@@ -60,6 +60,7 @@ object SettingsSync {
             CardDisplaySettings.load { bundle.getBoolean(it, true) }, emotion,
             bundle.getLong(ReplyIdentityProvider.KEY_ROLE_REVISION, 0),
             CardOpacity.load { bundle.getInt(it, CardOpacity.DEFAULT) },
-            CardPalette.load { bundle.getString(it) })
+            CardPalette.load { bundle.getString(it) },
+            bundle.getBoolean(SettingsProvider.CONVERSATION_LEARNING))
     }.getOrNull()
 }

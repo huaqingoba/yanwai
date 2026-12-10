@@ -85,7 +85,7 @@ object MemoryStorage {
         val group: Boolean = false, val notice: String = "",
         val talker: String = "", val rawName: String = "")
 
-    fun contacts(ctx: Context, track: LearningTrack = LearningTrack.PROFILE): List<Contact> = prefs(ctx).all.mapNotNull { (key, value) ->
+    @Synchronized fun contacts(ctx: Context, track: LearningTrack = LearningTrack.PROFILE): List<Contact> = prefs(ctx).all.mapNotNull { (key, value) ->
         if (!key.startsWith("book.") || value !is String) return@mapNotNull null
         val row = JSONObject(value)
         val learning = row.optJSONObject(track.queueField)
@@ -134,6 +134,38 @@ object MemoryStorage {
         val row = row(ctx, key) ?: return
         applyStyleUpdate(row, text)
         save(ctx, key, row)
+    }
+
+    /**
+     * 口吻读取（宿主进程调用）：只回传这个联系人已整理出的口吻说明。
+     * 总开关关闭时返回空 Bundle，宿主侧不追加任何提示词段落。
+     */
+    @Synchronized fun styleRead(ctx: Context, uid: Int, account: String?, talker: String?): Bundle {
+        if (!enabled(ctx)) return Bundle()
+        val key = runCatching { key(uid, account, talker) }.getOrNull() ?: return Bundle()
+        val row = row(ctx, key) ?: return Bundle()
+        return Bundle().apply {
+            putString("style", row.optString("ownStyle"))
+            putLong("updated", row.optLong("updated"))
+        }
+    }
+
+    /** 「口吻与档案」页的清空：只清这一条轨道的队列与结果，不动另一条轨道。 */
+    @Synchronized fun clear(ctx: Context, key: String, track: LearningTrack) {
+        val row = row(ctx, key) ?: return
+        row.remove(track.queueField)
+        row.remove(track.lastOrganizedField)
+        row.remove(track.noticeField)
+        if (track == LearningTrack.PROFILE) {
+            row.remove("book")
+        } else {
+            row.remove("ownStyle")
+            row.remove("ownSamples")
+        }
+        save(ctx, key, row)
+        // 正在跑的整理任务会回写同一份文档，清空后必须先让它们停下。
+        ContactLearning.cancelAll(ctx)
+        if (track == LearningTrack.PROFILE) MemoryImages.prune(ctx, key, ConversationQueue())
     }
 
     @Synchronized fun correct(ctx: Context, contact: String, expected: MemoryFact, text: String?): Boolean {

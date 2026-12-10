@@ -47,13 +47,25 @@ object ReplyProtocol {
     /**
      * 只有 variants > 1 才在末尾追加候选段落；variants <= 1 时输出与原实现逐字节相同，
      * 保证旧的单轮提示词、缓存前缀和对比基准都不变。
+     *
+     * [personalStyle] 为空（没有口吻数据，或总开关关闭）时同样不追加任何字符：
+     * 默认值路径的输出与移植前的 `systemPrompt(knowledge, variants, relationship)` 完全一致。
      */
     fun systemPrompt(knowledge: String, variants: Int,
-        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED): String {
+        relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, personalStyle: String = ""): String {
         val base = "${instructions(relationship)}\n\n$knowledge"
+        val styled = if (personalStyle.isBlank()) base else "$base\n\n${styleSection(personalStyle)}"
         val count = ReplySettings.variantsOf(variants)
-        return if (count <= 1) base else "$base\n\n${candidateSection(count)}"
+        return if (count <= 1) styled else "$styled\n\n${candidateSection(count)}"
     }
+
+    /** 口吻段落放在候选规则之前，长度上限与 2.33 一致。 */
+    private fun styleSection(style: String): String = """
+        【我的口吻（从我在这个聊天里的真实发言整理，优先遵循）】
+        ${style.trim().take(2000)}
+        - 这是表达习惯的说明，不是新的身份设定；与 relationship、draft、direction 冲突时以本条消息的要求为准。
+        - 不要为了贴合口吻编造经历或承诺，也不要复读说明里的示例原话。
+    """.trimIndent()
 
     private fun candidateSection(count: Int): String = """
         【本次需要 $count 条候选回复】
@@ -80,7 +92,8 @@ object ReplyProtocol {
         // 单条候选保持原请求体不变（不带 max_tokens），多候选才显式放宽输出预算。
         if (variants > 1) request.put("max_tokens", maxTokens(variants))
         return AnalysisThinking.apply(settings, request.put("messages", JSONArray()
-            .put(JSONObject().put("role", "system").put("content", systemPrompt(knowledge, variants, relationship)))
+            .put(JSONObject().put("role", "system").put("content",
+                systemPrompt(knowledge, variants, relationship, context.personalStyle)))
             .put(JSONObject().put("role", "user").put("content", evidence.toString()))))
     }
 

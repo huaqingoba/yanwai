@@ -72,6 +72,7 @@
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
                 <include android:id="@+id/roleManager" layout="@layout/role_manager" />
+                <include android:id="@+id/voiceProfile" layout="@layout/voice_profile" />
             </LinearLayout>
             <LinearLayout android:id="@+id/modelsPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                 <TextView style="@style/Yanwai.PageTitle" android:text="模型配置" />

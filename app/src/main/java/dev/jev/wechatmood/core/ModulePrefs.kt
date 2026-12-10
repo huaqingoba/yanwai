@@ -120,6 +120,8 @@ object ModulePrefs {
         return localVariants()?.let(current::withVariants) ?: current
     }
     val canGenerateReply get() = session.current?.canGenerateReply == true
+    /** 口吻/档案总开关：没连上设置服务时按关闭处理，宿主因此不采集、不注入。 */
+    val conversationLearning get() = session.current?.conversationLearning == true
     val exploreMode get() = session.current?.exploreMode == true
     val apiKey get() = session.current?.api?.apiKey.orEmpty()
     fun apiSettings(): ApiSettings = session.current?.api ?: ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "")

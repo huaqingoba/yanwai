@@ -22,7 +22,12 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
     val trimmed: Boolean = false, val latestLoadedId: Long = messages.lastOrNull()?.id ?: 0,
     val source: ReplyContextSource = ReplyContextSource.LOADED_PAGE, val historyFailure: String? = null,
     val requestedMessages: Int = MAX_MESSAGES, val historyAnchor: ReplyHistoryAnchor? = null,
-    val background: ContactBackground = ContactBackground(), val ambient: ReplyAmbient = ReplyAmbient()) {
+    val background: ContactBackground = ContactBackground(), val ambient: ReplyAmbient = ReplyAmbient(),
+    /**
+     * 这个联系人已整理出的口吻说明（[dev.jev.wechatmood.memory.MemoryStorage] 的 ownStyle）。
+     * 空串表示没有数据：此时系统提示词与加入口吻功能之前逐字节相同。
+     */
+    val personalStyle: String = "") {
     val fingerprint: String get() {
         val text = messages.joinToString("\u0000") { "${it.id}:${it.speaker.length}:${it.speaker}:${it.time}:${it.text.length}:${it.text}:${it.voice?.key.orEmpty()}:${it.voiceState}" }
         return MessageDigest.getInstance("SHA-256").digest("$talker:$latestLoadedId:${background.revision}:$text".toByteArray())
