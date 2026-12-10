@@ -11,6 +11,7 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
         .put("time", message.time).put("speaker", message.speaker).put("text", message.text)
         .put("complete", message.complete).put("previousId", message.previousId).apply {
             message.image?.let { put("image", it) }
+            message.candidateBeforeEdit?.let { put("candidateBeforeEdit", it) }
         }
 
     fun json() = messageJson(sent).put("authored", authored).apply {
@@ -23,7 +24,8 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
         if (kind != newer.kind || sent.id != newer.sent.id || sent.time != newer.sent.time ||
             sent.speaker != newer.sent.speaker || sent.text != newer.sent.text || sent.image != newer.sent.image ||
             sent.voice != newer.sent.voice) return this
-        if (kind != null) return copy(sent = sent.copy(complete = sent.complete && newer.sent.complete),
+        if (kind != null) return copy(sent = sent.copy(complete = sent.complete && newer.sent.complete,
+            candidateBeforeEdit = sent.candidateBeforeEdit ?: newer.sent.candidateBeforeEdit),
             authored = authored && newer.authored)
         return copy(sent = sent.copy(complete = sent.complete && newer.sent.complete),
             authored = authored && newer.authored, before = before ?: newer.before, after = after ?: newer.after)
@@ -54,7 +56,9 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
                 val previousId = row.optLong("previousId").takeIf { it > 0 && it < id } ?: 0
                 val message = MemoryMessage(id, time, speaker, text, previousId,
                     complete = row.optBoolean("complete", true) && raw.length <= 2000, image = image,
-                    voice = kind == "voice")
+                    voice = kind == "voice", candidateBeforeEdit = (row.opt("candidateBeforeEdit") as? String)?.takeIf {
+                        kind == "text" && speaker == "我" && row.optBoolean("authored") && it.isNotBlank() && it.length <= 2000
+                    })
                 return ContactSample(message, kind != "voice" && speaker == "我" && row.optBoolean("authored", false),
                     null, null, kind, observedAt)
             }

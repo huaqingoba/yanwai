@@ -10,6 +10,7 @@ object SignalAnalyzer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val client = JevHttpClient()
     private val llmClient = dev.jev.wechatmood.reply.ReplyHttpClient()
+    private val sessions = AnalysisSessionStore()
     private class Stage(@Volatile var text: String) {
         @Volatile var emotion: Mood? = null
     }
@@ -44,6 +45,7 @@ object SignalAnalyzer {
     fun reanalyze(input: AnalysisInput) {
         prefetchJob?.cancel(); prefetchedKey = null
         queue.cancelMessage(input.key)
+        sessions.invalidateConversation(input.talker)
         stages.remove(input.key)
         MoodStore.invalidate(input.key)
         ModulePrefs.analysisSettings()?.let { AnalysisResultCache.invalidate(input, it) }
@@ -71,10 +73,14 @@ object SignalAnalyzer {
     fun partialMood(key: String): Mood? = stages[key]?.emotion
     fun reconcile(visibleKeys: Set<String>, talker: String?) =
         if (talker == null) queue.cancelAll() else queue.reconcile(visibleKeys, talker)
-    fun cancelConversation(talker: String) = queue.cancelConversation(talker)
+    fun cancelConversation(talker: String) {
+        queue.cancelConversation(talker)
+        sessions.invalidateConversation(talker)
+    }
     fun cancelAll() { queue.cancelAll(); prefetchJob?.cancel(); prefetchedKey = null }
     fun resetSettings() {
         cancelAll(); queue.resetSettings(); stages.clear(); forced.clear(); AnalysisResultCache.clearMemory()
+        sessions.clear()
     }
 
     fun submit(input: AnalysisInput, stillVisible: () -> Boolean = { true }): String? {
@@ -133,7 +139,12 @@ object SignalAnalyzer {
             stage.text = "正在分析…"
             val mood = AnalysisRouter.analyze(prepared, snapshot,
                 { client.exchangeSuspending(it, settings) },
-                { config, payload -> llmClient.request(config, payload) { it } }, ::active,
+                { config, payload ->
+                    sessions.exchange(prepared, config, payload, snapshot.emotion.reuseContext && verifiedAccount && !bypassCache,
+                        snapshot.emotion.source == EmotionSource.LLM, ::active) { request ->
+                        llmClient.request(config, request) { it }
+                    }
+                }, ::active,
                 { emotion ->
                     stage.text = emotion.detail.substringAfter('\n') + "\n智能分析中…"
                     stage.emotion = emotion.copy(detail = emotion.detail + "\n智能分析中…")

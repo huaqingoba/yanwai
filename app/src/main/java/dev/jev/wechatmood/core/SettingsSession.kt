@@ -46,7 +46,8 @@ class RuntimeSettings(val revision: Long,
             intent.llm.endpoint, intent.llm.apiKey, intent.llm.model)
         return AnalysisCacheKey.digest(old, rolesRevision.toString())
     }
-    fun sameAnalysis(other: RuntimeSettings) = analysisFingerprint() == other.analysisFingerprint()
+    fun sameAnalysis(other: RuntimeSettings) = analysisFingerprint() == other.analysisFingerprint() &&
+        emotion.reuseContext == other.emotion.reuseContext
 }
 
 class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {

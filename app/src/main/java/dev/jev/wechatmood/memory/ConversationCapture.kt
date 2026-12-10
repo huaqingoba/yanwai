@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.memory
 
 import dev.jev.wechatmood.hook.MessageMetadata
+import dev.jev.wechatmood.reply.FilledReplyEvidence
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -27,7 +28,7 @@ internal object ConversationCapture {
             message.speaker() != "对方（群成员未知）") message.content.substringAfter(":\n") else message.content
 
     internal fun encode(talker: String, name: String, rows: List<Row>, since: Long, authored: Set<Long>,
-        observedAt: Long = System.currentTimeMillis()): JSONArray {
+        observedAt: Long = System.currentTimeMillis(), filled: Map<Long, FilledReplyEvidence.Match> = emptyMap()): JSONArray {
         if (since <= 0 || observedAt < since) return JSONArray()
         val eligible = rows.filter { row ->
             recordable(row.message, talker) && when (row.message.type) {
@@ -60,12 +61,17 @@ internal object ConversationCapture {
                 }.take(64)
             }
             val previous = positions[row.position - 1]?.takeIf { it.messageId < m.messageId && it.createdAt <= m.createdAt }
+            val ownText = m.type == 1 && m.isSend == 1 && m.messageId in authored
+            val match = filled[m.messageId]
             JSONObject().put("talker", talker).put("name", name.take(64)).put("id", m.messageId)
                 .put("time", m.createdAt).put("observedAt", observedAt).put("speaker", speaker)
                 .put("text", body.take(2000)).put("complete", body.length <= 2000)
                 .put("previousId", previous?.messageId ?: 0).put("kind", kind)
-                .put("authored", m.type == 1 && m.isSend == 1 && m.messageId in authored)
-                .apply { if (isImage) put("image", row.image) }
+                .put("authored", ownText && (match == null || match.candidateBeforeEdit != null))
+                .apply {
+                    if (isImage) put("image", row.image)
+                    if (ownText && body.length <= 2000) match?.candidateBeforeEdit?.let { put("candidateBeforeEdit", it) }
+                }
         })
     }
 

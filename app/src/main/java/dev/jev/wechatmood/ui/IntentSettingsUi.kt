@@ -41,6 +41,11 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
             if (it == ThinkingEffort.MINIMAL) "最低（默认）" else it.label
         }.toTypedArray())
         showEffort()
+        binding.reuseContext.isChecked = emotion.reuseContext
+        binding.reuseContext.setOnCheckedChangeListener { _, checked ->
+            emotion = emotion.copy(reuseContext = checked)
+            status("有未保存修改", R.color.status_warning)
+        }
         binding.emotionSource.setText(if (emotion.source == EmotionSource.LLM) "智能模型（LLM）" else "决策模型（JEV）", false)
         binding.configSource.setText(if (emotion.reuseReply) "复用回复模型" else "独立分析模型", false)
         binding.intentRoute.setText(if (route == IntentRoute.LLM) "智能模型（LLM）" else "决策模型（JEV）", false)
@@ -98,6 +103,7 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
         binding.reusedConfigPanel.visibility = if (pure && emotion.reuseReply) View.VISIBLE else View.GONE
         renderSharedConfig()
         binding.intentRouteLayout.visibility = if (pure) View.GONE else View.VISIBLE
+        binding.reuseContext.visibility = if (pure || route == IntentRoute.LLM) View.VISIBLE else View.GONE
         binding.routeHint.visibility = if (pure) View.GONE else View.VISIBLE
         binding.emotionHint.text = if (pure) "判断文字表达的情绪，仅供参考。" else "给出情绪概率，仅供参考。"
         binding.routeHint.text = if (route == IntentRoute.JEV) "从内置选项快速判断，只需要 JEV。" else "JEV 判断情绪，LLM 结合前文补充解读。"
@@ -143,6 +149,7 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
             putString(IntentSettings.KEY_ROUTE, route.id)
             putString(EmotionSettings.KEY_SOURCE, emotion.source.id)
             putString(EmotionSettings.KEY_REUSE_REPLY, emotion.reuseReply.toString())
+            putString(EmotionSettings.KEY_REUSE_CONTEXT, emotion.reuseContext.toString())
             ReplySettings.saveEffort(effort) { key, value -> putString(key, value) }
         }) { status("保存失败，请重试", R.color.status_error); return false }
         ModulePrefs.reload(force = true)

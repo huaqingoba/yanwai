@@ -92,10 +92,15 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         val injectedKnown = if (track == LearningTrack.STYLE) emptyList() else known
         val injectedStyle = if (track == LearningTrack.PROFILE) "" else ownStyle
         val evidence = MemoryTurn(injectedKnown, emptyList(), ownStyle = injectedStyle).contextPrefixJson()
+        var hasEdits = false
         evidence.put("messages", messages.map { msg ->
             OrderedJson().put("id", msg.id).put("speaker", msg.speaker).put("text", msg.text).put("complete", msg.complete)
                 .put("time", ReplyProtocol.formatTime(msg.time)).put("authored", msg.image == null && !msg.voice && msg.id in authoredOwn)
                 .apply {
+                    if (track == LearningTrack.STYLE && msg.complete && msg.id in authoredOwn && msg.candidateBeforeEdit != null) {
+                        put("candidate_before_edit", msg.candidateBeforeEdit)
+                        hasEdits = true
+                    }
                     if (msg.previousId > 0) put("previous_id", msg.previousId)
                     when {
                         msg.image != null -> put("message_source", "image")
@@ -112,7 +117,8 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
             }
         }
         val prompt = when (track) {
-            LearningTrack.STYLE -> STYLE_PROMPT
+            LearningTrack.STYLE -> if (hasEdits) STYLE_PROMPT +
+                "\ncandidate_before_edit 是模型候选，text 是本人实际发送的版本。只从用户改动的措辞和标点学习，候选原文不能作为本人口吻证据。" else STYLE_PROMPT
             LearningTrack.PROFILE -> buildString {
                 append(PROFILE_PROMPT)
                 if (group) append(GROUP_GUIDANCE)

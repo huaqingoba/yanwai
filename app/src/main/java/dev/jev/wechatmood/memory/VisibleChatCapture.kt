@@ -8,6 +8,7 @@ import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.SettingsTransport
 import dev.jev.wechatmood.hook.MessageMetadata
 import dev.jev.wechatmood.hook.ReplyDatabaseHistory
+import dev.jev.wechatmood.reply.FilledReplyEvidence
 import dev.jev.wechatmood.reply.ReplyContext
 import dev.jev.wechatmood.reply.ReplyHistoryAnchor
 import org.json.JSONArray
@@ -21,15 +22,14 @@ import java.util.concurrent.Executors
  * - 保留：可见页快照 → `conversation_state` 取 since/from → `ConversationCapture.encode`
  *   → `conversation_collect` 分块提交 → 记下 acceptedIds 去重。
  * - 跳过（2.7.7 缺 API 或禁止改 hook 视觉）：截图压缩（`MediaImage.encodeVisible`）、
- *   原生语音转写窥视（`NativeVoiceBridge.peekTranscript`/`VoiceTurns`）、
- *   本人气泡/AI 候选标记（`MyVoiceBridge.markFilled` + `ReplyMessage.ownPlainText`）。
+ *   原生语音转写窥视（`NativeVoiceBridge.peekTranscript`/`VoiceTurns`）。
  *   因此这里只上报 `type == 1` 的文字；图片、语音整条不进队列。
  *
  * 约束：
  * - 总开关 [ModulePrefs.conversationLearning] 关闭时，[observe] 只读一个已缓存的布尔值就返回，
  *   不读消息、不建线程任务、不注册任何监听。
  * - 只写本机：唯一出口是 [SettingsTransport] 到本模块的 SettingsProvider，没有任何网络调用。
- * - 调用点只有 `hook.MessageSniffer.scan` 的一处；采集失败只记日志，绝不改变分析/卡片行为。
+ * - 可见气泡来自 `hook.MessageSniffer.scan`，候选回填来自回复抽屉。
  */
 internal object VisibleChatCapture {
     data class Row(val position: Int, val message: MessageMetadata)
@@ -45,10 +45,32 @@ internal object VisibleChatCapture {
     private var lastSignature = ""
     private var lastAttempt = 0L
     private var lastTalker = ""
+    @Volatile private var retrySignature = ""
 
+    // A copied reply may acquire its server ID without changing the visible text. Main thread only.
+    private val awaitingSend = mutableMapOf<String, Long>()
+    fun recordDraft(context: Context, account: String, talker: String, candidate: String, filledAt: Long, finalText: String?) {
+        val app = context.applicationContext ?: return
+        if (finalText == null) {
+            val now = SystemClock.elapsedRealtime()
+            awaitingSend.entries.removeAll { it.value < now }
+            awaitingSend[talker] = now + FilledReplyEvidence.WINDOW_MS
+        }
+        // Draft and capture events use the same FIFO worker. The editor never waits on preferences.
+        worker.execute {
+            if (!ModulePrefs.conversationLearning) return@execute
+            runCatching {
+                FilledReplyEvidence.withAccount(app, account) {
+                    if (finalText == null) filled(talker, candidate, filledAt) else edited(talker, candidate, filledAt, finalText)
+                }
+            }.onFailure { MoodLog.w("REPLY_FILL_EVIDENCE_FAILED " + it.javaClass.simpleName) }
+        }
+    }
+
+    private data class Scope(val talker: String, val account: String? = null, val since: Long = 0)
     /** 已确认被接受的 id，按会话保留，避免同一屏反复提交。仅在 worker 线程读写。 */
-    private val known = object : LinkedHashMap<String, MutableSet<Long>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MutableSet<Long>>?) =
+    private val known = object : LinkedHashMap<Scope, MutableSet<Long>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Scope, MutableSet<Long>>?) =
             size > MAX_KNOWN_TALKERS
     }
 
@@ -67,14 +89,17 @@ internal object VisibleChatCapture {
             lastAttempt = now
             return
         }
+        val expectingReply = now <= (awaitingSend[talker] ?: -1L)
         val signature = buildString {
             append(talker).append('|')
             for (row in snapshot) {
                 append(row.message.messageId).append(':').append(row.message.isSend).append(':')
-                    .append(row.message.content.length).append(',')
+                    .append(row.message.content.length)
+                if (expectingReply && row.message.isSend == 1) append(':').append(row.message.serverId)
+                append(',')
             }
         }
-        if (signature == lastSignature) {
+        if (signature == lastSignature && !(expectingReply && retrySignature == signature)) {
             lastAttempt = now
             return
         }
@@ -83,8 +108,9 @@ internal object VisibleChatCapture {
         val app = context.applicationContext ?: return
         val captured = snapshot.toList()
         worker.execute {
-            runCatching { collect(app, talker, captured) }
-                .onFailure { MoodLog.w("VOICE_CAPTURE_FAILED " + it.javaClass.simpleName) }
+            val collected = runCatching { collect(app, talker, captured) }
+                .onFailure { MoodLog.w("VOICE_CAPTURE_FAILED " + it.javaClass.simpleName) }.getOrDefault(false)
+            if (expectingReply) retrySignature = if (collected) "" else signature
         }
     }
 
@@ -99,37 +125,41 @@ internal object VisibleChatCapture {
             historyAnchor = ReplyHistoryAnchor.from(anchor)))
     }.onFailure { MoodLog.w("VOICE_CAPTURE_ACCOUNT_FAILED " + it.javaClass.simpleName) }.getOrNull()
 
-    private fun collect(ctx: Context, talker: String, rows: List<Row>) {
+    private fun collect(ctx: Context, talker: String, rows: List<Row>): Boolean {
         val visible = rows.filter { recordable(it.message, talker) }
-        if (visible.isEmpty()) return
+        if (visible.isEmpty()) return true
         val anchor = visible.last().message
-        val account = accountFor(talker, anchor) ?: return
+        val account = accountFor(talker, anchor) ?: return false
         val name = ReplyDatabaseHistory.contactLabel(account, talker).orEmpty()
         val state = SettingsTransport.call(ctx, "conversation_state", account, Bundle().apply {
             putString("talker", talker)
             putString("name", name)
-        }) ?: return
+        }) ?: return false
         val since = state.getLong("since")
         // since <= 0：总开关关闭，或这个聊天还没有单独开启积累。
-        if (since <= 0) return
+        if (since <= 0) return true
         val cursor = state.getLong("from")
-        if (cursor < 0) return
+        if (cursor < 0) return false
         val observedAt = System.currentTimeMillis()
-        if (observedAt < since) return
-        val knownIds = synchronized(known) { known.getOrPut(talker) { linkedSetOf() } }
-        val fresh = visible.filter { it.message.messageId > cursor && it.message.messageId !in knownIds }
-        if (fresh.isEmpty()) return
-        // 2.7.7 没有 MyVoiceBridge 的「已填气泡」标记，本人文字一律按 authored 上报，
-        // 由 ContactLearning.styleOnlyRows 决定哪些能进入口吻学习。
+        if (observedAt < since) return false
+        val matches = runCatching {
+            FilledReplyEvidence.withAccount(ctx, account) { match(talker, since, visible.map { it.message }) }
+        }.onFailure { MoodLog.w("REPLY_SENT_EVIDENCE_FAILED " + it.javaClass.simpleName) }.getOrDefault(emptyMap())
+        // Preserve the original talker-only deduplication when no candidate is involved.
+        // A confirmed match belongs to the verified account and the current consent epoch.
+        val scope = if (matches.isEmpty()) Scope(talker) else Scope(talker, account, since)
+        val knownIds = known.getOrPut(scope) { linkedSetOf() }
+        val fresh = visible.filter { it.message.messageId !in knownIds && (it.message.messageId > cursor || it.message.messageId in matches) }
+        if (fresh.isEmpty()) return true
         val authored = fresh.filter { it.message.isSend == 1 }.mapTo(mutableSetOf()) { it.message.messageId }
         val encoded = ConversationCapture.encode(talker, name,
-            fresh.map { ConversationCapture.Row(it.position, it.message) }, since, authored, observedAt)
+            fresh.map { ConversationCapture.Row(it.position, it.message) }, since, authored, observedAt, matches)
         val payload = mutableListOf<JSONObject>()
         for (index in 0 until encoded.length()) {
             val row = encoded.getJSONObject(index)
             if (row.getLong("id") !in knownIds) payload += row
         }
-        if (payload.isEmpty()) return
+        if (payload.isEmpty()) return true
         for (chunk in ConversationCapture.chunks(JSONArray(payload))) {
             var until = cursor
             for (index in 0 until chunk.length()) until = maxOf(until, chunk.getJSONObject(index).getLong("id"))
@@ -140,10 +170,11 @@ internal object VisibleChatCapture {
                 putLong("from", cursor)
                 putLong("until", until)
                 putString("rows", chunk.toString())
-            }) ?: return
-            if (!result.getBoolean("success") || result.getLong("since") != since) return
+            }) ?: return false
+            if (!result.getBoolean("success") || result.getLong("since") != since) return false
             knownIds.addAll(result.getLongArray("acceptedIds")?.toList().orEmpty())
             while (knownIds.size > MAX_KNOWN_IDS) knownIds.remove(knownIds.first())
         }
+        return matches.keys.all { it in knownIds }
     }
 }
