@@ -1,5 +1,10 @@
 package dev.jev.wechatmood.ui
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
@@ -9,11 +14,14 @@ import android.widget.BaseAdapter
 import android.widget.ListView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jev.wechatmood.databinding.ReportListRowBinding
 import dev.jev.wechatmood.databinding.ReportPageBinding
+import dev.jev.wechatmood.report.ReportJobs
+import dev.jev.wechatmood.report.ReportNotifications
 import dev.jev.wechatmood.report.ReportStore
 import dev.jev.wechatmood.report.StoredReport
 import kotlinx.coroutines.CancellationException
@@ -29,6 +37,35 @@ class ReportListActivity : AppCompatActivity() {
     private val talker by lazy { intent.getStringExtra(EXTRA_TALKER) }
     private var refresh: Job? = null
 
+    private val noticePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        updateNotificationAction()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateNotificationAction()
+    }
+
+    private fun updateNotificationAction() {
+        binding.save.visibility = if (ReportNotifications.resultsEnabled(this)) View.GONE else View.VISIBLE
+    }
+
+    private fun enableNotifications() {
+        val prefs = getSharedPreferences(ReportJobs.PREFS, MODE_PRIVATE)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            (!prefs.getBoolean("notifications_requested", false) || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+            prefs.edit().putBoolean("notifications_requested", true).apply()
+            noticePermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            ReportNotifications.channels(this)
+            val settings = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, ReportNotifications.RESULTS)
+            else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            startActivity(settings.putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -36,6 +73,8 @@ class ReportListActivity : AppCompatActivity() {
         setContentView(binding.root)
         if (talker != null) title = "本对话历史报告"
         binding.heading.text = title
+        binding.save.text = "开启通知"
+        binding.save.setOnClickListener { enableNotifications() }
         binding.back.setOnClickListener { finish() }
         binding.status.text = "正在读取报告…"
         val list = ListView(this).apply {
@@ -83,7 +122,10 @@ class ReportListActivity : AppCompatActivity() {
             .setPositiveButton("删除") { _, _ ->
                 lifecycleScope.launch {
                     try {
-                        withContext(Dispatchers.IO) { ReportStore.delete(filesDir, report.id) }
+                        withContext(Dispatchers.IO) {
+                            ReportStore.delete(filesDir, report.id)
+                            ReportJobs.markRead(applicationContext, report.id)
+                        }
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         Toast.makeText(this@ReportListActivity, "删除失败：${e.localizedMessage ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()

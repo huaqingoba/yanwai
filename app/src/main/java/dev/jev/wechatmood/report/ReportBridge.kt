@@ -40,11 +40,15 @@ internal object ReportBridge {
     fun requestHistory(context: Context, talker: String): PendingIntent =
         viewIntent(SettingsTransport.call(context, HISTORY, talker, null))
 
-    private fun viewIntent(reply: Bundle?): PendingIntent =
+    fun viewIntent(reply: Bundle?): PendingIntent =
         checkNotNull(reply?.let { BundleCompat.getParcelable(it, "view", PendingIntent::class.java) }) { "未收到报告打开凭据" }
 
     private fun pending(context: Context, intent: Intent) = PendingIntent.getActivity(context, 0, intent,
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+
+    fun view(context: Context, id: ReportId) = Bundle().apply {
+        putParcelable("view", pending(context, ReportViewActivity.intent(context, id)))
+    }
 
     fun history(context: Context, talker: String): Bundle {
         require(talker.isNotBlank())
@@ -81,8 +85,7 @@ internal object ReportBridge {
                 }
             } else {
                 val id = ReportStore.receive(context.filesDir, hash, reader.readText())
-                val intent = ReportViewActivity.intent(context, id)
-                reply.putParcelable("view", pending(context, intent))
+                reply.putAll(view(context, id))
             }
             reply
         }

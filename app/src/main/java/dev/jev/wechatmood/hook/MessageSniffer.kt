@@ -375,14 +375,15 @@ object MessageSniffer {
         return ReplyPage(result.copy(trimmed = result.trimmed || messages.size < count), messages)
     }
 
-    /** Adapter reads stay on the main thread. Yield between batches on long, already-loaded pages. */
-    internal suspend fun reportPage(talker: String): ReplyContext {
+    /** A one-tap submission must freeze host rows before the next navigation event can replace the adapter.
+     * The range picker can yield while its verified chat remains visible. Decoding always runs off the UI. */
+    internal suspend fun reportPage(talker: String, freezeOnClick: Boolean = false): ReplyContext {
         val rows = loadedRows(talker)
         val snapshot = ArrayList<MessageMetadata>()
         var firstIndex = -1
         var lastIndex = -1
         for (index in 0 until rows.count) {
-            if (index > 0 && index % 100 == 0) yield()
+            if (!freezeOnClick && index > 0 && index % 100 == 0) yield()
             val row = rows.read(index) ?: continue
             if (row.talker != talker) continue
             if (snapshot.isEmpty()) firstIndex = index

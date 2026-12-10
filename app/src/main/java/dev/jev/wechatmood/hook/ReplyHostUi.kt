@@ -40,6 +40,7 @@ import dev.jev.wechatmood.ui.ManualTidyMenu
 import dev.jev.wechatmood.ui.messageCountDialog
 import dev.jev.wechatmood.report.ReportBridge
 import dev.jev.wechatmood.report.ReportRange
+import dev.jev.wechatmood.report.ReportPanel
 import dev.jev.wechatmood.report.ReportRangeDialog
 import kotlinx.coroutines.*
 
@@ -216,9 +217,10 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val drawerScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         var reportDialog: AlertDialog? = null
         var historyLaunch: Job? = null
-        fun reportRange(range: ReportRange, onSelected: ((ReportRange) -> Unit)? = null) {
+        val reportPanel = ReportPanel(activity, selectedTalker, owner.account, drawerScope) { window.isShowing && ownsDrawer() }
+        fun reportRange(range: ReportRange, onSelected: (ReportRange) -> Unit) {
             if (!ownsDrawer() || reportDialog?.isShowing == true) return
-            reportDialog = ReportRangeDialog(activity, selectedTalker, drawerScope, startImmediately = onSelected == null)
+            reportDialog = ReportRangeDialog(activity, selectedTalker, drawerScope)
                 .show(range, onSelected)
         }
         fun openReportHistory() {
@@ -231,9 +233,10 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 catch (e: Exception) { if (ownsDrawer()) toast("无法打开本对话历史报告：${e.localizedMessage ?: e.javaClass.simpleName}") }
             }
         }
-        body.addView(ReplyReportHeading(activity, theme, ReportRangeDialog.savedRange(prefs),
-            onGenerate = { reportRange(it) }, onChoose = ::reportRange,
-            onHistory = ::openReportHistory, onClose = window::dismiss))
+        val reportHeading = ReplyReportHeading(activity, theme, ReportRangeDialog.savedRange(prefs),
+            onGenerate = { reportPanel.press(it) }, onChoose = ::reportRange,
+            onHistory = ::openReportHistory, onClose = window::dismiss)
+        body.addView(reportHeading)
         body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(44)))
         body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 12f, theme.muted))
         val progress = ReplyLoadingView(activity, theme)
@@ -1142,6 +1145,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         window.setOnDismissListener {
             drawerScope.cancel()
             reportDialog?.dismiss()
+            reportPanel.dismiss()
             limitDialog?.dismiss()
             tidyMenu?.dismiss()
             contactEditor?.dismiss()
@@ -1156,6 +1160,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); setDimAmount(0.32f)
         }
         window.show()
+        reportPanel.watch(reportHeading) { reportHeading.showStatus(it.getString("phase"), it.getBoolean("unread"), it.getString("detail")) }
         fitWindow()
         body.requestFocus(); updateNotice()
         if (reference.context == null && canGenerate()) prepareHistory(composition.historyLimit)

@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Process
 import dev.jev.wechatmood.reply.ReplyKnowledgeMode
 import dev.jev.wechatmood.report.ReportBridge
+import dev.jev.wechatmood.report.ReportJobBridge
 import java.util.UUID
 
 /** Settings bridge restricted to this app and WeChat, where the model requests run. */
@@ -40,6 +41,8 @@ class SettingsProvider : ContentProvider() {
                         putAll(ReplyEnvironment.asBundle(ReplyEnvironment.snapshot(ctx)))
                     }
                 }
+                ReportJobBridge.START, ReportJobBridge.STATUS, ReportJobBridge.CANCEL, ReportJobBridge.RESUME, ReportJobBridge.OPEN ->
+                    ReportJobBridge.dispatch(ctx, caller, requireNotNull(arg), method, requireNotNull(extras))
                 ReportBridge.SAVE -> ReportBridge.receive(ctx, requireNotNull(arg), requireNotNull(extras))
                 ReportBridge.HISTORY -> ReportBridge.history(ctx, requireNotNull(arg))
                 "reply_limit_get", "reply_limit_put" -> {

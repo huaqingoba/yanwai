@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.report
 
 import dev.jev.wechatmood.reply.ReplyHttpClient
+import dev.jev.wechatmood.reply.ReplyMessage
 import dev.jev.wechatmood.reply.ReplySettings
 import dev.jev.wechatmood.voice.VoiceState
 import org.json.JSONArray
@@ -49,23 +50,55 @@ internal object ReportAnalyzer {
         insufficient_reasons：仅包含上述 null 路径到具体中文原因的映射，不以“数据不足”四字代替原因。
     """.trimIndent()
 
-    internal fun payload(sample: ReportSample, settings: ReplySettings): JSONObject {
-        val rows = JSONArray()
-        sample.messages.forEach { message ->
+    internal fun evidence(messages: List<ReplyMessage>): JSONArray = JSONArray().apply {
+        messages.forEach { message ->
             val kind = when {
                 message.voice == null -> "text"
                 message.voiceState == VoiceState.READY -> "voice_transcript"
                 else -> "voice_untranscribed"
             }
-            rows.put(JSONObject().put("id", message.id.toString()).put("speaker", message.speaker)
+            put(JSONObject().put("id", message.id.toString()).put("speaker", message.speaker)
                 .put("time", message.time.takeIf { it > 0 } ?: JSONObject.NULL).put("kind", kind)
                 .put("text", if (kind == "voice_untranscribed") JSONObject.NULL else message.text))
         }
+    }
+
+    internal fun payload(sample: ReportSample, settings: ReplySettings): JSONObject {
+        val rows = evidence(sample.messages)
         val evidence = JSONObject().put("group_chat", sample.talker.endsWith("@chatroom"))
             .put("actual_count", rows.length()).put("messages", rows)
         return JSONObject().put("model", settings.model).put("stream", false).put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", prompt(rows.length())))
             .put(JSONObject().put("role", "user").put("content", evidence.toString())))
+    }
+
+    suspend fun summarize(sample: ReportSample, contact: String, settings: ReplySettings, http: ReplyHttpClient,
+        batches: List<JSONObject>): ReportResult {
+        val cited = mutableSetOf<String>()
+        fun collect(node: Any) {
+            when (node) {
+                is JSONObject -> node.keys().forEach { key ->
+                    if (key == "evidence_ids") {
+                        val ids = node.getJSONArray(key)
+                        for (i in 0 until ids.length()) cited += ids.getString(i)
+                    } else collect(node.get(key))
+                }
+                is JSONArray -> for (i in 0 until node.length()) collect(node.get(i))
+            }
+        }
+        batches.forEach(::collect)
+        val supported = sample.copy(messages = sample.messages.filter { it.id.toString() in cited })
+        val speakers = JSONObject().apply { supported.messages.forEach { put(it.id.toString(), it.speaker) } }
+        val data = JSONObject().put("group_chat", sample.talker.endsWith("@chatroom"))
+            .put("actual_count", sample.messages.size).put("speakers", speakers).put("batches", JSONArray(batches))
+        val instructions = prompt(sample.messages.size) + "\n本轮输入是按时间排序、已核实引用的各批结论和发言者索引。" +
+            "综合各批观察，保留分歧和证据不足的说明，不机械平均分数。每个结论只可引用支持它的原始消息 id。"
+        val payload = JSONObject().put("model", settings.model).put("stream", false).put("messages", JSONArray()
+            .put(JSONObject().put("role", "system").put("content", instructions))
+            .put(JSONObject().put("role", "user").put("content", data.toString())))
+        val findings = http.request(settings, payload, singleAttempt = true) { parse(it, supported) }
+        return ReportResult(sample.talker, contact, System.currentTimeMillis(), sample.range, sample.available,
+            sample.messages.size, settings.model, findings)
     }
 
     internal fun parse(body: String, sample: ReportSample): JSONObject {

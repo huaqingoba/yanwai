@@ -1,0 +1,198 @@
+package dev.jev.wechatmood.report
+
+import dev.jev.wechatmood.reply.ReplyFailureKind
+import dev.jev.wechatmood.reply.ReplyHttpClient
+import dev.jev.wechatmood.reply.ReplyMessage
+import dev.jev.wechatmood.reply.ReplyRequestFailure
+import dev.jev.wechatmood.reply.ReplySettings
+import dev.jev.wechatmood.usage.ChatKind
+import dev.jev.wechatmood.usage.UsageScope
+import dev.jev.wechatmood.voice.VoiceSource
+import dev.jev.wechatmood.voice.VoiceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import okhttp3.Call
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+class ReportBackgroundTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val first = 9007199254740993L
+    private fun input(n: Int): ReportInput {
+        val messages = (0 until n).map { ReplyMessage(first + it, if (it % 2 == 0) "我" else "林", 1000L + it, "聊天原文$it") }
+        return ReportInput(ReportSample("friend", ReportRange.fixed.last(), n, messages),
+            UsageScope(ChatKind.PRIVATE, "verified-account-and-contact", "林", "关系分析报告"))
+    }
+
+    private fun response(id: Long): MockResponse {
+        val reasons = JSONObject()
+        val result = JSONObject().put("insufficient_reasons", reasons)
+        for (key in listOf("initiative", "beloved", "cold", "symmetry", "power", "attachment", "sternberg", "danger", "advice")) {
+            result.put(key, JSONObject.NULL)
+            reasons.put(key, "双方没有就后续计划给出可以核对的回应")
+        }
+        result.put("summary", JSONObject().put("text", "双方在核对时间").put("evidence_ids", JSONArray().put(id.toString())))
+        val choice = JSONObject().put("finish_reason", "stop")
+            .put("message", JSONObject().put("content", result.toString()))
+        return MockResponse().setBody(JSONObject().put("choices", JSONArray().put(choice)).toString())
+    }
+
+    private fun config(server: MockWebServer) = ReplySettings.fromInput(server.url("/v1").toString(), "test-key", "chat-model")
+    private fun client() = ReplyHttpClient(recordUsage = { _, _ -> })
+    private fun modelInput(server: MockWebServer): JSONObject {
+        val request = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        val messages = JSONObject(request.body.readUtf8()).getJSONArray("messages")
+        return JSONObject(messages.getJSONObject(1).getString("content"))
+    }
+
+    @Test fun snapshotRoundTripKeepsExactIdsAndOmitsRawVoiceAndCredentials() {
+        val original = input(3)
+        val (text, waiting, ready) = original.sample.messages
+        val voice = VoiceSource("friend", waiting.id, waiting.time, 0, "private-file-token")
+        val sample = original.sample.copy(range = requireNotNull(ReportRange.custom("3")), messages = listOf(
+            text.copy(text = "原文".repeat(260000)), waiting.copy(text = "private-audio", voice = voice, voiceState = VoiceState.WAITING),
+            ready.copy(text = "周六见", voice = voice.copy(id = ready.id), voiceState = VoiceState.READY)))
+        val encoded = original.copy(sample = sample).encode().toString()
+        assertTrue(encoded.toByteArray().size > 1024 * 1024)
+        assertFalse(encoded.contains("private-file-token") || encoded.contains("private-audio") || encoded.contains("api_key"))
+        val restored = ReportInput.decode(JSONObject(encoded))
+        assertEquals(original.usage, restored.usage)
+        assertEquals("林", restored.contact)
+        assertEquals("custom", restored.sample.range.key)
+        assertEquals(sample.messages.map { it.id }, restored.sample.messages.map { it.id })
+        assertEquals(ReportAnalyzer.evidence(sample.messages).toString(), ReportAnalyzer.evidence(restored.sample.messages).toString())
+    }
+
+    @Test fun cancellingInFlightResumesOnlyTheUnfinishedBatchAndSynthesis() = runBlocking {
+        val request = input(301)
+        val work = ReportWork(temp.newFolder())
+        ReportWork.write(work.input, request.encode().toString())
+        MockWebServer().use { server ->
+            server.enqueue(response(first))
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val settings = config(server)
+            val worker = launch(Dispatchers.IO) { work.generate(request, settings, client(), ReportWork::write) }
+            assertEquals(150, modelInput(server).getJSONArray("messages").length())
+            val second = modelInput(server)
+            assertEquals(151, second.getJSONArray("messages").length())
+            worker.cancelAndJoin()
+            assertFalse(work.result.exists())
+            assertEquals(1, work.completed(301))
+
+            val restored = ReportWork(work.dir)
+            server.enqueue(response(first + 150))
+            server.enqueue(response(first))
+            val read = ReportInput.decode(JSONObject(restored.input.readText()))
+            restored.generate(read, settings, client(), ReportWork::write)
+            assertEquals(second.toString(), modelInput(server).toString())
+            val synthesis = modelInput(server)
+            assertEquals(2, synthesis.getJSONArray("batches").length())
+            assertEquals(setOf(first.toString(), (first + 150).toString()), synthesis.getJSONObject("speakers").keys().asSequence().toSet())
+            assertFalse(synthesis.toString().contains("聊天原文"))
+            assertEquals(301, JSONObject(restored.result.readText()).getInt("actual_count"))
+            assertEquals(2, restored.completed(301))
+            restored.generate(read, settings, client()) { _, _ -> fail("A saved result was regenerated") }
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test fun failedSynthesisRejectsUncitedIdsAndRetriesWithoutReplayingBatches() {
+        val request = input(301)
+        val work = ReportWork(temp.newFolder())
+        MockWebServer().use { server ->
+            server.enqueue(response(first))
+            server.enqueue(response(first + 150))
+            server.enqueue(response(first + 1)) // Belongs to the chat, but no batch supplied it to synthesis.
+            val settings = config(server)
+            val error = assertThrows(ReplyRequestFailure::class.java) {
+                runBlocking { work.generate(request, settings, client(), ReportWork::write) }
+            }
+            assertEquals(ReplyFailureKind.MODEL_OUTPUT, error.kind)
+            assertEquals(2, work.completed(301))
+            assertFalse(work.result.exists())
+            server.enqueue(response(first + 150))
+            runBlocking { ReportWork(work.dir).generate(request, settings, client(), ReportWork::write) }
+            assertEquals(4, server.requestCount)
+            assertEquals((first + 150).toString(), JSONObject(work.result.readText())
+                .getJSONObject("summary").getJSONArray("evidence_ids").getString(0))
+        }
+    }
+
+    @Test fun savedShortReportCanBePublishedTwiceWithoutNetworkOrDuplicateHistory() = runBlocking {
+        val request = input(9)
+        val work = ReportWork(temp.newFolder())
+        val noHttp = ReplyHttpClient(Call.Factory { error("unexpected upload") })
+        work.generate(request, ReplySettings.empty(), noHttp, ReportWork::write)
+        val files = temp.newFolder()
+        val hash = "a".repeat(64)
+        val id = ReportStore.receive(files, hash, work.result.readText())
+        ReportWork(work.dir).generate(request, ReplySettings.empty(), noHttp) { _, _ -> fail("unexpected write") }
+        assertEquals(id, ReportStore.receive(files, hash, work.result.readText()))
+        assertEquals(9, ReportStore.list(files).single().count)
+        assertEquals(1, work.completed(9))
+    }
+
+    @Test fun handoffKeepsTheFrozenChatAfterTheHostActivityPauses() {
+        // Android/Xposed supplies the adapter. Its pause hook invalidates the UI epoch on a normal app switch.
+        val root = File("src/main/java/dev/jev/wechatmood")
+        val pause = File(root, "hook/MessageSniffer.kt").readText().substringAfter("fun pause(activity: Activity)")
+            .substringBefore("fun refresh()")
+        assertTrue(pause.contains("resetAccountScope()"))
+        val submission = File(root, "report/ReportSubmission.kt").readText()
+        assertTrue(submission.contains("MessageSniffer.reportPage(talker, freezeOnClick = true)"))
+        val afterFreeze = submission.substringAfter("freezeOnClick = true)")
+        assertFalse(afterFreeze.contains("pendingAccountScope()") || afterFreeze.contains("currentReplyTalker()"))
+        assertTrue(afterFreeze.contains("ReportJobBridge.submit(app, owner, ticket"))
+        assertNotEquals(ReportJobBridge.owner("account-a", "friend"), ReportJobBridge.owner("account-b", "friend"))
+        assertNotEquals(ReportJobBridge.owner(null, "friend"), ReportJobBridge.owner(null, "other"))
+    }
+
+    @Test fun staleCancelCannotAffectAResumedOrReplacedRun() {
+        val old = ReportRun(7, 7, ReportPhase.ACTIVE, "friend", "林", 301, "model-destination")
+        val cancelled = ReportRun.read(old.copy(phase = ReportPhase.CANCELLED).json())
+        val resumed = cancelled.copy(id = 8, phase = ReportPhase.ACTIVE)
+        assertTrue(old.accepts(7))
+        assertFalse(cancelled.accepts(7))
+        assertEquals(old.draft, resumed.draft)
+        assertFalse(resumed.accepts(7))
+        assertTrue(resumed.accepts(8))
+        assertFalse(resumed.copy(id = 9, draft = 9).accepts(8))
+    }
+
+    @Test fun openingAnOlderReportOrAnotherContactPreservesTheLatestUnreadMarker() {
+        val latest = ReportId("a".repeat(64), 12)
+        val older = latest.copy(stamp = 11)
+        val other = ReportId("b".repeat(64), 12)
+        val prefs = mapOf("unread.ownerA" to ReportJobs.marker(latest), "unread.ownerB" to ReportJobs.marker(other),
+            "job.ownerA" to ReportJobs.marker(latest))
+        assertTrue(ReportJobs.readMarkers(prefs, older).isEmpty())
+        assertEquals(setOf("unread.ownerA"), ReportJobs.readMarkers(prefs, latest))
+        assertEquals(setOf("unread.ownerB"), ReportJobs.readMarkers(prefs, other))
+    }
+
+    @Test fun expeditedQuotaFallsBackOnceAndPreAndroid12UsesOnlyRegularJobs() {
+        fun attempts(sdk: Int, accepted: Boolean?): Pair<Boolean, List<Boolean>> {
+            val calls = mutableListOf<Boolean>()
+            val scheduled = ReportJobService.scheduleWithQuota(sdk) { expedited ->
+                calls += expedited
+                expedited == accepted
+            }
+            return scheduled to calls
+        }
+        assertEquals(true to listOf(true), attempts(35, true))
+        assertEquals(true to listOf(true, false), attempts(31, false))
+        assertEquals(false to listOf(true, false), attempts(35, null))
+        assertEquals(true to listOf(false), attempts(28, false))
+    }
+}

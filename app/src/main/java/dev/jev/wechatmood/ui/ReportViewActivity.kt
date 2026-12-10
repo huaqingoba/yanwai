@@ -29,8 +29,10 @@ import dev.jev.wechatmood.R
 import dev.jev.wechatmood.databinding.ReportPageBinding
 import dev.jev.wechatmood.report.ReportDownloads
 import dev.jev.wechatmood.report.ReportId
+import dev.jev.wechatmood.report.ReportJobs
 import dev.jev.wechatmood.report.ReportStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -83,7 +85,7 @@ class ReportViewActivity : AppCompatActivity() {
                 val (contactTime, html) = withContext(Dispatchers.IO) { ReportStore.forDisplay(filesDir, id, dark) }
                 title = contactTime
                 binding.heading.text = title
-                showHtml(html)
+                showHtml(id, html)
                 download.saving.observe(this@ReportViewActivity) { binding.save.isEnabled = !it }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -109,7 +111,7 @@ class ReportViewActivity : AppCompatActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun showHtml(html: String) {
+    private fun showHtml(id: ReportId, html: String) {
         val viewer = WebView(this)
         web = viewer
         viewer.setBackgroundColor(getColor(R.color.report_background))
@@ -130,6 +132,13 @@ class ReportViewActivity : AppCompatActivity() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 if (request.isForMainFrame) return null
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()))
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (view === web && view.visibility == View.VISIBLE && !isFinishing && !isDestroyed) {
+                    val app = applicationContext
+                    CoroutineScope(Dispatchers.IO).launch { ReportJobs.markRead(app, id) }
+                }
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
