@@ -43,20 +43,22 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         binding.voiceLearningSwitch.setOnCheckedChangeListener { _, value ->
             if (!syncingSwitch) setLearning(value)
         }
-        binding.voiceStyleEntry.setOnClickListener {
-            mode = LearningTrack.STYLE
-            onShown()
-            reveal(binding.voiceListTitle)
-        }
-        binding.voiceProfileEntry.setOnClickListener {
-            mode = LearningTrack.PROFILE
-            onShown()
-            reveal(binding.voiceListTitle)
-        }
+        binding.voiceStyleEntry.setOnClickListener { showMode(LearningTrack.STYLE) }
+        binding.voiceProfileEntry.setOnClickListener { showMode(LearningTrack.PROFILE) }
         binding.voiceRefresh.setOnClickListener { onShown() }
         binding.voiceClearAll.setOnClickListener { confirmClearAll() }
         binding.voiceThreshold.setOnClickListener { chooseThreshold() }
         binding.voiceGeneralStyle.setOnClickListener { editGeneralStyle() }
+    }
+
+    private fun showMode(track: LearningTrack) {
+        if (mode != track) {
+            mode = track
+            records = emptyList()
+            binding.voiceList.removeAllViews()
+        }
+        onShown()
+        reveal(binding.voiceListTitle)
     }
 
     fun onShown() {
@@ -118,7 +120,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     private fun renderHint() {
         val enabled = binding.voiceLearningSwitch.isChecked
         status(
-            if (enabled) "已开启总开关。还需要在下面为具体聊天打开「积累」，只有这些聊天会进入待整理队列。"
+            if (enabled) "已开启总开关。每个聊天的口吻和档案可以分别开启积累。"
             else "总开关已关闭：不会读取、保存或上传任何聊天内容。",
             if (enabled) R.color.status_success else R.color.status_neutral,
             binding.voiceLearningHint,
@@ -284,15 +286,18 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
 
     private fun toggleCapture(contact: MemoryStorage.Contact) {
         if (busy) return
-        if (!binding.voiceLearningSwitch.isChecked && !contact.captureEnabled) {
+        if (!binding.voiceLearningSwitch.isChecked) {
             status("请先打开上方的总开关。", R.color.status_warning)
             return
         }
+        val track = mode
         setBusy(true)
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { MemoryStorage.setCapture(activity, contact.key, !contact.captureEnabled) }
-                records = withContext(Dispatchers.IO) { MemoryStorage.contacts(activity, mode) }
+                records = withContext(Dispatchers.IO) {
+                    MemoryStorage.setCapture(activity, track, contact.key, !contact.captureEnabled)
+                    MemoryStorage.contacts(activity, track)
+                }
                 render()
             } catch (e: CancellationException) {
                 throw e

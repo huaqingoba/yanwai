@@ -146,12 +146,14 @@ class ConversationQueueTest {
         val paused = JSONObject().put("captureSince", -250L)
         val firstSeen = JSONObject().put("captureSince", 0)
         val enabled = JSONObject().put("captureSince", 300L)
-        assertEquals(100L, MemoryStorage.captureSince(100L, existing))
-        assertEquals(0L, MemoryStorage.captureSince(100L, firstSeen))
-        assertEquals(0L, MemoryStorage.captureSince(100L, paused))
-        assertEquals(0L, MemoryStorage.captureSince(0L, enabled))
-        assertEquals(300L, MemoryStorage.captureSince(100L, enabled))
-        assertEquals(400L, MemoryStorage.captureSince(400L, enabled))
+        for (track in LearningTrack.entries) {
+            assertEquals(100L, MemoryStorage.captureSince(track, 100L, existing))
+            assertEquals(0L, MemoryStorage.captureSince(track, 100L, firstSeen))
+            assertEquals(0L, MemoryStorage.captureSince(track, 100L, paused))
+            assertEquals(0L, MemoryStorage.captureSince(track, 0L, enabled))
+            assertEquals(300L, MemoryStorage.captureSince(track, 100L, enabled))
+            assertEquals(400L, MemoryStorage.captureSince(track, 400L, enabled))
+        }
     }
 
     @Test fun pendingDetailsShowAllMessagesOnceEvenAcrossBatchBoundaries() {

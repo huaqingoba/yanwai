@@ -20,13 +20,14 @@ import org.json.JSONObject
 import java.util.UUID
 
 enum class LearningTrack(
+    val captureField: String,
     val queueField: String,
     val historyField: String,
     val lastOrganizedField: String,
     val noticeField: String,
 ) {
-    PROFILE("learning", "profileTidyHistory", "lastOrganized", "lastNotice"),
-    STYLE("styleLearning", "styleTidyHistory", "styleLastOrganized", "styleLastNotice"),
+    PROFILE("profileCaptureSince", "learning", "profileTidyHistory", "lastOrganized", "lastNotice"),
+    STYLE("styleCaptureSince", "styleLearning", "styleTidyHistory", "styleLastOrganized", "styleLastNotice"),
 }
 
 /** Receives observed chat bubbles. Each job belongs to one conversation, track, and consent epoch. */
@@ -81,11 +82,12 @@ object ContactLearning {
             throw cancelled
         }
         synchronized(MemoryStorage) {
+            val global = MemoryStorage.since(ctx)
             val more = MemoryStorage.prefs(ctx).all.any { (key, value) ->
                 if (!key.startsWith("book.") || value !is String) return@any false
                 val row = JSONObject(value)
                 LearningTrack.entries.any { track ->
-                    ConversationQueue.read(row.optJSONObject(track.queueField)).hasAutoWork(threshold(ctx), row.has(track.historyField))
+                    hasWork(track, global, row, ConversationQueue.read(row.optJSONObject(track.queueField)), threshold(ctx))
                 }
             }
             if (!more) ContactRecoveryJob.disarm(ctx)
@@ -96,104 +98,114 @@ object ContactLearning {
         synchronized(MemoryStorage) {
             require(method == "conversation_state" || method == "conversation_collect")
             val globalSince = MemoryStorage.since(ctx)
-            if (globalSince == 0L) return@synchronized state(0, 0, false)
+            if (globalSince <= 0) return@synchronized if (method == "conversation_state") captureStates(0, null) else Bundle()
             val args = requireNotNull(extras)
             val talker = requireNotNull(args.getString("talker"))
             require(!talker.startsWith("gh_") && talker !in setOf("filehelper", "weixin", "fmessage", "newsapp"))
             val key = MemoryStorage.key(uid, account, talker)
             val row = MemoryStorage.row(ctx, key) ?: newContact(uid, requireNotNull(account), talker, args)
                 .also { MemoryStorage.save(ctx, key, it) }
-            val since = MemoryStorage.captureSince(globalSince, row)
-            if (since == 0L) return@synchronized state(0, 0, false)
-            var profileQueue = ConversationQueue.read(row.optJSONObject(LearningTrack.PROFILE.queueField))
-            var styleQueue = ConversationQueue.read(row.optJSONObject(LearningTrack.STYLE.queueField))
-            if (method == "conversation_collect") {
-                val until = args.getLong("until", -1)
-                if (args.getLong("since") != since || until < 0)
-                    return@synchronized state(since, profileQueue.cursor, false)
-                val payload = requireNotNull(args.getString("rows"))
-                require(payload.length <= 250_000)
-                val data = JSONArray(payload)
-                require(data.length() <= 100)
-                val rows = (0 until data.length()).mapNotNull { index ->
-                    val sample = data.getJSONObject(index)
-                    require(sample.getString("talker") == talker)
-                    if (sample.optString("kind") == "image") {
-                        require(sample.optLong("observedAt") >= since && sample.optLong("id") > 0)
-                        sample.put("image", MemoryImages.store(ctx, key, sample.getString("image")))
-                    }
-                    ContactSample.read(sample, since)
+            if (method == "conversation_state") {
+                for (track in LearningTrack.entries) {
+                    if (captureState(track, globalSince, row)) startIfReady(ctx.applicationContext, key, track, globalSince, row)
                 }
-                val profileNext = profileQueue.append(until, rows)
-                val styleNext = styleQueue.append(until, styleOnlyRows(rows))
-                if (profileNext != profileQueue || styleNext != styleQueue) {
-                    if (rows.isNotEmpty()) {
-                        val name = data.objects().firstOrNull { it.optString("name").isNotBlank() }?.optString("name")
-                        if (!name.isNullOrBlank()) row.put("name", name.trim().take(64))
-                        row.put("updated", maxOf(row.optLong("updated"), rows.maxOf { it.sent.time }))
-                    }
-                    if (profileNext != profileQueue) {
-                        save(ctx, key, row, LearningTrack.PROFILE, profileNext)
-                        profileQueue = profileNext
-                    }
-                    if (styleNext != styleQueue) {
-                        save(ctx, key, row, LearningTrack.STYLE, styleNext)
-                        styleQueue = styleNext
-                    }
-                }
-                MemoryImages.prune(ctx, key, profileQueue)
-                startIfReady(ctx.applicationContext, key, LearningTrack.PROFILE, globalSince, row, profileQueue)
-                startIfReady(ctx.applicationContext, key, LearningTrack.STYLE, globalSince, row, styleQueue)
-                return@synchronized state(since, profileQueue.cursor, true).apply {
-                    putLongArray("acceptedIds", rows.map { it.sent.id }.toLongArray())
-                }
+                return@synchronized captureStates(globalSince, row)
             }
-            startIfReady(ctx.applicationContext, key, LearningTrack.PROFILE, globalSince, row, profileQueue)
-            startIfReady(ctx.applicationContext, key, LearningTrack.STYLE, globalSince, row, styleQueue)
-            state(since, profileQueue.cursor, true)
+            val track = LearningTrack.entries.firstOrNull { it.name == args.getString("track") } ?: return@synchronized Bundle()
+            val since = args.getLong("since")
+            val collected = collectRows(track, globalSince, row, talker, since, args.getLong("until", -1),
+                args.getString("rows")) { MemoryImages.store(ctx, key, it) } ?: return@synchronized Bundle()
+            if (collected.changed) save(ctx, key, row, track, collected.queue)
+            if (track == LearningTrack.PROFILE) MemoryImages.prune(ctx, key, collected.queue)
+            startIfReady(ctx.applicationContext, key, track, globalSince, row, collected.queue)
+            Bundle().apply {
+                putBoolean("success", true)
+                putLong("since", since)
+                putLongArray("acceptedIds", collected.acceptedIds)
+            }
         }
 
-    /**
-     * 会话级采集开关（面板「累计」）。2.7.7 的 `captureSince` 只有一份、不区分口吻/档案轨道，
-     * 所以两个按钮只能同步反映同一状态；总开关关闭时如实回 available=false。
-     * 读：没有任何记录 = 这个聊天还没单独开启过积累，回 false；有记录按 captureSince 的符号判。
-     */
-    internal fun captureState(globalSince: Long, row: JSONObject?): Boolean =
-        row != null && MemoryStorage.captureSince(globalSince, row) > 0
+    internal class Collected(val queue: ConversationQueue, val changed: Boolean, val acceptedIds: LongArray)
+
+    internal fun collectRows(track: LearningTrack, globalSince: Long, row: JSONObject, talker: String,
+        since: Long, until: Long, payload: String?, storeImage: (String) -> String): Collected? {
+        if (since <= 0 || since != MemoryStorage.captureSince(track, globalSince, row) || until < 0) return null
+        require(payload != null && payload.length <= 250_000)
+        val data = JSONArray(payload)
+        require(data.length() <= 100)
+        val samples = (0 until data.length()).mapNotNull { index ->
+            val sample = data.getJSONObject(index)
+            require(sample.getString("talker") == talker)
+            if (sample.optLong("id") > until) return@mapNotNull null
+            if (track == LearningTrack.PROFILE) sample.remove("candidateBeforeEdit")
+            if (sample.optString("kind") == "image") {
+                if (track == LearningTrack.STYLE) return@mapNotNull null
+                require(sample.optLong("observedAt") >= since && sample.optLong("id") > 0)
+                sample.put("image", storeImage(sample.getString("image")))
+            }
+            ContactSample.read(sample, since)
+        }
+        val rows = if (track == LearningTrack.STYLE) styleOnlyRows(samples) else samples
+        val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
+        // A stale or ineligible row must not move this track's cursor past a later valid observation.
+        val lastAccepted = rows.maxOfOrNull { it.sent.id }
+        val next = if (lastAccepted == null) queue else queue.append(lastAccepted, rows)
+        val changed = next != queue
+        if (changed && rows.isNotEmpty()) {
+            val name = data.objects().firstOrNull { it.optString("name").isNotBlank() }?.optString("name")
+            if (!name.isNullOrBlank()) row.put("name", name.trim().take(64))
+            row.put("updated", maxOf(row.optLong("updated"), rows.maxOf { it.sent.time }))
+        }
+        return Collected(next, changed, rows.map { it.sent.id }.toLongArray())
+    }
+
+    internal fun captureState(track: LearningTrack, globalSince: Long, row: JSONObject?) =
+        MemoryStorage.captureSince(track, globalSince, row) > 0
+
+    internal fun hasWork(track: LearningTrack, global: Long, row: JSONObject, queue: ConversationQueue,
+        threshold: Int, allowAutomatic: Boolean = true) =
+        global > 0 && queue.hasAutoWork(threshold, row.has(track.historyField), allowAutomatic && captureState(track, global, row))
 
     fun dispatchCapture(ctx: Context, uid: Int, method: String, account: String?, extras: Bundle?): Bundle =
         synchronized(MemoryStorage) {
             require(method == "capture_get" || method == "capture_put")
-            fun result(enabled: Boolean, available: Boolean, reason: String = "") = Bundle().apply {
-                putBoolean("enabled", enabled); putBoolean("available", available); putString("reason", reason)
+            fun result(since: Long, available: Boolean, reason: String = "") = Bundle().apply {
+                putLong("since", since); putBoolean("enabled", since > 0); putBoolean("available", available); putString("reason", reason)
             }
             val args = extras ?: Bundle()
+            val track = LearningTrack.entries.firstOrNull { it.name == args.getString("track") }
+                ?: return@synchronized result(0, false, "请选择口吻或档案")
             val talker = args.getString("talker")
-            if (talker.isNullOrBlank()) return@synchronized result(false, false, "联系人未知，请重新打开面板")
-            if (account.isNullOrBlank()) return@synchronized result(false, false, "账号尚未确认，请重新打开面板")
+            if (talker.isNullOrBlank()) return@synchronized result(0, false, "联系人未知，请重新打开面板")
+            if (account.isNullOrBlank()) return@synchronized result(0, false, "账号尚未确认，请重新打开面板")
             val global = MemoryStorage.since(ctx)
             val key = runCatching { MemoryStorage.key(uid, account, talker) }.getOrNull()
-                ?: return@synchronized result(false, false, "无法定位这个聊天")
+                ?: return@synchronized result(0, false, "无法定位这个聊天")
             val existing = MemoryStorage.row(ctx, key)
-            if (method == "capture_get") return@synchronized result(captureState(global, existing), global > 0)
-            if (global == 0L) return@synchronized result(false, false, "「口吻与档案」总开关还没打开")
+            if (method == "capture_get") return@synchronized result(MemoryStorage.captureSince(track, global, existing), global > 0)
+            if (global == 0L) return@synchronized result(0, false, "「口吻与档案」总开关还没打开")
             val want = args.getBoolean("enabled")
             existing ?: newContact(uid, account, talker, args)
                 .also { MemoryStorage.save(ctx, key, it) }
-            MemoryStorage.setCapture(ctx, key, want)
-            val after = captureState(global, MemoryStorage.row(ctx, key))
-            if (after != want) return@synchronized result(after, true, "切换未生效，请重试")
+            MemoryStorage.setCapture(ctx, track, key, want)
+            val after = MemoryStorage.captureSince(track, global, MemoryStorage.row(ctx, key))
+            if ((after > 0) != want) return@synchronized result(after, true, "切换未生效，请重试")
             result(after, true)
         }
 
     private fun newContact(uid: Int, account: String, talker: String, args: Bundle) = JSONObject()
         .put("talker", talker).put("account", AnalysisCacheKey.digest(uid.toString(), account).take(8))
-        .put("name", args.getString("name").orEmpty().take(64)).put("captureSince", 0)
+        .put("name", args.getString("name").orEmpty().take(64)).apply {
+            for (track in LearningTrack.entries) put(track.captureField, 0L)
+        }
 
-    private fun state(since: Long, from: Long, success: Boolean) = Bundle().apply {
-        putLong("since", since)
-        putLong("from", from)
-        putBoolean("success", success)
+    private fun captureStates(globalSince: Long, row: JSONObject?) = Bundle().apply {
+        for (track in LearningTrack.entries) {
+            putBundle(track.name, Bundle().apply {
+                putLong("since", MemoryStorage.captureSince(track, globalSince, row))
+                putLong("from", row?.optJSONObject(track.queueField)?.optLong("cursor") ?: 0L)
+            })
+        }
     }
 
     fun resume(ctx: Context) = synchronized(MemoryStorage) {
@@ -208,15 +220,31 @@ object ContactLearning {
         }
     }
 
+    // Called under the storage lock after the selected track's new consent epoch is committed.
+    internal fun captureChanged(ctx: Context, key: String, track: LearningTrack, global: Long, row: JSONObject) {
+        if (!captureState(track, global, row)) {
+            val id = jobKey(key, track)
+            runs[id]?.let { run ->
+                run.allowAutomatic = false
+                if (run.inFlight?.manualSelection == false) {
+                    runs.remove(id)
+                    run.job.cancel()
+                }
+            }
+        }
+        startIfReady(ctx.applicationContext, key, track, global, row)
+    }
+
     fun flush(ctx: Context, key: String, track: LearningTrack = LearningTrack.PROFILE) = synchronized(MemoryStorage) {
         val since = MemoryStorage.since(ctx)
         if (since == 0L) return@synchronized
         val row = MemoryStorage.row(ctx, key) ?: return@synchronized
         val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
         if (queue.pending.isEmpty() && queue.supplement.isEmpty()) return@synchronized
-        val next = queue.flush()
+        val reserved = runs[jobKey(key, track)]?.inFlight?.messages()?.mapTo(mutableSetOf()) { it.id }.orEmpty()
+        val next = queue.flush(limit = 0, inFlight = reserved)
         save(ctx, key, row, track, next)
-        startIfReady(ctx.applicationContext, key, track, since, row, next)
+        startIfReady(ctx.applicationContext, key, track, since, row, next, allowAutomatic = false)
     }
 
     /** First try the queue. A short selection requests history from the verified host before starting any work. */
@@ -285,7 +313,7 @@ object ContactLearning {
     }
 
     private fun save(ctx: Context, key: String, row: JSONObject, track: LearningTrack, queue: ConversationQueue) {
-        if (queue.hasAutoWork(threshold(ctx), row.has(track.historyField))) ContactRecoveryJob.arm(ctx)
+        if (hasWork(track, MemoryStorage.since(ctx), row, queue, threshold(ctx))) ContactRecoveryJob.arm(ctx)
         MemoryStorage.save(ctx, key, row.put(track.queueField, queue.json()))
     }
 
@@ -294,10 +322,10 @@ object ContactLearning {
     private fun startIfReady(ctx: Context, key: String, track: LearningTrack, since: Long, row: JSONObject,
         queue: ConversationQueue = ConversationQueue.read(row.optJSONObject(track.queueField)), allowAutomatic: Boolean = true) {
         val limit = threshold(ctx)
-        val hasHistory = row.has(track.historyField)
-        if (queue.hasAutoWork(limit, hasHistory)) ContactRecoveryJob.arm(ctx)
+        if (!hasWork(track, since, row, queue, limit, allowAutomatic)) return
+        ContactRecoveryJob.arm(ctx)
+        if (System.currentTimeMillis() < queue.retryAt) return
         val id = jobKey(key, track)
-        if (!queue.ready(System.currentTimeMillis(), limit, allowAutomatic, hasHistory)) return
         runs[id]?.let { active ->
             if (allowAutomatic) active.allowAutomatic = true
             return
@@ -345,7 +373,7 @@ object ContactLearning {
                 val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
                 val limit = threshold(ctx)
                 val hasHistory = row.has(track.historyField)
-                if (!queue.ready(System.currentTimeMillis(), limit, active.allowAutomatic, hasHistory)) return
+                if (System.currentTimeMillis() < queue.retryAt || !hasWork(track, since, row, queue, limit, active.allowAutomatic)) return
                 val started = queue.started(limit, hasHistory)
                 save(ctx, key, row, track, started)
                 val talker = row.optString("talker")

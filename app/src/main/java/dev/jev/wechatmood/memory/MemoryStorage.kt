@@ -16,12 +16,14 @@ object MemoryStorage {
     const val FILE = "conversation_memory_v1"
     private const val SINCE = "contact_learning_since"
     private const val LAST_EPOCH = "contact_learning_epoch"
+    private const val LEGACY_CAPTURE = "captureSince"
     fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     internal fun since(ctx: Context) = prefs(ctx).getLong(SINCE, 0)
     fun enabled(ctx: Context) = since(ctx) > 0
 
     @Synchronized fun enable(ctx: Context, value: Boolean) {
-        if (value == enabled(ctx)) return
+        val global = since(ctx)
+        if (value == (global > 0)) return
         val prefs = prefs(ctx)
         val edit = prefs.edit()
         if (value) {
@@ -37,7 +39,7 @@ object MemoryStorage {
                     row.remove(track.queueField)
                     row.remove(track.historyField)
                 }
-                edit.putString(key, row.toString())
+                edit.putString(key, encodeRow(row, global))
             }
         }
         check(edit.commit())
@@ -58,23 +60,43 @@ object MemoryStorage {
     }
 
     internal fun row(ctx: Context, key: String) = prefs(ctx).getString(key, null)?.let(::JSONObject)
+    internal fun encodeRow(row: JSONObject, globalSince: Long): String {
+        // Markerless legacy contacts followed the global switch, including after it was re-enabled.
+        val inherited = row.optLong(LEGACY_CAPTURE, globalSince.coerceAtLeast(1L))
+        for (track in LearningTrack.entries) {
+            if (!row.has(track.captureField)) row.put(track.captureField, inherited)
+        }
+        row.remove(LEGACY_CAPTURE)
+        return row.toString()
+    }
+
     internal fun save(ctx: Context, key: String, row: JSONObject) {
-        check(prefs(ctx).edit().putString(key, row.toString()).commit())
+        check(prefs(ctx).edit().putString(key, encodeRow(row, since(ctx))).commit())
     }
     internal fun book(row: JSONObject) = MemoryBook.read(row.optString("book").takeIf { it.isNotEmpty() })
 
     // Existing contacts inherit the original global start time. New contacts opt in individually.
-    internal fun captureSince(globalSince: Long, row: JSONObject): Long {
-        val local = row.optLong("captureSince", globalSince)
-        return if (globalSince > 0 && local > 0) maxOf(globalSince, local) else 0
+    internal fun captureSince(track: LearningTrack, globalSince: Long, row: JSONObject?): Long {
+        if (row == null || globalSince <= 0) return 0
+        val local = row.optLong(track.captureField, row.optLong(LEGACY_CAPTURE, globalSince))
+        return if (local > 0) maxOf(globalSince, local) else 0
     }
 
-    @Synchronized fun setCapture(ctx: Context, key: String, enabled: Boolean) {
+    @Synchronized fun setCapture(ctx: Context, track: LearningTrack, key: String, enabled: Boolean) {
         val row = row(ctx, key) ?: return
         val global = since(ctx)
-        if (global == 0L || (captureSince(global, row) > 0) == enabled) return
-        val start = maxOf(System.currentTimeMillis(), global + 1, kotlin.math.abs(row.optLong("captureSince")) + 1)
-        save(ctx, key, row.put("captureSince", if (enabled) start else -start))
+        if (global <= 0) return
+        val changed = updateCapture(track, global, row, enabled, System.currentTimeMillis())
+        save(ctx, key, row)
+        if (changed) ContactLearning.captureChanged(ctx, key, track, global, row)
+    }
+
+    internal fun updateCapture(track: LearningTrack, global: Long, row: JSONObject, enabled: Boolean, now: Long): Boolean {
+        if (global <= 0 || (captureSince(track, global, row) > 0) == enabled) return false
+        val previous = row.optLong(track.captureField, row.optLong(LEGACY_CAPTURE))
+        val start = maxOf(now, global + 1, kotlin.math.abs(previous) + 1)
+        row.put(track.captureField, if (enabled) start else -start)
+        return true
     }
 
     internal fun pendingDetails(ctx: Context, key: String, track: LearningTrack = LearningTrack.PROFILE): List<PendingDetail> {
@@ -105,14 +127,15 @@ object MemoryStorage {
         val anyOrganized = row.optLong(LearningTrack.PROFILE.lastOrganizedField) > 0L ||
             row.optLong(LearningTrack.STYLE.lastOrganizedField) > 0L
         if (book.facts.isEmpty() && pending == 0 && otherPending == 0 && own.isBlank() &&
-            supplements == 0 && otherSupplements == 0 && !anyOrganized && !row.has("captureSince")) {
+            supplements == 0 && otherSupplements == 0 && !anyOrganized && !row.has(LEGACY_CAPTURE) &&
+            LearningTrack.entries.none { row.has(it.captureField) }) {
             return@mapNotNull null
         }
         val talker = row.optString("talker")
         val rawName = row.optString("name")
         val label = row.optString("alias").ifBlank { rawName.ifBlank { talker } }
         val contact = Contact(key, label, row.getString("account"), book, pending, own,
-            learning?.optString("status").orEmpty(), lastOrganized, supplements > 0, row.optLong("captureSince", 1) > 0,
+            learning?.optString("status").orEmpty(), lastOrganized, supplements > 0, captureSince(track, since(ctx), row) > 0,
             talker.endsWith("@chatroom"), row.optString(track.noticeField), talker, rawName)
         contact to maxOf(row.optLong("updated"), book.facts.values.maxOfOrNull { it.time } ?: 0)
     }.sortedByDescending { it.second }.map { it.first }
@@ -200,7 +223,7 @@ object MemoryStorage {
             require(text.isNotBlank() && text.trim().length <= 120)
             book.facts[expected.key] = expected.copy(text = text.trim(), manual = true)
         }
-        return prefs(ctx).edit().putString(contact, row.put("book", book.json()).toString()).commit()
+        return prefs(ctx).edit().putString(contact, encodeRow(row.put("book", book.json()), since(ctx))).commit()
     }
 
     @Synchronized fun dispatch(ctx: Context, uid: Int, method: String, account: String?, extras: Bundle?): Bundle {

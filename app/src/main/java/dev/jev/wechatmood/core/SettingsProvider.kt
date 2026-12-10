@@ -71,7 +71,7 @@ class SettingsProvider : ContentProvider() {
                 // 口吻与档案共用一个自动整理阈值。
                 "memory_threshold_get", "memory_threshold_put" ->
                     dev.jev.wechatmood.memory.ContactLearning.dispatchThreshold(ctx, method, extras)
-                // 面板「累计」：读/写这个聊天的采集开关；2.7.7 只有会话级 captureSince，不分轨道。
+                // 面板「累计」按联系人和轨道读写。
                 "capture_get", "capture_put" ->
                     dev.jev.wechatmood.memory.ContactLearning.dispatchCapture(ctx, caller, method, arg, extras)
                 KnowledgeModeProvider.GET, KnowledgeModeProvider.PUT ->

@@ -272,8 +272,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
 
         var autoThreshold: Int? = null
-        var captureEnabled = false
-        val styleCapture = action("累计")
+        val captureEnabled = mutableMapOf<LearningTrack, Boolean>()
+        val styleCapture = action("读取中…").apply { isEnabled = false }
         val styleTidy = action("整理", chevron = true)
         val styleButton = action("查看")
         val styleClear = action("清空")
@@ -284,7 +284,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             minHeight = dp(44)
             contentDescription = "设置口吻与档案的自动整理条数"
         }
-        val profileCapture = action("累计")
+        val profileCapture = action("读取中…").apply { isEnabled = false }
         val profileTidy = action("整理", chevron = true)
         val profileButton = action("查看")
         val profileClear = action("清空")
@@ -502,47 +502,49 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     .setPositiveButton("好", null).show()
             }
         }
-        // 「累计」是这个聊天的采集开关：读取 capture_get，切换 capture_put。
-        // 2.7.7 的 captureSince 只有一个、不分轨道，所以两个按钮只是同一状态的两处显示；
-        // 总开关关闭时 provider 回 available=false，这里只提示，不假装切换成功。
-        fun applyCapture(enabled: Boolean) {
-            captureEnabled = enabled
-            val label = if (enabled) "累计中 ✓" else "累计"
-            val describe = if (enabled) "本聊天正在积累，点按停止" else "本聊天未积累，点按开始"
-            listOf(styleCapture, profileCapture).forEach { button ->
-                button.text = label; button.contentDescription = describe
-            }
-        }
-        fun toggleCapture(source: TextView) {
-            if (!ownsDrawer()) return
-            if (owner.account.isNullOrBlank()) { toast("账号尚未确认，请重新打开面板"); return }
-            val target = !captureEnabled
-            source.isEnabled = false
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        memoryCall("capture_put", Bundle().apply {
-                            putString("talker", owner.talker); putBoolean("enabled", target)
-                        })
-                    }.getOrNull()
+        fun bindCapture(track: LearningTrack, label: String, button: TextView) {
+            fun request(target: Boolean?) {
+                button.isEnabled = false
+                drawerScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val args = memoryArgs(track)
+                            if (target == null) memoryCall("capture_get", args)
+                            else memoryCall("capture_put", args.apply { putBoolean("enabled", target) })
+                        }.getOrNull()
+                    }
+                    if (!ownsDrawer()) return@launch
+                    button.isEnabled = true
+                    if (result == null || !result.containsKey("enabled")) {
+                        captureEnabled.remove(track)
+                        button.text = "重试读取"
+                        button.contentDescription = "重新读取${label}积累状态"
+                        if (target != null) toast("切换${label}积累失败，请重试读取")
+                        return@launch
+                    }
+                    val enabled = result.getBoolean("enabled")
+                    captureEnabled[track] = enabled
+                    button.text = if (enabled) "累计中 ✓" else pickerLabel("累计")
+                    button.contentDescription = if (enabled) "${label}正在积累，点按停止" else "${label}未积累，点按开始"
+                    if (target != null) {
+                        val message = when {
+                            !result.getBoolean("available") -> "「口吻与档案」总开关还没打开"
+                            enabled != target -> "切换积累失败，请重试"
+                            enabled -> "已开始积累${label}"
+                            else -> "已停止积累${label}"
+                        }
+                        toast(result.getString("reason").orEmpty().ifBlank { message })
+                    }
                 }
-                source.isEnabled = true
-                if (!ownsDrawer()) return@launch
-                when {
-                    result == null -> toast("切换积累失败：设置服务暂时不可用，请稍后重试")
-                    !result.getBoolean("available", true) -> toast(result.getString("reason").orEmpty()
-                        .ifBlank { "「口吻与档案」总开关还没打开，先到 App 里打开" })
-                    result.getBoolean("enabled", target) != target ->
-                        toast("切换积累失败：" + result.getString("reason").orEmpty().ifBlank { "请重试" })
-                    else -> { applyCapture(target); toast(if (target) "已开始积累" else "已停止积累") }
-                }
             }
+            button.setOnClickListener {
+                if (ownsDrawer()) request(captureEnabled[track]?.not())
+            }
+            request(null)
         }
         styleTidy.setOnClickListener { chooseTidy(LearningTrack.STYLE, "口吻", styleTidy) }
         styleClear.setOnClickListener { wipe(LearningTrack.STYLE, "口吻") }
         thresholdButton.setOnClickListener { chooseThreshold() }
-        styleCapture.setOnClickListener { toggleCapture(styleCapture) }
-        profileCapture.setOnClickListener { toggleCapture(profileCapture) }
         profileTidy.setOnClickListener { chooseTidy(LearningTrack.PROFILE, "档案", profileTidy) }
         profileClear.setOnClickListener { wipe(LearningTrack.PROFILE, "档案") }
 
@@ -690,7 +692,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             val texts = result.topics?.items?.flatMap { it.parts } ?: result.suggestion.parts
             FilledReplyEvidence.Candidates(texts) { candidate, filledAt, finalText ->
                 // Paste and send happen after the drawer closes. Verify the original chat at both events.
-                if (captureEnabled && ModulePrefs.conversationLearning &&
+                if (captureEnabled[LearningTrack.STYLE] == true && ModulePrefs.conversationLearning &&
                     owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker())) {
                     VisibleChatCapture.recordDraft(activity, account, owner.talker, candidate, filledAt, finalText)
                 }
@@ -703,7 +705,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     .setPrimaryClip(ClipData.newPlainText("言外回复建议", text))
                 runCatching {
                     clearDraftWatcher()
-                    if (!captureEnabled || !ModulePrefs.conversationLearning || !ownsDrawer()) return@runCatching
+                    if (captureEnabled[LearningTrack.STYLE] != true || !ModulePrefs.conversationLearning || !ownsDrawer()) return@runCatching
                     val watcher = candidates?.watchCopy(text) ?: return@runCatching
                     val input = editor() ?: return@runCatching
                     input.addTextChangedListener(watcher)
@@ -1240,16 +1242,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             thresholdButton.text = pickerLabel(thresholdLabel())
             thresholdButton.isEnabled = true
         }
-        // 同一次打开里再取一次「累计」状态：两个按钮都按会话级 captureSince 显示，不分轨道。
-        if (!owner.account.isNullOrBlank()) scope.launch {
-            val state = withContext(Dispatchers.IO) {
-                runCatching {
-                    memoryCall("capture_get", Bundle().apply { putString("talker", owner.talker) })
-                }.getOrNull()
-            } ?: return@launch
-            if (!ownsDrawer()) return@launch
-            applyCapture(state.getBoolean("enabled"))
-        }
+        bindCapture(LearningTrack.STYLE, "口吻", styleCapture)
+        bindCapture(LearningTrack.PROFILE, "档案", profileCapture)
         return true
     }
     /** 档案读取结果：enabled=false 表示模块侧总开关关着，和「读不到通道」区分开。 */

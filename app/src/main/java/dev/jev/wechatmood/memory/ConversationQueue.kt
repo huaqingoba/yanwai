@@ -183,11 +183,11 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
     fun hasWork(threshold: Int = MIN_THRESHOLD) = manualIds.isNotEmpty() || pending.size >= threshold || (flushUntil > 0 &&
         (pending.firstOrNull()?.sent?.id?.let { it <= flushUntil } == true || supplement.isNotEmpty()))
 
-    fun hasAutoWork(threshold: Int = MIN_THRESHOLD, hasManualHistory: Boolean = false) =
-        !paused && (hasManualHistory || hasWork(threshold))
+    fun hasAutoWork(threshold: Int = MIN_THRESHOLD, hasManualHistory: Boolean = false, allowAutomatic: Boolean = true) =
+        !paused && (hasManualHistory || if (allowAutomatic) hasWork(threshold) else manualIds.isNotEmpty())
 
     fun ready(now: Long, threshold: Int = MIN_THRESHOLD, allowAutomatic: Boolean = true, hasManualHistory: Boolean = false) =
-        !paused && now >= retryAt && (hasManualHistory || if (allowAutomatic) hasWork(threshold) else manualIds.isNotEmpty())
+        now >= retryAt && hasAutoWork(threshold, hasManualHistory, allowAutomatic)
 
     fun started(threshold: Int = MIN_THRESHOLD, hasManualHistory: Boolean = false) =
         copy(flushUntil = if (flushUntil > 0 || manualIds.isNotEmpty() || hasManualHistory)

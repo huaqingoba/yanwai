@@ -11,8 +11,6 @@ import dev.jev.wechatmood.hook.ReplyDatabaseHistory
 import dev.jev.wechatmood.reply.FilledReplyEvidence
 import dev.jev.wechatmood.reply.ReplyContext
 import dev.jev.wechatmood.reply.ReplyHistoryAnchor
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /**
@@ -42,24 +40,21 @@ internal object VisibleChatCapture {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "yanwai-visible-capture") }
 
     // 只在宿主主线程（MessageSniffer.scan）读写。
-    private var lastSignature = ""
     private var lastAttempt = 0L
     private var lastTalker = ""
-    @Volatile private var retrySignature = ""
 
-    // A copied reply may acquire its server ID without changing the visible text. Main thread only.
-    private val awaitingSend = mutableMapOf<String, Long>()
     fun recordDraft(context: Context, account: String, talker: String, candidate: String, filledAt: Long, finalText: String?) {
         val app = context.applicationContext ?: return
-        if (finalText == null) {
-            val now = SystemClock.elapsedRealtime()
-            awaitingSend.entries.removeAll { it.value < now }
-            awaitingSend[talker] = now + FilledReplyEvidence.WINDOW_MS
-        }
         // Draft and capture events use the same FIFO worker. The editor never waits on preferences.
         worker.execute {
             if (!ModulePrefs.conversationLearning) return@execute
             runCatching {
+                val state = SettingsTransport.call(app, "capture_get", account, Bundle().apply {
+                    putString("talker", talker)
+                    putString("track", LearningTrack.STYLE.name)
+                })
+                val since = state?.getLong("since") ?: 0
+                if (since <= 0 || filledAt < since) return@execute
                 FilledReplyEvidence.withAccount(app, account) {
                     if (finalText == null) filled(talker, candidate, filledAt) else edited(talker, candidate, filledAt, finalText)
                 }
@@ -67,11 +62,11 @@ internal object VisibleChatCapture {
         }
     }
 
-    private data class Scope(val talker: String, val account: String? = null, val since: Long = 0)
-    /** 已确认被接受的 id，按会话保留，避免同一屏反复提交。仅在 worker 线程读写。 */
+    private data class Scope(val account: String, val talker: String, val track: LearningTrack, val since: Long)
+    /** 每个账号、会话和轨道只记当前开启期间的回执。仅在 worker 线程读写。 */
     private val known = object : LinkedHashMap<Scope, MutableSet<Long>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Scope, MutableSet<Long>>?) =
-            size > MAX_KNOWN_TALKERS
+            size > MAX_KNOWN_TALKERS * LearningTrack.entries.size
     }
 
     /**
@@ -83,34 +78,15 @@ internal object VisibleChatCapture {
         // 换聊天时不节流；同一聊天最多 15 秒一次。
         if (lastTalker == talker && lastAttempt != 0L && now - lastAttempt < MIN_INTERVAL_MS) return
         lastTalker = talker
-        val snapshot = rows()
-        if (snapshot.none { recordable(it.message, talker) }) {
-            lastSignature = ""
-            lastAttempt = now
-            return
-        }
-        val expectingReply = now <= (awaitingSend[talker] ?: -1L)
-        val signature = buildString {
-            append(talker).append('|')
-            for (row in snapshot) {
-                append(row.message.messageId).append(':').append(row.message.isSend).append(':')
-                    .append(row.message.content.length)
-                if (expectingReply && row.message.isSend == 1) append(':').append(row.message.serverId)
-                append(',')
-            }
-        }
-        if (signature == lastSignature && !(expectingReply && retrySignature == signature)) {
-            lastAttempt = now
-            return
-        }
-        lastSignature = signature
         lastAttempt = now
+        // A switch can change in the module app while the same bubbles remain on screen.
+        val observedAt = System.currentTimeMillis()
+        val visible = rows().filter { recordable(it.message, talker) }
+        if (visible.isEmpty()) return
         val app = context.applicationContext ?: return
-        val captured = snapshot.toList()
         worker.execute {
-            val collected = runCatching { collect(app, talker, captured) }
-                .onFailure { MoodLog.w("VOICE_CAPTURE_FAILED " + it.javaClass.simpleName) }.getOrDefault(false)
-            if (expectingReply) retrySignature = if (collected) "" else signature
+            runCatching { collect(app, talker, visible, observedAt) }
+                .onFailure { MoodLog.w("VOICE_CAPTURE_FAILED " + it.javaClass.simpleName) }
         }
     }
 
@@ -125,56 +101,61 @@ internal object VisibleChatCapture {
             historyAnchor = ReplyHistoryAnchor.from(anchor)))
     }.onFailure { MoodLog.w("VOICE_CAPTURE_ACCOUNT_FAILED " + it.javaClass.simpleName) }.getOrNull()
 
-    private fun collect(ctx: Context, talker: String, rows: List<Row>): Boolean {
-        val visible = rows.filter { recordable(it.message, talker) }
-        if (visible.isEmpty()) return true
+    private fun collect(ctx: Context, talker: String, visible: List<Row>, observedAt: Long) {
         val anchor = visible.last().message
-        val account = accountFor(talker, anchor) ?: return false
+        val account = accountFor(talker, anchor) ?: return
         val name = ReplyDatabaseHistory.contactLabel(account, talker).orEmpty()
         val state = SettingsTransport.call(ctx, "conversation_state", account, Bundle().apply {
             putString("talker", talker)
             putString("name", name)
-        }) ?: return false
-        val since = state.getLong("since")
-        // since <= 0：总开关关闭，或这个聊天还没有单独开启积累。
-        if (since <= 0) return true
-        val cursor = state.getLong("from")
-        if (cursor < 0) return false
-        val observedAt = System.currentTimeMillis()
-        if (observedAt < since) return false
-        val matches = runCatching {
-            FilledReplyEvidence.withAccount(ctx, account) { match(talker, since, visible.map { it.message }) }
-        }.onFailure { MoodLog.w("REPLY_SENT_EVIDENCE_FAILED " + it.javaClass.simpleName) }.getOrDefault(emptyMap())
-        // Preserve the original talker-only deduplication when no candidate is involved.
-        // A confirmed match belongs to the verified account and the current consent epoch.
-        val scope = if (matches.isEmpty()) Scope(talker) else Scope(talker, account, since)
-        val knownIds = known.getOrPut(scope) { linkedSetOf() }
-        val fresh = visible.filter { it.message.messageId !in knownIds && (it.message.messageId > cursor || it.message.messageId in matches) }
-        if (fresh.isEmpty()) return true
-        val authored = fresh.filter { it.message.isSend == 1 }.mapTo(mutableSetOf()) { it.message.messageId }
-        val encoded = ConversationCapture.encode(talker, name,
-            fresh.map { ConversationCapture.Row(it.position, it.message) }, since, authored, observedAt, matches)
-        val payload = mutableListOf<JSONObject>()
-        for (index in 0 until encoded.length()) {
-            val row = encoded.getJSONObject(index)
-            if (row.getLong("id") !in knownIds) payload += row
+        }) ?: return
+        for (track in LearningTrack.entries) {
+            val trackState = state.getBundle(track.name) ?: continue
+            collectTrack(ctx, account, talker, name, track, trackState, visible, observedAt)
         }
-        if (payload.isEmpty()) return true
-        for (chunk in ConversationCapture.chunks(JSONArray(payload))) {
+    }
+
+    private fun collectTrack(ctx: Context, account: String, talker: String, name: String, track: LearningTrack,
+        state: Bundle, visible: List<Row>, observedAt: Long) {
+        val since = state.getLong("since")
+        val cursor = state.getLong("from")
+        if (since <= 0 || observedAt < since || cursor < 0) return
+        val scope = Scope(account, talker, track, since)
+        val knownIds = known.getOrPut(scope) { linkedSetOf() }
+        val candidates = visible.filter {
+            it.message.messageId !in knownIds && (track == LearningTrack.PROFILE || it.message.isSend == 1)
+        }
+        if (candidates.isEmpty()) return
+        val messages = candidates.map { it.message }
+        val matches = runCatching {
+            if (track == LearningTrack.STYLE) FilledReplyEvidence.withAccount(ctx, account) { match(talker, since, messages) }
+            else FilledReplyEvidence.snapshot(ctx, account).match(talker, since, messages)
+        }.onFailure { MoodLog.w("REPLY_SENT_EVIDENCE_FAILED " + it.javaClass.simpleName) }.getOrDefault(emptyMap())
+        val verbatim = matches.filterValues { it.candidateBeforeEdit == null }.keys
+        val fresh = candidates.filter {
+            val id = it.message.messageId
+            (id > cursor || id in matches) && (track == LearningTrack.PROFILE || id !in verbatim)
+        }
+        if (fresh.isEmpty()) return
+        val authored = fresh.filter { it.message.isSend == 1 && it.message.messageId !in verbatim }
+            .mapTo(mutableSetOf()) { it.message.messageId }
+        val encoded = ConversationCapture.encode(talker, name,
+            fresh.map { ConversationCapture.Row(it.position, it.message) }, since, authored, observedAt,
+            if (track == LearningTrack.STYLE) matches else emptyMap())
+        for (chunk in ConversationCapture.chunks(encoded)) {
             var until = cursor
             for (index in 0 until chunk.length()) until = maxOf(until, chunk.getJSONObject(index).getLong("id"))
             val result = SettingsTransport.call(ctx, "conversation_collect", account, Bundle().apply {
                 putString("talker", talker)
                 putString("name", name)
+                putString("track", track.name)
                 putLong("since", since)
-                putLong("from", cursor)
                 putLong("until", until)
                 putString("rows", chunk.toString())
-            }) ?: return false
-            if (!result.getBoolean("success") || result.getLong("since") != since) return false
+            }) ?: return
+            if (!result.getBoolean("success") || result.getLong("since") != since) return
             knownIds.addAll(result.getLongArray("acceptedIds")?.toList().orEmpty())
             while (knownIds.size > MAX_KNOWN_IDS) knownIds.remove(knownIds.first())
         }
-        return matches.keys.all { it in knownIds }
     }
 }
