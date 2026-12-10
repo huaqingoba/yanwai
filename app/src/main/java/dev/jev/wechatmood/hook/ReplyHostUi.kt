@@ -30,10 +30,12 @@ import dev.jev.wechatmood.core.ReplyLimitBridge
 import dev.jev.wechatmood.core.SettingsTransport
 import dev.jev.wechatmood.memory.ConversationQueue
 import dev.jev.wechatmood.memory.LearningTrack
-import dev.jev.wechatmood.memory.ManualTidy
 import dev.jev.wechatmood.memory.TidyHistoryTransfer
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.*
+import dev.jev.wechatmood.ui.ContactEditorUi
+import dev.jev.wechatmood.ui.ManualTidyMenu
+import dev.jev.wechatmood.ui.messageCountDialog
 import dev.jev.wechatmood.report.ReportBridge
 import dev.jev.wechatmood.report.ReportRange
 import dev.jev.wechatmood.report.ReportRangeDialog
@@ -277,7 +279,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val styleTidy = action("整理", chevron = true)
         val styleButton = action("查看")
         val styleClear = action("清空")
-        fun thresholdLabel() = autoThreshold?.let { "每 $it 条自动整理" } ?: "自动整理条数"
+        fun thresholdLabel() = autoThreshold?.let(ConversationQueue::thresholdLabel) ?: "自动整理条数"
+        fun thresholdButtonText() = if (autoThreshold == ConversationQueue.ALL_THRESHOLD) thresholdLabel() else pickerLabel(thresholdLabel())
         val thresholdButton = action(thresholdLabel(), quiet = true, chevron = true).apply {
             isEnabled = false
             textSize = 13f
@@ -299,7 +302,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         profileClear.tag = "reply_profile_clear"
 
         fun learningSection(label: String, accent: Int, fill: Int, capture: TextView, tidy: TextView,
-            view: TextView, clear: TextView) = LinearLayout(activity).apply {
+            view: TextView, clear: TextView, threshold: TextView? = null) = LinearLayout(activity).apply {
             isBaselineAligned = false
             setPadding(gap, gap, gap, gap)
             background = theme.shape(fill, 14, theme.border)
@@ -313,13 +316,14 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 column.addView(buttonRow(capture, tidy))
                 column.addView(buttonRow(view, clear), spacedRow())
             } else column.addView(buttonRow(capture, tidy, view, clear, firstWeight = 1.4f))
+            threshold?.let { column.addView(it, spacedRow()) }
             addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = gap })
             tidy.contentDescription = "整理${label}，选择对话条数"
             view.contentDescription = "查看${label}"
             clear.contentDescription = "清空${label}"
         }
         results.addView(learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleButton,
-            styleClear), spacedRow(dp(10)))
+            styleClear, thresholdButton), spacedRow(dp(10)))
         results.addView(learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileButton,
             profileClear), spacedRow())
 
@@ -330,85 +334,20 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             putString("talker", owner.talker); putString("track", track.name)
         }
         var limitDialog: AlertDialog? = null
-        fun customCount(title: String, maximum: Int, initial: Int, select: (Int) -> Unit) {
-            if (!ownsDrawer()) return
-            val input = EditText(activity).apply {
-                // Keep pasted signs and decimals intact so validation can reject the original input.
-                inputType = InputType.TYPE_CLASS_TEXT
-                setRawInputType(InputType.TYPE_CLASS_NUMBER)
-                setSingleLine(true); isSaveEnabled = false
-                hint = "1～$maximum"; contentDescription = "$title，1 到 $maximum"
-                setText(initial.toString()); selectAll()
-            }
-            limitDialog?.dismiss()
-            val chooser = AlertDialog.Builder(activity).setTitle(title)
-                .setView(input).setNegativeButton("取消", null).setPositiveButton("确定", null).create()
-            limitDialog = chooser
-            chooser.setOnDismissListener { if (limitDialog === chooser) limitDialog = null }
-            chooser.show()
-            chooser.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (!ownsDrawer()) { chooser.dismiss(); return@setOnClickListener }
-                val value = try { parseMessageCount(input.text.toString(), maximum) }
-                    catch (error: IllegalArgumentException) { input.error = error.message; return@setOnClickListener }
-                select(value)
-                chooser.dismiss()
-            }
-            input.requestFocus()
-            chooser.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-        }
-        fun tidy(track: LearningTrack, label: String, button: TextView, limit: Int) {
-            if (!ownsDrawer()) return
-            val account = owner.account ?: run { toast("账号尚未确认，请重新打开面板"); return }
-            button.isEnabled = false
-            drawerScope.launch {
-                try {
-                    val args = memoryArgs(track).apply { putInt("limit", limit); putBoolean("recent", true) }
-                    var result = withContext(Dispatchers.IO) { memoryCall("memory_flush", args) }
-                    while (true) {
-                        val epoch = result?.getString("historyEpoch") ?: break
-                        if (!ownsDrawer()) return@launch
-                        button.text = "读取中…"
-                        val reserved = result?.getLongArray("reserved")?.toSet().orEmpty()
-                        val page = MessageSniffer.replyPage(requireBottom = false)
-                        if (page.context.talker != owner.talker) return@launch
-                        val history = ReplyDatabaseHistory.loadForTidy(activity, page, account, track, limit, reserved)
-                        if (!ownsDrawer()) return@launch
-                        if (history.rows.isNotEmpty() && !verifyAccount()) {
-                            toast("聊天账号已变化，请重新打开面板"); return@launch
-                        }
-                        args.putString("historyEpoch", epoch)
-                        args.putBoolean("historyUnavailable", !history.available)
-                        result = withContext(Dispatchers.IO) {
-                            TidyHistoryTransfer.send(history.rows, args) { memoryCall("memory_flush", it) }
-                        }
-                    }
-                    if (!ownsDrawer()) return@launch
-                    when {
-                        result == null -> toast("整理${label}失败，设置服务暂时不可用")
-                        result.getBoolean("started") -> toast("已开始整理${label}，本次整理 ${result.getInt("count")} 条")
-                        else -> toast(result.getString("reason").orEmpty().ifBlank { "整理${label}失败，请重试" })
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { if (ownsDrawer()) toast("整理${label}失败，请重试") }
-                finally {
-                    button.text = pickerLabel("整理")
-                    button.isEnabled = true
-                }
-            }
-        }
+        var tidyMenu: ManualTidyMenu? = null
+        var contactEditor: ContactEditorUi? = null
         fun chooseTidy(track: LearningTrack, label: String, button: TextView) {
             if (!ownsDrawer()) return
-            PopupMenu(activity, button).apply {
-                ManualTidy.OPTIONS.forEach { limit -> menu.add(0, limit, limit, "最近 $limit 条") }
-                menu.add(0, -1, 101, "自定义…（1–${ManualTidy.MAX_MESSAGES}）")
-                setOnMenuItemClickListener { item ->
-                    if (item.itemId == -1) customCount("自定义${label}整理条数", ManualTidy.MAX_MESSAGES,
-                        ManualTidy.OPTIONS.last()) { tidy(track, label, button, it) }
-                    else tidy(track, label, button, item.itemId)
-                    true
-                }
-                show()
-            }
+            val account = owner.account ?: run { toast("账号尚未确认，请重新打开面板"); return }
+            tidyMenu?.dismiss()
+            tidyMenu = ManualTidyMenu(activity, drawerScope, ::ownsDrawer, dispatch = { args, rows ->
+                args.putAll(memoryArgs(track))
+                TidyHistoryTransfer.send(rows, args) { memoryCall("memory_flush", it) }
+            }, read = { limit, reserved ->
+                val page = MessageSniffer.replyPage(requireBottom = false)
+                check(ownsDrawer() && page.context.talker == owner.talker) { "当前聊天已变化" }
+                ReplyDatabaseHistory.loadForTidy(activity, page, account, track, limit, reserved)
+            }, verify = ::verifyAccount).also { it.show(button, label) }
         }
         fun wipe(track: LearningTrack, label: String) {
             if (!ownsDrawer()) return
@@ -433,8 +372,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         fun chooseThreshold() {
             PopupMenu(activity, thresholdButton).apply {
-                (ConversationQueue.THRESHOLD_OPTIONS + listOfNotNull(autoThreshold)).distinct().sorted().forEach { value ->
-                    menu.add(0, value, value, "$value 条").isChecked = value == autoThreshold
+                ConversationQueue.thresholdOptions(autoThreshold).forEachIndexed { order, value ->
+                    menu.add(0, value, order, ConversationQueue.thresholdOption(value)).isChecked = value == autoThreshold
                 }
                 menu.setGroupCheckable(0, true, true)
                 setOnMenuItemClickListener { item ->
@@ -453,8 +392,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                         if (saved == null) toast("条数保存失败：设置服务暂时不可用")
                         else {
                             autoThreshold = saved
-                            thresholdButton.text = pickerLabel(thresholdLabel())
-                            toast("口吻与档案每 $saved 条自动整理")
+                            thresholdButton.text = thresholdButtonText()
+                            toast(ConversationQueue.thresholdLabel(saved))
                         }
                     }
                     true
@@ -463,45 +402,18 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             }
         }
 
-        styleButton.setOnClickListener {
-            if (!ownsDrawer()) return@setOnClickListener
-            if (owner.account.isNullOrBlank()) { toast("账号尚未确认，请重新打开面板"); return@setOnClickListener }
-            styleButton.isEnabled = false
-            scope.launch {
-                val style = withContext(Dispatchers.IO) {
-                    runCatching {
-                        dev.jev.wechatmood.memory.HostVoiceStyle.read(activity, owner.account, owner.talker)
-                    }.getOrNull().orEmpty()
-                }
-                styleButton.isEnabled = true
-                if (!ownsDrawer()) return@launch
-                AlertDialog.Builder(activity)
-                    .setTitle("我的口吻")
-                    .setMessage(if (style.isBlank())
-                        "还没有整理出口吻。打开「口吻与档案」总开关后，点「整理」读取最近的本人发言，或点「累计」开启自动积累。"
-                    else style)
-                    .setPositiveButton("好", null).show()
-            }
+        fun editContact(track: LearningTrack, title: String) {
+            if (!ownsDrawer()) return
+            if (owner.account.isNullOrBlank()) { toast("账号尚未确认，请重新打开面板"); return }
+            contactEditor?.dismiss()
+            contactEditor = ContactEditorUi(activity, drawerScope, ::ownsDrawer, store = { method, args ->
+                check(verifyAccount()) { "聊天账号已变化，请重新打开面板" }
+                args.putAll(memoryArgs(track))
+                withContext(Dispatchers.IO) { memoryCall(method, args) }
+            }).also { it.show(track, title) }
         }
-        profileButton.setOnClickListener {
-            if (!ownsDrawer()) return@setOnClickListener
-            if (owner.account.isNullOrBlank()) { toast("账号尚未确认，请重新打开面板"); return@setOnClickListener }
-            profileButton.isEnabled = false
-            scope.launch {
-                val facts = withContext(Dispatchers.IO) { readProfileFacts(owner.account, owner.talker) }
-                profileButton.isEnabled = true
-                if (!ownsDrawer()) return@launch
-                AlertDialog.Builder(activity)
-                    .setTitle("用户档案")
-                    .setMessage(when {
-                        facts == null -> "读不到用户档案：设置服务暂时不可用，请稍后重试。"
-                        !facts.enabled -> "请在言外的「回复 → 口吻与档案」打开总开关。"
-                        facts.items.isEmpty() -> "还没有整理出档案。点「整理」读取最近的聊天记录，或点「累计」开启自动积累。"
-                        else -> facts.items.joinToString("\n\n")
-                    })
-                    .setPositiveButton("好", null).show()
-            }
-        }
+        styleButton.setOnClickListener { editContact(LearningTrack.STYLE, "我的口吻") }
+        profileButton.setOnClickListener { editContact(LearningTrack.PROFILE, "用户档案") }
         fun bindCapture(track: LearningTrack, label: String, button: TextView) {
             fun request(target: Boolean?) {
                 button.isEnabled = false
@@ -593,11 +505,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             toggle.setPadding(dp(4), dp(4), dp(4), dp(4))
             disclosureRow.addView(toggle, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = gap })
         }
-        results.addView(LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(disclosureRow, LinearLayout.LayoutParams(-1, -2))
-            addView(thresholdButton, LinearLayout.LayoutParams(-1, -2))
-        }, spacedRow())
+        results.addView(disclosureRow, spacedRow())
         val roleEditor = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         results.addView(roleEditor, LinearLayout.LayoutParams(-1, -2))
         val customRole = EditText(activity).apply {
@@ -1102,8 +1010,11 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     if (ownsDrawer() && !busy) when {
                         item.groupId == 1 && item.itemId == 1 -> reference.context?.let(::showEvidence)
                         item.groupId == 1 && item.itemId == 2 -> prepareHistory(composition.historyLimit)
-                        item.itemId == -1 -> customCount("自定义参考条数", ReplyContext.MAX_MESSAGES,
-                            composition.historyLimit, ::selectHistory)
+                        item.itemId == -1 -> {
+                            limitDialog?.dismiss()
+                            limitDialog = messageCountDialog(activity, "自定义参考条数", ReplyContext.MAX_MESSAGES,
+                                composition.historyLimit) { if (ownsDrawer()) selectHistory(it) }
+                        }
                         else -> selectHistory(item.itemId)
                     }
                     true
@@ -1219,6 +1130,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             drawerScope.cancel()
             reportDialog?.dismiss()
             limitDialog?.dismiss()
+            tidyMenu?.dismiss()
+            contactEditor?.dismiss()
             if (dialog !== window) return@setOnDismissListener
             remember(); job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()
             progress.showLoading(null)
@@ -1239,42 +1152,12 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             }
             if (!ownsDrawer()) return@launch
             autoThreshold = saved?.takeIf { it.containsKey("value") }?.getInt("value")
-            thresholdButton.text = pickerLabel(thresholdLabel())
+            thresholdButton.text = thresholdButtonText()
             thresholdButton.isEnabled = true
         }
         bindCapture(LearningTrack.STYLE, "口吻", styleCapture)
         bindCapture(LearningTrack.PROFILE, "档案", profileCapture)
         return true
-    }
-    /** 档案读取结果：enabled=false 表示模块侧总开关关着，和「读不到通道」区分开。 */
-    private data class ProfileFacts(val enabled: Boolean, val items: List<String>)
-
-    /**
-     * 宿主读档案：与生成时同一条 memory_read 通道，只取事实、不要口吻。
-     * 返回 null 表示通道不可用；enabled=false 表示总开关关闭；items 为空表示还没积累。
-     */
-    private fun readProfileFacts(account: String?, talker: String): ProfileFacts? {
-        if (account.isNullOrBlank() || talker.isBlank()) return null
-        val data = SettingsTransport.call(activity, "memory_read", account, Bundle().apply {
-            putString("talker", talker)
-            putString("search", "")
-            putLong("at", System.currentTimeMillis())
-            putBoolean("includeStyle", false)
-        }) ?: return null
-        if (!data.getBoolean("enabled")) return ProfileFacts(false, emptyList())
-        val facts = runCatching { org.json.JSONArray(data.getString("facts").orEmpty()) }.getOrNull()
-            ?: return ProfileFacts(true, emptyList())
-        val items = (0 until facts.length()).mapNotNull { index ->
-            val row = facts.optJSONObject(index) ?: return@mapNotNull null
-            val topic = row.optString("topic").trim()
-            val text = row.optString("text").trim()
-            when {
-                topic.isBlank() && text.isBlank() -> null
-                topic.isBlank() -> text
-                else -> "$topic：$text"
-            }
-        }
-        return ProfileFacts(true, items)
     }
     private fun canGenerate() = ModulePrefs.canGenerateReply
     private fun configure() {

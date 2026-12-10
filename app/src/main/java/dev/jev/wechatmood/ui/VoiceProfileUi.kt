@@ -21,14 +21,13 @@ import dev.jev.wechatmood.memory.ConversationQueue
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.MemoryStorage
 import dev.jev.wechatmood.memory.VoiceGeneralStyle
-import dev.jev.wechatmood.reply.VoiceStyleStudy
+import dev.jev.wechatmood.memory.SettingsTidyHistory
 import kotlinx.coroutines.*
 
 /**
  * 设置页「口吻与档案」：总开关 + 两个入口（口吻 / 用户档案）+ 联系人列表。
  *
- * 全部读写都在模块进程完成（[MemoryStorage]），报告里说明的「清空」「积累开关」「立即整理口吻」
- * 都在这里落地；宿主只通过 SettingsProvider 的只读通道拿口吻文本。
+ * 联系人记录在模块进程读写。手动整理历史时由宿主核对联系人后提供可用消息。
  */
 class VoiceProfileUi(private val activity: AppCompatActivity, private val binding: VoiceProfileBinding,
     private val scope: CoroutineScope, private val reveal: (View) -> Unit) {
@@ -37,6 +36,8 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     private var busy = false
     private var syncingSwitch = false
     private var load: Job? = null
+    private var contactEditor: ContactEditorUi? = null
+    private var tidyMenu: ManualTidyMenu? = null
 
     init {
         binding.voiceLearningSwitch.setSaveEnabled(false)
@@ -150,10 +151,10 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         scope.launch {
             val current = withContext(Dispatchers.IO) { ContactLearning.threshold(activity) }
             if (busy) return@launch
-            val options = (ConversationQueue.THRESHOLD_OPTIONS + current).distinct().sorted()
+            val options = ConversationQueue.thresholdOptions(current)
             MaterialAlertDialogBuilder(activity)
                 .setTitle("口吻与档案自动整理条数")
-                .setSingleChoiceItems(options.map { "$it 条" }.toTypedArray(), options.indexOf(current)) { dialog, which ->
+                .setSingleChoiceItems(options.map(ConversationQueue::thresholdOption).toTypedArray(), options.indexOf(current)) { dialog, which ->
                     dialog.dismiss()
                     saveThreshold(options[which])
                 }
@@ -169,7 +170,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
             try {
                 val saved = withContext(Dispatchers.IO) { ContactLearning.storeThreshold(activity, value) }
                 showThreshold(saved)
-                status("已保存：每满 $saved 条自动整理。", R.color.status_success)
+                status("已保存，" + ConversationQueue.thresholdLabel(saved), R.color.status_success)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -181,7 +182,8 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     }
 
     private fun showThreshold(value: Int) {
-        binding.voiceThreshold.text = "每 $value 条自动整理口吻与档案"
+        binding.voiceThreshold.text = ConversationQueue.thresholdLabel(value) +
+            if (value == ConversationQueue.ALL_THRESHOLD) "" else "口吻与档案"
     }
 
     /**
@@ -265,11 +267,17 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         val actions = LinearLayout(activity)
         actions.addView(button(if (contact.captureEnabled) "停止积累" else "开始积累") { toggleCapture(contact) },
             LinearLayout.LayoutParams(0, -2, 1f))
-        if (mode == LearningTrack.STYLE) {
-            actions.addView(button("整理口吻") { learn(contact) }, LinearLayout.LayoutParams(0, -2, 1f))
-        } else {
-            actions.addView(button("整理档案") { learnProfile(contact) }, LinearLayout.LayoutParams(0, -2, 1f))
+        val track = mode
+        val label = if (track == LearningTrack.STYLE) "口吻" else "档案"
+        val tidy = button("整理$label") { anchor ->
+            tidyMenu?.dismiss()
+            tidyMenu = ManualTidyMenu(activity, scope, { mode == track && !activity.isDestroyed },
+                dispatch = { args, rows -> ContactLearning.flushSelection(activity, contact.key, track, args) { rows } },
+                read = { limit, reserved -> SettingsTidyHistory.read(activity, contact, track, limit, reserved) },
+                historyIds = { reserved -> SettingsTidyHistory.ids(activity, contact, track, reserved) },
+                onStarted = ::onShown).also { it.show(anchor, label) }
         }
+        actions.addView(tidy, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(button("查看") { show(contact) }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(button("清空") {
             MaterialAlertDialogBuilder(activity)
@@ -309,69 +317,13 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         }
     }
 
-    private fun learn(contact: MemoryStorage.Contact) {
-        if (busy) return
-        setBusy(true)
-        status("正在整理 ${contact.label} 的口吻…", R.color.status_info)
-        scope.launch {
-            try {
-                val style = withContext(Dispatchers.IO) { VoiceStyleStudy.learn(activity, contact.key) }
-                status("已更新口吻：${style.take(60)}${if (style.length > 60) "…" else ""}", R.color.status_success)
-                records = withContext(Dispatchers.IO) { MemoryStorage.contacts(activity, mode) }
-                render()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                status(e.message ?: "整理失败，请重试。", R.color.status_error)
-            } finally {
-                setBusy(false)
-            }
-        }
-    }
-
-    /** The settings page can process its local queue. Chat history is available inside the open chat. */
-    private fun learnProfile(contact: MemoryStorage.Contact) {
-        if (busy) return
-        setBusy(true)
-        status("正在整理 ${contact.label} 的用户档案…", R.color.status_info)
-        scope.launch {
-            try {
-                val queued = withContext(Dispatchers.IO) {
-                    if (MemoryStorage.pendingDetails(activity, contact.key, LearningTrack.PROFILE).isEmpty()) false
-                    else { ContactLearning.flush(activity, contact.key, LearningTrack.PROFILE); true }
-                }
-                records = withContext(Dispatchers.IO) { MemoryStorage.contacts(activity, mode) }
-                render()
-                status(if (queued) "已开始整理档案。" else "档案队列为空。可在聊天的「帮我回」面板选择最近记录。", R.color.status_info)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                status("整理失败，请重试。", R.color.status_error)
-            } finally {
-                setBusy(false)
-            }
-        }
-    }
-
     private fun show(contact: MemoryStorage.Contact) {
-        if (mode == LearningTrack.STYLE) {
-            val style = contact.ownStyle.trim()
-            MaterialAlertDialogBuilder(activity)
-                .setTitle(contact.label + " 的口吻")
-                .setMessage(style.ifEmpty { "还没有整理出口吻。进入这个聊天积累一些本人文字后，点「整理口吻」。" })
-                .setPositiveButton("关闭", null)
-                .show()
-            return
-        }
-        val facts = contact.book.facts.values.sortedByDescending { it.time }
-        val body = if (facts.isEmpty()) "还没有整理出档案。" else facts.joinToString("\n\n") { fact ->
-            "${fact.topic}：${fact.text}"
-        }.take(6000)
-        MaterialAlertDialogBuilder(activity)
-            .setTitle(contact.label + " 的用户档案（${facts.size} 条）")
-            .setMessage(body)
-            .setPositiveButton("关闭", null)
-            .show()
+        val track = mode
+        val title = contact.label + if (track == LearningTrack.STYLE) " 的口吻" else " 的用户档案"
+        contactEditor?.dismiss()
+        contactEditor = ContactEditorUi(activity, scope, { mode == track && !activity.isDestroyed }, store = { method, args ->
+            withContext(Dispatchers.IO) { MemoryStorage.edit(activity, contact.key, method, args) }
+        }, onSaved = ::onShown).also { it.show(track, title) }
     }
 
     private fun confirmClearAll() {
@@ -418,10 +370,10 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     private fun time(value: Long): String = if (value <= 0) "尚未整理" else
         java.text.DateFormat.getDateTimeInstance().format(java.util.Date(value))
 
-    private fun button(text: String, click: () -> Unit) =
+    private fun button(text: String, click: (TextView) -> Unit) =
         MaterialButton(activity, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
             this.text = text; isAllCaps = false; minHeight = dp(44)
-            setOnClickListener { if (!busy) click() }
+            setOnClickListener { if (!busy) click(this) }
         }
 
     private fun label(text: String, size: Float, color: Int) = TextView(activity).apply {

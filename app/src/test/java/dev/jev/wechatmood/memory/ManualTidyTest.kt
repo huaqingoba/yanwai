@@ -8,6 +8,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.sql.DriverManager
+import java.nio.ByteBuffer
 
 class ManualTidyTest {
     private fun sample(id: Long, text: String = "消息$id") = ContactSample(
@@ -183,5 +184,69 @@ class ManualTidyTest {
         assertEquals(200, threshold())
         prefs["shared_learn_threshold"] = 50
         assertEquals(50, threshold())
+    }
+
+    @Test fun allThresholdRoundTripsAndDrainsTheWholeAvailableQueue() {
+        val all = ContactLearning.sharedThreshold(mapOf("shared_learn_threshold" to 0, "learning_threshold" to 50)::get)
+        assertEquals(ConversationQueue.ALL_THRESHOLD, all)
+        assertEquals("自动整理条数:全部", ConversationQueue.thresholdLabel(all))
+        assertEquals(listOf(10, 20, 30, 35, 50, 100, 200, all), ConversationQueue.thresholdOptions(35))
+        assertEquals(10, ContactLearning.sharedThreshold(mapOf("learning_threshold" to 0)::get))
+        assertFalse(ConversationQueue().ready(0, all))
+        assertTrue(ConversationQueue(pending = listOf(sample(1))).ready(0, all))
+        val backlog = (1L..350).map { sample(it) }
+        val started = ConversationQueue().append(350, backlog).started(all)
+        val arrived = started.append(351, listOf(sample(351)))
+        assertEquals(backlog, arrived.batch(all).samples)
+        val first = arrived.batch(all).copy(samples = backlog.take(25))
+        val rest = ConversationQueue.read(arrived.finished(first).json()).started(all)
+        assertEquals(backlog.drop(25), rest.batch(all).samples)
+        val last = rest.finished(rest.batch(all)).started(all)
+        assertEquals(listOf(sample(351)), last.batch(all).samples)
+        assertFalse(last.finished(last.batch(all)).ready(0, all))
+    }
+
+    @Test fun allChatCountIncludesHistoryOutsidePendingAndMatchesTheSelection() {
+        val queue = ConversationQueue().append(1250, listOf(sample(3, "队列原文"), sample(1250)))
+        val pending = queue.flush(0)
+        assertEquals(setOf(3L, 1250L), pending.manualIds)
+        withHistory((1L..1240).map { message(it, 1) }) { db ->
+            for (track in LearningTrack.entries) {
+                val reserved = setOf(1239L)
+                val history = TidyHistoryReader.read("chat", track, ManualTidy.ALL_HISTORY_LIMIT, reserved, db, FilledReplyEvidence(), { null })
+                val menuIds = ManualTidy.newestIds(pending.manualIds, history.rows.map { it.sent.id }, ManualTidy.ALL_HISTORY_LIMIT)
+                val work = ManualTidy.select(pending, history.rows, ManualTidy.ALL_HISTORY_LIMIT, reserved)
+                assertEquals(1240, work.count)
+                assertEquals(menuIds.toList(), menuIds.sortedDescending())
+                val batch = work.batch(20)
+                assertEquals(menuIds, batch.messages().map { it.id }.toSet())
+                assertEquals(work.count, batch.messages().size)
+                assertEquals("队列原文", batch.messages().single { it.id == 3L }.text)
+                assertFalse(1239L in menuIds)
+            }
+        }
+    }
+
+    @Test fun allChatHistoryCapsTheMergedSelectionAtTheNewest5000Ids() {
+        val limit = ManualTidy.ALL_HISTORY_LIMIT
+        withHistory((1L..5_100).map { message(it) }) { db ->
+            val history = TidyHistoryReader.read("chat", LearningTrack.PROFILE, limit, emptySet(), db, FilledReplyEvidence(), { null })
+            assertEquals((5_100L downTo 101).toList(), history.rows.map { it.sent.id })
+            val queue = ConversationQueue().append(5_101, listOf(sample(1), sample(2_500), sample(5_101))).flush(limit)
+            val work = ManualTidy.select(queue, history.rows, limit, emptySet())
+            assertEquals(limit, work.count)
+            assertEquals(setOf(2_500L, 5_101L), work.queue.manualIds)
+            assertEquals((102L..5_101).toSet(), work.batch(20).messages().map { it.id }.toSet())
+        }
+    }
+
+    @Test fun indexedHistoryTransferReadsLargeSelectionsAndLegacyJson() {
+        val rows = (1L..1_240).map { sample(it, "第 $it 条\n带引号的原文“🙂”") }
+        val json = rows.map { it.json().toString() }
+        fun bytes(lines: List<String>) = ByteBuffer.wrap(lines.joinToString(",", "[", "]").toByteArray())
+        val sizes = json.map { it.toByteArray().size }.toIntArray()
+        assertEquals(rows, TidyHistoryTransfer.decode(bytes(json), sizes))
+        assertEquals(rows.take(20), TidyHistoryTransfer.decode(bytes(json.take(20)), null))
+        assertThrows(IllegalArgumentException::class.java) { TidyHistoryTransfer.decode(bytes(json), sizes.copyOf(20)) }
     }
 }

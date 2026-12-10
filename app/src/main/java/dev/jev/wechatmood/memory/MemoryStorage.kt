@@ -14,6 +14,7 @@ import org.json.JSONObject
 /** All read-modify-write operations on contact documents use the same lock in the module process. */
 object MemoryStorage {
     const val FILE = "conversation_memory_v1"
+    const val STYLE_MAX_CHARS = 600
     private const val SINCE = "contact_learning_since"
     private const val LAST_EPOCH = "contact_learning_epoch"
     private const val LEGACY_CAPTURE = "captureSince"
@@ -71,7 +72,7 @@ object MemoryStorage {
     }
 
     internal fun save(ctx: Context, key: String, row: JSONObject) {
-        check(prefs(ctx).edit().putString(key, encodeRow(row, since(ctx))).commit())
+        check(prefs(ctx).edit().putString(key, encodeRow(row, since(ctx))).commit()) { "写入本地存储失败" }
     }
     internal fun book(row: JSONObject) = MemoryBook.read(row.optString("book").takeIf { it.isNotEmpty() })
 
@@ -146,7 +147,7 @@ object MemoryStorage {
     }
 
     internal fun applyStyleUpdate(row: JSONObject, text: String?) {
-        val cleaned = text?.trim()?.take(600).orEmpty()
+        val cleaned = text?.trim()?.take(STYLE_MAX_CHARS).orEmpty()
         row.remove("peerStyle")
         if (cleaned.isEmpty()) {
             row.remove("ownStyle")
@@ -218,12 +219,52 @@ object MemoryStorage {
     @Synchronized fun correct(ctx: Context, contact: String, expected: MemoryFact, text: String?): Boolean {
         val row = row(ctx, contact) ?: return false
         val book = book(row)
-        if (book.facts[expected.key] != expected) return false
-        if (text == null) book.forget(expected.key) else {
-            require(text.isNotBlank() && text.trim().length <= 120)
-            book.facts[expected.key] = expected.copy(text = text.trim(), manual = true)
-        }
+        if (!book.correct(listOf(FactEdit(expected, text)))) return false
         return prefs(ctx).edit().putString(contact, encodeRow(row.put("book", book.json()), since(ctx))).commit()
+    }
+
+    internal fun editStyle(row: JSONObject, expected: String, text: String): String {
+        check(row.optString("ownStyle") == expected) { "口吻已更新，请重新查看后再保存" }
+        val value = text.trim()
+        require(value.length <= STYLE_MAX_CHARS) { "口吻最多 $STYLE_MAX_CHARS 字" }
+        if (value != expected) applyStyleUpdate(row, value)
+        return row.optString("ownStyle")
+    }
+
+    @Synchronized internal fun dispatchEdit(ctx: Context, uid: Int, account: String?, method: String, args: Bundle): Bundle {
+        check(enabled(ctx)) { "请先打开「口吻与档案」总开关" }
+        val talker = requireNotNull(args.getString("talker"))
+        return edit(ctx, key(uid, account, talker), method, args) {
+            ContactLearning.newContact(uid, requireNotNull(account), talker, args)
+        }
+    }
+
+    @Synchronized internal fun edit(ctx: Context, key: String, method: String, args: Bundle,
+        newRow: () -> JSONObject? = { null }): Bundle {
+        val row = row(ctx, key) ?: newRow() ?: error("聊天记录已移除，请刷新列表")
+        return Bundle().apply {
+            when (method) {
+                "memory_edit_get" -> when (LearningTrack.valueOf(requireNotNull(args.getString("track")))) {
+                    LearningTrack.STYLE -> putString("style", row.optString("ownStyle"))
+                    LearningTrack.PROFILE -> putString("facts", JSONArray(book(row).facts.values.map { it.json() }).toString())
+                }
+                "memory_style_save" -> {
+                    val value = editStyle(row, requireNotNull(args.getString("expected")), requireNotNull(args.getString("text")))
+                    save(ctx, key, row)
+                    putString("style", value)
+                }
+                "memory_facts_save" -> {
+                    val changes = JSONArray(requireNotNull(args.getString("edits")))
+                    val book = book(row)
+                    check(book.correct((0 until changes.length()).map { FactEdit.read(changes.getJSONObject(it)) })) {
+                        "有档案已更新或删除，请重新查看后再保存"
+                    }
+                    save(ctx, key, row.put("book", book.json()))
+                    putBoolean("saved", true)
+                }
+                else -> error("未知的编辑操作")
+            }
+        }
     }
 
     @Synchronized fun dispatch(ctx: Context, uid: Int, method: String, account: String?, extras: Bundle?): Bundle {

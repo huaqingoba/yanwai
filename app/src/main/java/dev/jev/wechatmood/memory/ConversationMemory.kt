@@ -42,6 +42,23 @@ internal fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject
 internal fun JSONArray.ids() = (0 until length()).map { getLong(it) }
 data class MemoryChange(val fact: MemoryFact, val remove: Boolean = false)
 
+internal data class FactEdit(val expected: MemoryFact, val text: String?) {
+    val replacement: MemoryFact? get() {
+        val value = text?.trim() ?: return null
+        if (value == expected.text) return expected
+        return expected.copy(text = value, manual = true)
+    }
+    fun json() = JSONObject().put("expected", expected.json()).put("text", text ?: JSONObject.NULL)
+
+    companion object {
+        const val MAX_CHARS = 120
+        fun read(row: JSONObject): FactEdit {
+            val text = row.get("text")
+            return FactEdit(MemoryFact.read(row.getJSONObject("expected")), if (text == JSONObject.NULL) null else text as String)
+        }
+    }
+}
+
 /** One document per verified contact. A fresh copy is read inside the store lock for every write. */
 class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
     val retired: MutableMap<String, Long> = mutableMapOf(), val seen: MutableSet<Long> = linkedSetOf()) {
@@ -52,6 +69,21 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
     }
 
     private fun evidenceKey(fact: MemoryFact) = AnalysisCacheKey.digest("forgotten-source", fact.messageId.toString())
+
+    internal fun correct(edits: List<FactEdit>): Boolean {
+        require(edits.isNotEmpty() && edits.distinctBy { it.expected.key }.size == edits.size)
+        if (edits.any { facts[it.expected.key] != it.expected }) return false
+        for (edit in edits) {
+            require(edit.text == null || edit.text.trim().length in 1..FactEdit.MAX_CHARS) {
+                "档案内容需为 1～${FactEdit.MAX_CHARS} 字，移除条目请点「删除」"
+            }
+        }
+        for (edit in edits) {
+            val value = edit.replacement
+            if (value == null) forget(edit.expected.key) else facts[value.key] = value
+        }
+        return true
+    }
 
     fun apply(changes: List<MemoryChange>, checked: List<Long>) {
         // Multiple facts may come from the same message. Mark it processed only after the entire batch.

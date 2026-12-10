@@ -6,6 +6,7 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.memory.LearningTrack
+import dev.jev.wechatmood.memory.MemoryStorage
 import dev.jev.wechatmood.memory.TidyHistoryReader
 import dev.jev.wechatmood.reply.FilledReplyEvidence
 import dev.jev.wechatmood.reply.ReplyContext
@@ -182,21 +183,36 @@ object ReplyDatabaseHistory {
 
     internal suspend fun loadForTidy(ctx: Context, page: MessageSniffer.ReplyPage, account: String, track: LearningTrack,
         limit: Int, reserved: Set<Long>): TidyHistoryReader.Result = withContext(Dispatchers.IO) {
-        val active = coroutineContext
+        if (replyAccount(page.context) != account) return@withContext TidyHistoryReader.Result(emptyList(), false)
+        readTidy(ctx, account, page.context.talker, track, limit, reserved, page.records)
+    }
+
+    /** A settings-page contact carries the full UID/account/talker document key, including on older installs. */
+    internal suspend fun loadForContact(ctx: Context, key: String, talker: String, track: LearningTrack,
+        limit: Int, reserved: Set<Long>): TidyHistoryReader.Result = withContext(Dispatchers.IO) {
+        val databases = synchronized(this@ReplyDatabaseHistory) { handles.mapNotNull { it.get() } }
+        val account = databases.mapNotNull { runCatching { scope(it) }.getOrNull() }.distinct().singleOrNull {
+            MemoryStorage.key(android.os.Process.myUid(), it, talker) == key
+        } ?: return@withContext TidyHistoryReader.Result(emptyList(), false)
+        readTidy(ctx, account, talker, track, limit, reserved, emptyList())
+    }
+
+    private suspend fun readTidy(ctx: Context, account: String, talker: String, track: LearningTrack,
+        limit: Int, reserved: Set<Long>, visibleRecords: List<MessageMetadata>): TidyHistoryReader.Result {
+        val active = kotlinx.coroutines.currentCoroutineContext()
         var best = TidyHistoryReader.Result(emptyList(), false)
-        if (replyAccount(page.context) != account) return@withContext best
         val databases = synchronized(this@ReplyDatabaseHistory) { handles.mapNotNull { it.get() } }
             .filter { runCatching { scope(it) }.getOrNull() == account }
         for (db in databases) {
-            val result = TidyHistoryReader.read(page.context.talker, track, limit, reserved,
+            val result = TidyHistoryReader.read(talker, track, limit, reserved,
                 source(db, limit) { active.ensureActive() }, FilledReplyEvidence.snapshot(ctx, account),
                 { voice -> storedTranscript(db, voice) }) { active.ensureActive() }.including(best.rows, limit)
-            if (result.available) return@withContext result
+            if (result.available) return result
             best = result
         }
-        val visible = TidyHistoryReader.samples(page.context.talker, track, page.records, reserved,
+        val visible = TidyHistoryReader.samples(talker, track, visibleRecords, reserved,
             FilledReplyEvidence.snapshot(ctx, account)) { voice -> databases.firstNotNullOfOrNull { storedTranscript(it, voice) } }
-        best.including(visible, limit)
+        return best.including(visible, limit)
     }
 
     suspend fun load(loaded: ReplyContext, limit: Int = ReplyContext.MAX_MESSAGES): ReplyContext = withContext(Dispatchers.IO) {

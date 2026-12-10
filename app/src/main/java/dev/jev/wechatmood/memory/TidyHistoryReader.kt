@@ -14,7 +14,7 @@ internal object TidyHistoryReader {
 
     fun read(talker: String, track: LearningTrack, limit: Int, reserved: Set<Long>, source: ReplyHistoryQuery,
         fills: FilledReplyEvidence, voiceText: (VoiceSource) -> String?, checkActive: () -> Unit = {}): Result {
-        require(limit in 1..ManualTidy.MAX_MESSAGES)
+        require(limit in 1..ManualTidy.ALL_HISTORY_LIMIT)
         val pageSize = minOf(100, limit)
         val eligible = if (track == LearningTrack.STYLE) "type = 1 AND isSend = 1 AND msgSvrId != 0"
             else "type IN (1, 34) AND (isSend = 0 OR (isSend = 1 AND msgSvrId != 0))"

@@ -180,8 +180,14 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
 
     val paused: Boolean get() = failures >= MAX_AUTO_FAILURES
 
-    fun hasWork(threshold: Int = MIN_THRESHOLD) = manualIds.isNotEmpty() || pending.size >= threshold || (flushUntil > 0 &&
-        (pending.firstOrNull()?.sent?.id?.let { it <= flushUntil } == true || supplement.isNotEmpty()))
+    fun hasWork(threshold: Int = MIN_THRESHOLD): Boolean {
+        if (manualIds.isNotEmpty()) return true
+        if (threshold == ALL_THRESHOLD) return pending.isNotEmpty() || supplement.isNotEmpty()
+        return pending.size >= threshold || (flushUntil > 0 &&
+            (pending.firstOrNull()?.sent?.id?.let { it <= flushUntil } == true || supplement.isNotEmpty()))
+    }
+
+    private fun batchSize(threshold: Int) = if (threshold == ALL_THRESHOLD) pending.size else threshold
 
     fun hasAutoWork(threshold: Int = MIN_THRESHOLD, hasManualHistory: Boolean = false, allowAutomatic: Boolean = true) =
         !paused && (hasManualHistory || if (allowAutomatic) hasWork(threshold) else manualIds.isNotEmpty())
@@ -191,12 +197,12 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
 
     fun started(threshold: Int = MIN_THRESHOLD, hasManualHistory: Boolean = false) =
         copy(flushUntil = if (flushUntil > 0 || manualIds.isNotEmpty() || hasManualHistory)
-            flushUntil else pending.getOrNull(threshold - 1)?.sent?.id ?: 0,
+            flushUntil else pending.getOrNull(batchSize(threshold) - 1)?.sent?.id ?: 0,
             status = "正在整理")
 
     fun batch(threshold: Int = MIN_THRESHOLD): ContactBatch {
         if (manualIds.isEmpty()) return ContactBatch(
-            pending.take(threshold).takeWhile { flushUntil == 0L || it.sent.id <= flushUntil }, supplement)
+            pending.take(batchSize(threshold)).takeWhile { flushUntil == 0L || it.sent.id <= flushUntil }, supplement)
         // A legacy row can contain three messages. Count and submit each selected ID exactly once.
         val originals = pending.associateBy { it.sent.id }
         val selected = ContactBatch(pending, supplement).messages().filter { it.id in manualIds }.map { message ->
@@ -290,8 +296,13 @@ internal data class ConversationQueue(val cursor: Long = 0, val pending: List<Co
         /** 面板可选的最低阈值：10 条也算一次有效整理，不再被 MIN_THRESHOLD 抬回 20。 */
         const val LOWEST_THRESHOLD = 10
         const val MAX_THRESHOLD = 200
+        const val ALL_THRESHOLD = 0
         /** 面板「条数」菜单的选项（口吻 / 档案两条轨道共用）。 */
-        val THRESHOLD_OPTIONS = listOf(10, MIN_THRESHOLD, 30, 50, 100, MAX_THRESHOLD)
+        val THRESHOLD_OPTIONS = listOf(10, MIN_THRESHOLD, 30, 50, 100, MAX_THRESHOLD, ALL_THRESHOLD)
+        fun thresholdOptions(current: Int?) =
+            (THRESHOLD_OPTIONS + listOfNotNull(current)).distinct().filter { it != ALL_THRESHOLD }.sorted() + ALL_THRESHOLD
+        fun thresholdOption(value: Int) = if (value == ALL_THRESHOLD) "全部" else "$value 条"
+        fun thresholdLabel(value: Int) = if (value == ALL_THRESHOLD) "自动整理条数:全部" else "每 $value 条自动整理"
         const val MAX_AUTO_FAILURES = 4
         private fun readReceipts(row: JSONObject): Map<Long, Long> {
             val result = mutableMapOf<Long, Long>()

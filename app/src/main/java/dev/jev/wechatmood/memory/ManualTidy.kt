@@ -38,6 +38,7 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
 
     companion object {
         const val MAX_MESSAGES = 500
+        const val ALL_HISTORY_LIMIT = 5000
         val OPTIONS = listOf(10, 20, 50, 100)
 
         fun read(queue: ConversationQueue, row: JSONObject, track: LearningTrack) = ManualTidy(queue,
@@ -45,10 +46,13 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
 
         /** The queue has already frozen up to limit outstanding IDs, excluding any active request. */
         fun select(queue: ConversationQueue, history: List<ContactSample>, limit: Int, inFlight: Set<Long>): ManualTidy {
-            require(limit in 1..MAX_MESSAGES)
+            require(limit in 1..ALL_HISTORY_LIMIT)
             val extra = history.distinctBy { it.sent.id }.filter { it.sent.id !in queue.manualIds && it.sent.id !in inFlight }
-            val newest = (queue.manualIds + extra.map { it.sent.id }).sortedDescending().take(limit).toSet()
+            val newest = newestIds(queue.manualIds, extra.map { it.sent.id }, limit)
             return ManualTidy(queue.copy(manualIds = queue.manualIds.intersect(newest)), extra.filter { it.sent.id in newest })
         }
+
+        fun newestIds(queued: Set<Long>, history: List<Long>, limit: Int): Set<Long> =
+            (queued + history).sortedDescending().take(limit).toSet()
     }
 }

@@ -64,6 +64,8 @@ class SettingsProvider : ContentProvider() {
                     result
                 }
                 "memory_read" -> dev.jev.wechatmood.memory.MemoryStorage.dispatch(ctx, caller, method, arg, extras)
+                "memory_edit_get", "memory_style_save", "memory_facts_save" ->
+                    dev.jev.wechatmood.memory.MemoryStorage.dispatchEdit(ctx, caller, arg, method, requireNotNull(extras))
                 // 面板「整理」：队列不足时先回传历史补读请求，再提交本次实际选中的消息。
                 "memory_flush" -> dev.jev.wechatmood.memory.ContactLearning.dispatchFlush(ctx, caller, arg, extras)
                 // 面板「清空」：落到模块进程后仍然由 MemoryStorage.clear 执行，只清这一条轨道。

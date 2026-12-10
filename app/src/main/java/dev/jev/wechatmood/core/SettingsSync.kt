@@ -10,7 +10,7 @@ import androidx.core.content.ContextCompat
 /** Push complete settings to the running host without keeping the settings app alive. */
 object SettingsSync {
     private const val ACTION = "dev.jev.wechatmood.SETTINGS_CHANGED"
-    private const val PERMISSION = "dev.jev.wechatmood.permission.SYNC_SETTINGS"
+    internal const val PERMISSION = "dev.jev.wechatmood.permission.SYNC_SETTINGS"
     private const val EXTRA = "config"
     private var registered = false
 
@@ -24,6 +24,7 @@ object SettingsSync {
         // The permission here restricts the SENDER to the signed module app, not WeChat.
         ContextCompat.registerReceiver(context, receiver, IntentFilter(ACTION), PERMISSION, null,
             ContextCompat.RECEIVER_EXPORTED)
+        dev.jev.wechatmood.memory.SettingsTidyHistory.registerHost(context)
         registered = true
     }
 

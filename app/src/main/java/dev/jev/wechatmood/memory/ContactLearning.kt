@@ -2,7 +2,6 @@ package dev.jev.wechatmood.memory
 
 import android.content.Context
 import android.os.Bundle
-import android.os.SharedMemory
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.reply.ReplyHttpClient
@@ -38,7 +37,7 @@ object ContactLearning {
     private val runs = mutableMapOf<String, Run>()
     private var historyGeneration = UUID.randomUUID()
     private const val THRESHOLD_KEY = "shared_learn_threshold"
-    private val thresholdKeys = listOf(THRESHOLD_KEY, "style_learn_threshold", "style_learning_threshold",
+    private val legacyThresholdKeys = listOf("style_learn_threshold", "style_learning_threshold",
         "profile_learn_threshold", "profile_learning_threshold", "learning_threshold")
 
     internal fun threshold(ctx: Context): Int {
@@ -47,13 +46,17 @@ object ContactLearning {
     }
 
     /** The old drawer displayed the style value. Preserve it first when the two settings differed. */
-    internal fun sharedThreshold(read: (String) -> Int?) =
-        (thresholdKeys.firstNotNullOfOrNull(read) ?: ConversationQueue.MIN_THRESHOLD)
+    internal fun sharedThreshold(read: (String) -> Int?): Int {
+        val shared = read(THRESHOLD_KEY)
+        if (shared == ConversationQueue.ALL_THRESHOLD) return shared
+        return (shared ?: legacyThresholdKeys.firstNotNullOfOrNull(read) ?: ConversationQueue.MIN_THRESHOLD)
             .coerceIn(ConversationQueue.LOWEST_THRESHOLD, ConversationQueue.MAX_THRESHOLD)
+    }
 
     /** 宿主面板写阈值：立即落盘并让新阈值参与已有队列的再判定，不用等下一次采集。 */
     internal fun storeThreshold(ctx: Context, value: Int): Int = synchronized(MemoryStorage) {
-        val clamped = value.coerceIn(ConversationQueue.LOWEST_THRESHOLD, ConversationQueue.MAX_THRESHOLD)
+        val clamped = if (value == ConversationQueue.ALL_THRESHOLD) value else
+            value.coerceIn(ConversationQueue.LOWEST_THRESHOLD, ConversationQueue.MAX_THRESHOLD)
         val prefs = MemoryStorage.prefs(ctx)
         check(prefs.edit().putInt(THRESHOLD_KEY, clamped).commit())
         resume(ctx)
@@ -193,7 +196,7 @@ object ContactLearning {
             result(after, true)
         }
 
-    private fun newContact(uid: Int, account: String, talker: String, args: Bundle) = JSONObject()
+    internal fun newContact(uid: Int, account: String, talker: String, args: Bundle) = JSONObject()
         .put("talker", talker).put("account", AnalysisCacheKey.digest(uid.toString(), account).take(8))
         .put("name", args.getString("name").orEmpty().take(64)).apply {
             for (track in LearningTrack.entries) put(track.captureField, 0L)
@@ -250,46 +253,64 @@ object ContactLearning {
     /** First try the queue. A short selection requests history from the verified host before starting any work. */
     fun dispatchFlush(ctx: Context, uid: Int, account: String?, extras: Bundle?): Bundle {
         val args = extras ?: Bundle()
-        return TidyHistoryTransfer.open(args).use { region -> flushSelection(ctx, uid, account, args, region) }
+        return TidyHistoryTransfer.open(args).use { region ->
+            val talker = args.getString("talker")
+            val key = runCatching { MemoryStorage.key(uid, account, talker) }.getOrNull()
+                ?: return flushResult(false, "无法定位这个聊天")
+            val track = LearningTrack.entries.firstOrNull { it.name == args.getString("track") } ?: LearningTrack.PROFILE
+            flushSelection(ctx, key, track, args, { newContact(uid, requireNotNull(account), requireNotNull(talker), args) }) {
+                TidyHistoryTransfer.read(region, args)
+            }
+        }
     }
 
-    private fun flushSelection(ctx: Context, uid: Int, account: String?, args: Bundle,
-        region: SharedMemory?): Bundle = synchronized(MemoryStorage) {
-        val talker = args.getString("talker")
-        val track = LearningTrack.entries.firstOrNull { it.name == args.getString("track") } ?: LearningTrack.PROFILE
-        fun result(started: Boolean, reason: String = "", count: Int = 0) = Bundle().apply {
-            putBoolean("started", started); putString("reason", reason); putInt("count", count)
-        }
+    private fun flushResult(started: Boolean, reason: String = "", count: Int = 0) = Bundle().apply {
+        putBoolean("started", started); putString("reason", reason); putInt("count", count)
+    }
+
+    internal fun flushSelection(ctx: Context, key: String, track: LearningTrack, args: Bundle,
+        newRow: () -> JSONObject? = { null }, readHistory: () -> List<ContactSample>): Bundle = synchronized(MemoryStorage) {
         val limit = args.getInt("limit", 0)
         val recent = args.getBoolean("recent")
-        if (limit < 0 || (recent && limit !in 1..ManualTidy.MAX_MESSAGES))
-            return@synchronized result(false, "请输入 1～${ManualTidy.MAX_MESSAGES} 的整数")
+        val allHistory = args.getBoolean("allHistory")
+        val validLimit = when {
+            allHistory -> recent && limit == ManualTidy.ALL_HISTORY_LIMIT
+            recent -> limit in 1..ManualTidy.MAX_MESSAGES
+            else -> limit >= 0
+        }
+        if (!validLimit)
+            return@synchronized flushResult(false, "整理条数无效")
         val since = MemoryStorage.since(ctx)
-        if (since == 0L) return@synchronized result(false, "总开关未开启")
+        if (since == 0L) return@synchronized flushResult(false, "总开关未开启")
         val epoch = "$since/$historyGeneration"
-        if (args.containsKey("historyEpoch") && args.getString("historyEpoch") != epoch)
-            return@synchronized result(false, "整理状态已变化，请重新选择条数")
-        if (talker.isNullOrBlank()) return@synchronized result(false, "联系人未知，请重新打开面板")
-        val key = runCatching { MemoryStorage.key(uid, account, talker) }.getOrNull()
-            ?: return@synchronized result(false, "无法定位这个聊天")
-        val row = MemoryStorage.row(ctx, key) ?: newContact(uid, requireNotNull(account), talker, args)
+        if (listOf("historyEpoch", "menuEpoch").any { args.containsKey(it) && args.getString(it) != epoch })
+            return@synchronized flushResult(false, "整理状态已变化，请重新选择条数")
+        val row = MemoryStorage.row(ctx, key) ?: newRow() ?: return@synchronized flushResult(false, "聊天记录已移除")
         val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
         val active = runs[jobKey(key, track)]
         if ((queue.manualIds.isNotEmpty() || row.has(track.historyField)) && active != null)
-            return@synchronized result(false, "上一次手动整理正在进行")
+            return@synchronized flushResult(false, "上一次手动整理正在进行")
         val reserved = active?.inFlight?.messages()?.mapTo(mutableSetOf()) { it.id }.orEmpty()
-        val next = queue.flush(limit, reserved)
         fun requestHistory() = Bundle().apply {
             putString("historyEpoch", epoch)
             putLongArray("reserved", reserved.toLongArray())
         }
-        if (recent && next.manualIds.size < limit && !args.containsKey("historyEpoch")) return@synchronized requestHistory()
-        val history = if (recent) TidyHistoryTransfer.read(region) else emptyList()
+        if (args.getBoolean("preview")) return@synchronized requestHistory().apply {
+            putLongArray("queued", queue.flush(ManualTidy.ALL_HISTORY_LIMIT, reserved).manualIds.toLongArray())
+        }
+        val next = queue.flush(limit, reserved)
+        if (recent && (allHistory || next.manualIds.size < limit) && !args.containsKey("historyEpoch"))
+            return@synchronized requestHistory()
+        if (allHistory && args.getBoolean("historyUnavailable"))
+            return@synchronized flushResult(false, "聊天历史暂不可用，可以选择「全部待整理」")
+        val history = if (recent) readHistory() else emptyList()
         val work = if (recent) ManualTidy.select(next, if (track == LearningTrack.STYLE) styleOnlyRows(history) else history,
             limit, reserved) else ManualTidy(next, emptyList())
         // An automatic request may have reserved some of the newest IDs during the host read.
         if (recent && work.needsOlderHistory(limit, history, reserved)) return@synchronized requestHistory()
-        if (work.count == 0) return@synchronized result(false, when {
+        if (allHistory && args.containsKey("expectedCount") && args.getInt("expectedCount") != work.count)
+            return@synchronized flushResult(false, "可用记录已变为 ${work.count} 条，请重新选择")
+        if (work.count == 0) return@synchronized flushResult(false, when {
             args.getBoolean("historyUnavailable") -> "本机聊天历史暂时读不到，请稍后重试"
             reserved.isNotEmpty() -> "这个聊天的可用消息正在整理中"
             limit > 0 -> "这个聊天最近 ${limit} 条里没有可整理的内容"
@@ -298,7 +319,7 @@ object ContactLearning {
         work.saveHistory(row, track)
         save(ctx, key, row, track, work.queue)
         startIfReady(ctx.applicationContext, key, track, since, row, work.queue, allowAutomatic = false)
-        result(true, count = work.count)
+        flushResult(true, count = work.count)
     }
 
     /** Old hosts read the two track keys in the response. Both now use the same setting. */
@@ -446,7 +467,8 @@ object ContactLearning {
                         else "")
                 } else {
                     val facts = MemoryStorage.book(row).facts.values.toList()
-                    if (insights.ownStyle.isNotBlank() && !MemoryTurn.repeatsProfileInStyle(insights.ownStyle, facts)) {
+                    if (row.optString("ownStyle") == task.own && insights.ownStyle.isNotBlank() &&
+                        !MemoryTurn.repeatsProfileInStyle(insights.ownStyle, facts)) {
                         row.put("ownStyle", insights.ownStyle)
                     }
                     val newSamples = processed.messages()
