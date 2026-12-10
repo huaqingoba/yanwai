@@ -213,6 +213,34 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val preferenceRow = LinearLayout(activity)
         preferenceRow.addView(effortButton, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
         preferenceRow.addView(variantButton, LinearLayout.LayoutParams(0, -2, 1f))
+
+        // 口吻 / 用户档案：面板顶部第三行，查看当前聊天已积累的内容。
+        val styleButton = action("我的口吻 ▾")
+        val profileButton = action("用户档案 ▾")
+        listOf(styleButton, profileButton).forEach { it.textSize = 13f; it.setPadding(dp(8), dp(6), dp(8), dp(6)) }
+        val thirdRow = LinearLayout(activity)
+        thirdRow.addView(styleButton, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        thirdRow.addView(profileButton, LinearLayout.LayoutParams(0, -2, 1f))
+        results.addView(thirdRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
+        styleButton.setOnClickListener {
+            val style = runCatching {
+                dev.jev.wechatmood.memory.HostVoiceStyle.read(activity, owner.account, owner.talker)
+            }.getOrNull().orEmpty()
+            android.app.AlertDialog.Builder(activity)
+                .setTitle("我的口吻")
+                .setMessage(if (style.isBlank())
+                    "还没有积累到口吻。先在模块 App 打开「口吻与档案」总开关，并在该聊天开启积累；聊满 20 条会自动整理。"
+                else style)
+                .setPositiveButton("好", null).show()
+        }
+        profileButton.setOnClickListener {
+            android.app.AlertDialog.Builder(activity)
+                .setTitle("用户档案")
+                .setMessage("档案在模块 App 里查看与整理：设置 → 回复与话题 → 口吻与档案 → 用户档案。" +
+                    "\n\n需要先打开总开关，并在该聊天点「开始积累」。")
+                .setPositiveButton("好", null).show()
+        }
         results.addView(preferenceRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
         effortButton.setOnClickListener {
