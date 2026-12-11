@@ -331,7 +331,7 @@ class TidyRecoveryTest {
                 ConversationBatchProtocol.extract(client, actual, request, emptyList(), track, singleAttempt = true, wait = {})
             }.exceptionOrNull()
             assertNotNull(error)
-            assertEquals(4, server.requestCount)
+            assertEquals(error?.stackTraceToString(), 4, server.requestCount)
             assertEquals(before, row.toString())
             val failure = plan.failure(row, track, "服务暂不可用")
             assertEquals("已完成 6/10 批，第 7 批（1 条）失败（服务暂不可用）", failure)

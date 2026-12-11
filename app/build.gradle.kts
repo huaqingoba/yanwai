@@ -29,7 +29,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -71,9 +72,7 @@ dependencies {
     compileOnly(libs.xposed.api)
 
     // 钉住 androidx 的传递依赖版本。
-    // YukiHookAPI 会带进较新的 androidx（core-ktx 1.17 / appcompat 1.7.1），
-    // 那些要求 compileSdk 36+ 与 AGP 8.9.1+；而 compileSdk 37 对应的
-    // platforms;android-37 在 Google 的 SDK 仓库里还不存在，拉不起来。
+    // 较新的 androidx 要求 compileSdk 36+ 与 AGP 8.9.1+。
     // 用 constraints 固定到与 compileSdk 35 兼容的版本，避免构建被传递依赖顶掉。
     constraints {
         implementation("androidx.core:core-ktx") {
@@ -98,8 +97,6 @@ dependencies {
         }
     }
 
-    implementation(libs.yukihookapi.api)
-
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
@@ -114,7 +111,15 @@ dependencies {
     testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     // Exercise the same cache SQL against a real on-disk database on the JVM.
-    testImplementation("org.xerial:sqlite-jdbc:3.46.1.0")
+    testImplementation("org.xerial:sqlite-jdbc:3.46.1.0") {
+        exclude(group = "org.slf4j", module = "slf4j-api")
+    }
+    // Reuse Gradle's bundled ASM and SQLite logging API for fully offline JVM tests.
+    // These files are test-only and never enter the module APK.
+    testImplementation(fileTree(requireNotNull(gradle.gradleHomeDir).resolve("lib")) {
+        include("asm-*.jar")
+        include("slf4j-api-*.jar")
+    })
 }
 
 // Live tests are opt-in, never part of a normal build and never store credentials in BuildConfig.

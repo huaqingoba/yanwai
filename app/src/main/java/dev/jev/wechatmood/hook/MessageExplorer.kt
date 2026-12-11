@@ -1,8 +1,6 @@
 package dev.jev.wechatmood.hook
 
 import android.app.Application
-import com.highcapable.yukihookapi.hook.factory.toClassOrNull
-import com.highcapable.yukihookapi.hook.factory.method
 import dev.jev.wechatmood.core.MoodLog
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -43,19 +41,19 @@ object MessageExplorer {
         Thread {
             runCatching {
                 Thread.sleep(4000)
-                reportAnchors()
+                reportAnchors(app.classLoader)
             }.onFailure { MoodLog.e("探索模式执行失败", it) }
         }.start()
     }
 
-    private fun reportAnchors() {
+    private fun reportAnchors(loader: ClassLoader) {
         val sb = StringBuilder()
         sb.appendLine("微信版本探测：")
-        sb.appendLine("  " + describeWeChatVersion())
+        sb.appendLine("  " + describeWeChatVersion(loader))
         sb.appendLine()
 
         for (name in STABLE_ANCHORS) {
-            val clazz = name.toClassOrNull()
+            val clazz = resolveClass(name, loader)
             if (clazz == null) {
                 sb.appendLine("[缺失] $name —— 这个版本里找不到该类")
                 sb.appendLine()
@@ -75,7 +73,7 @@ object MessageExplorer {
         }
 
         sb.appendLine("混淆区候选：在 com.tencent.mm.storage 下按方法特征找消息类")
-        sb.appendLine(probeStoragePackage())
+        sb.appendLine(probeStoragePackage(loader))
 
         MoodLog.dump("探索报告", sb.toString())
         MoodLog.i("探索报告已生成，去设置页导出日志")
@@ -126,7 +124,7 @@ object MessageExplorer {
      * 这里只能靠名字特征猜——真正的定位得靠 DexKit 的方法特征搜索。
      * 这一步的价值是让我们看到**这个版本里消息类大概长什么样**。
      */
-    private fun probeStoragePackage(): String {
+    private fun probeStoragePackage(loader: ClassLoader): String {
         val sb = StringBuilder()
         val candidates = listOf(
             "com.tencent.mm.storage.t4",
@@ -134,7 +132,7 @@ object MessageExplorer {
             "com.tencent.mm.storage.v4",
         )
         for (c in candidates) {
-            val clazz = c.toClassOrNull() ?: continue
+            val clazz = resolveClass(c, loader) ?: continue
             sb.appendLine("  [存在] $c")
             for (m in clazz.declaredMethods.take(30)) {
                 // 消息内容读取器通常无参、返回 String
@@ -150,8 +148,11 @@ object MessageExplorer {
         return sb.toString()
     }
 
-    private fun describeWeChatVersion(): String = runCatching {
-        val clazz = "com.tencent.mm.boot.BuildConfig".toClassOrNull()
+    private fun resolveClass(name: String, loader: ClassLoader): Class<*>? =
+        runCatching { Class.forName(name, false, loader) }.getOrNull()
+
+    private fun describeWeChatVersion(loader: ClassLoader): String = runCatching {
+        val clazz = resolveClass("com.tencent.mm.boot.BuildConfig", loader)
         clazz?.declaredFields
             ?.filter { it.name.contains("VERSION", ignoreCase = true) }
             ?.joinToString(", ") { f ->
