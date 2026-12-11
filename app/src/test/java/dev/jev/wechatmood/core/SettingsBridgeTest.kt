@@ -2,11 +2,14 @@ package dev.jev.wechatmood.core
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class SettingsBridgeTest {
+    @get:Rule val folder = TemporaryFolder()
     private fun snapshot(revision: Long = 1, generation: String = "a", key: String = "key") =
         RuntimeSettings(revision, false, ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, key), generation)
 
@@ -98,6 +101,71 @@ class SettingsBridgeTest {
         val bridge = SettingsBridge(session, {}, { 0L }, { null }, {})
         bridge.reload(force = true)
         assertTrue(session.current!!.canAnalyze)
+    }
+
+    @Test fun `same revision revocation takes effect immediately and survives disconnection`() {
+        val session = SettingsSession()
+        session.accept(snapshot(7))
+        val bridge = SettingsBridge(session, { error("no verification needed for the same installation") },
+            { 0L }, { null }, {})
+        bridge.receive(snapshot(7, key = ""))
+        assertEquals(7L, session.current!!.revision)
+        assertFalse(session.current!!.canAnalyze)
+        bridge.reload(force = true)
+        assertEquals("", session.current!!.api.apiKey)
+        assertFalse(session.current!!.canAnalyze)
+    }
+
+    @Test fun `rejected overlapping read can overwrite disk until verification repairs it`() {
+        diskRace(snapshot(8, key = ""))
+    }
+
+    @Test fun `installation reset rejects old memory but cannot undo a disk write inside the read`() {
+        diskRace(snapshot(1, generation = "new-installation", key = ""))
+    }
+
+    /**
+     * Characterizes the remaining ModulePrefs.readSettings ordering bug, not a safety guarantee:
+     * its save happens inside read(), before SettingsBridge can reject a stale response.
+     * Real files let a new SettingsSession stand in for a host cold start between these operations.
+     */
+    private fun diskRace(revoked: RuntimeSettings) {
+        val disk = folder.newFile()
+        fun persist(value: RuntimeSettings) {
+            java.util.Properties().apply {
+                setProperty("revision", value.revision.toString())
+                setProperty("generation", value.generation)
+                setProperty("key", value.api.apiKey)
+            }.let { values -> disk.outputStream().use { values.store(it, null) } }
+        }
+        fun restore(): RuntimeSettings = java.util.Properties().apply {
+            disk.inputStream().use(::load)
+        }.let { snapshot(it.getProperty("revision").toLong(), it.getProperty("generation"), it.getProperty("key")) }
+        val old = snapshot(7)
+        persist(old)
+        val session = SettingsSession().apply { accept(old) }
+        val tasks = ArrayDeque<() -> Unit>()
+        var reads = 0
+        lateinit var bridge: SettingsBridge
+        bridge = SettingsBridge(session, tasks::addLast, { 0L }, {
+            if (reads++ == 0) {
+                bridge.receive(revoked)
+                persist(revoked) // The latest broadcast has already written the cleared snapshot.
+                persist(old) // The old provider read then commits its side effect before returning.
+                old
+            } else revoked.also(::persist)
+        }, {})
+        bridge.reload(force = true)
+        assertFalse("The running session rejects the stale credential", session.current?.canAnalyze == true)
+        val coldStart = SettingsSession().apply { accept(restore()) }
+        assertTrue("Known gap: rejecting a read cannot roll back its earlier disk side effect", coldStart.current!!.canAnalyze)
+        assertEquals(1, tasks.size)
+        tasks.removeFirst().invoke()
+        assertFalse(session.current!!.canAnalyze)
+        val afterVerification = SettingsSession().apply { accept(restore()) }
+        assertFalse(afterVerification.current!!.canAnalyze)
+        assertEquals(revoked.generation, afterVerification.current!!.generation)
+        assertTrue(tasks.isEmpty())
     }
 
     @Test fun `reports are deferred and only latest queued status is sent`() {
