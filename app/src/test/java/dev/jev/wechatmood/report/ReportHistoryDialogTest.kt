@@ -7,6 +7,24 @@ import org.junit.Test
 import java.io.File
 
 class ReportHistoryDialogTest {
+    @Test fun latePageFinishDoesNotReadHiddenDetailAndReturningMarksOnlyOnce() {
+        val state = ReportPageReadState()
+        assertFalse(state.markIfVisible(true))
+        state.finish(success = true)
+        assertFalse(state.markIfVisible(false))
+        assertTrue(state.markIfVisible(true))
+        assertFalse(state.markIfVisible(true))
+        state.retry()
+        assertTrue(state.markIfVisible(true))
+    }
+
+    @Test fun failedPageNeverClearsUnreadMarker() {
+        val state = ReportPageReadState()
+        state.finish(success = false)
+        state.finish(success = true)
+        assertFalse(state.markIfVisible(true))
+    }
+
     @Test fun historyEntryRoundTripKeepsExactReportIdentityAndVisibleMetadata() {
         val entry = ReportHistoryEntry(ReportId(AnalysisCacheKey.digest("friend"), 9007199254740993L),
             "林 · 2026-12-11", "最近 300 条", 81, "双方在核对时间")
@@ -17,16 +35,30 @@ class ReportHistoryDialogTest {
         }
     }
 
-    @Test fun historyAndReportDetailStayInHostDialogsWithoutLaunchingActivityOrDismissingDrawer() {
+    @Test fun historyAndReportDetailStayInsideTheSixPageDrawer() {
         val host = File("src/main/java/dev/jev/wechatmood/hook/ReplyHostUi.kt").readText()
-        val launch = host.substringAfter("fun openReportHistory()").substringBefore("val reportHeading =")
-        assertTrue(launch.contains("ReportHistoryDialog(activity, selectedTalker, drawerScope)"))
+        val launch = host.substringAfter("fun openReportHistory()").substringBefore("var openLearning:")
+        assertTrue(launch.contains("reportHistory.show()"))
+        assertTrue(launch.contains("showPage(ReplyPage.HISTORY)"))
         assertFalse(launch.contains("ReportBridge.open") || launch.contains("startActivity") || launch.contains("window.dismiss"))
         val history = File("src/main/java/dev/jev/wechatmood/report/ReportHistoryDialog.kt").readText()
         assertTrue(history.contains("ReportHistoryBridge.page("))
         assertTrue(history.contains("WebView(activity)"))
-        assertTrue(history.contains("返回面板") && history.contains("返回列表"))
-        assertFalse(history.contains("startActivity") || history.contains("ReportBridge.open"))
+        assertTrue(history.contains("val content = LinearLayout") && history.contains("val detail = LinearLayout"))
+        assertFalse(history.contains("startActivity") || history.contains("ReportBridge.open") || history.contains("setView("))
+        val panel = File("src/main/java/dev/jev/wechatmood/report/ReportPanel.kt").readText()
+        assertTrue(panel.contains("onOpenReport: () -> Unit"))
+        assertFalse(panel.contains("ReportBridge.open") || panel.contains("ReportJobBridge.OPEN"))
+    }
+
+    @Test fun allHistoryCanOpenAnotherContactButStillRejectsMalformedIds() {
+        val other = ReportId(AnalysisCacheKey.digest("other"), 9007199254740993L)
+        assertEquals(other, ReportHistoryBridge.checkedId("friend", other.talkerHash, other.stamp.toString(), all = true))
+        for (all in listOf(false, true)) {
+            for ((hash, stamp) in listOf("../other" to "1", other.talkerHash to "-1", other.talkerHash to "01")) {
+                assertThrows(IllegalArgumentException::class.java) { ReportHistoryBridge.checkedId("friend", hash, stamp, all) }
+            }
+        }
     }
 
     @Test fun completionNotificationSurvivesWorkerCleanupAndApplicationRecovery() {

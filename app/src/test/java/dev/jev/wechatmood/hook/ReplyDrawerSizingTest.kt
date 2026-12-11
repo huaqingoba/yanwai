@@ -1,6 +1,5 @@
 package dev.jev.wechatmood.hook
 
-import dev.jev.wechatmood.report.ReportRange
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -21,22 +20,18 @@ class ReplyDrawerSizingTest {
         assertEquals(720, ReplyDrawerSizing.height(2000, 720))
     }
 
-    @Test fun `report heading keeps the longest fitting labels and always offers close`() {
-        // Supply measured row widths independent of any particular Android font.
-        val widths = mapOf(ReportHeadingFormat.FULL to 336, ReportHeadingFormat.NARROW to 328,
-            ReportHeadingFormat.ICON_CLOSE to 316, ReportHeadingFormat.SHORT to 252)
+    @Test fun `heading shrinks all entry labels before replacing close with an icon`() {
+        val widths = mapOf(ReportHeadingFormat.FULL to 336, ReportHeadingFormat.COMPACT to 316,
+            ReportHeadingFormat.SMALL to 296, ReportHeadingFormat.ICON_CLOSE to 280)
         fun fit(innerWidth: Int) = ReportHeadingFormat.fitting(innerWidth, widths::getValue)
-
-        val custom = requireNotNull(ReportRange.custom("5000"))
-        assertEquals(ReportHeadingFormat.FULL, fit(368))
-        val narrow = fit(328)
-        assertEquals(16f, narrow.titleSp, 0f)
-        assertEquals(listOf("生成报告", "范围:5000条▾", "关闭"), listOf(narrow.generate, narrow.rangeLabel(custom), narrow.close))
-        assertEquals(ReportHeadingFormat.ICON_CLOSE, fit(327))
-        for (innerWidth in listOf(288, 228)) {
-            val short = fit(innerWidth)
-            assertEquals(listOf("生成", "5000条▾", "×"), listOf(short.generate, short.rangeLabel(custom), short.close))
-            assertEquals("全部▾", short.rangeLabel(ReportRange.restore("all", 100)))
+        assertEquals(ReportHeadingFormat.FULL, fit(360))
+        assertEquals(ReportHeadingFormat.COMPACT, fit(320))
+        assertEquals(ReportHeadingFormat.SMALL, fit(300))
+        assertEquals("关闭", fit(300).close)
+        assertEquals(ReportHeadingFormat.ICON_CLOSE, fit(280))
+        assertEquals("×", fit(250).close)
+        for (format in ReportHeadingFormat.entries) {
+            org.junit.Assert.assertTrue(format.actionSp in 11f..13f)
         }
     }
 }

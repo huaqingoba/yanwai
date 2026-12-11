@@ -30,10 +30,12 @@ internal object ReportHistoryBridge {
     const val DELETE = "report_history_delete"
     const val EXPORT = "report_history_export"
 
-    private fun call(ctx: Context, talker: String, method: String, id: ReportId? = null, dark: Boolean = false): Bundle =
+    private fun call(ctx: Context, talker: String, method: String, id: ReportId? = null, dark: Boolean = false,
+        all: Boolean = false): Bundle =
         checkNotNull(SettingsTransport.call(ctx, method, talker, Bundle().apply {
             if (id != null) { putString("hash", id.talkerHash); putString("stamp", id.stamp.toString()) }
             putBoolean("dark", dark)
+            putBoolean("all", all)
         })) { "报告读取失败" }
 
     private fun text(reply: Bundle): String {
@@ -41,27 +43,29 @@ internal object ReportHistoryBridge {
         return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
 
-    fun list(ctx: Context, talker: String): List<ReportHistoryEntry> {
-        val rows = JSONArray(text(call(ctx, talker, LIST)))
+    fun list(ctx: Context, talker: String, all: Boolean = false): List<ReportHistoryEntry> {
+        val rows = JSONArray(text(call(ctx, talker, LIST, all = all)))
         return (0 until rows.length()).map { ReportHistoryEntry.read(rows.getJSONObject(it)) }
     }
 
-    fun page(ctx: Context, talker: String, id: ReportId, dark: Boolean) = text(call(ctx, talker, PAGE, id, dark))
-    fun markRead(ctx: Context, talker: String, id: ReportId) { call(ctx, talker, READ, id) }
-    fun delete(ctx: Context, talker: String, id: ReportId) { call(ctx, talker, DELETE, id) }
-    fun export(ctx: Context, talker: String, id: ReportId): String = checkNotNull(call(ctx, talker, EXPORT, id).getString("path"))
+    fun page(ctx: Context, talker: String, id: ReportId, dark: Boolean, all: Boolean = false) = text(call(ctx, talker, PAGE, id, dark, all))
+    fun markRead(ctx: Context, talker: String, id: ReportId, all: Boolean = false) { call(ctx, talker, READ, id, all = all) }
+    fun delete(ctx: Context, talker: String, id: ReportId, all: Boolean = false) { call(ctx, talker, DELETE, id, all = all) }
+    fun export(ctx: Context, talker: String, id: ReportId, all: Boolean = false): String =
+        checkNotNull(call(ctx, talker, EXPORT, id, all = all).getString("path"))
 
-    internal fun checkedId(talker: String, hash: String?, stamp: String?): ReportId =
-        requireNotNull(ReportId.parse(hash, stamp)?.takeIf { it.talkerHash == AnalysisCacheKey.digest(talker) }) { "报告不属于本对话" }
+    internal fun checkedId(talker: String, hash: String?, stamp: String?, all: Boolean = false): ReportId =
+        requireNotNull(ReportId.parse(hash, stamp)?.takeIf { all || it.talkerHash == AnalysisCacheKey.digest(talker) }) { "报告不属于本对话" }
 
     /** SettingsProvider validates the caller UID before entering either transport. */
     fun dispatch(ctx: Context, talker: String, method: String, args: Bundle): Bundle {
         require(talker.isNotBlank())
         val identity = Binder.clearCallingIdentity()
         try {
-            if (method == LIST) return descriptor(ctx, JSONArray(ReportStore.list(ctx.filesDir, talker)
+            val all = args.getBoolean("all")
+            if (method == LIST) return descriptor(ctx, JSONArray(ReportStore.list(ctx.filesDir, talker.takeUnless { all })
                 .map { ReportHistoryEntry.from(it).json() }).toString())
-            val id = checkedId(talker, args.getString("hash"), args.getString("stamp"))
+            val id = checkedId(talker, args.getString("hash"), args.getString("stamp"), all)
             return when (method) {
                 PAGE -> descriptor(ctx, ReportStore.forDisplay(ctx.filesDir, id, args.getBoolean("dark")).second)
                 READ -> Bundle().apply { ReportJobs.markRead(ctx, id) }

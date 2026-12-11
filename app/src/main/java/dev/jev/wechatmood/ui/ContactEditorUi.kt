@@ -32,36 +32,51 @@ internal class ContactEditorUi(
 ) {
     private var dialog: Editor? = null
     private var reading: Job? = null
+    private var readRevision = 0L
 
-    fun show(track: LearningTrack, title: String, button: TextView? = null) {
+    /** The same editor can live inside a retained drawer page instead of a dialog. */
+    fun show(track: LearningTrack, title: String, button: TextView? = null, embedded: LinearLayout? = null) {
+        if (embedded != null && dialog?.hasChanges() == true) return
+        reading?.cancel()
+        val revision = ++readRevision
         val label = if (track == LearningTrack.STYLE) "口吻" else "档案"
         reading = scope.readContactEditor(track, transport = {
             store("memory_edit_get", Bundle().apply { putString("track", track.name) })?.let { data ->
                 ContactReadReply(data.getBoolean("enabled", true),
                     data.getString(if (track == LearningTrack.STYLE) "style" else "facts"))
             }
-        }, ownsDrawer = current, setEnabled = { enabled ->
+        }, ownsDrawer = { current() && revision == readRevision }, setEnabled = { enabled ->
             button?.isEnabled = enabled
             if (!enabled) {
                 button?.text = "查看"
                 button?.contentDescription = "查看${label}"
             }
         }) { result ->
+            // A refresh must not replace text typed while its Binder read was in flight.
+            if (embedded != null && dialog?.hasChanges() == true) return@readContactEditor
+            fun editor() = Editor(title, embedded, { show(track, title, button, embedded) }).also { dialog = it }
+            fun problem(message: String) {
+                if (embedded != null && dialog == null) {
+                    embedded.removeAllViews()
+                    embedded.addView(AppDialog(activity).theme.label(message, 13f))
+                }
+                toast(message)
+            }
             when (result) {
-                is ContactRead.Style -> style(Editor(title).also { dialog = it }, result.text)
-                is ContactRead.Profile -> profile(Editor(title).also { dialog = it }, result.facts)
-                ContactRead.Problem.DISABLED -> toast("请先打开「口吻与档案」总开关")
+                is ContactRead.Style -> style(editor(), result.text)
+                is ContactRead.Profile -> profile(editor(), result.facts)
+                ContactRead.Problem.DISABLED -> problem("请先打开「口吻与档案」总开关")
                 ContactRead.Problem.CONNECTION, ContactRead.Problem.FORMAT -> {
                     val message = if (result == ContactRead.Problem.FORMAT) "${label}数据格式错误" else "${label}暂时不可读，设置服务连接失败"
                     button?.text = "重试"
                     button?.contentDescription = "${message}，点按重试"
-                    toast("${message}，请点「${button?.text ?: "查看"}」重试")
+                    problem("${message}，请点「${button?.text ?: "查看"}」重试")
                 }
             }
         }
     }
 
-    fun dismiss() { reading?.cancel(); dialog?.dismiss() }
+    fun dismiss() { ++readRevision; reading?.cancel(); dialog?.close() }
 
     private suspend fun request(method: String, args: Bundle) = store(method, args) ?: error("设置服务暂时不可用")
 
@@ -168,8 +183,12 @@ internal class ContactEditorUi(
         }
     }
 
-    private inner class Editor(val heading: String, val style: AppDialog? = AppDialog.forHost(activity)) :
-        AlertDialog(activity, style?.platformTheme ?: 0) {
+    private inner class Editor(val heading: String, private val embedded: LinearLayout? = null,
+        private val refresh: () -> Unit, val style: AppDialog? = AppDialog.forHost(activity)) {
+        private val window = if (embedded == null) object : AlertDialog(activity, style?.platformTheme ?: 0) {
+            override fun cancel() { this@Editor.cancel() }
+        } else null
+        val context get() = window?.context ?: activity
         private val header = style?.title(heading)
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -182,19 +201,31 @@ internal class ContactEditorUi(
         private var dirty: () -> Boolean = { false }
         private var confirmation: AlertDialog? = null
         private var writing = false
+        private var closed = false
+        private var saveButton: TextView? = null
+        val isShowing get() = !closed && (window?.isShowing ?: current())
+        fun hasChanges() = writing || dirty()
 
         init {
-            setTitle(heading)
-            header?.let(::setCustomTitle)
-            val scroll = ScrollView(context).apply { addView(body) }
-            setView(style?.content(scroll) ?: scroll)
-            setOnDismissListener { confirmation?.dismiss() }
+            if (window != null) {
+                window.setTitle(heading)
+                header?.let(window::setCustomTitle)
+                val scroll = ScrollView(context).apply { addView(body) }
+                window.setView(style?.content(scroll) ?: scroll)
+                window.setOnDismissListener { confirmation?.dismiss() }
+            } else {
+                embedded?.removeAllViews()
+                header?.let { embedded?.addView(it) }
+                embedded?.addView(body, LinearLayout.LayoutParams(-1, -2))
+            }
         }
 
-        override fun setTitle(title: CharSequence?) {
-            super.setTitle(title)
-            header?.text = title
+        fun setTitle(title: CharSequence?) { window?.setTitle(title); header?.text = title }
+        fun dismiss() {
+            if (embedded == null) close()
+            else { dirty = { false }; body.post { refresh() } }
         }
+        fun close() { closed = true; confirmation?.dismiss(); window?.dismiss() }
 
         fun input(original: String, max: Int, label: String) = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -216,20 +247,23 @@ internal class ContactEditorUi(
 
         fun open(action: String, hasChanges: () -> Boolean, save: () -> Unit) {
             dirty = hasChanges
-            setButton(BUTTON_POSITIVE, action, null as DialogInterface.OnClickListener?)
-            setButton(BUTTON_NEGATIVE, "关闭", null as DialogInterface.OnClickListener?)
-            setCanceledOnTouchOutside(true)
-            style?.decorate(this)
-            show()
-            getButton(BUTTON_POSITIVE).setOnClickListener { save() }
-            getButton(BUTTON_NEGATIVE).setOnClickListener { cancel() }
+            if (window == null) {
+                saveButton = button(action) { save() }.also { embedded?.addView(it) }
+                return
+            }
+            window.setButton(AlertDialog.BUTTON_POSITIVE, action, null as DialogInterface.OnClickListener?)
+            window.setButton(AlertDialog.BUTTON_NEGATIVE, "关闭", null as DialogInterface.OnClickListener?)
+            window.setCanceledOnTouchOutside(true)
+            style?.decorate(window)
+            window.show()
+            window.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { save() }
+            window.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { cancel() }
         }
 
-        // Android routes both Back and touches outside a cancelable dialog through cancel().
-        override fun cancel() {
+        private fun cancel() {
             if (writing) return
-            if (!dirty()) dismiss()
-            else confirm("放弃本次修改？", null, "放弃", destructive = true) { dismiss() }
+            if (!dirty()) close()
+            else confirm("放弃本次修改？", null, "放弃", destructive = true) { close() }
         }
 
         fun confirm(title: String, message: String?, action: String, destructive: Boolean = false, confirmed: () -> Unit) {
@@ -248,8 +282,9 @@ internal class ContactEditorUi(
             if (writing) return
             writing = true
             enable(body, false)
-            getButton(BUTTON_POSITIVE).isEnabled = false
-            getButton(BUTTON_NEGATIVE).isEnabled = false
+            saveButton?.isEnabled = false
+            window?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
+            window?.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = false
             scope.launch {
                 try {
                     val result = operation()
@@ -258,11 +293,10 @@ internal class ContactEditorUi(
                 catch (e: Exception) { if (isShowing) toast("保存失败：${e.message ?: "写入本地存储失败"}") }
                 finally {
                     writing = false
-                    if (isShowing) {
-                        enable(body, true)
-                        getButton(BUTTON_POSITIVE).isEnabled = true
-                        getButton(BUTTON_NEGATIVE).isEnabled = true
-                    }
+                    enable(body, true)
+                    saveButton?.isEnabled = true
+                    window?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = true
+                    window?.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = true
                 }
             }
         }

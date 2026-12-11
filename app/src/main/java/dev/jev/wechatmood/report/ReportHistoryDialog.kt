@@ -14,7 +14,6 @@ import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.TextView
 import android.widget.Toast
 import dev.jev.wechatmood.hook.AppDialog
 import kotlinx.coroutines.CancellationException
@@ -26,79 +25,114 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 
-/** A child window in WeChat: opening history never pauses/disposes the original drawer. */
+/** Historical name retained; both list and detail are drawer children, with no child window. */
 internal class ReportHistoryDialog(private val activity: Activity, private val talker: String,
-    parent: CoroutineScope, private val visible: () -> Boolean) {
+    parent: CoroutineScope, private val onDetail: () -> Unit, private val visible: () -> Boolean) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
     private val style = AppDialog(activity)
+    private val theme = style.theme
     private val rows = Rows()
-    private var dialog: AlertDialog? = null
-    private var page: AlertDialog? = null
     private var confirmation: AlertDialog? = null
     private var refresh: Job? = null
-    private val status = style.theme.label("正在读取报告…", 14f)
+    private var pageJob: Job? = null
+    private var web: WebView? = null
+    private var pageId: ReportId? = null
+    private var markLoadedPage: () -> Unit = {}
+    private var all = false
+    private var registered = false
+    private val status = theme.label("正在读取报告…", 14f)
+    val detail = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val local = theme.action("本对话") { selectScope(false) }
+    private val everyone = theme.action("全部") { selectScope(true) }
     private val observer = object : ContentObserver(null) {
         override fun onChange(selfChange: Boolean) { scope.launch { reload() } }
     }
-    private var registered = false
 
-    fun show() {
+    val content = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        val filters = LinearLayout(activity)
+        listOf(local, everyone, theme.action("刷新") { reload() }).forEachIndexed { index, button ->
+            button.textSize = 13f
+            button.minHeight = theme.dp(38)
+            filters.addView(button, LinearLayout.LayoutParams(0, theme.dp(38), 1f).apply {
+                if (index > 0) marginStart = theme.dp(4)
+            })
+        }
+        addView(filters)
         val list = ListView(activity).apply {
             adapter = rows
-            dividerHeight = style.itemGap
+            dividerHeight = theme.dp(6)
             setOnItemClickListener { _, _, position, _ ->
-                runCatching { open(rows.getItem(position)) }.onFailure { showError("报告暂时无法打开，请重试") }
+                runCatching { open(rows.getItem(position), all) }.onFailure { showError("报告暂时无法打开，请重试") }
             }
             setOnItemLongClickListener { _, _, position, _ ->
-                runCatching { confirmDelete(rows.getItem(position)) }.onFailure { showError("删除操作暂时不可用，请重试") }
+                runCatching { confirmDelete(rows.getItem(position), all) }.onFailure { showError("删除操作暂时不可用，请重试") }
                 true
             }
         }
-        val content = FrameLayout(activity).apply {
-            minimumHeight = style.theme.dp(160)
+        val area = FrameLayout(activity).apply {
             addView(list, FrameLayout.LayoutParams(-1, -1))
             addView(status, FrameLayout.LayoutParams(-1, -2))
         }
         list.emptyView = status
-        dialog = style.builder().setTitle("本对话历史报告")
-            .setView(LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(content, LinearLayout.LayoutParams(-1, (activity.resources.displayMetrics.heightPixels * .55f).toInt()))
-            }).setNegativeButton("返回面板", null).setNeutralButton("刷新", null).create().also { window ->
-                window.setOnDismissListener {
-                    scope.cancel()
-                    page?.dismiss()
-                    confirmation?.dismiss()
-                    if (registered) activity.contentResolver.unregisterContentObserver(observer)
-                    registered = false
-                }
-                window.show()
-                window.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { reload() }
-            }
-        registered = runCatching {
+        addView(area, LinearLayout.LayoutParams(-1, theme.dp(320), 1f).apply { topMargin = theme.dp(6) })
+    }
+
+    fun show() {
+        if (!registered) registered = runCatching {
             activity.contentResolver.registerContentObserver(ReportJobBridge.changes, false, observer)
         }.isSuccess
+        selectScope(all)
+    }
+
+    private fun selectScope(value: Boolean) {
+        all = value
+        local.isSelected = !all
+        everyone.isSelected = all
+        local.setTextColor(if (!all) theme.accent else theme.muted)
+        everyone.setTextColor(if (all) theme.accent else theme.muted)
+        rows.replace(emptyList())
+        status.text = "正在读取报告…"
         reload()
     }
 
     private fun reload() {
         refresh?.cancel()
+        val requestedAll = all
         refresh = scope.launch {
             try {
-                val reports = withContext(Dispatchers.IO) { ReportHistoryBridge.list(activity, talker) }
-                if (!visible() || dialog?.isShowing != true) return@launch
+                val reports = withContext(Dispatchers.IO) { ReportHistoryBridge.list(activity, talker, requestedAll) }
+                if (!visible() || requestedAll != all) return@launch
                 rows.replace(reports)
-                status.text = "这个对话还没有生成过报告。返回面板后点「生成报告」。"
+                status.text = if (all) "还没有保存的报告。" else "这个对话还没有生成过报告。可在报告页生成。"
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { status.text = "历史报告读取失败，可点「刷新」重试。" }
         }
     }
 
+    fun openLatest() {
+        scope.launch {
+            try {
+                val latest = withContext(Dispatchers.IO) { ReportHistoryBridge.list(activity, talker).firstOrNull() }
+                if (!visible()) return@launch
+                if (latest == null) showError("这个对话还没有保存的报告") else open(latest, false)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (visible()) showError("报告读取失败，请稍后重试") }
+        }
+    }
+
     @Suppress("DEPRECATION")
-    private fun open(report: ReportHistoryEntry) {
-        if (!visible() || page?.isShowing == true) return
-        val web = WebView(activity).apply {
-            setBackgroundColor(style.theme.dialogSurface)
+    private fun open(report: ReportHistoryEntry, fromAll: Boolean) {
+        if (!visible()) return
+        if (pageId == report.id && web != null) {
+            onDetail()
+            detail.post { markLoadedPage() }
+            return
+        }
+        releasePage()
+        pageId = report.id
+        val currentWeb = WebView(activity).apply {
+            setBackgroundColor(theme.dialogSurface)
             settings.apply {
                 javaScriptEnabled = false
                 allowContentAccess = false
@@ -108,80 +142,104 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                 else if (android.os.Build.VERSION.SDK_INT >= 29) forceDark = android.webkit.WebSettings.FORCE_DARK_OFF
             }
         }
-        val loading = style.theme.label("正在打开报告…", 14f)
-        val content = FrameLayout(activity).apply {
-            addView(web, FrameLayout.LayoutParams(-1, -1))
+        web = currentWeb
+        val loading = theme.label("正在打开报告…", 14f)
+        val save = theme.action("保存 HTML") {}.apply { textSize = 13f; minHeight = theme.dp(38); isEnabled = false }
+        val heading = LinearLayout(activity).apply {
+            addView(theme.label(report.title, 13f), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(save, LinearLayout.LayoutParams(-2, theme.dp(38)))
+        }
+        detail.addView(heading)
+        val area = FrameLayout(activity).apply {
+            addView(currentWeb, FrameLayout.LayoutParams(-1, -1))
             addView(loading, FrameLayout.LayoutParams(-1, -2))
         }
-        val window = style.builder().setTitle(report.title).setView(LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(content, LinearLayout.LayoutParams(-1, (activity.resources.displayMetrics.heightPixels * .65f).toInt()))
-        }).setNegativeButton("返回列表", null).setPositiveButton("保存 HTML", null).create()
-        page = window
-        var pageRead = false
-        var pageFailed = false
-        web.webViewClient = object : WebViewClient() {
+        detail.addView(area, LinearLayout.LayoutParams(-1, theme.dp(420), 1f))
+        val readState = ReportPageReadState()
+        markLoadedPage = {
+            if (web === currentWeb && visible() && readState.markIfVisible(currentWeb.isShown)) {
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        runCatching { ReportHistoryBridge.markRead(activity, talker, report.id, fromAll) }.isSuccess
+                    }
+                    if (!saved) readState.retry()
+                }
+            }
+        }
+        currentWeb.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 if (request.isForMainFrame) null else WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden",
                     emptyMap(), ByteArrayInputStream(byteArrayOf()))
             override fun onPageFinished(view: WebView, url: String?) {
-                if (pageRead || pageFailed || page !== window || !window.isShowing || !visible()) return
-                pageRead = true
-                scope.launch(Dispatchers.IO) { runCatching { ReportHistoryBridge.markRead(activity, talker, report.id) } }
+                if (web !== currentWeb) return
+                readState.finish(success = true)
+                markLoadedPage()
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (!request.isForMainFrame || page !== window || !window.isShowing) return
-                pageFailed = true
-                web.visibility = View.GONE
-                loading.text = "报告显示失败，请返回列表重试。"
+                if (!request.isForMainFrame || web !== currentWeb) return
+                readState.finish(success = false)
+                pageId = null
+                currentWeb.visibility = View.GONE
+                loading.text = "报告显示失败，请从历史列表重新打开。"
                 loading.visibility = View.VISIBLE
             }
         }
-        val pageScope = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
-        window.setOnDismissListener { pageScope.cancel(); content.removeView(web); web.destroy(); if (page === window) page = null }
-        window.show()
-        window.getButton(AlertDialog.BUTTON_POSITIVE).apply {
-            isEnabled = false
-            setOnClickListener {
-                isEnabled = false
-                pageScope.launch {
-                    try {
-                        val path = withContext(Dispatchers.IO) { ReportHistoryBridge.export(activity, talker, report.id) }
-                        Toast.makeText(activity, "已保存到 $path", Toast.LENGTH_LONG).show()
-                    } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { Toast.makeText(activity, "保存失败，请重试", Toast.LENGTH_LONG).show() }
-                    finally { isEnabled = true }
-                }
+        save.setOnClickListener {
+            save.isEnabled = false
+            scope.launch {
+                try {
+                    val path = withContext(Dispatchers.IO) { ReportHistoryBridge.export(activity, talker, report.id, fromAll) }
+                    if (visible()) Toast.makeText(activity, "已保存到 $path", Toast.LENGTH_LONG).show()
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { if (visible()) showError("保存失败，请重试") }
+                finally { if (web === currentWeb) save.isEnabled = true }
             }
         }
-        pageScope.launch {
+        onDetail()
+        pageJob = scope.launch {
             try {
-                val html = withContext(Dispatchers.IO) { ReportHistoryBridge.page(activity, talker, report.id, style.theme.dark) }
-                if (!visible()) return@launch
+                val html = withContext(Dispatchers.IO) { ReportHistoryBridge.page(activity, talker, report.id, theme.dark, fromAll) }
+                if (!visible() || web !== currentWeb) return@launch
                 loading.visibility = View.GONE
-                web.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-                window.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                currentWeb.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                save.isEnabled = true
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { loading.text = "无法打开报告，报告可能已被删除。" }
+            catch (_: Exception) { pageId = null; loading.text = "无法打开报告，报告可能已被删除。" }
         }
     }
 
-    private fun confirmDelete(report: ReportHistoryEntry) {
+    private fun confirmDelete(report: ReportHistoryEntry, fromAll: Boolean) {
         if (!visible() || confirmation?.isShowing == true) return
         confirmation = style.builder(destructive = true).setTitle("删除这份关系报告？").setMessage(report.title)
             .setNegativeButton("取消", null).setPositiveButton("删除") { _, _ ->
                 scope.launch {
                     try {
-                        withContext(Dispatchers.IO) { ReportHistoryBridge.delete(activity, talker, report.id) }
+                        withContext(Dispatchers.IO) { ReportHistoryBridge.delete(activity, talker, report.id, fromAll) }
+                        if (pageId == report.id) releasePage()
                         reload()
                     } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { Toast.makeText(activity, "删除失败，请重试", Toast.LENGTH_LONG).show() }
+                    catch (_: Exception) { if (visible()) showError("删除失败，请重试") }
                 }
             }.show()
     }
 
-    fun dismiss() { dialog?.dismiss() }
+    private fun releasePage() {
+        pageJob?.cancel()
+        web?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() }
+        web = null
+        pageId = null
+        markLoadedPage = {}
+        detail.removeAllViews()
+    }
+
+    fun dismiss() {
+        scope.cancel()
+        confirmation?.dismiss()
+        releasePage()
+        if (registered) activity.contentResolver.unregisterContentObserver(observer)
+        registered = false
+    }
 
     private fun showError(message: String) { Toast.makeText(activity, message, Toast.LENGTH_LONG).show() }
 
@@ -192,11 +250,25 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         override fun getItem(position: Int) = reports[position]
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-            (convertView as? TextView ?: style.theme.label("", 14f)).apply {
+            (convertView as? android.widget.TextView ?: theme.label("", 14f)).apply {
                 val report = getItem(position)
                 text = "${report.title}\n${report.range} · 实际 ${report.count} 条\n${report.summary}"
-                setPadding(style.theme.dp(10), style.theme.dp(12), style.theme.dp(10), style.theme.dp(12))
-                background = style.theme.shape(style.theme.card, 12, style.theme.border)
+                setPadding(theme.dp(10), theme.dp(12), theme.dp(10), theme.dp(12))
+                background = theme.shape(theme.card, 12, theme.border)
             }
+    }
+}
+
+/** Loading in a hidden page is not a read. Only a successfully displayed document may clear the dot. */
+internal class ReportPageReadState {
+    private var rendered = false
+    private var failed = false
+    private var marked = false
+    fun finish(success: Boolean) { if (success) rendered = true else failed = true }
+    fun retry() { marked = false }
+    fun markIfVisible(visible: Boolean): Boolean {
+        if (!rendered || failed || marked || !visible) return false
+        marked = true
+        return true
     }
 }

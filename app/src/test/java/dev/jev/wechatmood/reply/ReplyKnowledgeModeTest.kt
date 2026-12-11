@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReplyKnowledgeModeTest {
+    @Test fun globalSelectionClearsOnlyChatOverridesAndAllChatsUseEachChosenMode() {
+        val talkers = listOf("friend", "other", "family@chatroom")
+        val prefs = mutableMapOf<String, Int>("unrelated" to 7, "reply_knowledge_mode_diagnostics" to 8)
+        talkers.forEach { prefs[ReplyKnowledgeMode.chatKey(it)] = ReplyKnowledgeMode.TRIM_BOTH.id }
+        for (mode in ReplyKnowledgeMode.entries) {
+            ReplyKnowledgeMode.overrideKeys(prefs.keys).forEach(prefs::remove)
+            prefs[ReplyKnowledgeMode.KEY] = mode.id
+            talkers.forEach {
+                assertEquals(mode, ChatKnowledgeMode.read(prefs, it).effective)
+                assertNull(ChatKnowledgeMode.read(prefs, it).chatOverride)
+            }
+            assertEquals(7, prefs["unrelated"])
+            assertEquals(8, prefs["reply_knowledge_mode_diagnostics"])
+        }
+    }
+
     @Test fun `old switches map to the nearest mode and a valid new key always wins`() {
         val mappings = mapOf(
             (null to null) to ReplyKnowledgeMode.HALF,

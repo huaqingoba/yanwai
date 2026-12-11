@@ -85,7 +85,8 @@ class SettingsProvider : ContentProvider() {
                 // 面板「累计」按联系人和轨道读写。
                 "capture_get", "capture_put" ->
                     dev.jev.wechatmood.memory.ContactLearning.dispatchCapture(ctx, caller, method, arg, extras)
-                KnowledgeModeProvider.GET, KnowledgeModeProvider.PUT ->
+                KnowledgeModeProvider.GET, KnowledgeModeProvider.PUT,
+                KnowledgeModeProvider.GLOBAL_GET, KnowledgeModeProvider.GLOBAL_PUT ->
                     KnowledgeModeProvider.dispatch(ctx, method, requireNotNull(extras))
                 // 口吻只读通道：宿主生成回复前拿这个联系人的口吻说明；开关关闭时返回空。
                 "style_read" -> dev.jev.wechatmood.memory.MemoryStorage.styleRead(ctx, caller, arg,

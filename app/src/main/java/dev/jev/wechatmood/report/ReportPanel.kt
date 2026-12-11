@@ -1,11 +1,12 @@
 package dev.jev.wechatmood.report
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.database.ContentObserver
 import android.os.Bundle
 import android.view.View
 import android.view.ViewTreeObserver
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.Toast
 import dev.jev.wechatmood.hook.AppDialog
 import kotlinx.coroutines.CancellationException
@@ -17,18 +18,84 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The panel owns status reads and its controls. The user's submission has its own lifetime. */
+/** Drawer visibility owns observers; explicit submissions keep their independent lifetime. */
 internal class ReportPanel(private val activity: Activity, private val talker: String, private val account: String?,
     parent: CoroutineScope, private val visible: () -> Boolean) {
     private val owner = ReportJobBridge.owner(account, talker)
     private var state = Bundle()
-    private var controls: AlertDialog? = null
-    private val session = ReportPanelSession(parent) { controls?.dismiss(); controls = null }
+    private val session = ReportPanelSession(parent) {}
     private val scope = session.scope
     @Volatile private var submitting = false
+    private var checking = false
+    private var submissionFailed = false
+    private var statusError: String? = null
     private var statusListener: ((Bundle) -> Unit)? = null
+    private var render: (() -> Unit)? = null
     private var lastWatchError = 0L
     val busy: Boolean get() = submitting
+
+    fun content(initial: ReportRange, choose: (ReportRange, (ReportRange) -> Unit) -> Unit,
+        onOpenReport: () -> Unit): View {
+        val theme = AppDialog(activity).theme
+        var selection = initial
+        val generate = theme.action("生成报告", primary = true) { press(selection, rangeConfirmed = true) }
+        val range = theme.action("范围 ${selection.shortLabel} ▾") {}
+        range.setOnClickListener {
+            choose(selection) { selection = it; range.text = "范围 ${it.shortLabel} ▾" }
+        }
+        val progress = ProgressBar(activity)
+        val status = theme.label("可为当前对话生成关系报告。", 14f).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val resume = theme.action("继续生成") { command(ReportJobBridge.RESUME) }
+        val cancel = theme.action("取消任务") { command(ReportJobBridge.CANCEL) }
+        val result = theme.action("查看最近报告", onClick = onOpenReport)
+        val retryHint = theme.label(ReportRetryActions.explanation, 12f, theme.muted)
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            val actions = LinearLayout(activity)
+            listOf(generate, range).forEachIndexed { index, button ->
+                button.textSize = 13f
+                button.minHeight = theme.dp(38)
+                actions.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (index > 0) marginStart = theme.dp(6)
+                })
+            }
+            addView(actions)
+            addView(progress, LinearLayout.LayoutParams(theme.dp(28), theme.dp(28)).apply { topMargin = theme.dp(8) })
+            addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(8); bottomMargin = theme.dp(8) })
+            addView(retryHint)
+            addView(resume, LinearLayout.LayoutParams(-1, -2))
+            addView(cancel, LinearLayout.LayoutParams(-1, -2))
+            addView(result, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
+        }
+        render = {
+            val active = state.getString("phase") == ReportPhase.ACTIVE.name
+            val failed = state.getString("phase") in listOf(ReportPhase.FAILED.name, ReportPhase.CANCELLED.name)
+            progress.visibility = if (active || submitting || checking) View.VISIBLE else View.GONE
+            generate.isEnabled = !active && !submitting && !checking
+            range.isEnabled = !active && !submitting && !checking
+            generate.text = if (submitting) "准备中…" else if (failed) "重新生成" else "生成报告"
+            status.text = when {
+                submitting -> "正在准备聊天快照，切换页面后会继续。"
+                statusError != null -> statusError
+                submissionFailed -> "报告准备或提交失败，请重试生成。"
+                active || failed -> detail(state)
+                state.getBoolean("unread") -> "报告已生成，点下方查看。"
+                else -> "可为当前对话生成关系报告；已保存的结果也可在历史页查看。"
+            }
+            status.setTextColor(if (failed || submissionFailed || statusError != null) theme.error else theme.ink)
+            resume.visibility = if (failed) View.VISIBLE else View.GONE
+            retryHint.visibility = resume.visibility
+            resume.isEnabled = !submitting && !checking
+            cancel.visibility = if (active) View.VISIBLE else View.GONE
+            result.text = if (state.getBoolean("unread")) "查看新报告" else "查看最近报告"
+        }
+        render?.invoke()
+        return root
+    }
+
+    private fun publish() { render?.invoke(); statusListener?.invoke(state) }
 
     fun watch(anchor: View, onStatus: (Bundle) -> Unit = {}) {
         statusListener = onStatus
@@ -51,17 +118,15 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
                     if (!visible() || anchor.windowVisibility != View.VISIBLE) continue
                     try {
                         val latest = withContext(Dispatchers.IO) { ReportJobBridge.call(activity, owner, ReportJobBridge.STATUS) }
-                        if (controls?.isShowing == true) {
-                            if (state.getInt("ticket") != latest.getInt("ticket") || state.getString("phase") != latest.getString("phase"))
-                                controls?.dismiss()
-                            else if (latest.getString("phase") != null) controls?.setMessage(detail(latest))
-                        }
                         state = latest
+                        statusError = null
                         reconnect = false
-                        onStatus(latest)
+                        publish()
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         reconnect = true
+                        statusError = "报告状态暂时无法读取，正在重试连接。"
+                        publish()
                         val now = android.os.SystemClock.elapsedRealtime()
                         if (now - lastWatchError > 5000L) {
                             lastWatchError = now
@@ -79,91 +144,50 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
     }
 
     fun press(range: ReportRange, history: ReportHistory? = null, rangeConfirmed: Boolean = false, onAccepted: () -> Unit = {}) {
-        if (submitting) return
-        if (!visible()) { Toast.makeText(activity, "报告面板已关闭，请重新打开", Toast.LENGTH_SHORT).show(); return }
-        if (controls?.isShowing == true) { Toast.makeText(activity, "报告操作进行中，请先关闭提示", Toast.LENGTH_SHORT).show(); return }
-        // The drawer can be opened from a stale host screen. A click always gets one fresh
-        // report_progress read before deciding whether this is idle, running, failed or done.
+        if (submitting || checking || !visible()) return
+        checking = true
+        publish()
         scope.launch {
             try {
-                state = withContext(Dispatchers.IO) { ReportJobBridge.call(activity, owner, ReportJobBridge.REPORT_PROGRESS) }
-                statusListener?.invoke(state)
+                state = withContext(Dispatchers.IO) { ReportJobBridge.call(activity, owner, ReportJobBridge.STATUS) }
+                if (!visible()) return@launch
+                if (state.getString("phase") == ReportPhase.ACTIVE.name) {
+                    if (render == null) toast(detail(state))
+                    return@launch
+                }
+                if (rangeConfirmed) submit(range, history, onAccepted)
+                else AppDialog.builder(activity).setTitle("确认生成关系报告").setMessage("分析范围：${range.title}")
+                    .setNegativeButton("取消", null).setPositiveButton("生成报告") { _, _ ->
+                        if (visible()) submit(range, history, onAccepted)
+                    }.show()
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
-                if (visible()) Toast.makeText(activity, "报告状态暂时无法读取，请稍后重试", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            if (visible() && !submitting && controls?.isShowing != true) showPress(range, history, rangeConfirmed, onAccepted)
+            catch (_: Exception) { if (visible()) toast("报告状态暂时无法读取，请稍后重试") }
+            finally { checking = false; publish() }
         }
     }
 
-    private fun showPress(range: ReportRange, history: ReportHistory?, rangeConfirmed: Boolean, onAccepted: () -> Unit) {
-        val ticket = state.getInt("ticket")
-        fun submitConfirmed() {
-            if (submitting || !visible()) return
-            submitting = true
-            statusListener?.invoke(state)
-            onAccepted()
-            ReportSubmission.start(activity.applicationContext, talker, account, range, ticket, history) {
-                submitting = false
-                statusListener?.invoke(state)
-            }
+    private fun submit(range: ReportRange, history: ReportHistory?, onAccepted: () -> Unit) {
+        if (submitting || !visible()) return
+        submitting = true
+        submissionFailed = false
+        publish()
+        onAccepted()
+        ReportSubmission.start(activity.applicationContext, talker, account, range, state.getInt("ticket"), history) { success ->
+            submitting = false
+            submissionFailed = !success
+            publish()
         }
-        fun submit() {
-            if (rangeConfirmed) submitConfirmed()
-            else controls = AppDialog.builder(activity).setTitle("确认生成关系报告")
-                .setMessage("分析范围：${range.title}")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("生成报告") { _, _ -> submitConfirmed() }.show()
-        }
-        fun command(method: String) {
-            if (method != ReportJobBridge.OPEN) {
-                ReportSubmission.command(activity.applicationContext, owner, method, ticket)
-                onAccepted()
-                return
-            }
-            scope.launch {
-                try {
-                    val result = withContext(Dispatchers.IO) { ReportJobBridge.call(activity, owner, method, ticket) }
-                    if (visible()) {
-                        ReportBridge.open(activity, ReportBridge.viewIntent(result))
-                        onAccepted()
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) {
-                    if (visible()) Toast.makeText(activity, "无法打开这份报告，可在历史中查看", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-        val builder = AppDialog.builder(activity).setTitle("关系分析报告").setNegativeButton("关闭", null)
-        when (state.getString("phase")) {
-            ReportPhase.ACTIVE.name -> builder.setMessage(detail(state))
-                .setPositiveButton("取消任务") { _, _ -> command(ReportJobBridge.CANCEL) }
-            ReportPhase.FAILED.name, ReportPhase.CANCELLED.name -> builder.setMessage(detail(state) + "\n\n" + ReportRetryActions.explanation)
-                .setPositiveButton("继续生成") { _, _ -> command(ReportJobBridge.RESUME) }
-                .setNeutralButton("重新生成") { _, _ -> submit() }
-            else -> if (state.getBoolean("unread")) builder.setMessage("本对话有新报告。")
-                .setPositiveButton("打开报告") { _, _ -> command(ReportJobBridge.OPEN) }
-                .setNeutralButton("生成新报告") { _, _ -> submit() }
-            else { submit(); return }
-        }
-        controls = builder.show()
+    }
+
+    private fun command(method: String) {
+        if (submitting || checking || !visible()) return
+        ReportSubmission.command(activity.applicationContext, owner, method, state.getInt("ticket"))
     }
 
     private fun detail(status: Bundle) = status.getString("detail").orEmpty() +
         (if (status.getBoolean("fallback")) "\n后台执行受限，请保持微信在前台" else "") +
         (if (status.getBoolean("notifications", true)) "" else "\n可在言外的关系报告列表开启进度通知。")
 
-    fun dismiss() { session.close(); statusListener = null }
-
-    fun heading(range: ReportRange, chooseRange: () -> Unit) {
-        if (submitting) {
-            Toast.makeText(activity, "报告正在准备中，请稍候", Toast.LENGTH_SHORT).show()
-            return
-        }
-        when (reportHeadingAction(state.getString("phase"), state.getBoolean("unread"))) {
-            ReportHeadingAction.OPEN_RANGE -> chooseRange()
-            else -> press(range)
-        }
-    }
+    private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+    fun dismiss() { session.close(); statusListener = null; render = null }
 }

@@ -50,6 +50,7 @@ internal class ManualTidyMenu(
     private val historySizes: suspend (Set<Long>, Long) -> TidySizePage,
     private val verify: suspend () -> Boolean = { current() },
     private val onStarted: () -> Unit = {},
+    private val onStatus: ((Bundle) -> Unit)? = null,
 ) {
     private data class Preview(val epoch: String, val price: ModelPrice?,
         val checkpoint: BatchCheckpoint?, val seen: Set<Long>, val choices: TidyChoices,
@@ -60,6 +61,27 @@ internal class ManualTidyMenu(
     private var custom: AlertDialog? = null
     private var monitor: Job? = null
     private var starting: Job? = null
+    private var latest = Bundle()
+
+    private fun publish(status: Bundle) { latest = status; onStatus?.invoke(status) }
+
+    /** Drawer pages keep their own monitor even while another page is visible. */
+    fun observe(button: TextView, label: String) { watch(button, label, null, null, null) }
+
+    fun retryUnfinished(button: TextView, label: String) = retry(button, label, latest.getString("menuEpoch"))
+
+    fun cancelFullRun() {
+        val run = latest.getString("activeFullRun") ?: return
+        val epoch = latest.getString("menuEpoch")
+        scope.launch {
+            try {
+                check(verify()) { "聊天账号已变化，请重新选择" }
+                val result = call(Bundle().apply { putString("cancelFullRun", run); putString("menuEpoch", epoch) })
+                if (current()) publish(result)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (current()) toast(e.message ?: "取消失败") }
+        }
+    }
 
     private suspend fun call(args: Bundle, rows: List<ContactSample> = emptyList()) = withContext(Dispatchers.IO) {
         dispatch(args, rows) ?: error("设置服务暂时不可用")
@@ -243,6 +265,7 @@ internal class ManualTidyMenu(
     private fun start(button: TextView, label: String, args: Bundle, plan: TidyEstimate? = null) {
         if (!current()) return
         button.isEnabled = false
+        if (onStatus != null) publish(Bundle().apply { putString("status", "正在准备整理…"); putBoolean("busy", true) })
         starting = scope.launch {
             try {
                 var rows = emptyList<ContactSample>()
@@ -299,14 +322,21 @@ internal class ManualTidyMenu(
                 }
                 onStarted()
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (current()) toast(e.message ?: "整理失败，请重试") }
+            catch (e: Exception) { if (current()) {
+                toast(e.message ?: "整理失败，请重试")
+                if (onStatus != null) publish(Bundle().apply { putString("status", e.message ?: "整理失败，请重试") })
+            } }
             finally { button.isEnabled = true }
         }
     }
 
     private fun watch(button: TextView, label: String, epoch: String?, run: String?, initial: String?) {
         monitor?.cancel()
-        val progress = run?.let {
+        if (onStatus != null && initial != null) publish(Bundle().apply {
+            putString("status", initial); putBoolean("busy", true)
+            putString("menuEpoch", epoch); putString("activeFullRun", run)
+        })
+        val progress = run?.takeIf { onStatus == null }?.let {
             AppDialog.builder(activity).setTitle("${label}整理中").setMessage(initial)
                 .setNeutralButton("后台继续", null)
                 .setNegativeButton("取消整理") { _, _ ->
@@ -324,12 +354,26 @@ internal class ManualTidyMenu(
             try {
                 while (current()) {
                     delay(1000)
-                    val state = call(Bundle().apply {
-                        putBoolean("statusOnly", true)
-                        epoch?.let { putString("menuEpoch", it) }
-                        run?.let { putString("watchRun", it) }
-                    })
-                    if (!current() || !state.containsKey("busy")) return@launch
+                    val state = try {
+                        call(Bundle().apply {
+                            putBoolean("statusOnly", true)
+                            if (onStatus == null) {
+                                epoch?.let { putString("menuEpoch", it) }
+                                run?.let { putString("watchRun", it) }
+                            } else putBoolean("preview", true)
+                        })
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        if (onStatus == null) throw e
+                        if (current()) publish(Bundle(latest).apply { putString("status", "暂时读不到整理进度，正在重试…") })
+                        continue
+                    }
+                    if (!current()) return@launch
+                    if (onStatus != null) {
+                        publish(state)
+                        continue
+                    }
+                    if (!state.containsKey("busy")) return@launch
                     if (state.getBoolean("busy")) {
                         progress?.setMessage(state.getString("status"))
                         continue
@@ -352,6 +396,10 @@ internal class ManualTidyMenu(
     }
 
     private fun showNotice(label: String, message: String) {
+        if (onStatus != null) {
+            publish(Bundle().apply { putString("status", message) })
+            return
+        }
         custom = AppDialog.builder(activity).setTitle("${label}整理提示").setMessage(message).setPositiveButton("确定", null).show()
     }
 

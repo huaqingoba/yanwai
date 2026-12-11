@@ -25,6 +25,7 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import dev.jev.wechatmood.BuildConfig
+import dev.jev.wechatmood.core.KnowledgeModeProvider
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ReplyIdentityBridge
@@ -178,7 +179,11 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 if (primary) setTypeface(typeface, Typeface.BOLD)
             }
         fun line() = View(activity).apply { setBackgroundColor(theme.border) }
-        val window = Dialog(activity, style.platformTheme).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
+        var pageBack: () -> Boolean = { false }
+        val window = object : Dialog(activity, style.platformTheme) {
+            @Deprecated("Handled by the drawer's page navigation")
+            override fun onBackPressed() { if (!pageBack()) super.onBackPressed() }
+        }.apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
         dialog = window
         drawerRolesRevision = rolesRevision
         fun ownsDrawer() = window === dialog && generation == ModulePrefs.analysisSettings()?.generation &&
@@ -215,52 +220,76 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             LinearLayout.LayoutParams(dp(32), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
         val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
         val drawerScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+        val pageHost = ReplyPageHost(activity)
+        val home = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        fun showPage(page: ReplyPage) {
+            if (!ownsDrawer()) return
+            body.requestFocus()
+            (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                ?.hideSoftInputFromWindow(body.windowToken, 0)
+            if (page == ReplyPage.HOME) pageHost.back() else pageHost.show(page)
+        }
+        pageBack = {
+            if (pageHost.navigation.current == ReplyPage.HOME) false
+            else { showPage(ReplyPage.HOME); true }
+        }
+        fun secondaryPage(title: String, content: View, scrolling: Boolean = true) = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            val heading = LinearLayout(activity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(action("‹ 返回", quiet = true) { showPage(ReplyPage.HOME) }.apply {
+                    textSize = 13f; minHeight = dp(38); contentDescription = "返回主页"
+                }, LinearLayout.LayoutParams(-2, dp(38)))
+                addView(theme.label(title, 14f, bold = true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6) })
+            }
+            addView(heading)
+            val region = if (scrolling) ScrollView(activity).apply { addView(content); isFillViewport = false } else content
+            addView(region, LinearLayout.LayoutParams(-1, -2, 1f).apply { topMargin = dp(6) })
+        }
         var reportDialog: AlertDialog? = null
-        var reportHistory: ReportHistoryDialog? = null
         val reportPanel = ReportPanel(activity, selectedTalker, owner.account, drawerScope) { window.isShowing && ownsDrawer() }
         fun reportRange(range: ReportRange, onSelected: (ReportRange) -> Unit) {
             if (!ownsDrawer() || reportDialog?.isShowing == true) return
-            reportDialog = ReportRangeDialog(activity, selectedTalker, drawerScope)
-                .show(range, onSelected)
+            reportDialog = ReportRangeDialog(activity, selectedTalker, drawerScope).show(range, onSelected)
         }
+        val reportHistory = ReportHistoryDialog(activity, selectedTalker, drawerScope,
+            onDetail = { showPage(ReplyPage.DETAIL) }) { window.isShowing && ownsDrawer() }
+        pageHost.addPage(ReplyPage.HOME, home)
+        pageHost.addPage(ReplyPage.REPORT, secondaryPage("报告", reportPanel.content(
+            ReportRangeDialog.savedRange(prefs), ::reportRange, reportHistory::openLatest)))
+        pageHost.addPage(ReplyPage.HISTORY, secondaryPage("历史", reportHistory.content, scrolling = false))
+        pageHost.addPage(ReplyPage.DETAIL, secondaryPage("详情", reportHistory.detail, scrolling = false))
         fun openReportHistory() {
             if (!ownsDrawer()) return
-            reportHistory?.dismiss()
-            runCatching {
-                reportHistory = ReportHistoryDialog(activity, selectedTalker, drawerScope) { window.isShowing && ownsDrawer() }
-                reportHistory?.show()
-            }.onFailure {
-                reportHistory?.dismiss()
-                MoodLog.w("REPORT_HISTORY_FAILED ${it.javaClass.simpleName}")
-                toast("历史报告暂时无法打开，请重试")
-            }
+            reportHistory.show()
+            showPage(ReplyPage.HISTORY)
         }
-        val reportHeading = ReplyReportHeading(activity, theme, ReportRangeDialog.savedRange(prefs),
-            onGenerate = { reportPanel.heading(it) { reportRange(it) { selected -> reportPanel.press(selected, rangeConfirmed = true) } } }, onChoose = ::reportRange,
-            onHistory = ::openReportHistory, onClose = window::dismiss)
+        var openLearning: (LearningTrack) -> Unit = {}
+        val reportHeading = ReplyReportHeading(activity, theme,
+            onStyle = { openLearning(LearningTrack.STYLE) }, onProfile = { openLearning(LearningTrack.PROFILE) },
+            onReport = { showPage(ReplyPage.REPORT) }, onHistory = ::openReportHistory, onClose = window::dismiss)
         body.addView(reportHeading)
         body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(44)))
-        body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 12f, theme.muted))
+        body.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { topMargin = dp(6); bottomMargin = dp(6) })
+        body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))
         val progress = ReplyLoadingView(activity, theme)
-        body.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        home.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         val scroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
         val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
         val gap = dp(6)
-        val configuration = activity.resources.configuration
-        val narrow = configuration.screenWidthDp < 340 * configuration.fontScale
         fun spacedRow(margin: Int = gap) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = margin }
-        fun buttonRow(vararg buttons: TextView, firstWeight: Float = 1f) = LinearLayout(activity).apply {
+        fun buttonRow(vararg buttons: TextView) = LinearLayout(activity).apply {
             isBaselineAligned = false
             buttons.forEachIndexed { index, button ->
-                button.textSize = 13f
-                button.minHeight = dp(44)
-                button.setPadding(dp(4), gap, dp(4), gap)
-                addView(button, LinearLayout.LayoutParams(0, -1, if (index == 0) firstWeight else 1f).apply {
-                    if (index > 0) marginStart = gap
+                button.textSize = 12.5f
+                button.minHeight = dp(38)
+                button.setSingleLine(true)
+                button.setPadding(dp(3), 0, dp(3), 0)
+                addView(button, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                    if (index > 0) marginStart = dp(4)
                 })
             }
         }
-        results.addView(theme.label("本次回复", 12f, theme.muted, bold = true))
         fun roleLabel() = if (composition.relationship == ReplyRelationship.UNSPECIFIED) "选择对方身份"
             else "对方身份 · ${composition.relationship.displayLabel(composition.customRelationship)}"
         val rolePicker = action(roleLabel(), chevron = true).apply {
@@ -274,21 +303,54 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
         fun variantsLabel() = "回复 ${variantCount()} 条"
         val variantButton = action(variantsLabel(), chevron = true)
-        val pickers = listOf(rolePicker, historyPicker, effortButton, variantButton)
-        for (groupPickers in pickers.chunked(if (narrow) 2 else 4)) {
-            val row = LinearLayout(activity).apply { isBaselineAligned = false }
-            for ((index, picker) in groupPickers.withIndex()) {
+        results.addView(buttonRow(rolePicker, historyPicker), spacedRow())
+        val knowledgePicker = ReplyKnowledgePicker(activity, theme) {}
+        val generationOptions = LinearLayout(activity).apply {
+            isBaselineAligned = false
+            listOf(effortButton, variantButton).forEachIndexed { index, picker ->
+                picker.textSize = 11.5f
+                picker.minHeight = dp(38)
                 picker.setSingleLine(true)
-                picker.textSize = 12f
-                picker.minHeight = dp(44)
-                picker.setPadding(dp(3), gap, dp(3), gap)
-                // Short labels take their natural width. Give the role all remaining space.
-                val weight = if (picker === rolePicker) 1.6f else if (narrow) 1f else 0f
-                row.addView(picker, LinearLayout.LayoutParams(if (weight > 0f) 0 else -2, -2, weight).apply {
-                    if (index > 0) marginStart = dp(3)
+                picker.setPadding(dp(3), 0, dp(3), 0)
+                addView(picker, LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                    if (index > 0) marginStart = dp(4)
                 })
             }
-            results.addView(row, spacedRow())
+            addView(knowledgePicker, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(4) })
+        }
+        results.addView(generationOptions, spacedRow())
+        var knowledgeMode: ReplyKnowledgeMode? = null
+        fun loadKnowledge(picked: ReplyKnowledgeMode? = null) {
+            knowledgePicker.button.isEnabled = false
+            drawerScope.launch {
+                try {
+                    val mode = withContext(Dispatchers.IO) {
+                        if (picked == null) KnowledgeModeProvider.getGlobal(activity)
+                        else KnowledgeModeProvider.putGlobal(activity, picked)
+                    }
+                    if (!ownsDrawer()) return@launch
+                    knowledgeMode = mode
+                    knowledgePicker.showMode(mode)
+                    if (picked != null) toast("知识库已设为${mode.label}，所有聊天生效")
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    if (ownsDrawer()) { knowledgePicker.showMode(knowledgeMode); toast("知识库档位读取或保存失败，请重试") }
+                }
+            }
+        }
+        knowledgePicker.button.setOnClickListener {
+            if (!ownsDrawer()) return@setOnClickListener
+            if (knowledgeMode == null) { loadKnowledge(); return@setOnClickListener }
+            PopupMenu(activity, knowledgePicker.button).apply {
+                ReplyKnowledgeMode.entries.forEach { mode ->
+                    menu.add(0, mode.id, mode.id, mode.option).isChecked = mode == knowledgeMode
+                }
+                menu.setGroupCheckable(0, true, true)
+                setOnMenuItemClickListener { item ->
+                    if (ownsDrawer()) ReplyKnowledgeMode.parse(item.itemId)?.let(::loadKnowledge)
+                    true
+                }
+            }.show()
         }
 
         val captureEnabled = mutableMapOf<LearningTrack, Boolean>()
@@ -299,7 +361,9 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         fun thresholdButton(label: String) = action("读取中…", quiet = true).apply {
             isEnabled = false
             textSize = 13f
-            minHeight = dp(44)
+            minHeight = dp(38)
+            setSingleLine(true)
+            setPadding(dp(3), 0, dp(3), 0)
             contentDescription = "设置${label}的自动整理条数"
         }
         val styleThreshold = thresholdButton("口吻")
@@ -322,28 +386,42 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         fun learningSection(label: String, accent: Int, fill: Int, capture: TextView, tidy: TextView,
             view: TextView, clear: TextView, threshold: TextView) = LinearLayout(activity).apply {
             isBaselineAligned = false
-            setPadding(gap, gap, gap, gap)
-            background = theme.shape(fill, 14, theme.border)
-            addView(View(activity).apply { background = theme.shape(accent, 2) }, LinearLayout.LayoutParams(dp(4), -1))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = theme.shape(fill, 12, theme.border)
             addView(theme.label(label, 12f, accent, bold = true).apply {
-                minHeight = dp(44)
                 gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = gap })
+            }, LinearLayout.LayoutParams(dp(30), dp(80)))
             val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            if (narrow) {
-                column.addView(buttonRow(capture, tidy))
-                column.addView(buttonRow(view, clear), spacedRow())
-            } else column.addView(buttonRow(capture, tidy, view, clear, firstWeight = 1.4f))
-            column.addView(threshold, spacedRow())
-            addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = gap })
+            column.addView(buttonRow(capture, tidy, view, clear))
+            column.addView(threshold, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
+            addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) })
             tidy.contentDescription = "整理${label}，选择对话条数"
             view.contentDescription = "查看${label}"
             clear.contentDescription = "清空${label}"
         }
-        results.addView(learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleButton,
-            styleClear, styleThreshold), spacedRow(dp(10)))
-        results.addView(learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileButton,
-            profileClear, profileThreshold), spacedRow())
+        val learningBodies = LearningTrack.entries.associateWith {
+            LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        }
+        val learningStatus = LearningTrack.entries.associateWith {
+            theme.label("尚未开始整理", 12f, theme.muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        }
+        val learningCancel = LearningTrack.entries.associateWith { action("取消整理", quiet = true).apply { visibility = View.GONE } }
+        val learningRetry = LearningTrack.entries.associateWith { action("重试未完成部分", quiet = true).apply { visibility = View.GONE } }
+        fun learningPage(track: LearningTrack, title: String, section: View): View {
+            val content = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(section)
+                addView(learningStatus.getValue(track), spacedRow())
+                addView(learningCancel.getValue(track))
+                addView(learningRetry.getValue(track))
+                addView(learningBodies.getValue(track), spacedRow())
+            }
+            return secondaryPage(title, content)
+        }
+        pageHost.addPage(ReplyPage.STYLE, learningPage(LearningTrack.STYLE, "口吻",
+            learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleButton, styleClear, styleThreshold)))
+        pageHost.addPage(ReplyPage.PROFILE, learningPage(LearningTrack.PROFILE, "档案",
+            learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileButton, profileClear, profileThreshold)))
 
         // 跨进程读写都走 SettingsProvider：面板在微信进程里，碰不到模块自己的 prefs 与文件。
         fun memoryCall(method: String, extras: Bundle?): Bundle? =
@@ -352,25 +430,40 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             putString("talker", owner.talker); putString("track", track.name)
         }
         var limitDialog: AlertDialog? = null
-        var tidyMenu: ManualTidyMenu? = null
-        var contactEditor: ContactEditorUi? = null
-        fun chooseTidy(track: LearningTrack, label: String, button: TextView) {
-            if (!ownsDrawer()) return
-            val account = owner.account ?: run { toast("账号尚未确认，请重新打开面板"); return }
-            tidyMenu?.dismiss()
-            suspend fun history(limit: Int, reserved: Set<Long>, through: Long, sizesOnly: Boolean = false):
-                TidyHistoryReader.Result {
-                val page = MessageSniffer.replyPage(requireBottom = false)
-                check(ownsDrawer() && page.context.talker == owner.talker) { "当前聊天已变化" }
-                return ReplyDatabaseHistory.loadForTidy(activity, page, account, track, limit, reserved, through, sizesOnly)
+        val tidyMenus = mutableMapOf<LearningTrack, ManualTidyMenu>()
+        val contactEditors = mutableMapOf<LearningTrack, ContactEditorUi>()
+        var refreshLearning: (LearningTrack) -> Unit = {}
+        fun tidyController(track: LearningTrack): ManualTidyMenu? {
+            if (!ownsDrawer()) return null
+            val account = owner.account ?: return null
+            return tidyMenus.getOrPut(track) {
+                suspend fun history(limit: Int, reserved: Set<Long>, through: Long, sizesOnly: Boolean = false): TidyHistoryReader.Result {
+                    val page = MessageSniffer.replyPage(requireBottom = false)
+                    check(ownsDrawer() && page.context.talker == owner.talker) { "当前聊天已变化" }
+                    return ReplyDatabaseHistory.loadForTidy(activity, page, account, track, limit, reserved, through, sizesOnly)
+                }
+                var wasBusy = false
+                ManualTidyMenu(activity, drawerScope, ::ownsDrawer, track, dispatch = { args, rows ->
+                    args.putAll(memoryArgs(track))
+                    TidyHistoryTransfer.send(rows, args) { memoryCall("memory_flush", it) }
+                }, read = { limit, reserved, through -> history(limit, reserved, through) },
+                    historySizes = { reserved, through -> history(TidySize.PAGE, reserved, through, sizesOnly = true).sizes(track) },
+                    verify = ::verifyAccount, onStatus = { status ->
+                        if (ownsDrawer()) {
+                            val running = status.getBoolean("busy")
+                            learningStatus.getValue(track).text = listOfNotNull(status.getString("status"), status.getString("notice"),
+                                status.getString("reason")).filter(String::isNotBlank).distinct().joinToString("\n").ifBlank { "尚未开始整理" }
+                            learningCancel.getValue(track).visibility = if (running && status.containsKey("activeFullRun")) View.VISIBLE else View.GONE
+                            learningRetry.getValue(track).visibility = if (status.getBoolean("canRetry")) View.VISIBLE else View.GONE
+                            if (wasBusy && !running) refreshLearning(track)
+                            wasBusy = running
+                        }
+                    })
             }
-            tidyMenu = ManualTidyMenu(activity, drawerScope, ::ownsDrawer, track, dispatch = { args, rows ->
-                args.putAll(memoryArgs(track))
-                TidyHistoryTransfer.send(rows, args) { memoryCall("memory_flush", it) }
-            }, read = { limit, reserved, through -> history(limit, reserved, through) },
-                historySizes = { reserved, through ->
-                    history(TidySize.PAGE, reserved, through, sizesOnly = true).sizes(track)
-                }, verify = ::verifyAccount).also { it.show(button, label) }
+        }
+        fun chooseTidy(track: LearningTrack, label: String, button: TextView) {
+            val controller = tidyController(track) ?: run { toast("账号尚未确认，请重新打开面板"); return }
+            controller.show(button, label)
         }
         fun wipe(track: LearningTrack, label: String) {
             if (!ownsDrawer()) return
@@ -387,7 +480,11 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                         if (!ownsDrawer()) return@launch
                         when {
                             result == null -> toast("清空失败：设置服务暂时不可用，请稍后重试")
-                            result.getBoolean("cleared") -> toast("已清空${label}")
+                            result.getBoolean("cleared") -> {
+                                toast("已清空${label}")
+                                contactEditors.remove(track)?.dismiss()
+                                refreshLearning(track)
+                            }
                             else -> toast("清空失败：" + result.getString("reason").orEmpty().ifBlank { "请重试" })
                         }
                     }
@@ -431,15 +528,35 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         fun editContact(track: LearningTrack, title: String, button: TextView) {
             if (!ownsDrawer()) return
             if (owner.account.isNullOrBlank()) { toast("账号尚未确认，请重新打开面板"); return }
-            contactEditor?.dismiss()
-            contactEditor = ContactEditorUi(activity, drawerScope, { window.isShowing && ownsDrawer() }, store = { method, args ->
-                check(verifyAccount()) { "聊天账号已变化，请重新打开面板" }
-                args.putAll(memoryArgs(track))
-                withContext(Dispatchers.IO) { memoryCall(method, args) }
-            }).also { it.show(track, title, button) }
+            val content = learningBodies.getValue(track)
+            if (content.childCount == 0) content.addView(theme.label("正在读取…", 13f, theme.muted))
+            val editor = contactEditors.getOrPut(track) {
+                ContactEditorUi(activity, drawerScope, { window.isShowing && ownsDrawer() }, store = { method, args ->
+                    check(verifyAccount()) { "聊天账号已变化，请重新打开面板" }
+                    args.putAll(memoryArgs(track))
+                    withContext(Dispatchers.IO) { memoryCall(method, args) }
+                })
+            }
+            editor.show(track, title, button, embedded = content)
         }
-        styleButton.setOnClickListener { editContact(LearningTrack.STYLE, "我的口吻", styleButton) }
-        profileButton.setOnClickListener { editContact(LearningTrack.PROFILE, "用户档案", profileButton) }
+        refreshLearning = { track ->
+            editContact(track, if (track == LearningTrack.STYLE) "我的口吻" else "用户档案",
+                if (track == LearningTrack.STYLE) styleButton else profileButton)
+        }
+        styleButton.setOnClickListener { refreshLearning(LearningTrack.STYLE) }
+        profileButton.setOnClickListener { refreshLearning(LearningTrack.PROFILE) }
+        val learningOpened = mutableSetOf<LearningTrack>()
+        openLearning = { track ->
+            showPage(if (track == LearningTrack.STYLE) ReplyPage.STYLE else ReplyPage.PROFILE)
+            if (learningOpened.add(track)) {
+                refreshLearning(track)
+                val button = if (track == LearningTrack.STYLE) styleTidy else profileTidy
+                val label = if (track == LearningTrack.STYLE) "口吻" else "档案"
+                tidyController(track)?.observe(button, label)
+                learningCancel.getValue(track).setOnClickListener { tidyController(track)?.cancelFullRun() }
+                learningRetry.getValue(track).setOnClickListener { tidyController(track)?.retryUnfinished(button, label) }
+            }
+        }
         fun bindCapture(track: LearningTrack, label: String, button: TextView) {
             fun request(target: Boolean?) {
                 button.isEnabled = false
@@ -617,8 +734,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         resultActions.addView(reasonToggle, LinearLayout.LayoutParams(0, -2, 1f))
         resultActions.addView(shorter, LinearLayout.LayoutParams(0, -2, 1f))
         results.addView(resultActions); results.addView(reason)
-        scroll.addView(results); body.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))
-        body.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
+        scroll.addView(results); home.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))
+        home.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
         fun registerCandidates(result: RememberedReply?) = runCatching {
             val account = owner.account ?: return@runCatching null
             if (result == null) return@runCatching null
@@ -648,11 +765,14 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             }
         }
         val footerActions = LinearLayout(activity).apply { setPadding(0, dp(10), 0, 0) }
-        footerActions.addView(copy, LinearLayout.LayoutParams(-1, -2)); body.addView(footerActions)
+        footerActions.addView(copy, LinearLayout.LayoutParams(-1, -2)); home.addView(footerActions)
         val footerHint = theme.label("复制后，请自行粘贴到聊天框发送", 12f, theme.muted).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0)
         }
-        body.addView(footerHint)
+        home.addView(footerHint)
+        home.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 11f, theme.muted).apply {
+            setPadding(0, dp(6), 0, 0)
+        })
         var busy = false
         var failed = false
         var findingTopics = false
@@ -1154,11 +1274,11 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         window.setOnDismissListener {
             drawerScope.cancel()
             reportDialog?.dismiss()
-            reportHistory?.dismiss()
+            reportHistory.dismiss()
             reportPanel.dismiss()
             limitDialog?.dismiss()
-            tidyMenu?.dismiss()
-            contactEditor?.dismiss()
+            tidyMenus.values.forEach { it.dismiss() }
+            contactEditors.values.forEach { it.dismiss() }
             if (dialog !== window) return@setOnDismissListener
             remember(); job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()
             progress.showLoading(null)
@@ -1172,6 +1292,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         window.show()
         reportPanel.watch(reportHeading) { reportHeading.showStatus(it.getString("phase"), it.getBoolean("unread"), it.getString("detail"), reportPanel.busy) }
         fitWindow()
+        loadKnowledge()
         body.requestFocus(); updateNotice()
         if (reference.context == null && canGenerate()) prepareHistory(composition.historyLimit)
         bindThreshold(LearningTrack.STYLE, styleThreshold)

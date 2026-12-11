@@ -40,6 +40,10 @@ enum class ReplyKnowledgeMode(val id: Int, val label: String, detail: String) {
             require(talker.isNotBlank()) { "当前聊天未识别" }
             return "${KEY}_${AnalysisCacheKey.digest(talker)}"
         }
+
+        fun overrideKeys(keys: Set<String>): Set<String> = keys.filterTo(linkedSetOf()) {
+            it.startsWith("${KEY}_") && it.removePrefix("${KEY}_").matches(Regex("[a-f0-9]{64}"))
+        }
     }
 }
 

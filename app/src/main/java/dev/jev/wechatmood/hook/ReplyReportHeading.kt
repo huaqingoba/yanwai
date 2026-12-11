@@ -7,139 +7,112 @@ import android.text.Layout
 import android.text.TextPaint
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.jev.wechatmood.report.ReportPhase
-import dev.jev.wechatmood.report.ReportRange
-import dev.jev.wechatmood.report.reportHeadingLabel
 import kotlin.math.ceil
 
-/** Measure against the drawer's inner width, including the current font scale and range label. */
+/** The heading stays outside the page host; every action remains usable during background work. */
 internal class ReplyReportHeading(
-    context: Context, private val theme: ReplyTheme, initial: ReportRange,
-    onGenerate: (ReportRange) -> Unit, onChoose: (ReportRange, (ReportRange) -> Unit) -> Unit,
+    context: Context, private val theme: ReplyTheme,
+    onStyle: () -> Unit, onProfile: () -> Unit, onReport: () -> Unit,
     onHistory: () -> Unit, onClose: () -> Unit,
 ) : LinearLayout(context) {
     private var unread = false
-    private var phase: String? = null
-    private var busy = false
-    private var progressText: String? = null
+    private var generating = false
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.error }
-    private var selection = initial
-    private val title = theme.label("帮我回", 18f, bold = true).apply { isAccessibilityHeading = true }
-    private val titlePaint = TextPaint(title.paint)
-    private val generate = button("生成报告") { onGenerate(selection) }.apply { contentDescription = "生成关系报告" }
-    private val range = button("") { onChoose(selection, ::showRange) }
-    private val history = button("历史", onHistory).apply {
-        contentDescription = "本对话历史报告"
+    private val badge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.accent }
+    private val badgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = theme.onAccent
+        textAlign = Paint.Align.CENTER
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 8f, resources.displayMetrics)
     }
-    private val close = button("关闭", onClose).apply { contentDescription = "关闭" }
-    private val items = listOf(title, generate, range, history, close)
-    private var format: ReportHeadingFormat? = null
+    private val title = theme.label("帮我回", 18f, bold = true).apply {
+        isAccessibilityHeading = true
+        setSingleLine(true)
+    }
+    private val style = button("口吻", onStyle)
+    private val profile = button("档案", onProfile)
+    private val report = button("报告", onReport)
+    private val history = button("历史", onHistory)
+    private val close = button("关闭", onClose).apply { contentDescription = "关闭面板" }
+    private val actions = listOf(style, profile, report, history, close)
 
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
-        items.forEach { addView(it, LayoutParams(WRAP_CONTENT, WRAP_CONTENT)) }
-        showRange(initial)
+        addView(title, LayoutParams(0, -2, 1f))
+        actions.forEach { addView(it, LayoutParams(-2, theme.dp(38)).apply { marginStart = theme.dp(4) }) }
     }
 
-    private fun button(text: String, click: () -> Unit) = theme.action(text, onClick = click).apply {
-        minimumWidth = theme.dp(44)
-        setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6))
-        minHeight = theme.dp(44)
-    }
-
-    private fun showRange(value: ReportRange) {
-        selection = value
-        range.contentDescription = "选择聊天范围，当前${value.title}"
-        requestLayout()
+    private fun button(text: String, click: () -> Unit) = theme.action(text, quiet = true, onClick = click).apply {
+        minimumWidth = theme.dp(36)
+        minHeight = theme.dp(38)
+        setSingleLine(true)
+        setPadding(theme.dp(4), 0, theme.dp(4), 0)
+        textSize = 13f
+        tag = "reply_entry_$text"
     }
 
     fun showStatus(value: String?, hasUnread: Boolean, detail: String?, isBusy: Boolean = false) {
-        val description = listOfNotNull("生成关系报告", detail, "有未读报告".takeIf { hasUnread }).joinToString("，")
-        if (generate.contentDescription != description) generate.contentDescription = description
-        if (phase != value) {
-            phase = value
-            requestLayout()
-        }
-        busy = isBusy
-        progressText = Regex("正在生成关系报告 (\\d+/\\d+)").find(detail.orEmpty())?.groupValues?.get(1)
-        generate.isEnabled = !busy
-        if (unread != hasUnread) {
-            unread = hasUnread
-            invalidate()
-        }
-        requestLayout()
+        generating = isBusy || value == ReportPhase.ACTIVE.name
+        unread = hasUnread
+        report.setPadding(theme.dp(4), if (generating) theme.dp(8) else 0, theme.dp(4), 0)
+        report.contentDescription = listOfNotNull("关系报告", "生成中".takeIf { generating }, detail,
+            "有未读报告".takeIf { unread }).joinToString("，")
+        // Keep the report entry enabled: it opens the progress page during submission too.
+        invalidate()
     }
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
+        if (generating) {
+            val center = (report.left + report.right) / 2f
+            val half = badgeText.measureText("生成中") / 2f + theme.dp(3)
+            val top = report.top.toFloat()
+            val bottom = top + maxOf(theme.dp(11).toFloat(), badgeText.fontSpacing)
+            canvas.drawRoundRect(center - half, top, center + half, bottom, theme.dp(3).toFloat(), theme.dp(3).toFloat(), badge)
+            val baseline = (top + bottom - badgeText.fontMetrics.ascent - badgeText.fontMetrics.descent) / 2f
+            canvas.drawText("生成中", center, baseline, badgeText)
+        }
         if (unread) {
-            val radius = theme.dp(6) / 2f
-            canvas.drawCircle(generate.right - theme.dp(3) - radius, generate.top + theme.dp(3) + radius, radius, dot)
+            val radius = theme.dp(3).toFloat()
+            canvas.drawCircle(report.right - radius, report.top + radius, radius, dot)
         }
     }
 
-    private fun generateLabel(candidate: ReportHeadingFormat) = reportHeadingLabel(phase, unread,
-        candidate == ReportHeadingFormat.SHORT, progressText?.let { "正在生成关系报告 $it" })
-
-    private fun TextView.widthFor(label: CharSequence, textPaint: TextPaint = paint) =
-        maxOf(minimumWidth, ceil(Layout.getDesiredWidth(label, textPaint)).toInt() + compoundPaddingLeft + compoundPaddingRight)
-
-    private fun closeWidth(format: ReportHeadingFormat) =
-        maxOf(theme.dp(if (format.close == "关闭") 56 else 44), close.widthFor(format.close))
+    private fun TextView.widthFor(label: CharSequence, sizeSp: Float): Int {
+        val candidate = TextPaint(paint).apply {
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, resources.displayMetrics)
+        }
+        return maxOf(minimumWidth, ceil(Layout.getDesiredWidth(label, candidate)).toInt() + compoundPaddingLeft + compoundPaddingRight)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val available = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) Int.MAX_VALUE
             else MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
-        val next = ReportHeadingFormat.fitting(available) { candidate ->
-            titlePaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, candidate.titleSp, resources.displayMetrics)
-            title.widthFor(title.text, titlePaint) + generate.widthFor(generateLabel(candidate)) +
-                range.widthFor(candidate.rangeLabel(selection)) + history.widthFor(history.text) + closeWidth(candidate)
-        }
-        val rangeLabel = next.rangeLabel(selection)
-        if (format != next || range.text != rangeLabel || generate.text != generateLabel(next)) {
-            format = next
-            title.textSize = next.titleSp
-            generate.text = generateLabel(next)
-            range.text = rangeLabel
-            close.text = next.close
-            for (view in items) {
-                val params = view.layoutParams as LayoutParams
-                // At large font scales each action keeps a share of the row and can wrap within it.
-                params.weight = when {
-                    next == ReportHeadingFormat.SHORT -> view.widthFor(view.text).coerceAtLeast(theme.dp(44)).toFloat()
-                    view === title -> 1f
-                    else -> 0f
-                }
-                params.width = when {
-                    params.weight > 0f -> 0
-                    view === close -> closeWidth(next)
-                    else -> WRAP_CONTENT
-                }
+        val format = ReportHeadingFormat.fitting(available) { candidate ->
+            title.widthFor(title.text, candidate.titleSp) + actions.sumOf {
+                it.widthFor(if (it === close) candidate.close else it.text, candidate.actionSp) + theme.dp(4)
             }
         }
+        title.textSize = format.titleSp
+        actions.forEach { it.textSize = format.actionSp }
+        close.text = format.close
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }
 
-internal enum class ReportHeadingFormat(val titleSp: Float, val generate: String, val close: String) {
-    FULL(18f, "生成报告", "关闭"),
-    NARROW(16f, "生成报告", "关闭"),
-    ICON_CLOSE(16f, "生成报告", "×"),
-    SHORT(16f, "生成", "×");
-
-    fun rangeLabel(range: ReportRange) = when (this) {
-        FULL -> "范围:${range.shortLabel} ▾"
-        SHORT -> "${range.shortLabel}▾"
-        else -> "范围:${range.shortLabel}▾"
-    }
+/** Shrink type before replacing the close label. Touch targets never fall below 36dp. */
+internal enum class ReportHeadingFormat(val titleSp: Float, val actionSp: Float, val close: String) {
+    FULL(18f, 13f, "关闭"),
+    COMPACT(16f, 12f, "关闭"),
+    SMALL(14f, 11f, "关闭"),
+    ICON_CLOSE(14f, 11f, "×");
 
     companion object {
         fun fitting(available: Int, width: (ReportHeadingFormat) -> Int) =
-            entries.firstOrNull { width(it) <= available } ?: SHORT
+            entries.firstOrNull { width(it) <= available } ?: ICON_CLOSE
     }
 }
