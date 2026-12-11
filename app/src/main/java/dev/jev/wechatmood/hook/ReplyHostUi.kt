@@ -40,7 +40,7 @@ import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.ui.ContactEditorUi
 import dev.jev.wechatmood.ui.ManualTidyMenu
 import dev.jev.wechatmood.ui.messageCountDialog
-import dev.jev.wechatmood.report.ReportBridge
+import dev.jev.wechatmood.report.ReportHistoryDialog
 import dev.jev.wechatmood.report.ReportRange
 import dev.jev.wechatmood.report.ReportPanel
 import dev.jev.wechatmood.report.ReportRangeDialog
@@ -216,7 +216,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
         val drawerScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
         var reportDialog: AlertDialog? = null
-        var historyLaunch: Job? = null
+        var reportHistory: ReportHistoryDialog? = null
         val reportPanel = ReportPanel(activity, selectedTalker, owner.account, drawerScope) { window.isShowing && ownsDrawer() }
         fun reportRange(range: ReportRange, onSelected: (ReportRange) -> Unit) {
             if (!ownsDrawer() || reportDialog?.isShowing == true) return
@@ -224,13 +224,15 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 .show(range, onSelected)
         }
         fun openReportHistory() {
-            if (!ownsDrawer() || historyLaunch?.isActive == true) return
-            historyLaunch = drawerScope.launch {
-                try {
-                    val pending = withContext(Dispatchers.IO) { ReportBridge.requestHistory(activity, selectedTalker) }
-                    if (window.isShowing && ownsDrawer()) ReportBridge.open(activity, pending)
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { if (ownsDrawer()) toast("无法打开本对话历史报告：${e.localizedMessage ?: e.javaClass.simpleName}") }
+            if (!ownsDrawer()) return
+            reportHistory?.dismiss()
+            runCatching {
+                reportHistory = ReportHistoryDialog(activity, selectedTalker, drawerScope) { window.isShowing && ownsDrawer() }
+                reportHistory?.show()
+            }.onFailure {
+                reportHistory?.dismiss()
+                MoodLog.w("REPORT_HISTORY_FAILED ${it.javaClass.simpleName}")
+                toast("历史报告暂时无法打开，请重试")
             }
         }
         val reportHeading = ReplyReportHeading(activity, theme, ReportRangeDialog.savedRange(prefs),
@@ -1152,6 +1154,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         window.setOnDismissListener {
             drawerScope.cancel()
             reportDialog?.dismiss()
+            reportHistory?.dismiss()
             reportPanel.dismiss()
             limitDialog?.dismiss()
             tidyMenu?.dismiss()

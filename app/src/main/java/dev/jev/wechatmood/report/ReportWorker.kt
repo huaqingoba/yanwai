@@ -11,6 +11,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.jev.wechatmood.core.MoodLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -22,7 +23,8 @@ class ReportWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
         suspend fun execute(owner: String, ticket: Int, progress: suspend () -> Unit): ReportExecution
         fun fail(owner: String, ticket: Int, reason: String, stage: String)
         fun cancelled(owner: String, ticket: Int)
-        fun clear(ticket: Int)
+        fun finished(owner: String, ticket: Int)
+        suspend fun retryDelay(attempt: Int) { delay((ReportLifecycle.BACKOFF_SECONDS * 1000L) shl attempt) }
     }
 
     private var host: Host = object : Host {
@@ -30,7 +32,10 @@ class ReportWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
         override fun begin(owner: String, ticket: Int, attempt: Int) = ReportJobs.begin(applicationContext, owner, ticket, attempt) != null
         override suspend fun foreground(owner: String, ticket: Int) {
             if (!manualNotification) {
-                try { setForeground(ReportJobs.foregroundInfo(applicationContext, owner, ticket)) }
+                try {
+                    setForeground(ReportJobs.foregroundInfo(applicationContext, owner, ticket))
+                    ReportNotifications.foregroundStarted(applicationContext, ticket)
+                }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     MoodLog.w("REPORT_FOREGROUND_UNAVAILABLE ticket=$ticket reason=${e.javaClass.simpleName}")
@@ -43,7 +48,7 @@ class ReportWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
             ReportJobs.execute(applicationContext, owner, ticket, progress)
         override fun fail(owner: String, ticket: Int, reason: String, stage: String) = ReportJobs.fail(applicationContext, owner, ticket, reason, stage)
         override fun cancelled(owner: String, ticket: Int) = ReportJobs.cancelledBySystem(applicationContext, owner, ticket)
-        override fun clear(ticket: Int) = ReportNotifications.clear(applicationContext, ticket)
+        override fun finished(owner: String, ticket: Int) = ReportJobs.finishAttempt(applicationContext, owner, ticket)
     }
     internal constructor(appContext: Context, params: WorkerParameters, host: Host) : this(appContext, params) { this.host = host }
 
@@ -54,28 +59,34 @@ class ReportWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
         if (!running.add(ticket)) return Result.failure()
         var foreground = false
         try {
-            if (!host.begin(owner, ticket, runAttemptCount)) return Result.failure()
-            // Android may refuse a foreground service from the background. Execution must still
-            // reach the reader/LLM; do not strand an ACTIVE task at setForeground().
-            try {
-                host.foreground(owner, ticket)
-                foreground = true
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                MoodLog.w("REPORT_FOREGROUND_UNAVAILABLE ticket=$ticket reason=${e.javaClass.simpleName}")
-            }
-            val outcome = host.execute(owner, ticket) {
-                if (foreground) {
-                    try { host.foreground(owner, ticket) }
-                    catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { MoodLog.w("REPORT_FOREGROUND_UPDATE_FAILED ticket=$ticket reason=${e.javaClass.simpleName}") }
+            var attempt = runAttemptCount
+            while (true) {
+                if (!host.begin(owner, ticket, attempt)) return Result.failure()
+                // Android may refuse a foreground service from the background. Execution must still
+                // reach the reader/LLM; do not strand an ACTIVE task at setForeground().
+                try {
+                    host.foreground(owner, ticket)
+                    foreground = true
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    MoodLog.w("REPORT_FOREGROUND_UNAVAILABLE ticket=$ticket reason=${e.javaClass.simpleName}")
                 }
+                val outcome = host.execute(owner, ticket) {
+                    if (foreground) {
+                        try { host.foreground(owner, ticket) }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { MoodLog.w("REPORT_FOREGROUND_UPDATE_FAILED ticket=$ticket reason=${e.javaClass.simpleName}") }
+                    }
+                }
+                if (outcome != ReportExecution.RETRY) return result(outcome)
+                if (!ReportLifecycle.shouldRetry(attempt)) {
+                    host.fail(owner, ticket, ReportLifecycle.RETRY_EXHAUSTED, "retry_exhausted")
+                    return Result.failure()
+                }
+                // Keep the foreground service alive during network backoff. A retry is still the
+                // same task; WorkManager must not remove its foreground notification between batches.
+                host.retryDelay(attempt++)
             }
-            if (outcome == ReportExecution.RETRY && !ReportLifecycle.shouldRetry(runAttemptCount)) {
-                host.fail(owner, ticket, ReportLifecycle.RETRY_EXHAUSTED, "retry_exhausted")
-                return Result.failure()
-            }
-            return result(outcome)
         } catch (e: CancellationException) {
             host.cancelled(owner, ticket)
             throw e
@@ -85,7 +96,7 @@ class ReportWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
             return Result.failure()
         } finally {
             running.remove(ticket)
-            host.clear(ticket)
+            host.finished(owner, ticket)
         }
     }
 

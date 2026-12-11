@@ -160,6 +160,35 @@ class ReportLifecycleTest {
         assertEquals(ReportPhase.ACTIVE, lifecycle.status("owner")!!.phase)
     }
 
+    @Test fun failedOutputDoesNotAdvanceProgressAndResumeKeepsDraftWhileRegenerateReplacesIt() {
+        submit()
+        now += 1000
+        lifecycle.progress("owner", 42) {}
+        val lastCheckpoint = lifecycle.status("owner")!!.lastProgressAt
+        now += 1000
+        lifecycle.fail("owner", 42, "报告 JSON 语法解析失败", "execute")
+        assertEquals(lastCheckpoint, lifecycle.status("owner")!!.lastProgressAt)
+        val resumed = lifecycle.resume("owner", 42) { it.copy(id = 43) }!!
+        assertEquals(42, resumed.draft)
+        lifecycle.cancel("owner", 43)
+        val restarted = lifecycle.submit("owner", 43, "friend", "all:all") { newRun(44) }
+        assertEquals(44, restarted.draft)
+        assertEquals(listOf(42, 43, 44), host.requests.map { it.workSpec.input.getInt("ticket", 0) })
+        assertTrue(ReportRetryActions.explanation.contains("只重试未完成部分"))
+        assertTrue(ReportRetryActions.explanation.contains("从第一批开始"))
+    }
+
+    @Test fun attemptCleanupRetainsActiveNotificationAndOnlyClearsFinishedTask() {
+        submit()
+        host.notices += 42
+        repeat(5) { lifecycle.finishAttempt("owner", 42) { host.notices += it.id } }
+        assertEquals(setOf(42), host.notices)
+        assertEquals(0, host.stops)
+        lifecycle.fail("owner", 42, "报告字段缺失", "execute")
+        lifecycle.finishAttempt("owner", 42) { error("finished task was republished") }
+        assertTrue(host.notices.isEmpty())
+    }
+
     @Test fun watchdogCancelsSuspendedExecutionAndRunsCleanup() = runBlocking {
         var cleanedUp = false
         val error = try {

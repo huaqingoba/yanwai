@@ -22,14 +22,21 @@ internal enum class ReplyFailureKind(val guidance: String) {
     REDIRECT("模型接口发生重定向，请填写最终地址"),
     SERVICE("模型服务暂不可用，请稍后重试"),
     TRUNCATED("模型输出被截断，请换用输出上限更高的模型后重试"),
+    REPORT_JSON("报告 JSON 语法解析失败，请重试或更换支持严格 JSON 的模型"),
+    REPORT_FIELDS("报告缺少必需字段，请重试或更换模型"),
+    REPORT_VALIDATION("报告字段类型、取值或证据引用校验失败，请重试或更换模型"),
+    REPORT_RESPONSE("模型响应结构不符合报告接口要求，请检查接口和模型"),
+    REPORT_REFUSED("模型拒绝生成报告或内容被过滤，请检查模型配置后重试"),
     MODEL_OUTPUT("模型返回格式不完整或无法解析，请重试或更换模型"),
     UNKNOWN("整理遇到未知错误，请重试")
 }
 
 /** Only these local messages and numeric status codes may reach the UI or diagnostic journal. */
 internal class ReplyRequestFailure(val kind: ReplyFailureKind, val httpStatus: Int? = null,
-    val rejectsStreamOptions: Boolean = false) :
-    IllegalStateException(kind.guidance + (httpStatus?.let { "（HTTP $it）" } ?: "")) {
+    val rejectsStreamOptions: Boolean = false, val reportField: String? = null) :
+    IllegalStateException(kind.guidance + (reportField?.takeIf {
+        kind == ReplyFailureKind.REPORT_FIELDS && it.matches(Regex("[a-z_]+(?:\\.[a-z_]+)*"))
+    }?.let { "（$it）" } ?: "") + (httpStatus?.let { "（HTTP $it）" } ?: "")) {
     val diagnostic get() = "reason=${kind.name}" + (httpStatus?.let { " http=$it" } ?: "")
 
     companion object {

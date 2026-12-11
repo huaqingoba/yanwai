@@ -98,7 +98,7 @@ internal object ReportJobs {
             stop(ctx, owner, run)
             if (run(ctx, owner)?.draft != run.draft) work(ctx, run).dir.deleteRecursively()
         }
-        override fun clear(ticket: Int) { stopMonitor(ticket); ReportNotifications.clear(ctx, ticket) }
+        override fun clear(ticket: Int) { stopMonitor(ticket); ReportNotifications.clearProgress(ctx, ticket) }
         override fun progress(owner: String, run: ReportRun) {
             if (ReportJobService.isFallback(run.id)) {
                 ReportNotifications.progress(ctx, owner, run, description(ctx, run), work(ctx, run).completed(run.count))
@@ -195,6 +195,7 @@ internal object ReportJobs {
         ReportBridge.view(ctx, checkNotNull(unread(ctx, owner)) { "这份报告已读，可在历史中查看" })
 
     @Synchronized fun markRead(ctx: Context, id: ReportId) {
+        ReportNotifications.read(ctx, id)
         val keys = readMarkers(prefs(ctx).all, id)
         if (keys.isEmpty()) return
         if (prefs(ctx).edit().apply { keys.forEach(::remove) }.commit()) changed(ctx)
@@ -227,6 +228,13 @@ internal object ReportJobs {
         val current = lifecycle(ctx).active(owner, ticket)
         return ReportNotifications.foregroundInfo(ctx, owner, current, description(ctx, current), work(ctx, current).completed(current.count))
     }
+    /** Attempt cleanup follows persisted task state, never the lifetime of a panel or coroutine attempt. */
+    @Synchronized internal fun finishAttempt(ctx: Context, owner: String, ticket: Int) {
+        lifecycle(ctx).finishAttempt(owner, ticket) { current ->
+            ReportNotifications.progress(ctx, owner, current, "等待重试 · ${description(ctx, current)}",
+                work(ctx, current).completed(current.count))
+        }
+    }
     @Synchronized internal fun fail(ctx: Context, owner: String, ticket: Int, reason: String, stage: String) {
         lifecycle(ctx).fail(owner, ticket, reason, stage)
     }
@@ -234,7 +242,7 @@ internal object ReportJobs {
         val current = run(ctx, owner)?.takeIf { it.accepts(ticket) } ?: return
         save(ctx, owner, current.copy(phase = ReportPhase.CANCELLED, reason = "系统已停止报告任务"))
         stopMonitor(ticket)
-        ReportNotifications.clear(ctx, ticket)
+        ReportNotifications.clearProgress(ctx, ticket)
         changed(ctx)
     }
 
@@ -274,7 +282,8 @@ internal object ReportJobs {
                     MoodLog.i("REPORT_RENDER ticket=$ticket stage=store id=${id.stamp}")
                     check(prefs(ctx).edit().putString(UNREAD + owner, marker(id)).remove(JOB + owner).commit())
                     stopMonitor(ticket)
-                    ReportNotifications.clear(ctx, ticket)
+                    ReportNotifications.clearProgress(ctx, ticket)
+                    ReportNotifications.completed(ctx, current, id)
                     draft.dir.deleteRecursively()
                     changed(ctx)
                     MoodLog.i("REPORT_DONE ticket=$ticket id=${id.stamp}")

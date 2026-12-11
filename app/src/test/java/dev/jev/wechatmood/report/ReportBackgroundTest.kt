@@ -119,7 +119,7 @@ class ReportBackgroundTest {
             val error = assertThrows(ReplyRequestFailure::class.java) {
                 runBlocking { work.generate(request, settings, client(), ReportWork::write) }
             }
-            assertEquals(ReplyFailureKind.MODEL_OUTPUT, error.kind)
+            assertEquals(ReplyFailureKind.REPORT_VALIDATION, error.kind)
             assertEquals(2, work.completed(301))
             assertFalse(work.result.exists())
             server.enqueue(response(first + 150))
@@ -127,6 +127,46 @@ class ReportBackgroundTest {
             assertEquals(4, server.requestCount)
             assertEquals((first + 150).toString(), JSONObject(work.result.readText())
                 .getJSONObject("summary").getJSONArray("evidence_ids").getString(0))
+        }
+    }
+
+    @Test fun malformedSecondBatchPreservesFirstCheckpointAndResumeSkipsItWhileRegenerateStartsAtFirst() = runBlocking {
+        val request = input(301)
+        val work = ReportWork(temp.newFolder())
+        ReportWork.write(work.input, request::writeTo)
+        var checkpoints = 0
+        MockWebServer().use { server ->
+            server.enqueue(response(first))
+            server.enqueue(MockResponse().setBody("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{invalid}\"}}]}"))
+            val error = try {
+                work.generate(request, config(server), client()) { file, json -> ReportWork.write(file, json); checkpoints++ }
+                error("malformed batch accepted")
+            } catch (e: ReplyRequestFailure) { e }
+            assertEquals(ReplyFailureKind.REPORT_JSON, error.kind)
+            assertEquals(1, checkpoints)
+            assertEquals(1, work.completed(301))
+            assertFalse(work.result.exists())
+            modelInput(server)
+            val failedBatch = modelInput(server)
+            val retained = File(work.dir, "batch-0.json").readText()
+
+            server.enqueue(response(first + 150))
+            server.enqueue(response(first))
+            val resumed = ReportWork(work.dir)
+            resumed.generate(resumed.input.bufferedReader().use(ReportInput::readFrom), config(server), client(), ReportWork::write)
+            assertEquals(failedBatch.toString(), modelInput(server).toString())
+            assertEquals(2, modelInput(server).getJSONArray("batches").length())
+            assertEquals(retained, File(work.dir, "batch-0.json").readText())
+
+            val regenerated = ReportWork(temp.newFolder())
+            server.enqueue(response(first))
+            server.enqueue(response(first + 150))
+            server.enqueue(response(first))
+            regenerated.generate(request, config(server), client(), ReportWork::write)
+            val fromStart = modelInput(server).getJSONArray("messages")
+            assertEquals(first.toString(), fromStart.getJSONObject(0).getString("id"))
+            assertEquals(150, fromStart.length())
+            assertEquals(7, server.requestCount)
         }
     }
 

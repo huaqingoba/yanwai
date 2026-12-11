@@ -1,7 +1,9 @@
 package dev.jev.wechatmood.report
 
 import dev.jev.wechatmood.reply.ReplyHttpClient
+import dev.jev.wechatmood.reply.ReplyFailureKind
 import dev.jev.wechatmood.reply.ReplyMessage
+import dev.jev.wechatmood.reply.ReplyRequestFailure
 import dev.jev.wechatmood.reply.ReplySettings
 import dev.jev.wechatmood.voice.VoiceState
 import org.json.JSONArray
@@ -104,21 +106,41 @@ internal object ReportAnalyzer {
     }
 
     internal fun parse(body: String, sample: ReportSample): JSONObject {
+        val content = responseContent(body)
+        val result = ReportJson(content).read()
+        return try { validate(result, sample) }
+        catch (e: ReplyRequestFailure) { throw e }
+        catch (_: Exception) { throw ReplyRequestFailure(ReplyFailureKind.REPORT_VALIDATION) }
+    }
+
+    private fun responseContent(body: String): String = try {
         val envelope = JSONObject(body)
-        require(!envelope.has("error"))
+        if (envelope.has("error")) throw ReplyRequestFailure.ofBody(null, body)
         val choice = envelope.getJSONArray("choices").getJSONObject(0)
-        require(choice.opt("finish_reason") == "stop")
+        when (choice.opt("finish_reason")) {
+            "length" -> throw ReplyRequestFailure(ReplyFailureKind.TRUNCATED)
+            "content_filter" -> throw ReplyRequestFailure(ReplyFailureKind.REPORT_REFUSED)
+            "stop" -> Unit
+            else -> throw ReplyRequestFailure(ReplyFailureKind.REPORT_RESPONSE)
+        }
         val message = choice.getJSONObject("message")
-        require(message.isNull("refusal") || message.opt("refusal") == "")
-        val result = ReportJson(message.get("content") as String).read()
-        require(result.keys().asSequence().toSet() == fields + "insufficient_reasons")
+        if (!message.isNull("refusal") && message.opt("refusal") != "")
+            throw ReplyRequestFailure(ReplyFailureKind.REPORT_REFUSED)
+        message.get("content") as String
+    } catch (e: ReplyRequestFailure) { throw e }
+    catch (_: Exception) { throw ReplyRequestFailure(ReplyFailureKind.REPORT_RESPONSE) }
+
+    private fun validate(result: JSONObject, sample: ReportSample): JSONObject {
+        result.requireKeys(*(fields + "insufficient_reasons").toTypedArray())
         val reasons = result.getJSONObject("insufficient_reasons")
         val missing = mutableSetOf<String>()
         val speakers = sample.messages.associate { it.id.toString() to it.speaker }
 
         fun metric(parent: JSONObject, key: String, path: String = key, validate: (Any) -> Unit) {
+            if (!parent.has(key)) throw ReplyRequestFailure(ReplyFailureKind.REPORT_FIELDS, reportField = path)
             val value = parent.get(key)
             if (value === JSONObject.NULL) {
+                if (!reasons.has(path)) throw ReplyRequestFailure(ReplyFailureKind.REPORT_FIELDS, reportField = "insufficient_reasons.$path")
                 val reason = reasons.text(path).trimEnd('。', '.', '！', ' ')
                 require(reason.isNotBlank() && reason !in setOf("数据不足", "信息不足", "证据不足", "样本不足", "无法判断", "未知"))
                 missing += path
@@ -154,7 +176,7 @@ internal object ReportAnalyzer {
         metric(result, "attachment") { finding(it, "type", "basis") }
         metric(result, "sternberg") {
             val obj = it as JSONObject
-            obj.requireKeys("passion", "intimacy", "commitment", "type")
+            obj.requireKeys("passion", "intimacy", "commitment", "type", path = "sternberg")
             for (key in sternbergAxes.keys) metric(obj, key, "sternberg.$key") { value -> score(value, 10) }
             metric(obj, "type", "sternberg.type") { value ->
                 require(sternbergAxes.keys.none(obj::isNull))
@@ -170,7 +192,7 @@ internal object ReportAnalyzer {
         }
         metric(result, "advice") {
             val obj = it as JSONObject
-            obj.requireKeys("diagnosis", "stop", "start", "red_line")
+            obj.requireKeys("diagnosis", "stop", "start", "red_line", path = "advice")
             for (key in adviceActions.keys + "diagnosis") metric(obj, key, "advice.$key", ::claim)
         }
         metric(result, "summary", validate = ::claim)
@@ -178,6 +200,11 @@ internal object ReportAnalyzer {
         return result
     }
 
-    private fun JSONObject.requireKeys(vararg names: String) = require(keys().asSequence().toSet() == names.toSet())
+    private fun JSONObject.requireKeys(vararg names: String, path: String = "") {
+        val missing = names.firstOrNull { !has(it) }
+        if (missing != null) throw ReplyRequestFailure(ReplyFailureKind.REPORT_FIELDS,
+            reportField = if (path.isEmpty()) missing else "$path.$missing")
+        require(keys().asSequence().toSet() == names.toSet())
+    }
     private fun JSONObject.text(key: String) = (get(key) as String).trim().also { require(it.isNotEmpty()) }
 }

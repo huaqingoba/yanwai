@@ -32,9 +32,11 @@ internal object ReportNotifications {
     fun channels(ctx: Context) {
         manager(ctx).createNotificationChannel(
             NotificationChannel(PROGRESS, "关系报告进度", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+        manager(ctx).createNotificationChannel(
+            NotificationChannel(RESULTS, "关系报告完成", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
-    private fun post(ctx: Context, channel: String, run: ReportRun, build: Notification.Builder.() -> Unit) {
+    private fun post(ctx: Context, channel: String, ticket: Int, tag: String = channel, build: Notification.Builder.() -> Unit) {
         // Permission or channel settings can change between a check and notify(). Disk state is authoritative.
         runCatching {
             channels(ctx)
@@ -42,18 +44,38 @@ internal object ReportNotifications {
             if (manager.areNotificationsEnabled()) {
                 val notification = Notification.Builder(ctx, channel).setSmallIcon(R.drawable.ic_analysis)
                     .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).apply(build).build()
-                manager.notify(channel, run.id, notification)
+                manager.notify(tag, ticket, notification)
             }
         }.onFailure { MoodLog.w("REPORT_NOTIFY_FAILED ${it.javaClass.simpleName}") }
     }
 
     fun progress(ctx: Context, owner: String, run: ReportRun, stage: String, done: Int) {
-        post(ctx, PROGRESS, run) {
+        post(ctx, PROGRESS, run.id) {
             val cancel = cancelIntent(ctx, owner, run)
             setContentTitle(stage).setContentText("${run.contact} · ${run.count} 条")
             setOngoing(true).setProgress(ReportWork.batchCount(run.count), done, false)
             addAction(Notification.Action.Builder(null, "取消", PendingIntent.getBroadcast(ctx, run.id, cancel, FLAGS)).build())
         }
+    }
+
+    fun completed(ctx: Context, run: ReportRun, id: ReportId) {
+        post(ctx, RESULTS, 0, resultTag(id)) {
+            setContentTitle("报告已生成").setContentText("${run.contact} · ${run.count} 条")
+            setAutoCancel(true).setContentIntent(ReportBridge.viewIntent(ReportBridge.view(ctx, id)))
+        }
+    }
+
+    private fun resultTag(id: ReportId) = "$RESULTS:${ReportJobs.marker(id)}"
+
+    fun read(ctx: Context, id: ReportId) {
+        runCatching { manager(ctx).cancel(resultTag(id), 0) }
+            .onFailure { MoodLog.w("REPORT_NOTIFY_CLEAR_FAILED ${it.javaClass.simpleName}") }
+    }
+
+    /** Once foreground ownership is confirmed, remove only the tagged retry/fallback copy. */
+    fun foregroundStarted(ctx: Context, ticket: Int) {
+        runCatching { manager(ctx).cancel(PROGRESS, ticket) }
+            .onFailure { MoodLog.w("REPORT_NOTIFY_CLEAR_FAILED ${it.javaClass.simpleName}") }
     }
 
     /** The WorkManager foreground service owns the untagged progress notification. */
@@ -73,12 +95,11 @@ internal object ReportNotifications {
         .setData(Uri.fromParts("yanwai-report-cancel", run.id.toString(), null))
         .putExtra("owner", owner).putExtra("ticket", run.id)
 
-    fun clear(ctx: Context, ticket: Int) {
+    fun clearProgress(ctx: Context, ticket: Int) {
         runCatching {
             val manager = manager(ctx)
             manager.cancel(ticket)
             manager.cancel(PROGRESS, ticket)
-            manager.cancel(RESULTS, ticket)
         }.onFailure { MoodLog.w("REPORT_NOTIFY_CLEAR_FAILED ${it.javaClass.simpleName}") }
     }
 
@@ -87,7 +108,7 @@ internal object ReportNotifications {
         runCatching {
             val manager = manager(ctx)
             manager.activeNotifications.filter {
-                it.notification.channelId in setOf(PROGRESS, RESULTS) && it.id !in activeTickets
+                it.notification.channelId == PROGRESS && it.id !in activeTickets
             }.forEach { manager.cancel(it.tag, it.id) }
         }.onFailure { MoodLog.w("REPORT_NOTIFY_CLEAR_FAILED ${it.javaClass.simpleName}") }
     }

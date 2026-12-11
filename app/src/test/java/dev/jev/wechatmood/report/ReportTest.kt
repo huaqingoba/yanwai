@@ -2,6 +2,7 @@ package dev.jev.wechatmood.report
 
 import dev.jev.wechatmood.hook.MessageMetadata
 import dev.jev.wechatmood.reply.ReplyHttpClient
+import dev.jev.wechatmood.reply.ReplyFailureKind
 import dev.jev.wechatmood.reply.ReplyMessage
 import dev.jev.wechatmood.reply.ReplyRequestFailure
 import dev.jev.wechatmood.reply.ReplySettings
@@ -185,6 +186,51 @@ class ReportTest {
         val good = findings().toString()
         for (bad in listOf("~~~json\n$good\n~~~", "$good 附言", "{'a':1}", "{a:3}", "{\"a\":1,}", "{\"a\":1,\"a\":2}")) {
             assertThrows(Exception::class.java) { ReportJson(bad).read() }
+        }
+    }
+
+    @Test fun reportFailureDistinguishesJsonMissingFieldsValidationAndTruncationAcrossHttp() {
+        val cases = listOf(
+            envelope("{not json}") to ReplyFailureKind.REPORT_JSON,
+            envelope(findings().also { it.remove("summary") }.toString()) to ReplyFailureKind.REPORT_FIELDS,
+            envelope(findings().also { it.getJSONObject("summary").remove("evidence_ids") }.toString()) to ReplyFailureKind.REPORT_FIELDS,
+            envelope(findings().also { it.getJSONObject("initiative").put("score", 101) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
+            envelope(findings().also { it.put("initiative", false) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
+            envelope(findings().also { it.getJSONObject("initiative").put("score", -1) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
+            envelope(findings().also { it.getJSONObject("initiative").put("score", 1.5) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
+            envelope(findings().toString().dropLast(1)) to ReplyFailureKind.TRUNCATED,
+            JSONObject(envelope("{")).also { it.getJSONArray("choices").getJSONObject(0).put("finish_reason", "length") }
+                .toString() to ReplyFailureKind.TRUNCATED,
+            JSONObject(envelope("{}")).also { it.getJSONArray("choices").getJSONObject(0).put("finish_reason", "content_filter") }
+                .toString() to ReplyFailureKind.REPORT_REFUSED,
+            "{\"choices\":[]}" to ReplyFailureKind.REPORT_RESPONSE
+        )
+        MockWebServer().use { server ->
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "test-key", "chat-model")
+            for ((body, kind) in cases) {
+                server.enqueue(MockResponse().setBody(body))
+                val error = assertThrows(ReplyRequestFailure::class.java) {
+                    runBlocking { ReportAnalyzer.analyze(sample(), "林", config, ReplyHttpClient(recordUsage = { _, _ -> })) }
+                }
+                assertEquals(body, kind, error.kind)
+                assertFalse(error.message.orEmpty().contains("not json"))
+            }
+            assertEquals(cases.size, server.requestCount)
+        }
+        val missing = assertThrows(ReplyRequestFailure::class.java) {
+            ReportAnalyzer.parse(envelope(findings().also { it.remove("summary") }.toString()), sample())
+        }
+        assertTrue(missing.message.orEmpty().contains("summary"))
+    }
+
+    @Test fun strictReportJsonReportsIncompleteObjectsArraysAndStringsAsTruncated() {
+        for (text in listOf("{", "{\"key\"", "{\"key\":", "{\"key\":[", "{\"key\":\"unfinished", "{\"key\":\"\\u12", "{\"key\":nu")) {
+            assertEquals(text, ReplyFailureKind.TRUNCATED,
+                assertThrows(ReplyRequestFailure::class.java) { ReportJson(text).read() }.kind)
+        }
+        for (text in listOf("{\"key\":1,}", "{bare:1}", "{\"key\":null} trailing", "{\"key\":null,\"key\":null}")) {
+            assertEquals(text, ReplyFailureKind.REPORT_JSON,
+                assertThrows(ReplyRequestFailure::class.java) { ReportJson(text).read() }.kind)
         }
     }
 

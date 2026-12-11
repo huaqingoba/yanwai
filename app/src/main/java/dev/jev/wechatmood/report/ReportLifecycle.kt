@@ -18,6 +18,11 @@ internal class ReportLifecycle(private val host: Host, private val now: () -> Lo
     // A status read must have no side effects, including timeout recovery or notification writes.
     fun status(owner: String): ReportRun? = host.read(owner)
 
+    fun finishAttempt(owner: String, ticket: Int, waiting: (ReportRun) -> Unit) {
+        val run = host.read(owner)?.takeIf { it.accepts(ticket) }
+        if (run == null) host.clear(ticket) else waiting(run)
+    }
+
     fun submit(owner: String, expected: Int, talker: String, range: String, prepare: (ReportRun?) -> ReportRun): ReportRun {
         val old = host.read(owner)
         if (old?.phase == ReportPhase.ACTIVE && old.talker == talker && old.rangeKey == range) return old

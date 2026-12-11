@@ -19,10 +19,12 @@ import kotlinx.coroutines.withContext
 
 /** The panel owns status reads and its controls. The user's submission has its own lifetime. */
 internal class ReportPanel(private val activity: Activity, private val talker: String, private val account: String?,
-    private val scope: CoroutineScope, private val visible: () -> Boolean) {
+    parent: CoroutineScope, private val visible: () -> Boolean) {
     private val owner = ReportJobBridge.owner(account, talker)
     private var state = Bundle()
     private var controls: AlertDialog? = null
+    private val session = ReportPanelSession(parent) { controls?.dismiss(); controls = null }
+    private val scope = session.scope
     @Volatile private var submitting = false
     private var statusListener: ((Bundle) -> Unit)? = null
     private var lastWatchError = 0L
@@ -137,7 +139,7 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
         when (state.getString("phase")) {
             ReportPhase.ACTIVE.name -> builder.setMessage(detail(state))
                 .setPositiveButton("取消任务") { _, _ -> command(ReportJobBridge.CANCEL) }
-            ReportPhase.FAILED.name, ReportPhase.CANCELLED.name -> builder.setMessage(detail(state))
+            ReportPhase.FAILED.name, ReportPhase.CANCELLED.name -> builder.setMessage(detail(state) + "\n\n" + ReportRetryActions.explanation)
                 .setPositiveButton("继续生成") { _, _ -> command(ReportJobBridge.RESUME) }
                 .setNeutralButton("重新生成") { _, _ -> submit() }
             else -> if (state.getBoolean("unread")) builder.setMessage("本对话有新报告。")
@@ -152,7 +154,7 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
         (if (status.getBoolean("fallback")) "\n后台执行受限，请保持微信在前台" else "") +
         (if (status.getBoolean("notifications", true)) "" else "\n可在言外的关系报告列表开启进度通知。")
 
-    fun dismiss() { controls?.dismiss() }
+    fun dismiss() { session.close(); statusListener = null }
 
     fun heading(range: ReportRange, chooseRange: () -> Unit) {
         if (submitting) {

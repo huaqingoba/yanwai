@@ -43,7 +43,7 @@ class ReportJobService : JobService() {
                         val current = ReportJobs.begin(ctx, owner, run.id, attempt) ?: break
                         ReportJobs.showFallbackProgress(ctx, owner, current.id)
                         val outcome = try { ReportJobs.execute(ctx, owner, run.id) }
-                        finally { ReportNotifications.clear(ctx, run.id) }
+                        finally { ReportJobs.finishAttempt(ctx, owner, run.id) }
                         if (outcome != ReportExecution.RETRY) break
                         if (!ReportLifecycle.shouldRetry(attempt)) {
                             ReportJobs.fail(ctx, owner, run.id, ReportLifecycle.RETRY_EXHAUSTED, "retry_exhausted")
@@ -60,7 +60,7 @@ class ReportJobService : JobService() {
                     MoodLog.e("REPORT_EXECUTION_ERROR ticket=${run.id} stage=fallback", e)
                 } finally {
                     fallback.remove(run.id)
-                    ReportNotifications.clear(ctx, run.id)
+                    ReportJobs.finishAttempt(ctx, owner, run.id)
                 }
             }
             if (fallback.putIfAbsent(run.id, job) != null) { job.cancel(); return }

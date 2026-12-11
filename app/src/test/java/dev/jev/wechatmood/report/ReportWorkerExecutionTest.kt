@@ -17,6 +17,14 @@ import dev.jev.wechatmood.reply.ReplySettings
 import dev.jev.wechatmood.usage.ChatKind
 import dev.jev.wechatmood.usage.UsageScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -52,6 +60,9 @@ class ReportWorkerExecutionTest {
         var current: ReportRun? = run.copy(lastProgressAt = System.currentTimeMillis())
         var executions = 0
         var begins = 0
+        var clears = 0
+        var stops = 0
+        val retryDelays = mutableListOf<Int>()
         val notices = mutableSetOf<Int>()
         val logs = mutableListOf<String>()
         val lifecycle = ReportLifecycle(this)
@@ -64,26 +75,34 @@ class ReportWorkerExecutionTest {
         override suspend fun execute(owner: String, ticket: Int, progress: suspend () -> Unit): ReportExecution {
             executions++
             lifecycle.analyzing(owner, ticket)
-            return operation(progress)
+            return operation(progress).also {
+                if (it == ReportExecution.SUCCESS) current = null // The module has published and removed the job.
+                if (it == ReportExecution.FAILURE) lifecycle.fail(owner, ticket, "failed", "execute")
+            }
         }
         override fun fail(owner: String, ticket: Int, reason: String, stage: String) = lifecycle.fail(owner, ticket, reason, stage)
         override fun cancelled(owner: String, ticket: Int) { current = current?.copy(phase = ReportPhase.CANCELLED) }
-        override fun clear(ticket: Int) { notices -= ticket }
+        override fun clear(ticket: Int) { notices -= ticket; clears++ }
+        override fun finished(owner: String, ticket: Int) = lifecycle.finishAttempt(owner, ticket) { notices += it.id }
+        override suspend fun retryDelay(attempt: Int) {
+            assertEquals(setOf(run.id), notices)
+            assertEquals(0, clears)
+            retryDelays += attempt
+        }
         override fun read(owner: String) = current
         override fun save(owner: String, run: ReportRun) { current = ReportRun.read(run.json()) }
         override fun enqueue(owner: String, run: ReportRun) = error("Worker execution must not enqueue")
-        override fun stop(owner: String, run: ReportRun) {}
+        override fun stop(owner: String, run: ReportRun) { stops++ }
         override fun progress(owner: String, run: ReportRun) { notices += run.id }
         override fun changed() {}
         override fun log(message: String) { logs += message }
     }
 
-    @Test fun doWorkRetriesTwiceThenFailsOnThirdNetworkFailureAndClearsEveryNotification() = runBlocking {
+    @Test fun doWorkKeepsForegroundDuringBackoffAndClearsOnlyAfterThirdNetworkFailure() = runBlocking {
         val host = Host().apply { operation = { ReportExecution.RETRY } }
-        val results = (0..2).map { attempt ->
-            ReportWorker(context, parameters(attempt), host).doWork().also { assertTrue(host.notices.isEmpty()) }
-        }
-        assertEquals(listOf(ListenableWorker.Result.retry(), ListenableWorker.Result.retry(), ListenableWorker.Result.failure()), results)
+        assertEquals(ListenableWorker.Result.failure(), ReportWorker(context, parameters(0), host).doWork())
+        assertTrue(host.notices.isEmpty())
+        assertEquals(listOf(0, 1), host.retryDelays)
         assertEquals(3, host.executions)
         assertEquals(ReportPhase.FAILED, host.current!!.phase)
         assertEquals(ReportLifecycle.RETRY_EXHAUSTED, host.current!!.reason)
@@ -91,6 +110,51 @@ class ReportWorkerExecutionTest {
         assertEquals(ListenableWorker.Result.failure(), ReportWorker(context, parameters(3), host).doWork())
         assertEquals(3, host.executions)
     }
+
+    @Test fun closingDrawerOnlyCancelsStatusSubscriptionAndWorkerStillWritesReport() = runBlocking {
+        val drawer = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[kotlinx.coroutines.Job]))
+        var dismissed = 0
+        val panel = ReportPanelSession(drawer) { dismissed++ }
+        val watcher = panel.scope.launch(start = CoroutineStart.UNDISPATCHED) { awaitCancellation() }
+        val started = CompletableDeferred<Unit>()
+        val continueWork = CompletableDeferred<Unit>()
+        val work = ReportWork(temp.newFolder())
+        val files = temp.newFolder()
+        val host = Host().apply {
+            operation = { progress ->
+                started.complete(Unit)
+                continueWork.await()
+                val input = ReportInput(ReportSample("friend", ReportRange.fixed.last(), 0, emptyList()), UsageScope.unknown)
+                work.generate(input, ReplySettings.empty(), ReplyHttpClient(callFactoryNoNetwork)) { file, json ->
+                    lifecycle.progress("owner", run.id) { ReportWork.write(file, json) }
+                    progress()
+                }
+                ReportStore.receive(files, "a".repeat(64), work.result.readText())
+                ReportExecution.SUCCESS
+            }
+        }
+        val worker = async { ReportWorker(context, parameters(0), host).doWork() }
+        started.await()
+        panel.close()
+        drawer.cancel()
+        assertTrue(watcher.isCancelled)
+        assertEquals(1, dismissed)
+        assertTrue(worker.isActive)
+        assertTrue(ReportWorker.isRunning(run.id))
+        assertEquals(ReportPhase.ACTIVE, host.current!!.phase)
+        assertEquals(0, host.clears)
+        assertEquals(0, host.stops)
+        assertEquals(setOf(run.id), host.notices)
+        continueWork.complete(Unit)
+        assertEquals(ListenableWorker.Result.success(), worker.await())
+        assertEquals(1, ReportStore.list(files).size)
+        assertTrue(work.result.isFile)
+        assertEquals(1, host.clears)
+        assertTrue(host.notices.isEmpty())
+        assertFalse(ReportWorker.isRunning(run.id))
+    }
+
+    private val callFactoryNoNetwork = okhttp3.Call.Factory { error("unexpected network") }
 
     @Test fun doWorkWithInvalidInputNeverStartsExecutionOrNotification() = runBlocking {
         val host = Host()
