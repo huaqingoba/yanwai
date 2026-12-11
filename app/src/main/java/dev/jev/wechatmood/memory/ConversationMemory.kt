@@ -201,7 +201,10 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
         const val MAX_AUTO_GROUP_FACTS = 36
 
         fun read(raw: String?, contact: JSONObject? = null): MemoryBook {
-            val j = raw?.let(::JSONObject)
+            return fromJson(raw?.let(::JSONObject), contact)
+        }
+
+        internal fun fromJson(j: JSONObject?, contact: JSONObject? = null): MemoryBook {
             val processed = ProcessedMessages.profile(contact) { j }
             if (j == null) return MemoryBook(processed = processed)
             val array = j.getJSONArray("facts")

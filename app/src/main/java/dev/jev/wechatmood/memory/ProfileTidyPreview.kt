@@ -41,7 +41,12 @@ internal object ProfileTidyPreview {
         track.lastOrganizedField, track.noticeField, track.skippedField)
 
     private fun snapshot(row: JSONObject, names: List<String>) = JSONObject().apply {
-        for (name in names) put(name, row.opt(name) ?: JSONObject.NULL)
+        for (name in names) {
+            val value = row.opt(name) ?: JSONObject.NULL
+            // Storage may reconstruct the book JSON from fact rows. Compare its normalized content
+            // so a legacy book's insignificant whitespace cannot invalidate a pending preview.
+            put(name, if (name == "book" && value is String && value.isNotEmpty()) JSONObject(value).toString() else value)
+        }
     }
 
     fun exists(row: JSONObject) = row.has(FIELD)
@@ -119,7 +124,7 @@ internal object ProfileTidyPreview {
     /** Reject stale editors rather than overwriting a correction made while the preview was open. */
     fun confirm(row: JSONObject, id: String, acceptedPending: Set<String>): Boolean {
         val draft = requireDraft(row, id)
-        check(draft.getJSONObject("base").toString() == snapshot(row, guardFields).toString()) {
+        check(snapshot(draft.getJSONObject("base"), guardFields).toString() == snapshot(row, guardFields).toString()) {
             "档案已变化，请放弃本次结果后重新整理"
         }
         val result = working(row)

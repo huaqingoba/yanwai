@@ -20,6 +20,7 @@ import dev.jev.wechatmood.memory.ContactLearning
 import dev.jev.wechatmood.memory.ConversationQueue
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.MemoryStorage
+import dev.jev.wechatmood.memory.MemoryContactSummary
 import dev.jev.wechatmood.memory.VoiceGeneralStyle
 import dev.jev.wechatmood.memory.SettingsTidyHistory
 import kotlinx.coroutines.*
@@ -32,7 +33,7 @@ import kotlinx.coroutines.*
 class VoiceProfileUi(private val activity: AppCompatActivity, private val binding: VoiceProfileBinding,
     private val scope: CoroutineScope, private val reveal: (View) -> Unit) {
     private var mode = LearningTrack.STYLE
-    private var records = emptyList<MemoryStorage.Contact>()
+    private var records = emptyList<MemoryContactSummary>()
     private var busy = false
     private var syncingSwitch = false
     private var load: Job? = null
@@ -80,7 +81,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                 } finally {
                     syncingSwitch = false
                 }
-                records = withContext(Dispatchers.IO) { MemoryStorage.contacts(activity, mode) }
+                records = withContext(Dispatchers.IO) { MemoryStorage.contactSummaries(activity, mode) }
                 showThreshold(withContext(Dispatchers.IO) { ContactLearning.threshold(activity, mode) })
                 render()
                 if (mode == LearningTrack.PROFILE) records.firstOrNull {
@@ -113,7 +114,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                     SettingsProvider.save(activity) {}
                 }
                 ModulePrefs.reload(force = true)
-                records = withContext(Dispatchers.IO) { MemoryStorage.contacts(activity, mode) }
+                records = withContext(Dispatchers.IO) { MemoryStorage.contactSummaries(activity, mode) }
                 render()
             } catch (e: CancellationException) {
                 throw e
@@ -164,7 +165,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         binding.voiceListTitle.text = if (mode == LearningTrack.STYLE) "各聊天的口吻" else "各聊天的用户档案"
         binding.voiceList.removeAllViews()
         tidyAnchors.clear()
-        val visible = records.sortedWith(compareByDescending<MemoryStorage.Contact> { it.captureEnabled }
+        val visible = records.sortedWith(compareByDescending<MemoryContactSummary> { it.captureEnabled }
             .thenByDescending { it.lastOrganized })
         val accumulating = visible.count { it.captureEnabled }
         status(
@@ -270,7 +271,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         }
     }
 
-    private fun addRow(contact: MemoryStorage.Contact) {
+    private fun addRow(contact: MemoryContactSummary) {
         val card = MaterialCardView(activity).apply {
             radius = dp(16).toFloat(); cardElevation = 0f
             setCardBackgroundColor(ContextCompat.getColor(activity, R.color.panel_surface))
@@ -281,10 +282,10 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         }
         content.addView(label(contact.label + if (contact.group) " · 群聊" else "", 17f, R.color.text_primary))
         val detail = if (mode == LearningTrack.STYLE) {
-            val style = contact.ownStyle.trim()
-            if (style.isEmpty()) "还没有整理出口吻" else "口吻 ${style.length} 字：${style.take(48)}${if (style.length > 48) "…" else ""}"
+            if (contact.styleChars == 0) "还没有整理出口吻"
+            else "口吻 ${contact.styleChars} 字：${contact.stylePreview}${if (contact.styleChars > 48) "…" else ""}"
         } else {
-            "档案 ${contact.book.facts.size} 条"
+            "档案 ${contact.factCount} 条"
         }
         content.addView(label(detail, 13f, R.color.text_secondary).apply {
             maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
@@ -326,7 +327,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         binding.voiceList.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
     }
 
-    private fun openTidy(contact: MemoryStorage.Contact, anchor: TextView, label: String, observe: Boolean = false) {
+    private fun openTidy(contact: MemoryContactSummary, anchor: TextView, label: String, observe: Boolean = false) {
         val track = mode
         tidyMenu?.dismiss()
         tidyMenu = ManualTidyMenu(activity, scope, { mode == track && !activity.isDestroyed }, track,
@@ -334,11 +335,11 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
             read = { limit, reserved, through ->
                 SettingsTidyHistory.read(activity, contact.key, contact.talker, track, limit, reserved, 0, through)
             },
-            historySizes = { reserved, through -> SettingsTidyHistory.sizes(activity, contact, track, reserved, through) },
+            historySizes = { reserved, through -> SettingsTidyHistory.sizes(activity, contact.key, contact.talker, track, reserved, through) },
             onStarted = ::onShown).also { if (observe) it.observe(anchor, label) else it.show(anchor, label) }
     }
 
-    private fun toggleCapture(contact: MemoryStorage.Contact) {
+    private fun toggleCapture(contact: MemoryContactSummary) {
         if (busy) return
         if (!binding.voiceLearningSwitch.isChecked) {
             status("请先打开上方的总开关。", R.color.status_warning)
@@ -350,7 +351,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
             try {
                 records = withContext(Dispatchers.IO) {
                     MemoryStorage.setCapture(activity, track, contact.key, !contact.captureEnabled)
-                    MemoryStorage.contacts(activity, track)
+                    MemoryStorage.contactSummaries(activity, track)
                 }
                 render()
             } catch (e: CancellationException) {
@@ -363,7 +364,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         }
     }
 
-    private fun show(contact: MemoryStorage.Contact) {
+    private fun show(contact: MemoryContactSummary) {
         val track = mode
         val title = contact.label + if (track == LearningTrack.STYLE) " 的口吻" else " 的用户档案"
         contactEditor?.dismiss()
@@ -383,13 +384,13 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
             .show()
     }
 
-    private fun wipe(targets: List<MemoryStorage.Contact>) {
+    private fun wipe(targets: List<MemoryContactSummary>) {
         if (busy) return
         setBusy(true)
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { targets.forEach { MemoryStorage.clear(activity, it.key, mode) } }
-                records = withContext(Dispatchers.IO) { MemoryStorage.contacts(activity, mode) }
+                records = withContext(Dispatchers.IO) { MemoryStorage.contactSummaries(activity, mode) }
                 render()
                 status("已清空。", R.color.status_success)
             } catch (e: CancellationException) {

@@ -19,16 +19,32 @@ object MemoryStorage {
     private const val LAST_EPOCH = "contact_learning_epoch"
     private const val LEGACY_CAPTURE = "captureSince"
     private const val PREVIEW_AFTER_TIDY = "preview_after_tidy"
+    private var backend: MemoryBackend? = null
     fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-    internal fun since(ctx: Context) = prefs(ctx).getLong(SINCE, 0)
+    private fun storage(ctx: Context): MemoryBackend = backend ?: run {
+        val app = ctx.applicationContext
+        MemoryBackend(PreferenceMemoryStore(prefs(app)), open = {
+            val helper = MemoryDatabase(app)
+            try { helper.store() } catch (error: Exception) {
+                runCatching { helper.close() }
+                throw error
+            }
+        }, global = { prefs(app).getLong(SINCE, 0) }, log = MoodLog::w).also { backend = it }
+    }
+    @Synchronized fun migrateIfNeeded(ctx: Context) { storage(ctx).migrateIfNeeded() }
+    @Synchronized internal fun contactKeys(ctx: Context): List<String> = storage(ctx).keys()
+    @Synchronized internal fun contactSummaries(ctx: Context, track: LearningTrack): List<MemoryContactSummary> =
+        storage(ctx).summaries(track)
+    internal fun since(ctx: Context): Long { migrateIfNeeded(ctx); return prefs(ctx).getLong(SINCE, 0) }
     fun enabled(ctx: Context) = since(ctx) > 0
-    fun previewAfterTidy(ctx: Context) = prefs(ctx).getBoolean(PREVIEW_AFTER_TIDY, true)
+    fun previewAfterTidy(ctx: Context): Boolean { migrateIfNeeded(ctx); return prefs(ctx).getBoolean(PREVIEW_AFTER_TIDY, true) }
 
     @Synchronized fun setPreviewAfterTidy(ctx: Context, value: Boolean) {
         check(prefs(ctx).edit().putBoolean(PREVIEW_AFTER_TIDY, value).commit()) { "预览设置保存失败" }
     }
 
     @Synchronized fun enable(ctx: Context, value: Boolean) {
+        migrateIfNeeded(ctx)
         val global = since(ctx)
         if (value == (global > 0)) return
         val prefs = prefs(ctx)
@@ -38,9 +54,7 @@ object MemoryStorage {
             edit.putLong(SINCE, epoch).putLong(LAST_EPOCH, epoch)
         } else {
             edit.remove(SINCE)
-            for ((key, raw) in prefs.all) {
-                if (!key.startsWith("book.") || raw !is String) continue
-                val row = JSONObject(raw)
+            storage(ctx).updateAll { row ->
                 row.remove(ProfileTidyPreview.FIELD)
                 for (track in LearningTrack.entries) {
                     row.remove(track.queueField)
@@ -49,13 +63,12 @@ object MemoryStorage {
                     row.remove(track.planField)
                     row.remove(track.progressField)
                 }
-                edit.putString(key, encodeRow(row, global))
             }
         }
         check(edit.commit())
         if (!value) {
             ContactLearning.cancelAll(ctx)
-            prefs.all.keys.filter { it.startsWith("book.") }.forEach { MemoryImages.prune(ctx, it, ConversationQueue()) }
+            contactKeys(ctx).forEach { MemoryImages.prune(ctx, it, ConversationQueue()) }
         }
     }
 
@@ -69,8 +82,13 @@ object MemoryStorage {
         return "book." + AnalysisCacheKey.digest(uid.toString(), contact.value)
     }
 
-    internal fun row(ctx: Context, key: String) = prefs(ctx).getString(key, null)?.let(::JSONObject)
+    @Synchronized internal fun row(ctx: Context, key: String): JSONObject? = storage(ctx).row(key)
     internal fun encodeRow(row: JSONObject, globalSince: Long): String {
+        normalizeRow(row, globalSince)
+        return row.toString()
+    }
+
+    internal fun normalizeRow(row: JSONObject, globalSince: Long) {
         // Markerless legacy contacts followed the global switch, including after it was re-enabled.
         val inherited = row.optLong(LEGACY_CAPTURE, globalSince.coerceAtLeast(1L))
         for (track in LearningTrack.entries) {
@@ -79,11 +97,10 @@ object MemoryStorage {
         row.remove(LEGACY_CAPTURE)
         row.remove("unprocessedRanges")
         row.optJSONObject("styleProcessed")?.remove("unprocessedRanges")
-        return row.toString()
     }
 
-    internal fun save(ctx: Context, key: String, row: JSONObject) {
-        check(prefs(ctx).edit().putString(key, encodeRow(row, since(ctx))).commit()) { "写入本地存储失败" }
+    @Synchronized internal fun save(ctx: Context, key: String, row: JSONObject) {
+        check(storage(ctx).save(key, row)) { "写入本地存储失败" }
     }
     internal fun book(row: JSONObject) = MemoryBook.read(row.optString("book").takeIf { it.isNotEmpty() }, row)
 
@@ -142,9 +159,8 @@ object MemoryStorage {
         val group: Boolean = false, val notice: String = "",
         val talker: String = "", val rawName: String = "", val previewId: String = "")
 
-    @Synchronized fun contacts(ctx: Context, track: LearningTrack = LearningTrack.PROFILE): List<Contact> = prefs(ctx).all.mapNotNull { (key, value) ->
-        if (!key.startsWith("book.") || value !is String) return@mapNotNull null
-        val row = JSONObject(value)
+    @Synchronized fun contacts(ctx: Context, track: LearningTrack = LearningTrack.PROFILE): List<Contact> = contactKeys(ctx).mapNotNull { key ->
+        val row = row(ctx, key) ?: return@mapNotNull null
         val preview = if (track == LearningTrack.PROFILE) ProfileTidyPreview.result(row) else null
         val learning = row.optJSONObject(track.queueField)
         val otherLearning = row.optJSONObject(
@@ -266,7 +282,7 @@ object MemoryStorage {
         val row = row(ctx, contact) ?: return false
         val book = book(row)
         if (!book.correct(listOf(FactEdit(expected, text)))) return false
-        return prefs(ctx).edit().putString(contact, encodeRow(storeBook(row, book), since(ctx))).commit()
+        return storage(ctx).save(contact, storeBook(row, book))
     }
 
     internal fun editStyle(row: JSONObject, expected: String, text: String): String {

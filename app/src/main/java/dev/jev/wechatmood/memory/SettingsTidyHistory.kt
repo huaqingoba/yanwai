@@ -74,7 +74,10 @@ internal object SettingsTidyHistory {
     }
 
     suspend fun sizes(ctx: Context, contact: MemoryStorage.Contact, track: LearningTrack, reserved: Set<Long>,
-        through: Long) = request(ctx, contact.key, contact.talker, track, TidySize.PAGE, reserved, 0, through, true,
+        through: Long) = sizes(ctx, contact.key, contact.talker, track, reserved, through)
+
+    suspend fun sizes(ctx: Context, key: String, talker: String, track: LearningTrack, reserved: Set<Long>,
+        through: Long) = request(ctx, key, talker, track, TidySize.PAGE, reserved, 0, through, true,
             TidySizePage(emptyList(), false)) { data, _ ->
             TidySizePage(TidySize.get(data), data.getBoolean("available"),
                 if (data.containsKey("chatCount")) data.getLong("chatCount") else null, data.getString("failure"))

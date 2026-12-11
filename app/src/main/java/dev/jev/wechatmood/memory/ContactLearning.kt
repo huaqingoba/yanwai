@@ -120,9 +120,8 @@ object ContactLearning {
         }
         synchronized(MemoryStorage) {
             val global = MemoryStorage.since(ctx)
-            val more = MemoryStorage.prefs(ctx).all.any { (key, value) ->
-                if (!key.startsWith("book.") || value !is String) return@any false
-                val row = JSONObject(value)
+            val more = MemoryStorage.contactKeys(ctx).any { key ->
+                val row = MemoryStorage.row(ctx, key) ?: return@any false
                 LearningTrack.entries.any { track ->
                     hasWork(track, global, row, ConversationQueue.read(row.optJSONObject(track.queueField)), threshold(ctx, track))
                 }
@@ -255,9 +254,8 @@ object ContactLearning {
     fun resume(ctx: Context, only: LearningTrack? = null) = synchronized(MemoryStorage) {
         val since = MemoryStorage.since(ctx)
         if (since == 0L) return@synchronized
-        for ((key, value) in MemoryStorage.prefs(ctx).all) {
-            if (!key.startsWith("book.") || value !is String) continue
-            val row = JSONObject(value)
+        for (key in MemoryStorage.contactKeys(ctx)) {
+            val row = MemoryStorage.row(ctx, key) ?: continue
             for (track in LearningTrack.entries) {
                 if (only == null || only == track) startIfReady(ctx.applicationContext, key, track, since, row)
             }
