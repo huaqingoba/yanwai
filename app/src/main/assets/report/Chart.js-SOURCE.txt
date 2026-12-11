@@ -7,7 +7,9 @@ GIjfiT9dbmHRiYi6Nl2yFCq7kkwdkp1W/lp2J99rX0yo9tgJGn3lKQATztIjb5tVtevcBtIdICNWqlq5
 Asset SHA-256:
 48444a82d4edcb5bec0f1965faacdde18d9c17db3063d042abada2f705c9f54a
 License: Chart.js-LICENSE.md
-Runtime never downloads this library. The app uses file:///android_asset/report/chart.umd.min.js.
-The WeChat detail page inlines the same asset because Android's android_asset handler resolves
-against the host APK and bypasses WebViewClient interception. Inline copies omit documentation
+Runtime never downloads this library. Stored HTML references file:///android_asset/report/chart.umd.min.js.
+Both readers and exported HTML inline the same asset. The module prepares the WeChat page before
+Provider text transfer, so the host never needs to resolve module assets across UIDs. Both readers
+load with a null base URL; Android's android_asset handler would resolve against the host APK and
+bypass WebViewClient interception. Inline copies omit documentation
 URL comment lines and the source-map comment; the bundled asset itself stays unmodified.

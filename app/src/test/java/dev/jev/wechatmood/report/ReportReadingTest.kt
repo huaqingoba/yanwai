@@ -73,4 +73,25 @@ class ReportReadingTest {
             ReportTextTransfer.read { offset -> ReportTextTransfer.page(if (offset == 0) html else "$html ", offset) }
         }.problem)
     }
+
+    @Test fun providerTransfersTheSameStandaloneChartDocumentAsTheModuleReader() {
+        val module = temp.newFolder("module")
+        val statistics = ReportStatistics.Accumulator().apply { addDescending(1000, 1); addDescending(999, 0) }.finish()
+        ReportStore.save(module, report().copy(statistics = statistics))
+        val id = ReportStore.list(module).single().id
+        for (dark in listOf(false, true)) {
+            val document = ReportWebContent.embedChart(ReportStore.forDisplay(module, id, dark).second) { path ->
+                File("src/main/assets/$path").readText()
+            }
+            var pages = 0
+            val hostDocument = ReportTextTransfer.read { offset ->
+                pages++
+                ReportTextTransfer.page(document, offset)
+            }
+            assertTrue(pages > 1)
+            assertEquals(document, hostDocument)
+            assertTrue(hostDocument.contains("小林") && hostDocument.contains("Chart.js v4.5.1"))
+            assertFalse(hostDocument.contains("file:///android_asset/") || hostDocument.contains("<script src="))
+        }
+    }
 }

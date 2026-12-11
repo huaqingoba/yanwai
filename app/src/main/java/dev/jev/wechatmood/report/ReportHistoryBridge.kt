@@ -92,7 +92,9 @@ internal object ReportHistoryBridge {
             val id = checkedId(talker, args.getString("hash"), args.getString("stamp"), all)
             return when (method) {
                 ENTRY -> textReply(ctx, ReportHistoryEntry.from(ReportStore.open(ctx.filesDir, id)).json().toString(), args)
-                PAGE -> textReply(ctx, ReportStore.forDisplay(ctx.filesDir, id, args.getBoolean("dark")).second, args)
+                // Inline under the module UID; the host never needs a module asset Context.
+                PAGE -> textReply(ctx, ReportWebContent.forEmbeddedDisplay(ctx,
+                    ReportStore.forDisplay(ctx.filesDir, id, args.getBoolean("dark")).second), args)
                 READ -> Bundle().apply { ReportJobs.markRead(ctx, id) }
                 DELETE -> Bundle().apply { ReportStore.delete(ctx.filesDir, id); ReportJobs.markRead(ctx, id) }
                 EXPORT -> Bundle().apply { putString("path", ReportDownloads.save(ctx, ReportStore.open(ctx.filesDir, id))) }

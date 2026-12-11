@@ -10,12 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
@@ -86,7 +82,10 @@ class ReportViewActivity : AppCompatActivity() {
         lifecycleScope.launch {
             try {
                 val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-                val (contactTime, html) = withContext(Dispatchers.IO) { ReportStore.forDisplay(filesDir, id, dark) }
+                val (contactTime, html) = withContext(Dispatchers.IO) {
+                    val (contactTime, page) = ReportStore.forDisplay(filesDir, id, dark)
+                    contactTime to ReportWebContent.forEmbeddedDisplay(this@ReportViewActivity, page)
+                }
                 title = contactTime
                 showHtml(id, reportReaderHtml(html, id.stamp))
                 download.saving.observe(this@ReportViewActivity) { binding.save.isEnabled = !it }
@@ -140,32 +139,22 @@ class ReportViewActivity : AppCompatActivity() {
                 forceDark = WebSettings.FORCE_DARK_OFF
             }
         }
-        viewer.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
-
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                return ReportWebContent.intercept(this@ReportViewActivity, request.url.toString(),
-                    request.isForMainFrame, ReportWebContent.DOCUMENT_URL)
-            }
-
-            override fun onPageFinished(view: WebView, url: String?) {
+        viewer.webViewClient = ReportWebContent.client(
+            onFinished = { view ->
                 if (view === web && view.visibility == View.VISIBLE && !isFinishing && !isDestroyed) {
                     val app = applicationContext
                     CoroutineScope(Dispatchers.IO).launch { ReportJobs.markRead(app, id) }
                 }
+            },
+            onFailure = { view ->
+                view.visibility = View.GONE
+                binding.status.text = "报告显示失败，请重新打开。"
+                binding.status.visibility = View.VISIBLE
             }
-
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) {
-                    view.visibility = View.GONE
-                    binding.status.text = "无法打开报告：${error.description}"
-                    binding.status.visibility = View.VISIBLE
-                }
-            }
-        }
+        )
         binding.contentArea.addView(viewer, 0)
         binding.status.visibility = View.GONE
-        viewer.loadDataWithBaseURL(ReportWebContent.DOCUMENT_URL, html, "text/html", "UTF-8", null)
+        ReportWebContent.load(viewer, html)
     }
 
     override fun onDestroy() {

@@ -5,11 +5,7 @@ import android.app.AlertDialog
 import android.database.ContentObserver
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceError
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -186,26 +182,24 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                 }
             }
         }
-        currentWeb.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
-            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                ReportWebContent.intercept(activity, request.url.toString(), request.isForMainFrame,
-                    ReportWebContent.DOCUMENT_URL)
-            override fun onPageFinished(view: WebView, url: String?) {
-                if (web !== currentWeb) return
-                readState.finish(success = true)
-                markLoadedPage()
+        currentWeb.webViewClient = ReportWebContent.client(
+            onFinished = {
+                if (web === currentWeb) {
+                    readState.finish(success = true)
+                    markLoadedPage()
+                }
+            },
+            onFailure = {
+                if (web === currentWeb) {
+                    readState.finish(success = false)
+                    pageId = null
+                    currentWeb.visibility = View.GONE
+                    loading.text = "报告显示失败，请从历史列表重新打开。"
+                    loading.visibility = View.VISIBLE
+                    regenerate.visibility = View.VISIBLE
+                }
             }
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (!request.isForMainFrame || web !== currentWeb) return
-                readState.finish(success = false)
-                pageId = null
-                currentWeb.visibility = View.GONE
-                loading.text = "报告显示失败，请从历史列表重新打开。"
-                loading.visibility = View.VISIBLE
-                regenerate.visibility = View.VISIBLE
-            }
-        }
+        )
         save.setOnClickListener {
             save.isEnabled = false
             scope.launch {
@@ -221,12 +215,11 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         pageJob = scope.launch {
             try {
                 val html = withContext(Dispatchers.IO) {
-                    val page = ReportHistoryBridge.page(activity, talker, report.id, theme.dark, fromAll)
-                    ReportWebContent.forEmbeddedDisplay(activity, page)
+                    ReportHistoryBridge.page(activity, talker, report.id, theme.dark, fromAll)
                 }
                 if (!visible() || web !== currentWeb) return@launch
                 loading.visibility = View.GONE
-                currentWeb.loadDataWithBaseURL(ReportWebContent.DOCUMENT_URL, html, "text/html", "UTF-8", null)
+                ReportWebContent.load(currentWeb, html)
                 save.isEnabled = true
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
