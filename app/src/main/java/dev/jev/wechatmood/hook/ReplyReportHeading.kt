@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import dev.jev.wechatmood.report.ReportPhase
 import dev.jev.wechatmood.report.ReportRange
+import dev.jev.wechatmood.report.reportHeadingLabel
 import kotlin.math.ceil
 
 /** Measure against the drawer's inner width, including the current font scale and range label. */
@@ -22,16 +23,18 @@ internal class ReplyReportHeading(
 ) : LinearLayout(context) {
     private var unread = false
     private var phase: String? = null
+    private var busy = false
+    private var progressText: String? = null
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.error }
     private var selection = initial
-    private val title = theme.label("帮我回", 16f, bold = true).apply { isAccessibilityHeading = true }
+    private val title = theme.label("帮我回", 18f, bold = true).apply { isAccessibilityHeading = true }
     private val titlePaint = TextPaint(title.paint)
     private val generate = button("生成报告") { onGenerate(selection) }.apply { contentDescription = "生成关系报告" }
     private val range = button("") { onChoose(selection, ::showRange) }
     private val history = button("历史", onHistory).apply {
         contentDescription = "本对话历史报告"
     }
-    private val close = theme.action("关闭", quiet = true, onClick = onClose).apply { contentDescription = "关闭" }
+    private val close = button("关闭", onClose).apply { contentDescription = "关闭" }
     private val items = listOf(title, generate, range, history, close)
     private var format: ReportHeadingFormat? = null
 
@@ -43,9 +46,10 @@ internal class ReplyReportHeading(
         showRange(initial)
     }
 
-    private fun button(text: String, click: () -> Unit) = theme.action(text, quiet = true, onClick = click).apply {
+    private fun button(text: String, click: () -> Unit) = theme.action(text, onClick = click).apply {
         minimumWidth = theme.dp(44)
-        setPadding(theme.dp(4), paddingTop, theme.dp(4), paddingBottom)
+        setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6))
+        minHeight = theme.dp(44)
     }
 
     private fun showRange(value: ReportRange) {
@@ -54,17 +58,21 @@ internal class ReplyReportHeading(
         requestLayout()
     }
 
-    fun showStatus(value: String?, hasUnread: Boolean, detail: String?) {
+    fun showStatus(value: String?, hasUnread: Boolean, detail: String?, isBusy: Boolean = false) {
         val description = listOfNotNull("生成关系报告", detail, "有未读报告".takeIf { hasUnread }).joinToString("，")
         if (generate.contentDescription != description) generate.contentDescription = description
         if (phase != value) {
             phase = value
             requestLayout()
         }
+        busy = isBusy
+        progressText = Regex("正在生成关系报告 (\\d+/\\d+)").find(detail.orEmpty())?.groupValues?.get(1)
+        generate.isEnabled = !busy
         if (unread != hasUnread) {
             unread = hasUnread
             invalidate()
         }
+        requestLayout()
     }
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -75,11 +83,8 @@ internal class ReplyReportHeading(
         }
     }
 
-    private fun generateLabel(candidate: ReportHeadingFormat) = when (phase) {
-        ReportPhase.ACTIVE.name -> if (candidate == ReportHeadingFormat.SHORT) "进度" else "报告进度"
-        ReportPhase.CANCELLED.name, ReportPhase.FAILED.name -> if (candidate == ReportHeadingFormat.SHORT) "继续" else "继续报告"
-        else -> candidate.generate
-    }
+    private fun generateLabel(candidate: ReportHeadingFormat) = reportHeadingLabel(phase, unread,
+        candidate == ReportHeadingFormat.SHORT, progressText?.let { "正在生成关系报告 $it" })
 
     private fun TextView.widthFor(label: CharSequence, textPaint: TextPaint = paint) =
         maxOf(minimumWidth, ceil(Layout.getDesiredWidth(label, textPaint)).toInt() + compoundPaddingLeft + compoundPaddingRight)
@@ -122,7 +127,7 @@ internal class ReplyReportHeading(
 }
 
 internal enum class ReportHeadingFormat(val titleSp: Float, val generate: String, val close: String) {
-    FULL(16f, "生成报告", "关闭"),
+    FULL(18f, "生成报告", "关闭"),
     NARROW(16f, "生成报告", "关闭"),
     ICON_CLOSE(16f, "生成报告", "×"),
     SHORT(16f, "生成", "×");

@@ -169,15 +169,13 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val theme = style.theme
         fun dp(value: Int) = theme.dp(value)
         fun pickerLabel(text: String, expanded: Boolean = false) = "$text ${if (expanded) "▴" else "▾"}"
-        fun action(text: String, primary: Boolean = false, destructive: Boolean = false, chevron: Boolean = false, click: () -> Unit = {}) =
-            TextView(activity).apply {
-                this.text = if (chevron) pickerLabel(text) else text
-                style.button(this, destructive)
+        fun action(text: String, primary: Boolean = false, destructive: Boolean = false,
+            quiet: Boolean = false, chevron: Boolean = false, click: () -> Unit = {}) =
+            theme.action(if (chevron) pickerLabel(text) else text, primary, quiet) {
+                runCatching(click).onFailure { MoodLog.w("REPLY_UI_FAILED ${it.javaClass.simpleName}"); toast("操作失败，请重试") }
+            }.apply {
+                if (destructive) setTextColor(theme.error)
                 if (primary) setTypeface(typeface, Typeface.BOLD)
-                isFocusable = true
-                setOnClickListener {
-                    runCatching(click).onFailure { MoodLog.w("REPLY_UI_FAILED ${it.javaClass.simpleName}"); toast("操作失败，请重试") }
-                }
             }
         fun line() = View(activity).apply { setBackgroundColor(theme.border) }
         val window = Dialog(activity, style.platformTheme).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
@@ -236,7 +234,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             }
         }
         val reportHeading = ReplyReportHeading(activity, theme, ReportRangeDialog.savedRange(prefs),
-            onGenerate = { reportPanel.press(it) }, onChoose = ::reportRange,
+            onGenerate = { reportPanel.heading(it) { reportRange(it) { selected -> reportPanel.press(selected) } } }, onChoose = ::reportRange,
             onHistory = ::openReportHistory, onClose = window::dismiss)
         body.addView(reportHeading)
         body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(44)))
@@ -295,8 +293,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val styleCapture = action("读取中…").apply { isEnabled = false }
         val styleTidy = action("整理", chevron = true)
         val styleButton = action("查看")
-        val styleClear = action("清空", destructive = true)
-        fun thresholdButton(label: String) = action("读取中…").apply {
+        val styleClear = action("清空")
+        fun thresholdButton(label: String) = action("读取中…", quiet = true).apply {
             isEnabled = false
             textSize = 13f
             minHeight = dp(44)
@@ -307,7 +305,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         val profileCapture = action("读取中…").apply { isEnabled = false }
         val profileTidy = action("整理", chevron = true)
         val profileButton = action("查看")
-        val profileClear = action("清空", destructive = true)
+        val profileClear = action("清空")
         styleCapture.tag = "reply_style_capture"
         styleTidy.tag = "reply_style_tidy"
         styleButton.tag = "reply_style_view"
@@ -521,8 +519,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
         var instructionExpanded = false
-        val roleToggle = action("角色背景", chevron = true)
-        val instructionToggle = action("本次补充", chevron = true)
+        val roleToggle = action("角色背景", quiet = true, chevron = true)
+        val instructionToggle = action("本次补充", quiet = true, chevron = true)
         val disclosureRow = LinearLayout(activity)
         listOf(roleToggle, instructionToggle).forEachIndexed { index, toggle ->
             toggle.textSize = 12f; toggle.gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -569,7 +567,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         results.addView(instruction, LinearLayout.LayoutParams(-1, -2))
         val generateButton = action("生成回复", primary = true)
         val topicButton = action("找找话题")
-        val shorter = action("更简短")
+        val shorter = action("更简短", quiet = true)
         val generationActions = LinearLayout(activity)
         listOf(saveIdentityButton, generateButton, topicButton).forEachIndexed { index, button ->
             button.textSize = 13f; button.setPadding(dp(4), dp(6), dp(4), dp(6))
@@ -582,13 +580,13 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             setPadding(0, dp(6), 0, dp(6))
         }
         results.addView(state)
-        val stale = action("有新消息 · 重新读取")
+        val stale = action("有新消息 · 重新读取", quiet = true)
         stale.visibility = View.GONE; newMessageNotice = stale
         results.addView(stale, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(8) })
-        val replyTitle = action("") { composition.result?.context?.let(::showEvidence) }.apply {
+        val replyTitle = action("", quiet = true) { composition.result?.context?.let(::showEvidence) }.apply {
             textSize = 12f; gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, 0)
         }
-        val clearResults = action("清空结果", destructive = true)
+        val clearResults = action("清空结果")
         val resultHeader = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(replyTitle, LinearLayout.LayoutParams(0, -2, 1f))
@@ -601,7 +599,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         results.addView(parts)
         val topicHint = theme.label("", 12f, theme.muted).apply { setPadding(0, dp(6), 0, dp(4)) }
         results.addView(topicHint)
-        val reasonToggle = action("为什么这样回", chevron = true)
+        val reasonToggle = action("为什么这样回", quiet = true, chevron = true)
         val reason = theme.label("", 12f, theme.muted).apply { visibility = View.GONE }
         fun reasonLabel() = pickerLabel(when {
             reason.visibility == View.VISIBLE -> "收起理由"
@@ -1169,7 +1167,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); setDimAmount(0.32f)
         }
         window.show()
-        reportPanel.watch(reportHeading) { reportHeading.showStatus(it.getString("phase"), it.getBoolean("unread"), it.getString("detail")) }
+        reportPanel.watch(reportHeading) { reportHeading.showStatus(it.getString("phase"), it.getBoolean("unread"), it.getString("detail"), reportPanel.busy) }
         fitWindow()
         body.requestFocus(); updateNotice()
         if (reference.context == null && canGenerate()) prepareHistory(composition.historyLimit)

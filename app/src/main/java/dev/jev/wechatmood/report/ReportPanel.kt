@@ -23,8 +23,13 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
     private val owner = ReportJobBridge.owner(account, talker)
     private var state = Bundle()
     private var controls: AlertDialog? = null
+    @Volatile private var submitting = false
+    private var statusListener: ((Bundle) -> Unit)? = null
+    private var lastWatchError = 0L
+    val busy: Boolean get() = submitting
 
     fun watch(anchor: View, onStatus: (Bundle) -> Unit = {}) {
+        statusListener = onStatus
         scope.launch {
             val refresh = Channel<Unit>(Channel.CONFLATED)
             val observer = object : ContentObserver(null) {
@@ -53,7 +58,15 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
                         reconnect = false
                         onStatus(latest)
                     } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { reconnect = true }
+                    catch (e: Exception) {
+                        reconnect = true
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastWatchError > 5000L) {
+                            lastWatchError = now
+                            dev.jev.wechatmood.core.MoodLog.e("REPORT_FAILED stage=status", e)
+                            if (visible()) Toast.makeText(activity, "报告状态暂时无法读取，请稍后重试", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             } finally {
                 if (registered) resolver.unregisterContentObserver(observer)
@@ -64,11 +77,17 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
     }
 
     fun press(range: ReportRange, history: ReportHistory? = null, onAccepted: () -> Unit = {}) {
-        if (!visible() || controls?.isShowing == true) return
+        if (!visible()) { Toast.makeText(activity, "报告面板已关闭，请重新打开", Toast.LENGTH_SHORT).show(); return }
+        if (controls?.isShowing == true) { Toast.makeText(activity, "报告操作进行中，请先关闭提示", Toast.LENGTH_SHORT).show(); return }
         val ticket = state.getInt("ticket")
         fun submit() {
-            ReportSubmission.start(activity.applicationContext, talker, account, range, ticket, history)
+            submitting = true
+            statusListener?.invoke(state)
             onAccepted()
+            ReportSubmission.start(activity.applicationContext, talker, account, range, ticket, history) {
+                submitting = false
+                statusListener?.invoke(state)
+            }
         }
         fun command(method: String) {
             if (method != ReportJobBridge.OPEN) {
@@ -108,4 +127,15 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
         if (status.getBoolean("notifications", true)) "" else "\n可在言外的关系报告列表开启结果通知。"
 
     fun dismiss() { controls?.dismiss() }
+
+    fun heading(range: ReportRange, chooseRange: () -> Unit) {
+        if (submitting) {
+            Toast.makeText(activity, "报告正在准备中，请稍候", Toast.LENGTH_SHORT).show()
+            return
+        }
+        when (reportHeadingAction(state.getString("phase"), state.getBoolean("unread"))) {
+            ReportHeadingAction.OPEN_RANGE -> chooseRange()
+            else -> press(range)
+        }
+    }
 }

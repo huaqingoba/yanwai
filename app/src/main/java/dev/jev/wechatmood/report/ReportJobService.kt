@@ -16,7 +16,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -69,8 +71,28 @@ class ReportJobService : JobService() {
 
     companion object {
         private val running = ConcurrentHashMap<Int, Job>()
-        internal fun isRunning(id: Int) = running.containsKey(id)
-        internal fun cancelRunning(id: Int) { running[id]?.cancel() }
+        private val fallbackScope = kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val fallback = ConcurrentHashMap<Int, Job>()
+        internal fun isRunning(id: Int) = running.containsKey(id) || fallback.containsKey(id)
+        internal fun isFallback(id: Int) = fallback.containsKey(id)
+        internal fun cancelRunning(id: Int) { running[id]?.cancel(); fallback[id]?.cancel() }
+
+        internal fun startFallback(ctx: Context, owner: String, run: ReportRun) {
+            if (fallback.containsKey(run.id)) return
+            val job = fallbackScope.launch(start = CoroutineStart.LAZY) {
+                var retry = false
+                try { retry = ReportJobs.execute(ctx.applicationContext, owner, run.id) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { MoodLog.e("REPORT_FAILED stage=fallback", e) }
+                finally { fallback.remove(run.id) }
+                if (retry) {
+                    delay(30_000L)
+                    startFallback(ctx.applicationContext, owner, run)
+                }
+            }
+            fallback[run.id] = job
+            job.start()
+        }
 
         internal fun schedule(ctx: Context, owner: String, run: ReportRun, network: Boolean): Boolean {
             val scheduler = ctx.getSystemService(JobScheduler::class.java)
