@@ -42,6 +42,17 @@
             android:textColor="@color/text_primary" />
 
         <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/skin"
+            style="@style/Yanwai.ReportAction"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:maxWidth="72dp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:text="样式"
+            android:visibility="gone" />
+
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/save"
             style="@style/Yanwai.ReportAction"
             android:minWidth="48dp"

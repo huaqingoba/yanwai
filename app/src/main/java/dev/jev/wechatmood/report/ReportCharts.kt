@@ -96,7 +96,7 @@ internal object ReportCharts {
 
     private fun StringBuilder.tableEnd() { append("</tbody></table></div></details>") }
 
-    fun scripts(stats: ReportStatistics?): String {
+    fun scripts(stats: ReportStatistics?, templateScript: String? = null): String {
         if (stats == null) return ""
         // Only local counts and fixed labels enter JavaScript, never contact names or model prose.
         val data = JSONObject().put("otherLabel", if (stats.groupChat) "其他成员" else "对方")
@@ -106,8 +106,11 @@ internal object ReportCharts {
             .put("splitAvailable", stats.daily.isNotEmpty() && stats.daily.all { it.self != null && it.other != null })
             .put("share", JSONArray(listOf(stats.self, stats.other, stats.unknownSender)))
             .put("hours", JSONArray(stats.hourly)).put("timestamped", stats.timestamped).put("total", stats.total)
+        // Wrapped keeps the upstream chart styling and canvas IDs while sharing this exact local payload
+        // and pinned asset/inline protocol. Do not add fields to the classic payload (golden output).
+        if (templateScript != null) data.put("dailyTotals", JSONArray(stats.daily.map { it.count }))
         return """<script id="report-chart-data" type="application/json">$data</script>
-            <script src="$SCRIPT_URL"></script><script>$script</script>"""
+            <script src="$SCRIPT_URL"></script><script>${templateScript ?: script}</script>"""
     }
 
     private const val script = """

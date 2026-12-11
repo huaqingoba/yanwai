@@ -27,10 +27,11 @@ internal object ReportDownloads {
     }
 
     @Suppress("DEPRECATION")
-    fun save(context: Context, report: StoredReport): String {
+    fun save(context: Context, report: StoredReport, skin: ReportSkin = ReportSkinSettings.load(context)): String {
         val name = filename(report)
         // 导出的 HTML 必须自带图表库：外部浏览器打不开 file:///android_asset/，原样复制会只剩表格。
-        val html = ReportWebContent.forEmbeddedDisplay(context, report.html.readText(Charsets.UTF_8))
+        val html = ReportWebContent.forEmbeddedDisplay(context,
+            ReportStore.forDisplay(context.filesDir, report.id, dark = null, skin = skin).second)
         if (Build.VERSION.SDK_INT >= 29) return publish(context, html, name)
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         return copyToDirectory(html, downloads, name).absolutePath

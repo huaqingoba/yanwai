@@ -18,6 +18,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.lifecycleScope
@@ -28,11 +29,14 @@ import dev.jev.wechatmood.report.ReportId
 import dev.jev.wechatmood.report.ReportJobs
 import dev.jev.wechatmood.report.ReportStore
 import dev.jev.wechatmood.report.ReportReading
+import dev.jev.wechatmood.report.ReportSkin
+import dev.jev.wechatmood.report.ReportSkinSettings
 import dev.jev.wechatmood.report.ReportWebContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,8 +50,12 @@ class ReportViewActivity : AppCompatActivity() {
     private val download by viewModels<ReportDownloadModel>()
     private var reportId: ReportId? = null
     private var web: WebView? = null
+    private var pageJob: Job? = null
+    private var skinPicker: AlertDialog? = null
+    private var downloadObserved = false
+    private var displayedSkin: ReportSkin? = null
     private val writePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) reportId?.let(download::save)
+        if (granted) reportId?.let { download.save(it, displayedSkin ?: ReportSkin.CLASSIC) }
         else Toast.makeText(this, "保存失败：未获得写入下载目录的权限", Toast.LENGTH_LONG).show()
     }
 
@@ -59,6 +67,8 @@ class ReportViewActivity : AppCompatActivity() {
         binding.contentArea.setBackgroundColor(getColor(R.color.report_background))
         binding.save.visibility = View.VISIBLE
         binding.save.isEnabled = false
+        binding.skin.visibility = View.VISIBLE
+        binding.skin.isEnabled = false
         binding.back.setOnClickListener { finish() }
         val uri = intent.data?.takeIf { it.scheme == SCHEME }
         val id = ReportId.parse(uri?.authority, uri?.pathSegments?.singleOrNull())
@@ -76,22 +86,68 @@ class ReportViewActivity : AppCompatActivity() {
         binding.save.setOnClickListener {
             if (Build.VERSION.SDK_INT == 28 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
                 writePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            else download.save(id)
+            else download.save(id, displayedSkin ?: ReportSkin.CLASSIC)
         }
+        binding.skin.setOnClickListener { selectSkin(id) }
+        loadReport(id)
+    }
+
+    private fun selectSkin(id: ReportId) {
+        if (skinPicker?.isShowing == true) return
+        val selected = displayedSkin ?: ReportSkinSettings.load(this)
+        skinPicker = AlertDialog.Builder(this).setTitle("报告样式")
+            .setSingleChoiceItems(ReportSkin.entries.map { it.label }.toTypedArray(), selected.ordinal) { dialog, index ->
+                dialog.dismiss()
+                val skin = ReportSkin.entries[index]
+                if (skin != selected) {
+                    binding.skin.isEnabled = false
+                    lifecycleScope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { ReportSkinSettings.save(this@ReportViewActivity, skin) }
+                            loadReport(id)
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) {
+                            binding.skin.isEnabled = true
+                            Toast.makeText(this@ReportViewActivity, e.localizedMessage, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }.setNegativeButton("取消", null).show()
+    }
+
+    /** Reload the saved JSON through the renderer; this path never starts an analysis job. */
+    private fun loadReport(id: ReportId) {
+        pageJob?.cancel()
+        binding.skin.isEnabled = false
+        binding.save.isEnabled = false
         binding.status.text = "正在打开报告…"
-        lifecycleScope.launch {
+        pageJob = lifecycleScope.launch {
             try {
                 val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-                val (contactTime, html) = withContext(Dispatchers.IO) {
-                    val (contactTime, page) = ReportStore.forDisplay(filesDir, id, dark)
-                    contactTime to ReportWebContent.forEmbeddedDisplay(this@ReportViewActivity, page)
+                val (skin, rendered) = withContext(Dispatchers.IO) {
+                    val selected = ReportSkinSettings.load(this@ReportViewActivity)
+                    val (contactTime, page) = ReportStore.forDisplay(filesDir, id, dark, selected)
+                    selected to (contactTime to ReportWebContent.forEmbeddedDisplay(this@ReportViewActivity, page))
                 }
+                val (contactTime, html) = rendered
                 title = contactTime
+                displayedSkin = skin
                 showHtml(id, reportReaderHtml(html, id.stamp))
-                download.saving.observe(this@ReportViewActivity) { binding.save.isEnabled = !it }
+                binding.skin.isEnabled = true
+                binding.save.isEnabled = download.saving.value != true
+                if (!downloadObserved) {
+                    download.saving.observe(this@ReportViewActivity) { binding.save.isEnabled = !it }
+                    downloadObserved = true
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 binding.status.text = ReportReading.message(e)
+                if (web != null) {
+                    binding.skin.isEnabled = true
+                    binding.save.isEnabled = download.saving.value != true
+                    Toast.makeText(this@ReportViewActivity, ReportReading.message(e), Toast.LENGTH_LONG).show()
+                    return@launch
+                }
                 binding.status.visibility = View.VISIBLE
                 binding.save.text = "重新生成"
                 binding.save.isEnabled = true
@@ -104,6 +160,12 @@ class ReportViewActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (displayedSkin != null && pageJob?.isActive != true && ReportSkinSettings.load(this) != displayedSkin)
+            reportId?.let(::loadReport)
     }
 
     @Suppress("DEPRECATION")
@@ -123,9 +185,20 @@ class ReportViewActivity : AppCompatActivity() {
 
     @Suppress("DEPRECATION")
     private fun showHtml(id: ReportId, html: String) {
+        val wrapped = displayedSkin == ReportSkin.WRAPPED
+        val background = if (wrapped) 0xff0a0a0f.toInt() else getColor(R.color.report_background)
+        binding.contentArea.setBackgroundColor(background)
+        binding.status.setTextColor(if (wrapped) 0xfff5f5fa.toInt() else getColor(R.color.text_primary))
+        web?.let { viewer ->
+            viewer.setBackgroundColor(background)
+            viewer.visibility = View.VISIBLE
+            binding.status.visibility = View.GONE
+            ReportWebContent.load(viewer, html)
+            return
+        }
         val viewer = WebView(this)
         web = viewer
-        viewer.setBackgroundColor(getColor(R.color.report_background))
+        viewer.setBackgroundColor(background)
         viewer.settings.apply {
             javaScriptEnabled = true
             allowContentAccess = false
@@ -158,6 +231,7 @@ class ReportViewActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        skinPicker?.dismiss()
         web?.let { binding.contentArea.removeView(it); it.destroy() }
         super.onDestroy()
     }
@@ -185,13 +259,13 @@ internal class ReportDownloadModel(app: Application) : AndroidViewModel(app) {
     val message = MutableLiveData<String?>()
     private val scope = MainScope()
 
-    fun save(id: ReportId) {
+    fun save(id: ReportId, skin: ReportSkin) {
         if (saving.value == true) return
         saving.value = true
         scope.launch {
             val app = getApplication<Application>()
             message.value = try {
-                val path = withContext(Dispatchers.IO) { ReportDownloads.save(app, ReportStore.open(app.filesDir, id)) }
+                val path = withContext(Dispatchers.IO) { ReportDownloads.save(app, ReportStore.open(app.filesDir, id), skin) }
                 "已保存到 $path"
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { "保存失败：${e.localizedMessage ?: e.javaClass.simpleName}" }
