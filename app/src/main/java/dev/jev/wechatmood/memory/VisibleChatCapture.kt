@@ -27,7 +27,7 @@ import java.util.concurrent.Executors
  * 约束：
  * - 总开关 [ModulePrefs.conversationLearning] 关闭时，[observe] 只读一个已缓存的布尔值就返回，
  *   不读消息、不建线程任务、不注册任何监听。
- * - 只写本机：唯一出口是 [SettingsTransport] 到本模块的 SettingsProvider，没有任何网络调用。
+ * - 采集本身只写本机：出口是 [SettingsTransport] 到本模块的 SettingsProvider；后续整理会调用当前回复模型。
  * - 可见气泡来自 `hook.MessageSniffer.scan`，候选回填来自回复抽屉。
  */
 internal object VisibleChatCapture {
@@ -103,6 +103,7 @@ internal object VisibleChatCapture {
     }.onFailure { MoodLog.w("VOICE_CAPTURE_ACCOUNT_FAILED " + it.javaClass.simpleName) }.getOrNull()
 
     private fun collect(ctx: Context, talker: String, visible: List<Row>, observedAt: Long) {
+        if (!ModulePrefs.conversationLearning) return
         val anchor = visible.last().message
         val account = accountFor(talker, anchor) ?: return
         val name = ReplyDatabaseHistory.contactLabel(account, talker).orEmpty()
@@ -111,6 +112,7 @@ internal object VisibleChatCapture {
             putString("name", name)
         }) ?: return
         for (track in LearningTrack.entries) {
+            if (!ModulePrefs.conversationLearning) return
             val trackState = state.getBundle(track.name) ?: continue
             collectTrack(ctx, account, talker, name, track, trackState, visible, observedAt)
         }
@@ -134,6 +136,7 @@ internal object VisibleChatCapture {
         }.onFailure { MoodLog.w("REPLY_SENT_EVIDENCE_FAILED " + it.javaClass.simpleName) }.getOrDefault(emptyMap())
         val encoded = encodeTrack(talker, name, track, candidates, since, observedAt, matches)
         for (chunk in ConversationCapture.chunks(encoded)) {
+            if (!ModulePrefs.conversationLearning) return
             var until = cursor
             for (index in 0 until chunk.length()) until = maxOf(until, chunk.getJSONObject(index).getLong("id"))
             val result = SettingsTransport.call(ctx, "conversation_collect", account, Bundle().apply {

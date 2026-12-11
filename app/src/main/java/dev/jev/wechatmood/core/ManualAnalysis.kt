@@ -29,12 +29,16 @@ class ManualAnalysis {
             choices[resolvedKey] = pending.copy(input = previous?.input ?: resolved)
     }
 
-    @Synchronized fun clearConversation(talker: String) {
-        choices.entries.removeAll { it.value.input.talker == talker }
+    @Synchronized fun clearConversation(account: String?, talker: String) {
+        val key = ConversationSwitches.storageKey(account, talker) ?: return
+        choices.entries.removeAll {
+            ConversationSwitches.storageKey(it.value.input.accountScope, it.value.input.talker) == key
+        }
     }
 
     @Synchronized fun allows(input: AnalysisInput, chatEnabled: Boolean): Boolean =
-        choices[identity(input)]?.visible ?: (chatEnabled && input.imageKey == null)
+        choices[identity(input)]?.visible ?: (chatEnabled && input.imageKey == null &&
+            ConversationSwitches.storageKey(input.accountScope, input.talker) != null)
 
     companion object {
         /** A menu may stay open while the account of the same visible row is being verified. */

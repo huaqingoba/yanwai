@@ -23,6 +23,8 @@ import dev.jev.wechatmood.memory.MemoryStorage
 import dev.jev.wechatmood.memory.MemoryContactSummary
 import dev.jev.wechatmood.memory.VoiceGeneralStyle
 import dev.jev.wechatmood.memory.SettingsTidyHistory
+import dev.jev.wechatmood.memory.MemorySettings
+import dev.jev.wechatmood.reply.VoiceStyleStudy
 import kotlinx.coroutines.*
 
 /**
@@ -78,6 +80,9 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                 try {
                     binding.voiceLearningSwitch.isChecked = withContext(Dispatchers.IO) { MemoryStorage.enabled(activity) }
                     binding.voicePreviewSwitch.isChecked = withContext(Dispatchers.IO) { MemoryStorage.previewAfterTidy(activity) }
+                    binding.voiceModelDisclosure.text = withContext(Dispatchers.IO) {
+                        VoiceStyleStudy.disclosure(MemorySettings.settings(activity))
+                    }
                 } finally {
                     syncingSwitch = false
                 }
@@ -105,6 +110,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
 
     private fun setLearning(value: Boolean) {
         if (busy) return
+        if (!value) tidyMenu?.dismiss()
         setBusy(true)
         scope.launch {
             try {
@@ -154,7 +160,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         val enabled = binding.voiceLearningSwitch.isChecked
         status(
             if (enabled) "已开启总开关。每个聊天的口吻和档案可以分别开启积累。"
-            else "总开关已关闭：不会读取、保存或上传任何聊天内容。",
+            else "总开关已关闭：停止积累与模型整理。${VoiceStyleStudy.RETAINED}。",
             if (enabled) R.color.status_success else R.color.status_neutral,
             binding.voiceLearningHint,
         )
@@ -311,6 +317,11 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         val tidy = button("整理$label") { anchor ->
             openTidy(contact, anchor, label)
         }
+        if (!binding.voiceLearningSwitch.isChecked) {
+            tidy.isEnabled = false
+            tidy.contentDescription = VoiceStyleStudy.DISABLED
+            content.addView(label(VoiceStyleStudy.DISABLED, 12f, R.color.text_secondary))
+        }
         tidyAnchors[contact.key] = tidy
         actions.addView(tidy, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(button("查看") { show(contact) }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -328,9 +339,14 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     }
 
     private fun openTidy(contact: MemoryContactSummary, anchor: TextView, label: String, observe: Boolean = false) {
+        if (busy) return
+        if (!binding.voiceLearningSwitch.isChecked) {
+            status(VoiceStyleStudy.DISABLED, R.color.status_warning)
+            return
+        }
         val track = mode
         tidyMenu?.dismiss()
-        tidyMenu = ManualTidyMenu(activity, scope, { mode == track && !activity.isDestroyed }, track,
+        tidyMenu = ManualTidyMenu(activity, scope, { mode == track && !activity.isDestroyed && binding.voiceLearningSwitch.isChecked }, track,
             dispatch = { args, rows -> ContactLearning.flushSelection(activity, contact.key, track, args) { rows } },
             read = { limit, reserved, through ->
                 SettingsTidyHistory.read(activity, contact.key, contact.talker, track, limit, reserved, 0, through)
