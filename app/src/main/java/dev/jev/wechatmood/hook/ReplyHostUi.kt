@@ -46,6 +46,7 @@ import dev.jev.wechatmood.report.ReportRange
 import dev.jev.wechatmood.report.ReportPanel
 import dev.jev.wechatmood.report.ReportRangeDialog
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
 
 /** Native widgets only: module resource IDs are not valid inside the host's resource table. */
 class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> View) {
@@ -303,8 +304,15 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         fun historyLabel() = "最近 ${composition.historyLimit} 条"
         val historyPicker = action(historyLabel(), chevron = true)
-        fun effortLabel() = "思考 " + ReplySettings.readEffort { prefs.getString(it, null) }.label
+        val effortControl = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings, ModulePrefs::saveThinkingEffort)
+        fun effortLabel() = effortControl.label
         val effortButton = action(effortLabel(), chevron = true)
+        fun showEffort() {
+            effortButton.text = if (effortControl.saving) effortLabel() else pickerLabel(effortLabel())
+            effortButton.isEnabled = !effortControl.saving
+        }
+        // Broadcasts and module-page saves update the mounted drawer from the same adopted state.
+        drawerScope.launch { ModulePrefs.settingsSnapshots.collect { if (ownsDrawer()) showEffort() } }
         fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
         fun variantsLabel() = "回复 ${variantCount()} 条"
         val variantButton = action(variantsLabel(), chevron = true)
@@ -624,8 +632,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         profileClear.setOnClickListener { wipe(LearningTrack.PROFILE, "档案") }
 
         effortButton.setOnClickListener {
-            val current = dev.jev.wechatmood.reply.ThinkingEffort.resolve(
-                prefs.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, null))
+            if (!ownsDrawer() || effortControl.saving) return@setOnClickListener
+            val current = effortControl.effort
             PopupMenu(activity, effortButton).apply {
                 dev.jev.wechatmood.reply.ThinkingEffort.entries.forEach { effort ->
                     menu.add(0, effort.ordinal, effort.ordinal, effort.label).isChecked = effort == current
@@ -634,9 +642,11 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 setOnMenuItemClickListener { item ->
                     val picked = dev.jev.wechatmood.reply.ThinkingEffort.entries.getOrNull(item.itemId)
                         ?: return@setOnMenuItemClickListener false
-                    prefs.edit().putString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, picked.name).apply()
-                    dev.jev.wechatmood.core.ModulePrefs.reload(force = true)
-                    effortButton.text = pickerLabel(effortLabel())
+                    if (!ownsDrawer() || effortControl.saving) return@setOnMenuItemClickListener true
+                    drawerScope.launch {
+                        val saved = effortControl.select(picked) { if (ownsDrawer()) showEffort() }
+                        if (ownsDrawer() && !saved) toast("思考强度保存失败，请重新选择后重试")
+                    }
                     true
                 }
                 show()
@@ -1250,6 +1260,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             }.show()
         }
         fun generate(direction: String = "", findTopics: Boolean = false) {
+            if (effortControl.saving) { toast("思考强度正在保存，请稍候"); return }
             if (busy || reference.loading) return
             if (hasUnsavedIdentityBackground()) { toast("请先保存身份和背景"); return }
             if (!composition.hasValidRelationship) { customRole.requestFocus(); toast("请先填写对方身份"); return }

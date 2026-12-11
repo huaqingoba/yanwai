@@ -57,7 +57,7 @@ class AnalysisCardOpacityTest {
         val provider = source("core/SettingsProvider")
         assertTrue(provider.contains("putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })"))
         assertTrue(provider.contains("ModulePrefs.applyLocalSettings(config)"))
-        assertTrue(source("core/ModulePrefs").contains("SettingsSync.decode(bundle)?.let(bridge::receive)"))
+        assertTrue(source("core/ModulePrefs").contains("SettingsSync.candidate(bundle)?.let(bridge::receive)"))
         assertTrue(source("core/SettingsSync").contains("CardOpacity.load { bundle.getInt(it, CardOpacity.DEFAULT) }"))
         val callback = source("core/ModulePrefs").substringAfter("onCardOpacityChanged = {").substringBefore("private val bridgeWorker")
         assertTrue(callback.contains("android.os.Looper.getMainLooper()"))

@@ -1,21 +1,39 @@
 package dev.jev.wechatmood.core
 
+/** Preserve the transport payload separately from host-only overlays such as reply variants. */
+data class SettingsCandidate<T>(val settings: RuntimeSettings, val raw: T)
+
 /** Coordinates bridge work without doing transport work under the snapshot lock. */
-class SettingsBridge(
+class SettingsBridge<T>(
     private val session: SettingsSession,
     private val execute: (() -> Unit) -> Unit,
     private val now: () -> Long,
-    private val read: () -> RuntimeSettings?,
+    private val read: () -> SettingsCandidate<T>?,
     private val sendReport: (String) -> Unit,
+    private val writer: SettingsSnapshotWriter<T>? = null,
+    private val onAdopted: (RuntimeSettings, Boolean) -> Unit = { _, _ -> },
 ) {
     private val stateLock = Any()
     private val readLock = Any()
     private var lastRead: Long? = null
     private var broadcastEpoch = 0L
+    private var receiveOrder = 0L
     private var reloadQueued = false
     private var reloadForced = false
     private var reportQueued = false
     private var pendingReport: String? = null
+
+    /** A late disk load cannot invalidate a broadcast or a Provider value already seen. */
+    fun restore(candidate: SettingsCandidate<T>): SettingsAcceptance = synchronized(stateLock) {
+        if (broadcastEpoch != 0L || session.current != null) return SettingsAcceptance.IGNORED
+        val decision = session.accept(candidate.settings, fromProvider = false)
+        if (decision == SettingsAcceptance.ADOPTED) {
+            val snapshot = candidate.settings
+            writer?.restored(SettingsSnapshotOrder(snapshot.generation, snapshot.revision, snapshot.rolesRevision, ++receiveOrder), candidate.raw)
+            onAdopted(snapshot, false)
+        }
+        decision
+    }
 
     /** Called by UI scans: coalesce work without waiting for an in-flight Provider call. */
     fun requestReload(force: Boolean = false) {
@@ -51,22 +69,57 @@ class SettingsBridge(
                 lastRead = time
                 broadcastEpoch
             }
-            val snapshot = read()
-            val stale = synchronized(stateLock) {
-                if (epoch != broadcastEpoch) true else { session.accept(snapshot); false }
-            }
+            val stale = !adoptAtEpoch(read(), epoch)
             // Even a same-generation broadcast makes an overlapping read untrustworthy:
             // a reset can otherwise return an old installation after its invalidation.
             if (stale) requestReload(force = true)
         }
     }
 
-    fun receive(snapshot: RuntimeSettings) {
-        val verify = synchronized(stateLock) {
-            broadcastEpoch++
-            !session.accept(snapshot, fromProvider = false)
+    /** A mutation's response is subject to the same ordering checks as an ordinary read. */
+    fun update(write: () -> SettingsCandidate<T>?) {
+        synchronized(readLock) {
+            val epoch = synchronized(stateLock) { broadcastEpoch }
+            if (!adoptAtEpoch(write(), epoch)) reload(force = true)
         }
-        if (verify) requestReload(force = true)
+    }
+
+    private fun adoptAtEpoch(candidate: SettingsCandidate<T>?, epoch: Long): Boolean = synchronized(stateLock) {
+        if (epoch != broadcastEpoch) false
+        else { adopt(candidate, fromProvider = true); true }
+    }
+
+    fun receive(candidate: SettingsCandidate<T>): SettingsAcceptance {
+        val decision = synchronized(stateLock) {
+            broadcastEpoch++
+            adopt(candidate, fromProvider = false)
+        }
+        if (decision == SettingsAcceptance.NEEDS_VERIFICATION) requestReload(force = true)
+        return decision
+    }
+
+    /** Called under stateLock, so adoption, invalidation and cache submissions share one order. */
+    private fun adopt(candidate: SettingsCandidate<T>?, fromProvider: Boolean): SettingsAcceptance {
+        if (candidate == null) return session.accept(null, fromProvider)
+        val previous = session.current
+        val snapshot = candidate.settings
+        val decision = session.accept(snapshot, fromProvider)
+        fun order() = SettingsSnapshotOrder(snapshot.generation, snapshot.revision, snapshot.rolesRevision, ++receiveOrder)
+        when (decision) {
+            SettingsAcceptance.ADOPTED -> {
+                // Revoke the old fallback even if encrypting its replacement subsequently fails.
+                if (previous != null && (!previous.sameAnalysis(snapshot) ||
+                        previous.reply.apiKey != snapshot.reply.apiKey || previous.api.apiKey != snapshot.api.apiKey ||
+                        previous.intent.llm.apiKey != snapshot.intent.llm.apiKey ||
+                        previous.exploreMode != snapshot.exploreMode ||
+                        previous.conversationLearning != snapshot.conversationLearning)) writer?.clear(order())
+                writer?.save(order(), candidate.raw)
+                onAdopted(snapshot, fromProvider)
+            }
+            SettingsAcceptance.NEEDS_VERIFICATION -> writer?.clear(order())
+            SettingsAcceptance.IGNORED -> Unit
+        }
+        return decision
     }
 
     /** Keep only the latest waiting status; transport and log collection run on the worker. */

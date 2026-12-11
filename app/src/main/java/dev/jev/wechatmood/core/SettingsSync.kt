@@ -33,6 +33,17 @@ object SettingsSync {
             .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY).putExtra(EXTRA, config))
     }
 
+    /** Copy the wire payload once; never persist the host's local variant-count overlay. */
+    fun candidate(bundle: Bundle, overlay: (RuntimeSettings) -> RuntimeSettings = { it }): SettingsCandidate<Bundle>? {
+        val raw = Bundle(bundle)
+        return decode(raw)?.let { SettingsCandidate(overlay(it), raw) }
+    }
+
+    /** Snapshot fields are scalar wire values; key order must not cause another encryption. */
+    @Suppress("DEPRECATION")
+    internal fun sameSnapshot(first: Bundle, second: Bundle): Boolean = first.keySet() == second.keySet() &&
+        first.keySet().all { first.get(it) == second.get(it) }
+
     fun decode(bundle: Bundle): RuntimeSettings? = runCatching {
         require(listOf(ModulePrefs.KEY_EXPLORE,
             ModulePrefs.KEY_API_BASE, ModulePrefs.KEY_API_KEY).all(bundle::containsKey))

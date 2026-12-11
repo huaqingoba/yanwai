@@ -25,16 +25,17 @@ object SettingsSnapshotCache {
     private const val ALIAS = "yanwai_settings_snapshot_key"
     private val cipher = AesGcmCipher(::key)
 
-    fun save(context: Context, snapshot: Bundle) {
+    /** Synchronous backend; only SettingsSnapshotWriter invokes this in the host. */
+    fun save(context: Context, snapshot: Bundle): Boolean =
         runCatching {
             val plain = toBytes(snapshot)
-            val sealed = seal(plain) ?: return
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            val sealed = checkNotNull(seal(plain)) { "Snapshot encryption unavailable" }
+            check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString(KEY_PAYLOAD, sealed)
                 .putLong(KEY_SAVED_AT, System.currentTimeMillis())
-                .commit()
-        }.onFailure { MoodLog.w("SNAPSHOT_SAVE_FAILED ${it.javaClass.simpleName}") }
-    }
+                .commit()) { "Snapshot commit returned false" }
+            true
+        }.onFailure { MoodLog.e("SNAPSHOT_SAVE_FAILED", it) }.getOrDefault(false)
 
     fun load(context: Context): Bundle? = runCatching {
         val sealed = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -43,11 +44,13 @@ object SettingsSnapshotCache {
         fromBytes(plain)
     }.onFailure { MoodLog.w("SNAPSHOT_LOAD_FAILED ${it.javaClass.simpleName}") }.getOrNull()
 
-    fun clear(context: Context) {
+    fun clear(context: Context): Boolean =
         runCatching {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
-        }
-    }
+            check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()) {
+                "Snapshot clear commit returned false"
+            }
+            true
+        }.onFailure { MoodLog.e("SNAPSHOT_CLEAR_FAILED", it) }.getOrDefault(false)
 
     private fun toBytes(snapshot: Bundle): ByteArray {
         val parcel = Parcel.obtain()
@@ -94,5 +97,98 @@ object SettingsSnapshotCache {
                 .setKeySize(256)
                 .build())
         return generator.generateKey()
+    }
+}
+
+/** Versions are session-validated; sequence also orders revocations and equal-version deliveries. */
+data class SettingsSnapshotOrder(val generation: String, val revision: Long, val rolesRevision: Long, val sequence: Long)
+
+enum class SettingsSnapshotWriteStatus { SAVED, CLEARED, UNCHANGED, FAILED }
+data class SettingsSnapshotWriteResult(val order: SettingsSnapshotOrder, val status: SettingsSnapshotWriteStatus,
+    val error: Throwable? = null)
+
+/** One drain owns all serialization, encryption and commits, including cache revocation. */
+class SettingsSnapshotWriter<T>(
+    private val execute: (() -> Unit) -> Unit,
+    private val sameContent: (T, T) -> Boolean,
+    private val saveNow: (T) -> Boolean,
+    private val clearNow: () -> Boolean,
+    private val observe: (SettingsSnapshotWriteResult) -> Unit = {},
+) {
+    private data class Entry<T>(val order: SettingsSnapshotOrder, val raw: T?, val restored: Boolean = false)
+    private val lock = Any()
+    private val pending = ArrayDeque<Entry<T>>()
+    private var lastSequence = 0L
+    private var scheduled = false
+    private var persisted: T? = null
+    private var knownEmpty = false
+    private var revocationPending = false
+    @Volatile var lastResult: SettingsSnapshotWriteResult? = null
+        private set
+
+    fun save(order: SettingsSnapshotOrder, raw: T) = enqueue(Entry(order, raw))
+    fun clear(order: SettingsSnapshotOrder) = enqueue(Entry<T>(order, null))
+    fun restored(order: SettingsSnapshotOrder, raw: T) = enqueue(Entry(order, raw, restored = true))
+
+    private fun enqueue(entry: Entry<T>): Boolean {
+        val schedule = synchronized(lock) {
+            if (entry.order.sequence <= lastSequence) return false
+            lastSequence = entry.order.sequence
+            pending.addLast(entry)
+            if (scheduled) false else { scheduled = true; true }
+        }
+        if (schedule) try { execute(::drain) } catch (error: Exception) {
+            synchronized(lock) { scheduled = false }
+            result(SettingsSnapshotWriteResult(entry.order, SettingsSnapshotWriteStatus.FAILED, error))
+        }
+        return true
+    }
+
+    private fun result(value: SettingsSnapshotWriteResult) {
+        lastResult = value
+        // Diagnostics must not strand the remaining revocations if a sink fails.
+        runCatching { observe(value) }
+    }
+
+    private fun drain() {
+        while (true) {
+            val entry = synchronized(lock) {
+                if (pending.isEmpty()) { scheduled = false; return }
+                pending.removeFirst()
+            }
+            val status = try {
+                val raw = entry.raw
+                if (raw == null && !knownEmpty) revocationPending = true
+                val clearing = revocationPending
+                if (clearing) {
+                    check(clearNow()) { "Snapshot revocation failed" }
+                    persisted = null
+                    knownEmpty = true
+                    revocationPending = false
+                }
+                when {
+                    entry.restored -> {
+                        persisted = raw
+                        knownEmpty = false
+                        SettingsSnapshotWriteStatus.UNCHANGED
+                    }
+                    raw == null -> if (clearing) SettingsSnapshotWriteStatus.CLEARED else SettingsSnapshotWriteStatus.UNCHANGED
+                    persisted?.let { sameContent(it, raw) } == true -> SettingsSnapshotWriteStatus.UNCHANGED
+                    else -> {
+                        check(saveNow(raw)) { "Snapshot save failed" }
+                        persisted = raw
+                        knownEmpty = false
+                        SettingsSnapshotWriteStatus.SAVED
+                    }
+                }
+            } catch (error: Exception) {
+                // A failed commit may have changed SharedPreferences' in-memory map.
+                persisted = null
+                knownEmpty = false
+                result(SettingsSnapshotWriteResult(entry.order, SettingsSnapshotWriteStatus.FAILED, error))
+                continue
+            }
+            result(SettingsSnapshotWriteResult(entry.order, status))
+        }
     }
 }

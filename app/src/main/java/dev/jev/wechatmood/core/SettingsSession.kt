@@ -1,6 +1,9 @@
 package dev.jev.wechatmood.core
 
-// Memory only: credentials are not copied into WeChat's files or backups.
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+// Transport values stay in memory; only adopted raw snapshots may enter the encrypted cache.
 class RuntimeSettings(val revision: Long,
     val exploreMode: Boolean, val api: ApiSettings, val generation: String,
     val reply: dev.jev.wechatmood.reply.ReplySettings = dev.jev.wechatmood.reply.ReplySettings.empty(),
@@ -47,35 +50,41 @@ class RuntimeSettings(val revision: Long,
         emotion.reuseContext == other.emotion.reuseContext
 }
 
+enum class SettingsAcceptance { ADOPTED, IGNORED, NEEDS_VERIFICATION }
+
 class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
     var onCardOpacityChanged: () -> Unit = {}
-    @Volatile var current: RuntimeSettings? = null
-        private set
+    private val state = MutableStateFlow<RuntimeSettings?>(null)
+    val snapshots = state.asStateFlow()
+    var current: RuntimeSettings?
+        get() = state.value
+        private set(value) { state.value = value }
     private var generation: String? = null
     private var pendingVerification = false
     private val retiredGenerations = mutableSetOf<String>()
 
-    /** False asks the caller to verify a changed installation through the Provider. */
-    @Synchronized fun accept(snapshot: RuntimeSettings?, fromProvider: Boolean = true): Boolean {
+    /** Only ADOPTED authorizes persistence; transport failure never revokes a valid snapshot. */
+    @Synchronized fun accept(snapshot: RuntimeSettings?, fromProvider: Boolean = true): SettingsAcceptance {
         // Transport failure is not a settings change. An explicit empty key is.
-        if (snapshot == null) return true
-        if (!fromProvider && snapshot.generation in retiredGenerations) return true
-        if (!fromProvider && pendingVerification) return false
+        if (snapshot == null) return SettingsAcceptance.IGNORED
+        if (snapshot.generation in retiredGenerations) return SettingsAcceptance.IGNORED
+        if (!fromProvider && pendingVerification) return SettingsAcceptance.NEEDS_VERIFICATION
+        // Once a signed reset invalidated this installation, even a later old read cannot revive it.
+        if (pendingVerification && snapshot.generation == generation) return SettingsAcceptance.NEEDS_VERIFICATION
         if (generation != null && generation != snapshot.generation) {
             if (!fromProvider) {
                 current = null // Do not use old credentials while a data reset is unverified.
                 onAnalysisChanged()
                 MoodStore.clear()
                 pendingVerification = true
-                return false
+                return SettingsAcceptance.NEEDS_VERIFICATION
             }
             retiredGenerations.add(requireNotNull(generation))
             current = null
         }
         generation = snapshot.generation
         pendingVerification = false
-        retiredGenerations.remove(snapshot.generation)
-        if (snapshot.rolesRevision < (current?.rolesRevision ?: 0L)) return true
+        if (snapshot.rolesRevision < (current?.rolesRevision ?: 0L)) return SettingsAcceptance.IGNORED
         if (snapshot.revision >= (current?.revision ?: -1L)) {
             val appearanceChanged = current?.cardOpacity != snapshot.cardOpacity ||
                 current?.cardPalette != snapshot.cardPalette
@@ -87,7 +96,8 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
             }
             current = snapshot
             if (appearanceChanged) onCardOpacityChanged()
+            return SettingsAcceptance.ADOPTED
         }
-        return true
+        return SettingsAcceptance.IGNORED
     }
 }

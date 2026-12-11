@@ -100,6 +100,8 @@ class SettingsProvider : ContentProvider() {
                 // 用量投递：微信进程写完本地行后经这里落到本应用账本，回执 saved 才删本地行。
                 "token_usage_record" -> dev.jev.wechatmood.usage.TokenUsageMonitor.receive(ctx, arg, requireNotNull(extras))
                 "config" -> snapshot(ctx)
+                REPLY_EFFORT_PUT -> saveThinkingEffort(ctx, requireNotNull(arg),
+                    requireNotNull(extras?.getString(KEY_GENERATION)))
                 "report" -> {
                     ctx.getSharedPreferences(RUNTIME_FILE, 0).edit()
                         .putString("status", arg.orEmpty().take(200))
@@ -120,8 +122,29 @@ class SettingsProvider : ContentProvider() {
         const val KEY_REVISION = "settings_revision"
         const val KEY_GENERATION = "settings_generation"
         internal const val REPLY_WEATHER = "reply_weather_get"
+        internal const val REPLY_EFFORT_PUT = "reply_effort_put"
         /** 对话记忆学习的总开关；默认关闭（只有 opt-in 后 since>0 才算开启）。 */
         const val CONVERSATION_LEARNING = "conversation_learning"
+
+        /** This operation changes one shared field, never writes back a host's entire snapshot. */
+        @Synchronized private fun saveThinkingEffort(context: Context, value: String, generation: String): Bundle {
+            val effort = requireNotNull(dev.jev.wechatmood.reply.ThinkingEffort.entries.firstOrNull { it.name == value })
+            val result = updateThinkingEffort(generation, effort, { snapshot(context) }, { it.getString(KEY_GENERATION) },
+                { picked -> save(context) {
+                    dev.jev.wechatmood.reply.ReplySettings.saveEffort(picked) { key, setting -> putString(key, setting) }
+                } }, { before ->
+                    // Commit failure can update SharedPreferences' memory map. Restore before replying.
+                    val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
+                    val restored = prefs.edit().putLong(KEY_REVISION, before.getLong(KEY_REVISION))
+                        .putString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT,
+                            before.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT)).commit()
+                    if (!restored) MoodLog.e("EFFORT_ROLLBACK_FAILED 思考强度保存失败后的回滚未落盘")
+                })
+            return Bundle().apply {
+                putBoolean("saved", result.saved)
+                putBundle("config", result.snapshot)
+            }
+        }
 
         @Synchronized fun snapshot(context: Context): Bundle {
             val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
@@ -188,4 +211,19 @@ class SettingsProvider : ContentProvider() {
                 .onFailure { MoodLog.e("SYNC_PUBLISH_FAILED 设置已落盘但同步失败", it) }
         }
     }
+}
+
+internal data class ThinkingEffortUpdate<T>(val saved: Boolean, val snapshot: T)
+
+/** Provider lock covers this entire operation; no unrelated stale fields are accepted from a host. */
+internal fun <T> updateThinkingEffort(expectedGeneration: String, effort: dev.jev.wechatmood.reply.ThinkingEffort,
+    snapshot: () -> T, generation: (T) -> String?, commit: (dev.jev.wechatmood.reply.ThinkingEffort) -> Boolean,
+    rollback: (T) -> Unit): ThinkingEffortUpdate<T> {
+    val before = snapshot()
+    if (generation(before) != expectedGeneration) return ThinkingEffortUpdate(false, before)
+    if (!commit(effort)) {
+        rollback(before)
+        return ThinkingEffortUpdate(false, before)
+    }
+    return ThinkingEffortUpdate(true, snapshot())
 }

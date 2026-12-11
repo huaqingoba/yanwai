@@ -9,6 +9,7 @@ import dev.jev.wechatmood.databinding.IntentSettingsBinding
 import dev.jev.wechatmood.databinding.AnalysisModelSettingsBinding
 import dev.jev.wechatmood.reply.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
 
 class IntentSettingsUi(private val activity: AppCompatActivity, private val binding: IntentSettingsBinding,
     private val modelBinding: AnalysisModelSettingsBinding,
@@ -38,6 +39,11 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
             if (it == ThinkingEffort.MINIMAL) "最低（默认）" else it.label
         }.toTypedArray())
         showEffort()
+        scope.launch {
+            ModulePrefs.settingsSnapshots.collect { snapshot ->
+                if (!effortDirty && snapshot != null) { effort = snapshot.reply.effort; showEffort() }
+            }
+        }
         binding.reuseContext.isChecked = emotion.reuseContext
         binding.reuseContext.setOnCheckedChangeListener { _, checked ->
             emotion = emotion.copy(reuseContext = checked)
@@ -101,10 +107,13 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
             putString(EmotionSettings.KEY_SOURCE, emotion.source.id)
             putString(EmotionSettings.KEY_REUSE_REPLY, emotion.reuseReply.toString())
             putString(EmotionSettings.KEY_REUSE_CONTEXT, emotion.reuseContext.toString())
-            ReplySettings.saveEffort(effort) { key, value -> putString(key, value) }
+            // An untouched page must not overwrite a newer drawer selection with its old field.
+            if (effortDirty) ReplySettings.saveEffort(effort) { key, value -> putString(key, value) }
         }) { status("保存失败，请重试", R.color.status_error); return false }
         ModulePrefs.reload(force = true)
         effortDirty = false
+        effort = ReplySettings.readEffort { prefs.getString(it, null) }
+        showEffort()
         status("分析方式已保存", R.color.status_success)
         renderSharedConfig()
         routeChanged(emotion.source)
@@ -115,15 +124,19 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
         val settings = connection.read() ?: return null
         val values = IntentProfiles.valuesToSave(connection.provider, settings) { ApiCredentials.getString(prefs, it) }
         if (!SettingsProvider.save(activity) {
-            values.forEach { (key, value) -> putString(key, value) }
+            values.forEach { (key, value) ->
+                if (key != ReplySettings.KEY_THINKING_EFFORT || effortDirty) putString(key, value)
+            }
             putBoolean(IntentProfiles.KEY_PRESET_SELECTED, connection.presetSelected)
         }) {
             result("保存失败，请重试", true); return null
         }
         ModulePrefs.reload(force = true)
         effortDirty = false
+        effort = ReplySettings.readEffort { prefs.getString(it, null) }
+        showEffort()
         renderSharedConfig()
-        return settings
+        return ReplySettings.fromStoredInput(settings.endpoint, settings.apiKey, settings.model, effort, settings.variants)
     }
 
     private fun savedModelFingerprint(): String {

@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 class SettingsBridgeTest {
     private fun snapshot(revision: Long = 1, generation: String = "a", key: String = "key") =
         RuntimeSettings(revision, false, ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, key), generation)
+            .let { SettingsCandidate(it, it) }
 
     @Test fun `scan requests are deferred coalesced and rate limited`() {
         val tasks = ArrayDeque<() -> Unit>()
@@ -33,7 +34,7 @@ class SettingsBridgeTest {
 
     @Test fun `new installation broadcast invalidates credentials before blocked provider returns`() {
         val tasks = java.util.concurrent.ConcurrentLinkedQueue<() -> Unit>()
-        val session = SettingsSession().apply { accept(snapshot(100)) }
+        val session = SettingsSession().apply { accept(snapshot(100).settings) }
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val pool = Executors.newFixedThreadPool(2)
@@ -59,9 +60,9 @@ class SettingsBridgeTest {
 
     @Test fun `read overlapping a reset is discarded then new installation is verified`() {
         val tasks = ArrayDeque<() -> Unit>()
-        val session = SettingsSession().apply { accept(snapshot(100)) }
+        val session = SettingsSession().apply { accept(snapshot(100).settings) }
         var reads = 0
-        lateinit var bridge: SettingsBridge
+        lateinit var bridge: SettingsBridge<RuntimeSettings>
         bridge = SettingsBridge(session, tasks::addLast, { 0L }, {
             reads++
             if (reads == 1) {
@@ -79,9 +80,9 @@ class SettingsBridgeTest {
 
     @Test fun `delayed cleared key broadcast is not overwritten by an older provider read`() {
         val tasks = ArrayDeque<() -> Unit>()
-        val session = SettingsSession().apply { accept(snapshot()) }
+        val session = SettingsSession().apply { accept(snapshot().settings) }
         var reads = 0
-        lateinit var bridge: SettingsBridge
+        lateinit var bridge: SettingsBridge<RuntimeSettings>
         bridge = SettingsBridge(session, tasks::addLast, { 0L }, {
             reads++
             if (reads == 1) { bridge.receive(snapshot(2, key = "")); snapshot() }
@@ -94,8 +95,8 @@ class SettingsBridgeTest {
     }
 
     @Test fun `transport failure preserves verified configuration`() {
-        val session = SettingsSession().apply { accept(snapshot()) }
-        val bridge = SettingsBridge(session, {}, { 0L }, { null }, {})
+        val session = SettingsSession().apply { accept(snapshot().settings) }
+        val bridge = SettingsBridge<RuntimeSettings>(session, {}, { 0L }, { null }, {})
         bridge.reload(force = true)
         assertTrue(session.current!!.canAnalyze)
     }
@@ -103,8 +104,8 @@ class SettingsBridgeTest {
     @Test fun `reports are deferred and only latest queued status is sent`() {
         val tasks = ArrayDeque<() -> Unit>()
         val sent = mutableListOf<String>()
-        lateinit var bridge: SettingsBridge
-        bridge = SettingsBridge(SettingsSession(), tasks::addLast, { 0L }, { null }, {
+        lateinit var bridge: SettingsBridge<RuntimeSettings>
+        bridge = SettingsBridge<RuntimeSettings>(SettingsSession(), tasks::addLast, { 0L }, { null }, {
             sent.add(it)
             if (it == "latest") { bridge.report("during-1"); bridge.report("during-2") }
         })

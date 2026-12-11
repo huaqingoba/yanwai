@@ -34,8 +34,19 @@ object ModulePrefs {
         }
     }
     private val bridgeWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "yanwai-settings") }
+    private val cacheWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "yanwai-settings-cache") }
+    private val snapshotWriter = SettingsSnapshotWriter<Bundle>({ cacheWorker.execute(it) }, SettingsSync::sameSnapshot,
+        { raw -> context?.takeIf { it.packageName == "com.tencent.mm" }?.let { SettingsSnapshotCache.save(it, raw) } ?: true },
+        { context?.takeIf { it.packageName == "com.tencent.mm" }?.let(SettingsSnapshotCache::clear) ?: true },
+        { result ->
+            if (result.status == SettingsSnapshotWriteStatus.FAILED) MoodLog.e(
+                "SNAPSHOT_WRITE_FAILED generation=${result.order.generation} revision=${result.order.revision} roles=${result.order.rolesRevision} order=${result.order.sequence}",
+                result.error)
+        })
+    val lastSnapshotWrite get() = snapshotWriter.lastResult
     private val bridge = SettingsBridge(session, { bridgeWorker.execute(it) },
-        SystemClock::elapsedRealtime, ::readSettings, ::reportNow)
+        SystemClock::elapsedRealtime, ::readSettings, ::reportNow, snapshotWriter, ::adopted)
+    val settingsSnapshots get() = session.snapshots
     @Volatile var lastBridgeError: String? = null
         private set
     private var lastFailureSignature = ""
@@ -104,48 +115,78 @@ object ModulePrefs {
         runCatching { SettingsSync.register(app, ::receiveSettings) }
             .onFailure { MoodLog.e("SYNC_REGISTER_FAILED", it) }
         if (app.packageName == "com.tencent.mm") {
+            // 旧抽屉键从未进入模型请求；只清理它，不能把它迁成全局值覆盖模块设置。
+            bridgeWorker.execute {
+                val local = app.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+                runCatching {
+                    if (local.contains(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT)) {
+                        check(local.edit().remove(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT).commit())
+                    }
+                }.onFailure { MoodLog.e("LEGACY_EFFORT_CLEANUP_FAILED", it) }
+            }
             // 主进程可能被厂商后台策略挡住：先用上次成功的加密快照让功能立刻可用，
             // 再异步刷新真实配置（广播或 Provider 成功后会覆盖）。
             cachedSnapshot()?.let { snapshot ->
-                session.accept(snapshot, fromProvider = false)
-                MoodLog.i("SNAPSHOT_RESTORED revision=${snapshot.revision}")
+                val decision = bridge.restore(snapshot)
+                MoodLog.i("SNAPSHOT_RESTORED revision=${snapshot.settings.revision} decision=$decision")
             }
             requestReload(force = true)
         } else reload(force = true)
     }
 
-    private fun cachedSnapshot(): RuntimeSettings? = runCatching {
-        SettingsSnapshotCache.load(requireNotNull(context))?.let(SettingsSync::decode)?.let(::withLocalVariants)
-    }.getOrNull()
+    private fun cachedSnapshot(): SettingsCandidate<Bundle>? = runCatching {
+        SettingsSnapshotCache.load(requireNotNull(context))?.let { SettingsSync.candidate(it, ::withLocalVariants) }
+    }.onFailure { MoodLog.e("SNAPSHOT_RESTORE_FAILED", it) }.getOrNull()
 
     private fun receiveSettings(bundle: Bundle) {
-        val snapshot = SettingsSync.decode(bundle)?.let(::withLocalVariants)
-        if (snapshot == null) { MoodLog.w("SYNC_INVALID 广播配置不完整"); return }
+        val candidate = SettingsSync.candidate(bundle, ::withLocalVariants)
+        if (candidate == null) { MoodLog.w("SYNC_INVALID 广播配置不完整"); return }
         // Invalidate a changed installation immediately, without waiting for Provider I/O.
-        bridge.receive(snapshot)
-        // 被拒绝的广播（未验证的重置、已退休的 generation、较旧的 revision）不能覆盖磁盘回落，
-        // 否则下次冷启动会拿会话从未采纳过的凭据恢复。
-        if (analysisSettings()?.revision == snapshot.revision) context?.let { SettingsSnapshotCache.save(it, bundle) }
-        MoodLog.protect(snapshot.api.apiKey)
-        MoodLog.protect(snapshot.reply.apiKey)
-        MoodLog.protect(snapshot.intent.llm.apiKey)
-        MoodLog.i("SYNC_RECEIVED revision=${snapshot.revision}；广播送达不代表设置服务可访问")
+        val decision = bridge.receive(candidate)
+        MoodLog.i("SYNC_RECEIVED revision=${candidate.settings.revision} decision=$decision；广播送达不代表设置服务可访问")
     }
     fun applyLocalSettings(bundle: Bundle) {
         if (context?.packageName != "dev.jev.wechatmood") return
-        SettingsSync.decode(bundle)?.let(bridge::receive)
+        SettingsSync.candidate(bundle)?.let(bridge::receive)
     }
     fun requestReload(force: Boolean = false) = bridge.requestReload(force)
     fun reload(force: Boolean = false) = bridge.reload(force)
 
-    private fun readSettings(): RuntimeSettings? = runCatching {
+    /** Transport only: an overlapping read has no cache or session side effects. */
+    private fun readSettings(): SettingsCandidate<Bundle>? = runCatching {
         val result = SettingsTransport.call(requireNotNull(context), "config", null, null)
             ?: error("设置服务无响应或不可见；检查隐藏应用列表规则及微信分身所在空间")
-        val decoded = requireNotNull(SettingsSync.decode(result)?.let(::withLocalVariants)) { "设置服务返回的配置不完整" }
-        // 拿到一次就落一份加密快照，供下次微信冷启动时立刻可用。
-        context?.let { SettingsSnapshotCache.save(it, result) }
-        decoded.also { MoodLog.protect(it.api.apiKey); MoodLog.protect(it.reply.apiKey); MoodLog.protect(it.intent.llm.apiKey); connected() }
+        requireNotNull(SettingsSync.candidate(result, ::withLocalVariants)) { "设置服务返回的配置不完整" }
     }.onFailure { failure("BRIDGE_READ_FAILED", it) }.getOrNull()
+
+    private fun adopted(snapshot: RuntimeSettings, fromProvider: Boolean) {
+        MoodLog.protect(snapshot.api.apiKey)
+        MoodLog.protect(snapshot.reply.apiKey)
+        MoodLog.protect(snapshot.intent.llm.apiKey)
+        if (fromProvider) connected()
+    }
+
+    /** Always dispatch before transport; callers display only session.current after completion. */
+    suspend fun saveThinkingEffort(effort: dev.jev.wechatmood.reply.ThinkingEffort): Boolean = withContext(Dispatchers.IO) {
+        var saved = false
+        var acknowledged: RuntimeSettings? = null
+        runCatching {
+            bridge.update {
+                val current = requireNotNull(session.current) { "设置尚未连接" }
+                val response = requireNotNull(SettingsTransport.call(requireNotNull(context), SettingsProvider.REPLY_EFFORT_PUT,
+                    effort.name, Bundle().apply { putString(SettingsProvider.KEY_GENERATION, current.generation) })) {
+                    "思考强度保存服务无响应"
+                }
+                saved = response.getBoolean("saved")
+                requireNotNull(response.getBundle("config")?.let { SettingsSync.candidate(it, ::withLocalVariants) }) {
+                    "思考强度保存回执不完整"
+                }.also { acknowledged = it.settings }
+            }
+        }.onFailure { failure("EFFORT_SAVE_FAILED", it) }.isSuccess && saved &&
+            acknowledged?.let { ack -> session.current?.let {
+                it.generation == ack.generation && it.revision >= ack.revision && it.rolesRevision >= ack.rolesRevision
+            } } == true
+    }
 
     /**
      * 面板的「生成条数」直接写微信进程本地 prefs（不经过 Provider 快照）。

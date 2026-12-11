@@ -40,12 +40,12 @@ class CardPaletteTest {
         }
         val before = RuntimeSettings(1, false, api, "install")
         session.accept(before)
-        val bridge = SettingsBridge(session, { it() }, { 0L }, { before }, {})
+        val bridge = SettingsBridge(session, { it() }, { 0L }, { SettingsCandidate(before, before) }, {})
         for ((index, appearance) in listOf(60 to CardPalette.DARK, 75 to CardPalette.LIGHT,
             100 to CardPalette.LIGHT, 100 to CardPalette.AUTO).withIndex()) {
             val next = RuntimeSettings(index + 2L, false, api, "install",
                 cardOpacity = appearance.first, cardPalette = appearance.second)
-            bridge.receive(next)
+            bridge.receive(SettingsCandidate(next, next))
             assertEquals(appearance.first, card.opacity)
             assertEquals(appearance.second, card.palette)
             assertEquals(before.analysisFingerprint(), next.analysisFingerprint())
@@ -53,8 +53,9 @@ class CardPaletteTest {
         }
         assertEquals(5, updates)
         assertEquals(1, resets)
-        bridge.receive(RuntimeSettings(2, false, api, "install")) // stale
-        bridge.receive(RuntimeSettings(6, false, api, "install", cardOpacity = 100, cardPalette = CardPalette.AUTO))
+        bridge.receive(RuntimeSettings(2, false, api, "install").let { SettingsCandidate(it, it) }) // stale
+        bridge.receive(RuntimeSettings(6, false, api, "install", cardOpacity = 100, cardPalette = CardPalette.AUTO)
+            .let { SettingsCandidate(it, it) })
         assertEquals(5, updates)
     }
 }

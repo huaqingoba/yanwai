@@ -42,7 +42,8 @@ class SettingsSessionTest {
         session.accept(RuntimeSettings(2, false, api, "a"))
         session.accept(null)
         assertFalse(session.current!!.canGenerateReply)
-        assertFalse(session.accept(RuntimeSettings(1, false, api, "b", reply), fromProvider = false))
+        assertEquals(SettingsAcceptance.NEEDS_VERIFICATION,
+            session.accept(RuntimeSettings(1, false, api, "b", reply), fromProvider = false))
         assertNull(session.current)
     }
     @Test fun `reply only setup remains available independently of Jev and revoke persists`() {
@@ -125,12 +126,26 @@ class SettingsSessionTest {
     @Test fun `unknown generation broadcast pauses analysis pending provider verification`() {
         val session = SettingsSession()
         session.accept(settings(100))
-        assertFalse(session.accept(settings(1, generation = "install-b"), fromProvider = false))
+        assertEquals(SettingsAcceptance.NEEDS_VERIFICATION,
+            session.accept(settings(1, generation = "install-b"), fromProvider = false))
         session.accept(null)
         assertNull(session.current)
-        assertFalse(session.accept(settings(99), fromProvider = false))
+        assertEquals(SettingsAcceptance.NEEDS_VERIFICATION, session.accept(settings(99), fromProvider = false))
         assertNull(session.current)
         session.accept(settings(1, key = "", generation = "install-b"))
         assertFalse(session.current!!.canAnalyze)
+    }
+
+    @Test fun pendingResetCannotBeUndoneByAnOldProviderRead() {
+        val session = SettingsSession()
+        session.accept(settings(10))
+        assertEquals(SettingsAcceptance.NEEDS_VERIFICATION,
+            session.accept(settings(10, generation = "install-b"), fromProvider = false))
+        assertEquals(SettingsAcceptance.NEEDS_VERIFICATION, session.accept(settings(10)))
+        assertNull(session.current)
+        assertEquals(SettingsAcceptance.ADOPTED, session.accept(settings(10, key = "", generation = "install-b")))
+        assertEquals(SettingsAcceptance.IGNORED, session.accept(settings(10)))
+        assertEquals(SettingsAcceptance.IGNORED, session.accept(null))
+        assertEquals("", session.current!!.api.apiKey)
     }
 }
