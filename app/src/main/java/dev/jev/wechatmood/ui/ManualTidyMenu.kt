@@ -23,6 +23,7 @@ import dev.jev.wechatmood.memory.TidyHistoryReader
 import dev.jev.wechatmood.memory.TidyHistoryTransfer
 import dev.jev.wechatmood.memory.TidySize
 import dev.jev.wechatmood.memory.TidySizePage
+import dev.jev.wechatmood.memory.TidyProgress
 import dev.jev.wechatmood.reply.parseMessageCount
 import dev.jev.wechatmood.reply.ChatHistoryUnavailable
 import dev.jev.wechatmood.usage.ModelPrice
@@ -51,6 +52,7 @@ internal class ManualTidyMenu(
     private val verify: suspend () -> Boolean = { current() },
     private val onStarted: () -> Unit = {},
     private val onStatus: ((Bundle) -> Unit)? = null,
+    private val queryProgress: (() -> Bundle?)? = null,
 ) {
     private data class Preview(val epoch: String, val price: ModelPrice?,
         val checkpoint: BatchCheckpoint?, val seen: Set<Long>, val choices: TidyChoices,
@@ -62,25 +64,72 @@ internal class ManualTidyMenu(
     private var monitor: Job? = null
     private var starting: Job? = null
     private var latest = Bundle()
+    private val state = ManualTidyState()
+    private var anchor: TextView? = null
+    private var anchorLabel = ""
+    private var idleText: CharSequence = "整理 ▾"
+    private var failedStart: (() -> Unit)? = null
+    private var startFailure: Bundle? = null
+    private var lastServerRun: String? = null
+    private var cancellation: Job? = null
 
-    private fun publish(status: Bundle) { latest = status; onStatus?.invoke(status) }
+    private fun publish(status: Bundle) {
+        latest = status
+        anchor?.apply {
+            text = if (state.busy) state.buttonText else idleText
+            // Starting another selection is disabled. A running task's only action is cancellation.
+            isEnabled = state.canStart || state.canCancel
+            alpha = if (state.busy) 0.65f else 1f
+            contentDescription = if (state.canCancel) "${status.getString("status")}，点按或长按取消整理"
+                else if (state.busy) "正在准备${anchorLabel}整理" else "整理${anchorLabel}，选择对话条数"
+        }
+        onStatus?.invoke(status)
+    }
+
+    private fun bind(button: TextView, label: String) {
+        if (anchor !== button) idleText = button.text
+        anchor = button; anchorLabel = label
+        button.setOnClickListener { if (state.canCancel) cancelFullRun() else if (state.canStart) show(button, label) }
+        button.setOnLongClickListener { if (state.canCancel) { cancelFullRun(); true } else false }
+    }
+
+    private fun progress(status: Bundle) = status.getString("tidyProgress")?.let { TidyProgress.read(JSONObject(it)) }
+
+    private fun feedback(progress: TidyProgress?) {
+        if (progress != null && TidyFeedback.take(progress)) toast(progress.message(track))
+    }
 
     /** Drawer pages keep their own monitor even while another page is visible. */
     fun observe(button: TextView, label: String) { watch(button, label, null, null, null) }
 
-    fun retryUnfinished(button: TextView, label: String) = retry(button, label, latest.getString("menuEpoch"))
+    fun retryUnfinished(button: TextView, label: String) {
+        if (!state.canStart) return
+        failedStart?.invoke() ?: retry(button, label, latest.getString("menuEpoch"))
+    }
 
     fun cancelFullRun() {
-        val run = latest.getString("activeFullRun") ?: return
+        val run = state.progress?.takeIf { state.canCancel }?.runId ?: return
         val epoch = latest.getString("menuEpoch")
-        scope.launch {
-            try {
-                check(verify()) { "聊天账号已变化，请重新选择" }
-                val result = call(Bundle().apply { putString("cancelFullRun", run); putString("menuEpoch", epoch) })
-                if (current()) publish(result)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (current()) toast(e.message ?: "取消失败") }
-        }
+        if (!current() || cancellation?.isActive == true || custom?.isShowing == true) return
+        custom = AppDialog.builder(activity).setTitle("取消整理？")
+            .setMessage("已完成批次会保留，当前未完成批次将停止。")
+            .setNegativeButton("继续整理", null).setPositiveButton("取消整理") { _, _ ->
+                cancellation = scope.launch {
+                    try {
+                        check(verify()) { "聊天账号已变化，请重新选择" }
+                        val result = call(Bundle().apply { putString("cancelRun", run); putString("menuEpoch", epoch) })
+                        if (!current()) return@launch
+                        if (!result.getBoolean("cancelled")) toast(result.getString("reason") ?: "这次整理已结束")
+                        else {
+                            val progress = progress(result)
+                            state.prepared(progress)
+                            publish(result)
+                            feedback(progress)
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { if (current()) toast(e.message ?: "取消失败，请重试") }
+                }
+            }.show()
     }
 
     private suspend fun call(args: Bundle, rows: List<ContactSample> = emptyList()) = withContext(Dispatchers.IO) {
@@ -88,6 +137,8 @@ internal class ManualTidyMenu(
     }
 
     fun show(button: TextView, label: String) {
+        bind(button, label)
+        if (!current() || !state.canStart) return
         val menu = PopupMenu(activity, button)
         popup = menu
         fun add(title: String, enabled: Boolean = true, order: Int = 1, action: () -> Unit): MenuItem =
@@ -144,9 +195,11 @@ internal class ManualTidyMenu(
             try {
                 val info = call(Bundle().apply { putBoolean("preview", true); putBoolean("estimate", true) })
                 if (!current()) return@launch
-                info.getString("activeFullRun")?.let { run ->
+                if (info.getBoolean("busy")) {
                     menu.dismiss()
-                    watch(button, label, info.getString("menuEpoch"), run, info.getString("status"))
+                    state.prepared(progress(info))
+                    publish(info)
+                    watch(button, label, info.getString("menuEpoch"), info.getString("activeFullRun"), info.getString("status"))
                     return@launch
                 }
                 val epoch = info.getString("historyEpoch") ?: error(info.getString("reason") ?: "无法读取队列")
@@ -263,10 +316,13 @@ internal class ManualTidyMenu(
     }
 
     private fun start(button: TextView, label: String, args: Bundle, plan: TidyEstimate? = null) {
-        if (!current()) return
-        button.isEnabled = false
-        if (onStatus != null) publish(Bundle().apply { putString("status", "正在准备整理…"); putBoolean("busy", true) })
+        if (!current() || !state.canStart) return
+        bind(button, label)
+        state.prepare()
+        failedStart = null; startFailure = null
+        publish(Bundle().apply { putString("status", "正在准备${label}整理…"); putBoolean("busy", true) })
         starting = scope.launch {
+            var accepted = false
             try {
                 var rows = emptyList<ContactSample>()
                 var result: Bundle
@@ -314,48 +370,60 @@ internal class ManualTidyMenu(
                 }
                 if (!current()) return@launch
                 check(result.getBoolean("started")) { result.getString("reason").orEmpty().ifBlank { "整理失败" } }
+                accepted = true
+                val progress = progress(result)
+                state.prepared(progress)
+                lastServerRun = progress?.runId
+                publish(result)
+                feedback(progress)
                 val count = result.getInt("count")
                 if (count == 0) showNotice(label, result.getString("notice").orEmpty().ifBlank { "没有剩余消息，整理已完成" })
                 else {
-                    toast("已开始整理${label}，本次整理 $count 条")
                     watch(button, label, args.getString("menuEpoch"), result.getString("activeFullRun"), result.getString("status"))
                 }
                 onStarted()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (current()) {
-                toast(e.message ?: "整理失败，请重试")
-                if (onStatus != null) publish(Bundle().apply { putString("status", e.message ?: "整理失败，请重试") })
+                state.prepared(null)
+                val reason = if (e is SecurityException) TidyProgress.failureReason(e) else e.message ?: "整理失败，请重试"
+                val message = "${label}整理失败：$reason"
+                toast(message)
+                failedStart = { start(button, label, Bundle(args).apply {
+                    remove("historyEpoch"); remove("historyUnavailable"); remove("historyFailure")
+                }, plan) }
+                startFailure = Bundle().apply { putString("status", message); putBoolean("canRetry", true) }
+                publish(requireNotNull(startFailure))
+                if (onStatus == null) custom = AppDialog.builder(activity).setTitle("${label}整理未完成").setMessage(message)
+                    .setPositiveButton(RETRY) { _, _ -> retryUnfinished(button, label) }.setNegativeButton("关闭", null).show()
+                if (monitor?.isActive != true) watch(button, label, null, null, null)
             } }
-            finally { button.isEnabled = true }
+            finally {
+                if (!accepted && state.preparing) {
+                    state.prepared(null)
+                    if (current()) publish(Bundle())
+                }
+            }
         }
     }
 
     private fun watch(button: TextView, label: String, epoch: String?, run: String?, initial: String?) {
+        bind(button, label)
         monitor?.cancel()
-        if (onStatus != null && initial != null) publish(Bundle().apply {
-            putString("status", initial); putBoolean("busy", true)
-            putString("menuEpoch", epoch); putString("activeFullRun", run)
-        })
-        val progress = run?.takeIf { onStatus == null }?.let {
+        val progressDialog = run?.takeIf { onStatus == null }?.let {
             AppDialog.builder(activity).setTitle("${label}整理中").setMessage(initial)
                 .setNeutralButton("后台继续", null)
-                .setNegativeButton("取消整理") { _, _ ->
-                    scope.launch {
-                        try {
-                            check(verify()) { "聊天账号已变化，请重新选择" }
-                            val reply = call(Bundle().apply { putString("cancelFullRun", run); putString("menuEpoch", epoch) })
-                            if (current() && !reply.getBoolean("cancelled")) toast(reply.getString("reason") ?: "整理已结束")
-                        } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { if (current()) toast(e.message ?: "取消失败") }
-                    }
-                }.show().also { custom = it }
+                .setNegativeButton("取消整理") { _, _ -> custom = null; cancelFullRun() }
+                .show().also { custom = it }
         }
         monitor = scope.launch {
             try {
                 while (current()) {
-                    delay(1000)
-                    val state = try {
-                        call(Bundle().apply {
+                    if (state.preparing) { delay(500); continue }
+                    val revision = state.revision
+                    val status = try {
+                        if (queryProgress != null) withContext(Dispatchers.IO) {
+                            queryProgress.invoke() ?: error("设置服务暂时不可用")
+                        } else call(Bundle().apply {
                             putBoolean("statusOnly", true)
                             if (onStatus == null) {
                                 epoch?.let { putString("menuEpoch", it) }
@@ -364,34 +432,37 @@ internal class ManualTidyMenu(
                         })
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
-                        if (onStatus == null) throw e
-                        if (current()) publish(Bundle(latest).apply { putString("status", "暂时读不到整理进度，正在重试…") })
+                        if (current() && !state.preparing && revision == state.revision)
+                            publish(Bundle(latest).apply { putString("status", "整理状态暂时无法读取，正在重试连接。") })
+                        delay(500)
                         continue
                     }
                     if (!current()) return@launch
-                    if (onStatus != null) {
-                        publish(state)
+                    val latestProgress = progress(status)
+                    if (!state.accept(latestProgress, revision)) continue
+                    if (startFailure != null && (latestProgress == null || latestProgress.runId == lastServerRun)) {
+                        publish(requireNotNull(startFailure))
+                        delay(500)
                         continue
                     }
-                    if (!state.containsKey("busy")) return@launch
-                    if (state.getBoolean("busy")) {
-                        progress?.setMessage(state.getString("status"))
-                        continue
+                    failedStart = null; startFailure = null
+                    lastServerRun = latestProgress?.runId
+                    publish(status)
+                    feedback(latestProgress)
+                    if (status.getBoolean("busy")) progressDialog?.setMessage(status.getString("status"))
+                    else if (onStatus == null) {
+                        if (status.getBoolean("canRetry")) {
+                            custom = AppDialog.builder(activity).setTitle("${label}整理未完成").setMessage(status.getString("status"))
+                                .setPositiveButton(RETRY) { _, _ -> retryUnfinished(button, label) }
+                                .setNegativeButton("关闭", null).show()
+                        }
+                        return@launch
                     }
-                    if (state.getBoolean("canRetry")) {
-                        custom = AppDialog.builder(activity).setTitle("${label}整理未完成").setMessage(state.getString("status"))
-                            .setPositiveButton(RETRY) { _, _ -> retry(button, label, state.getString("menuEpoch")) }
-                            .setNegativeButton("关闭", null).show()
-                    } else {
-                        val message = listOf(state.getString("status"), state.getString("notice")).filterNotNull()
-                            .filter(String::isNotBlank).distinct().joinToString("\n")
-                        if (message.isNotEmpty()) showNotice(label, message)
-                    }
-                    return@launch
+                    delay(500)
                 }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { if (current()) toast(e.message ?: "暂时读不到整理进度") }
-            finally { progress?.dismiss() }
+            finally { progressDialog?.dismiss() }
         }
     }
 
@@ -403,8 +474,8 @@ internal class ManualTidyMenu(
         custom = AppDialog.builder(activity).setTitle("${label}整理提示").setMessage(message).setPositiveButton("确定", null).show()
     }
 
-    fun dismiss() { starting?.cancel(); monitor?.cancel(); popup?.dismiss(); custom?.dismiss() }
-    private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+    fun dismiss() { starting?.cancel(); monitor?.cancel(); cancellation?.cancel(); popup?.dismiss(); custom?.dismiss() }
+    private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
 
     private companion object { const val RETRY = "重试未完成部分" }
 }

@@ -73,6 +73,7 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
             check(outstanding.first() > upTo && outstanding.last() == current.upTo)
             remaining.add(0, TidyWindow.of(outstanding))
         }
+        TidyProgress.batchFinished(row, track, ids.size, remaining.size)
         if (remaining.isEmpty()) {
             val total = completed(row, track) + 1
             recordResult(row, track, "已完成 $total/$total 批")
@@ -165,6 +166,7 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
             // Freeze the same exclusions used for pricing. The first window may be below the old boundary.
             return FullTidy(windows, selectedIds?.minOrNull()?.minus(1) ?: 0L, reserved + exclude, skipped = skipped,
                 fromStart = !resume && selectedIds == null, selectedIds = selectedIds).also {
+                TidyProgress.start(row, track, windows.size, windows.sumOf { window -> window.count }, it.runId)
                 if (windows.isNotEmpty()) it.save(row, track)
                 else if (skipped > 0) row.put(track.skippedField, skipped)
             }

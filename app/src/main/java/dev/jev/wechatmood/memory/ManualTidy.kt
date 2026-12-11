@@ -25,11 +25,21 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
         return ContactBatch(selected, emptyList(), manualSelection = true, compact = track != null)
     }
 
+    fun estimate(track: LearningTrack): TidyEstimate {
+        if (count == 0) return TidyEstimate.of(emptyList(), track)
+        val batch = copy(queue = queue.copy(retryBatchSize = 0)).batch(ConversationQueue.ALL_THRESHOLD)
+        val sizes = batch.messages().map { TidySize.of(it, track, it.id in batch.authoredOwn) }
+        if (queue.retryBatchSize == 0) return TidyEstimate.of(sizes, track)
+        val parts = sizes.chunked(queue.retryBatchSize).map { TidyEstimate.of(it, track) }
+        return TidyEstimate(parts.flatMap { it.windows }, parts.sumOf { it.tokens })
+    }
+
     /** Facts, receipts, remaining text and the full-history checkpoint share one contact-row commit. */
     fun finishProfile(row: JSONObject, request: ContactModelRequest, insights: BatchInsights, now: Long,
         isGroup: Boolean, candidates: ContactBatch = request.batch): ManualTidy {
         val track = LearningTrack.PROFILE
         val plan = FullTidy.forBatch(row, track, request.batch)
+        val tracksProgress = request.batch.manualSelection && (plan != null || !row.has(track.planField))
         val boundary = insights.unfinished?.firstId
         val batch = request.batch
         fun consumed(sample: ContactSample) = boundary == null || (sample.sent.id < boundary &&
@@ -40,14 +50,20 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
         val checked = request.messages.map { it.id }.filter { it in doneIds }
         // A source may already have a valid fact and still owe another operation. Save the fact
         // now; only whole sources receive a receipt. A later retry can add a second topic from the same ID.
+        val before = MemoryStorage.book(row).facts.toMap()
         val applied = MemoryStorage.applyProfileBatch(row, insights.changes, checked, now, isGroup, fromStart = plan?.fromStart == true)
         if (doneIds.isNotEmpty() || applied.isNotEmpty()) row.put("updated", now).put(track.lastOrganizedField, now)
         var rest = finished(done)
+        if (tracksProgress) TidyProgress.addChanges(row, track,
+            TidyChanges.between(before, MemoryStorage.book(row).facts))
         if (done.samples.isNotEmpty()) plan?.finished(row, track, done.samples.map { it.sent.id }, rest, now)
+        if (tracksProgress && plan == null)
+            TidyProgress.batchFinished(row, track, checked.size, rest.estimate(track).windows.size)
         if (insights.unfinished != null) {
             val outstanding = if (batch.manualSelection) emptyList() else candidates.messages().map { it.id }.filterNot { it in doneIds }
             val retrySize = ((batch.samples.size + batch.supplements.size) / 2).coerceAtLeast(1)
             rest = rest.copy(queue = rest.queue.pauseForRetry(insights.unfinished.reason, outstanding, retrySize))
+            if (tracksProgress) TidyProgress.fail(row, track, insights.unfinished.reason)
         } else if (rest.count == 0 && !row.has(track.planField)) {
             rest = rest.copy(queue = rest.queue.copy(retryBatchSize = 0))
         }
@@ -97,6 +113,14 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
 
         fun read(queue: ConversationQueue, row: JSONObject, track: LearningTrack) = ManualTidy(queue,
             row.optJSONArray(track.historyField)?.objects().orEmpty().map { requireNotNull(ContactSample.read(it, 1, TidyEstimate.BATCH_CHARS)) })
+
+        fun cancel(row: JSONObject, track: LearningTrack, queue: ConversationQueue, runId: String): ConversationQueue? {
+            if (!TidyProgress.cancel(row, track, runId)) return null
+            val message = requireNotNull(TidyProgress.read(row, track)).message(track)
+            FullTidy.read(row, track)?.recordResult(row, track, message)
+            return FullTidy.interrupt(row, track, queue).copy(status = message,
+                flushUntil = 0, failures = 0, retryAt = 0, retryBatchSize = 0)
+        }
 
         /** Freeze all eligible queue IDs before choosing N so overlapping database rows receive their queue receipts. */
         fun select(queue: ConversationQueue, history: List<ContactSample>, limit: Int, inFlight: Set<Long>,

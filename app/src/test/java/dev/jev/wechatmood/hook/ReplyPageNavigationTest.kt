@@ -51,7 +51,7 @@ class ReplyPageNavigationTest {
         assertFalse(host.contains("results.addView(learningSection"))
         val tidy = source("ui/ManualTidyMenu.kt")
         val watch = tidy.substringAfter("private fun watch(").substringBefore("private fun showNotice(")
-        assertTrue(watch.contains("publish(state)"))
+        assertTrue(watch.contains("publish(status)"))
         assertTrue(watch.contains("run?.takeIf { onStatus == null }"))
         assertFalse(watch.contains("isShown"))
         val editor = source("ui/ContactEditorUi.kt")

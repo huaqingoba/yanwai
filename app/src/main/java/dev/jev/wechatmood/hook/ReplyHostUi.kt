@@ -354,6 +354,9 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
 
         val captureEnabled = mutableMapOf<LearningTrack, Boolean>()
+        val captureReady = mutableSetOf<LearningTrack>()
+        val learningBusy = mutableSetOf<LearningTrack>()
+        val thresholdReady = mutableSetOf<LearningTrack>()
         val styleCapture = action("读取中…").apply { isEnabled = false }
         val styleTidy = action("整理", chevron = true)
         val styleButton = action("查看")
@@ -451,14 +454,23 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     verify = ::verifyAccount, onStatus = { status ->
                         if (ownsDrawer()) {
                             val running = status.getBoolean("busy")
+                            if (running) learningBusy.add(track) else learningBusy.remove(track)
+                            val capture = if (track == LearningTrack.STYLE) styleCapture else profileCapture
+                            val view = if (track == LearningTrack.STYLE) styleButton else profileButton
+                            val clear = if (track == LearningTrack.STYLE) styleClear else profileClear
+                            val threshold = if (track == LearningTrack.STYLE) styleThreshold else profileThreshold
+                            capture.isEnabled = !running && track in captureReady
+                            view.isEnabled = !running
+                            clear.isEnabled = !running
+                            threshold.isEnabled = !running && track in thresholdReady
                             learningStatus.getValue(track).text = listOfNotNull(status.getString("status"), status.getString("notice"),
                                 status.getString("reason")).filter(String::isNotBlank).distinct().joinToString("\n").ifBlank { "尚未开始整理" }
-                            learningCancel.getValue(track).visibility = if (running && status.containsKey("activeFullRun")) View.VISIBLE else View.GONE
+                            learningCancel.getValue(track).visibility = if (running && status.getBoolean("canCancel")) View.VISIBLE else View.GONE
                             learningRetry.getValue(track).visibility = if (status.getBoolean("canRetry")) View.VISIBLE else View.GONE
                             if (wasBusy && !running) refreshLearning(track)
                             wasBusy = running
                         }
-                    })
+                    }, queryProgress = { memoryCall("memory_tidy_progress", memoryArgs(track)) })
             }
         }
         fun chooseTidy(track: LearningTrack, label: String, button: TextView) {
@@ -493,6 +505,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         fun bindThreshold(track: LearningTrack, button: TextView) {
             var value: Int? = null
             fun request(picked: Int?) {
+                thresholdReady.remove(track)
                 button.isEnabled = false
                 val requestScope = if (picked == null) drawerScope else scope
                 requestScope.launch {
@@ -508,7 +521,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     if (result?.containsKey(field) == true) value = result.getInt(field)
                     else if (picked != null) toast("条数保存失败，请重试")
                     button.text = value?.let { pickerLabel(ConversationQueue.thresholdLabel(it)) } ?: "重试读取自动整理条数"
-                    button.isEnabled = true
+                    thresholdReady.add(track)
+                    button.isEnabled = track !in learningBusy
                 }
             }
             button.setOnClickListener {
@@ -531,7 +545,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             val content = learningBodies.getValue(track)
             if (content.childCount == 0) content.addView(theme.label("正在读取…", 13f, theme.muted))
             val editor = contactEditors.getOrPut(track) {
-                ContactEditorUi(activity, drawerScope, { window.isShowing && ownsDrawer() }, store = { method, args ->
+                ContactEditorUi(activity, drawerScope, { window.isShowing && ownsDrawer() && track !in learningBusy }, store = { method, args ->
                     check(verifyAccount()) { "聊天账号已变化，请重新打开面板" }
                     args.putAll(memoryArgs(track))
                     withContext(Dispatchers.IO) { memoryCall(method, args) }
@@ -559,6 +573,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         fun bindCapture(track: LearningTrack, label: String, button: TextView) {
             fun request(target: Boolean?) {
+                captureReady.remove(track)
                 button.isEnabled = false
                 drawerScope.launch {
                     val result = withContext(Dispatchers.IO) {
@@ -569,7 +584,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                         }.getOrNull()
                     }
                     if (!ownsDrawer()) return@launch
-                    button.isEnabled = true
+                    captureReady.add(track)
+                    button.isEnabled = track !in learningBusy
                     if (result == null || !result.containsKey("enabled")) {
                         captureEnabled.remove(track)
                         button.text = "重试读取"

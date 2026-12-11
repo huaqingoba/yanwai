@@ -40,6 +40,7 @@ object MemoryStorage {
                     row.remove(track.queueField)
                     row.remove(track.historyField)
                     row.remove(track.planField)
+                    row.remove(track.progressField)
                 }
                 edit.putString(key, encodeRow(row, global))
             }
@@ -215,6 +216,7 @@ object MemoryStorage {
         row.remove(track.historyField)
         row.remove(track.planField)
         row.remove(track.resultField)
+        row.remove(track.progressField)
         row.remove(track.checkpointField)
         row.remove(track.lastOrganizedField)
         row.remove(track.noticeField)

@@ -77,6 +77,7 @@ class SettingsProvider : ContentProvider() {
                     dev.jev.wechatmood.memory.MemoryStorage.dispatchEdit(ctx, caller, arg, method, requireNotNull(extras))
                 // 面板「整理」：队列不足时先回传历史补读请求，再提交本次实际选中的消息。
                 "memory_flush" -> dev.jev.wechatmood.memory.ContactLearning.dispatchFlush(ctx, caller, arg, extras)
+                "memory_tidy_progress" -> dev.jev.wechatmood.memory.ContactLearning.dispatchProgress(ctx, caller, arg, extras)
                 // 面板「清空」：落到模块进程后仍然由 MemoryStorage.clear 执行，只清这一条轨道。
                 "memory_clear" -> dev.jev.wechatmood.memory.MemoryStorage.dispatchClear(ctx, caller, method, arg, extras)
                 // 按轨道读写自动整理阈值。
