@@ -102,6 +102,10 @@ class ReportBackgroundTest {
             assertEquals(setOf(first.toString(), (first + 150).toString()), synthesis.getJSONObject("speakers").keys().asSequence().toSet())
             assertFalse(synthesis.toString().contains("聊天原文"))
             assertEquals(301, JSONObject(restored.result.readText()).getInt("actual_count"))
+            val statistics = JSONObject(restored.result.readText()).getJSONObject("local_statistics")
+            assertEquals(301, statistics.getInt("total"))
+            assertEquals(151, statistics.getInt("self"))
+            assertEquals(150, statistics.getInt("other"))
             assertEquals(2, restored.completed(301))
             restored.generate(read, settings, client()) { _, _ -> fail("A saved result was regenerated") }
             assertEquals(4, server.requestCount)

@@ -32,7 +32,8 @@ internal class ReportRange private constructor(val key: String, val requested: I
     }
 }
 
-internal data class ReportSample(val talker: String, val range: ReportRange, val available: Int, val messages: List<ReplyMessage>)
+internal data class ReportSample(val talker: String, val range: ReportRange, val available: Int, val messages: List<ReplyMessage>,
+    val statistics: ReportStatistics? = null)
 
 internal val reportIndices = linkedMapOf("initiative" to "我方主动指数", "beloved" to "被爱指数", "cold" to "对方冷淡指数")
 internal val sternbergAxes = linkedMapOf("passion" to "激情", "intimacy" to "亲密", "commitment" to "承诺")
@@ -41,6 +42,7 @@ internal val adviceActions = linkedMapOf("stop" to "停止做", "start" to "开�
 internal data class ReportResult(
     val talker: String, val contact: String, val createdAt: Long, val range: ReportRange,
     val available: Int, val count: Int, val model: String?, val findings: JSONObject, val insufficientReason: String? = null,
+    val statistics: ReportStatistics? = null,
 ) {
     val insufficient get() = insufficientReason != null
 
@@ -57,5 +59,6 @@ internal data class ReportResult(
         put("insufficient", insufficient)
         put("insufficient_reason", insufficientReason ?: JSONObject.NULL)
         findings.keys().forEach { put(it, findings.get(it)) }
+        put("local_statistics", statistics?.toJson() ?: JSONObject.NULL)
     }
 }

@@ -16,6 +16,7 @@ internal class ReportHistory(val account: String, val talker: String, val total:
     fun read(range: ReportRange, checkActive: () -> Unit = {}): ReportSample {
         val selected = range.actual(total)
         val messages = ArrayList<ReplyMessage>()
+        val statistics = ReportStatistics.Accumulator(groupChat = talker.endsWith("@chatroom"))
         var rows = 0
         try {
             checkActive()
@@ -23,6 +24,7 @@ internal class ReportHistory(val account: String, val talker: String, val total:
                 checkActive()
                 check(row.talker == talker && row.messageId <= through)
                 rows++
+                statistics.addDescending(row.createdAt, row.isSend)
                 val message = ReplyHistory.reportMessage(row) ?: return@scan
                 val text = message.voice?.let(transcript)
                 messages.add(if (text == null) message else message.copy(text = text, voiceState = VoiceState.READY))
@@ -31,7 +33,7 @@ internal class ReportHistory(val account: String, val talker: String, val total:
         catch (e: Exception) { throw ChatHistoryUnavailable.readFailure(e) }
         if (rows != selected) throw ChatHistoryUnavailable("聊天记录已变化，请重新选择范围")
         messages.reverse()
-        return ReportSample(talker, range, total, messages)
+        return ReportSample(talker, range, total, messages, statistics.finish())
     }
 
     private companion object {

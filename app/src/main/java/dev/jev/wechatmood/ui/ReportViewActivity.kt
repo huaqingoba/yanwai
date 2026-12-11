@@ -32,6 +32,7 @@ import dev.jev.wechatmood.report.ReportId
 import dev.jev.wechatmood.report.ReportJobs
 import dev.jev.wechatmood.report.ReportStore
 import dev.jev.wechatmood.report.ReportReading
+import dev.jev.wechatmood.report.ReportWebContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,6 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
 
 class ReportViewActivity : AppCompatActivity() {
     private lateinit var binding: ReportPageBinding
@@ -126,9 +126,11 @@ class ReportViewActivity : AppCompatActivity() {
         web = viewer
         viewer.setBackgroundColor(getColor(R.color.report_background))
         viewer.settings.apply {
-            javaScriptEnabled = false
+            javaScriptEnabled = true
             allowContentAccess = false
             allowFileAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
             blockNetworkLoads = true
             if (Build.VERSION.SDK_INT >= 33) {
                 isAlgorithmicDarkeningAllowed = false
@@ -140,8 +142,8 @@ class ReportViewActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                if (request.isForMainFrame) return null
-                return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()))
+                return ReportWebContent.intercept(this@ReportViewActivity, request.url.toString(),
+                    request.isForMainFrame, ReportWebContent.DOCUMENT_URL)
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -161,7 +163,7 @@ class ReportViewActivity : AppCompatActivity() {
         }
         binding.contentArea.addView(viewer, 0)
         binding.status.visibility = View.GONE
-        viewer.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+        viewer.loadDataWithBaseURL(ReportWebContent.DOCUMENT_URL, html, "text/html", "UTF-8", null)
     }
 
     override fun onDestroy() {

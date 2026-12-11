@@ -46,6 +46,12 @@ internal class ReportValidator(sample: ReportSample, private val relaxed: Boolea
             }
         })
         result.put("summary", metric(raw, "summary", validate = ::claim))
+        if (raw.has("relationship_type")) result.put("relationship_type", metric(raw, "relationship_type", validate = ::claim))
+        else {
+            // Existing checkpoints predate this optional finding; absence must not invalidate an all-null report.
+            result.put("relationship_type", JSONObject.NULL)
+            reasons.put("relationship_type", "这份报告未提供有证据支持的关系类型。")
+        }
         // Explicit, evidence-insufficient nulls are a valid report. An empty object or a response
         // whose submitted findings all failed validation is not a successful batch.
         if (accepted == 0 && (problems.isNotEmpty() || explicitNulls == 0)) {
@@ -135,7 +141,12 @@ internal class ReportValidator(sample: ReportSample, private val relaxed: Boolea
 
     private fun symmetry(value: Any, path: String): JSONObject {
         val obj = objectValue(value, path)
-        val normalized = score(value, path, 10)
+        val raw = required(obj, "score", "$path.score")
+        val number = (ReportJson.scalar(raw) as? Number)?.toString()?.toBigDecimalOrNull()
+        if (number == null || number < java.math.BigDecimal.ZERO || number > java.math.BigDecimal.TEN || number.stripTrailingZeros().scale() > 1)
+            throw FieldProblem("$path.score", "$path.score 应为 0-10 的数字，最多一位小数，实际收到 ${describe(raw)}")
+        val normalized = finding(value, path, "basis").put("score",
+            if (number.stripTrailingZeros().scale() <= 0) number.intValueExact() else number)
         val ids = normalized.getJSONArray("evidence_ids")
         val cited = (0 until ids.length()).map { speakers.getValue(ids.getString(it)) }
         val self = cited.count { it == "我" }

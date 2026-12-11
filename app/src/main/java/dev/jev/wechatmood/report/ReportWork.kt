@@ -26,6 +26,7 @@ internal data class ReportInput(val sample: ReportSample, val usage: UsageScope)
         val header = JSONObject().put("talker", sample.talker).put("range", sample.range.key)
             .put("requested", sample.range.requested).put("available", sample.available)
             .put("skipped", sample.range.actual(sample.available) - sample.messages.size)
+            .put("local_statistics", sample.statistics?.toJson() ?: JSONObject.NULL)
             .put("key", usage.key).put("label", usage.label)
         writer.appendLine(FORMAT).appendLine(header.toString())
         sample.messages.forEach { writer.appendLine(ReportAnalyzer.evidence(it).toString()) }
@@ -71,7 +72,9 @@ internal data class ReportInput(val sample: ReportSample, val usage: UsageScope)
                 ReplyMessage(id, speaker, time, text, voice, state)
             }.toList()
             require(messages.size == selected - skipped)
-            val sample = ReportSample(talker, range, available, messages)
+            val statistics = json.optJSONObject("local_statistics")?.let(ReportStatistics::fromJson)
+            require(statistics == null || statistics.total == selected && statistics.groupChat == talker.endsWith("@chatroom"))
+            val sample = ReportSample(talker, range, available, messages, statistics)
             val kind = if (talker.endsWith("@chatroom")) ChatKind.GROUP else ChatKind.PRIVATE
             return ReportInput(sample, UsageScope(kind, json.getString("key"), json.getString("label"), "关系分析报告"))
         }

@@ -11,20 +11,21 @@ import org.json.JSONObject
 
 internal object ReportAnalyzer {
     const val MIN_MESSAGES = 10
-    private val fields = reportIndices.keys + listOf("symmetry", "power", "attachment", "sternberg", "danger", "advice", "summary")
+    private val fields = reportIndices.keys + listOf("symmetry", "power", "attachment", "sternberg", "danger", "advice", "summary", "relationship_type")
 
     suspend fun analyze(sample: ReportSample, contact: String, settings: ReplySettings, http: ReplyHttpClient): ReportResult {
         val count = sample.messages.size
+        val statistics = sample.statistics ?: ReportStatistics.fromMessages(sample.messages, sample.talker.endsWith("@chatroom"))
         if (count < MIN_MESSAGES) {
             val empty = JSONObject().put("insufficient_reasons", JSONObject())
             fields.forEach { empty.put(it, JSONObject.NULL) }
             return ReportResult(sample.talker, contact, System.currentTimeMillis(), sample.range, sample.available, count,
-                null, empty, "本次只有 $count 条可用消息，关系分析至少需要 $MIN_MESSAGES 条。")
+                null, empty, "本次只有 $count 条可用消息，关系分析至少需要 $MIN_MESSAGES 条。", statistics)
         }
         check(settings.isConfigured) { "请先在言外的「回复」设置中保存地址、API Key 和模型名" }
         val findings = requestFindings(sample, settings, http) { payload(sample, settings) }
         return ReportResult(sample.talker, contact, System.currentTimeMillis(), sample.range, sample.available, count,
-            settings.model, findings)
+            settings.model, findings, statistics = statistics)
     }
 
     private fun prompt(count: Int) = """
@@ -34,7 +35,8 @@ internal object ReportAnalyzer {
         片段可能缺少媒体、上下文或其他渠道的回复，不能把缺口当作冷淡、拒绝或承诺。群聊须区分成员，对象不明时将双人指标置 null。
         仅输出一个严格 JSON 对象，双引号，无 Markdown 或附言。以下所有顶层键都要返回，不添加字段。
         每个独立结论都要有非空 evidence_ids 数组，逐字引用支持它的输入 id 字符串，不能重复、借用别的结论或使用序号。
-        有分数时给出整数和可核对的依据；0 也是结论。没有足够证据时对应值必须为 JSON null。
+        有分数时给出可核对的依据；指数与 Sternberg 分数用整数，对称性可保留一位小数。0 也是结论。没有足够证据时对应值必须为 JSON null。
+        消息量、双方占比、日均、连续对话时长、回复中位数和时段趋势由本地计算，不要返回或编造这些统计数字。
         每个 null 在 insufficient_reasons 中用字段路径写明具体缺少哪类发言、回应或可比较的样本。
         嵌套示例路径为 sternberg.commitment 或 advice.red_line。整组为 null 时只写组名。没有缺项时返回空对象。
 
@@ -49,6 +51,7 @@ internal object ReportAnalyzer {
         danger：数组，每条含 type、basis、severity（仅 high、medium、low）、evidence_ids。等级依据具体行为。审视后无可举证信号用 []，材料不足以评估用 null。
         advice：包含 diagnosis、stop、start、red_line，各为独立的 T 或 null；依次是核心诊断、停止做、开始做、止损红线。建议具体可行并尊重双方意愿。
         summary：T，用一两句话归纳本段最有证据的观察。
+        relationship_type：T，text 是一个简短关系类型，如“高投入低回报”“双向平稳”“暧昧推进期”。仅据本段互动归类，不推断未明示的关系身份；依据不足时返回 null。
         insufficient_reasons：仅包含上述 null 路径到具体中文原因的映射，不以“数据不足”四字代替原因。
     """.trimIndent()
 
@@ -102,7 +105,8 @@ internal object ReportAnalyzer {
             .put(JSONObject().put("role", "user").put("content", data.toString())))
         val findings = requestFindings(supported, settings, http) { JSONObject(payload.toString()) }
         return ReportResult(sample.talker, contact, System.currentTimeMillis(), sample.range, sample.available,
-            sample.messages.size, settings.model, findings)
+            sample.messages.size, settings.model, findings, statistics = sample.statistics
+                ?: ReportStatistics.fromMessages(sample.messages, sample.talker.endsWith("@chatroom")))
     }
 
     private suspend fun requestFindings(sample: ReportSample, settings: ReplySettings, http: ReplyHttpClient,

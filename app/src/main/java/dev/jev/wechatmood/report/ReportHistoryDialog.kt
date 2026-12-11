@@ -24,7 +24,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
 
 /** Historical name retained; both list and detail are drawer children, with no child window. */
 internal class ReportHistoryDialog(private val activity: Activity, private val talker: String,
@@ -151,9 +150,11 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         val currentWeb = WebView(activity).apply {
             setBackgroundColor(theme.dialogSurface)
             settings.apply {
-                javaScriptEnabled = false
+                javaScriptEnabled = true
                 allowContentAccess = false
                 allowFileAccess = false
+                allowFileAccessFromFileURLs = false
+                allowUniversalAccessFromFileURLs = false
                 blockNetworkLoads = true
                 if (android.os.Build.VERSION.SDK_INT >= 33) isAlgorithmicDarkeningAllowed = false
                 else if (android.os.Build.VERSION.SDK_INT >= 29) forceDark = android.webkit.WebSettings.FORCE_DARK_OFF
@@ -188,8 +189,8 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         currentWeb.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                if (request.isForMainFrame) null else WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden",
-                    emptyMap(), ByteArrayInputStream(byteArrayOf()))
+                ReportWebContent.intercept(activity, request.url.toString(), request.isForMainFrame,
+                    ReportWebContent.DOCUMENT_URL)
             override fun onPageFinished(view: WebView, url: String?) {
                 if (web !== currentWeb) return
                 readState.finish(success = true)
@@ -219,10 +220,13 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         onDetail()
         pageJob = scope.launch {
             try {
-                val html = withContext(Dispatchers.IO) { ReportHistoryBridge.page(activity, talker, report.id, theme.dark, fromAll) }
+                val html = withContext(Dispatchers.IO) {
+                    val page = ReportHistoryBridge.page(activity, talker, report.id, theme.dark, fromAll)
+                    ReportWebContent.forEmbeddedDisplay(activity, page)
+                }
                 if (!visible() || web !== currentWeb) return@launch
                 loading.visibility = View.GONE
-                currentWeb.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                currentWeb.loadDataWithBaseURL(ReportWebContent.DOCUMENT_URL, html, "text/html", "UTF-8", null)
                 save.isEnabled = true
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {

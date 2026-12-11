@@ -1,0 +1,13 @@
+Chart.js 4.5.1 (MIT), official UMD build; unmodified.
+Downloaded from the official npm package:
+https://registry.npmjs.org/chart.js/-/chart.js-4.5.1.tgz
+Archive entry: package/dist/chart.umd.min.js
+Package SHA-512 (verified against npm registry metadata):
+GIjfiT9dbmHRiYi6Nl2yFCq7kkwdkp1W/lp2J99rX0yo9tgJGn3lKQATztIjb5tVtevcBtIdICNWqlq5+E8/Pw==
+Asset SHA-256:
+48444a82d4edcb5bec0f1965faacdde18d9c17db3063d042abada2f705c9f54a
+License: Chart.js-LICENSE.md
+Runtime never downloads this library. The app uses file:///android_asset/report/chart.umd.min.js.
+The WeChat detail page inlines the same asset because Android's android_asset handler resolves
+against the host APK and bypasses WebViewClient interception. Inline copies omit documentation
+URL comment lines and the source-map comment; the bundled asset itself stays unmodified.
