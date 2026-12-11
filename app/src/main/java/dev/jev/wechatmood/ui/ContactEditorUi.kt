@@ -16,6 +16,7 @@ import dev.jev.wechatmood.memory.FactEdit
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.MemoryFact
 import dev.jev.wechatmood.memory.MemoryStorage
+import dev.jev.wechatmood.memory.UnconfirmedProfileFact
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -43,7 +44,7 @@ internal class ContactEditorUi(
         reading = scope.readContactEditor(track, transport = {
             store("memory_edit_get", Bundle().apply { putString("track", track.name) })?.let { data ->
                 ContactReadReply(data.getBoolean("enabled", true),
-                    data.getString(if (track == LearningTrack.STYLE) "style" else "facts"))
+                    data.getString(if (track == LearningTrack.STYLE) "style" else "facts"), data.getString("unconfirmed") ?: "[]")
             }
         }, ownsDrawer = { current() && revision == readRevision }, setEnabled = { enabled ->
             button?.isEnabled = enabled
@@ -64,7 +65,7 @@ internal class ContactEditorUi(
             }
             when (result) {
                 is ContactRead.Style -> style(editor(), result.text)
-                is ContactRead.Profile -> profile(editor(), result.facts)
+                is ContactRead.Profile -> profile(editor(), result.facts, result.unconfirmed)
                 ContactRead.Problem.DISABLED -> problem("请先打开「口吻与档案」总开关")
                 ContactRead.Problem.CONNECTION, ContactRead.Problem.FORMAT -> {
                     val message = if (result == ContactRead.Problem.FORMAT) "${label}数据格式错误" else "${label}暂时不可读，设置服务连接失败"
@@ -117,8 +118,18 @@ internal class ContactEditorUi(
         fun changed() = input.text.toString() != fact.text
     }
 
-    private fun profile(editor: Editor, facts: List<MemoryFact>) {
+    private fun profile(editor: Editor, facts: List<MemoryFact>, unconfirmed: List<UnconfirmedProfileFact>) {
         val rows = mutableListOf<FactRow>()
+        if (unconfirmed.isNotEmpty()) {
+            editor.body.addView(TextView(editor.context).apply {
+                text = "待确认 · ${unconfirmed.size} 条\n以下候选未写入档案，请核对聊天原文。"
+                editor.style?.bodyText(this, secondary = true)
+            })
+            for (candidate in unconfirmed) editor.body.addView(TextView(editor.context).apply {
+                text = "待确认 · ${candidate.topic}\n${candidate.text}\n${candidate.reason} · 待核对消息 ${candidate.sourceIds.sorted().joinToString("、")}"
+                editor.style?.bodyText(this, secondary = true)
+            })
+        }
         val empty = TextView(editor.context).apply {
             text = "还没有整理出档案。"
             editor.style?.bodyText(this, secondary = true)

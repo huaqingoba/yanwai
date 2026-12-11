@@ -182,7 +182,9 @@ internal object ReportJobs {
                 putString("phase", current.phase.name)
                 putString("detail", description(ctx, current))
             }
-            putBoolean("unread", unread(ctx, owner) != null)
+            val result = unread(ctx, owner)
+            putBoolean("unread", result != null)
+            result?.let { putString("report_hash", it.talkerHash); putString("report_stamp", it.stamp.toString()) }
             putBoolean("notifications", ReportNotifications.progressEnabled(ctx))
             putBoolean("fallback", current?.let { ReportJobService.isFallback(it.id) } == true)
         }
@@ -279,6 +281,8 @@ internal object ReportJobs {
                     lifecycle(ctx).active(owner, ticket)
                     if (lifecycle(ctx).expire(owner, ticket)) throw ReportProgressTimeout()
                     val id = ReportStore.receive(ctx.filesDir, AnalysisCacheKey.digest(current.talker), draft.result.readText())
+                    // Publish completion only after the closed, committed pair can actually be read.
+                    ReportStore.open(ctx.filesDir, id)
                     MoodLog.i("REPORT_RENDER ticket=$ticket stage=store id=${id.stamp}")
                     check(prefs(ctx).edit().putString(UNREAD + owner, marker(id)).remove(JOB + owner).commit())
                     stopMonitor(ticket)

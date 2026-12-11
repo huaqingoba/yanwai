@@ -80,6 +80,10 @@ internal object TidyBatchExtractor {
         }, completedIds = completed, outputTruncated = final.any { it.second.outputTruncated },
             requestFailure = final.mapNotNull { it.second.requestFailure }.let { errors ->
                 errors.firstOrNull { !it.retryable } ?: errors.firstOrNull()
-            })
+            }, skipped = final.flatMap { (part, result) ->
+                // A previous question may be context for this half, but only its owned rows are acknowledged.
+                val owned = part.batch.messages().mapTo(hashSetOf()) { it.id }
+                result.skipped.map { candidate -> candidate.copy(sourceIds = candidate.sourceIds.intersect(owned).ifEmpty { owned }) }
+            }.distinctBy { it.key })
     }
 }

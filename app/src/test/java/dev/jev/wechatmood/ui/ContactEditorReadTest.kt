@@ -4,6 +4,7 @@ import dev.jev.wechatmood.core.SettingsConnectionUnavailableException
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.MemoryBook
 import dev.jev.wechatmood.memory.MemoryFact
+import dev.jev.wechatmood.memory.UnconfirmedProfileFact
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -117,6 +118,14 @@ class ContactEditorReadTest {
             assertEquals(listOf(ContactRead.Profile(emptyList()), ContactRead.Problem.DISABLED,
                 ContactRead.Problem.CONNECTION), drawer.shown.toList())
             assertEquals(true, drawer.enabled.last())
+        }
+    }
+
+    @Test fun refreshShowsSkippedCandidatesSeparatelyFromVerifiedFacts() = runBlocking {
+        val candidate = UnconfirmedProfileFact("key", "居住地", "现居杭州", setOf(300))
+        Drawer().use { drawer ->
+            drawer.click { success.copy(unconfirmed = "[${candidate.json()}]") }.join()
+            assertEquals(ContactRead.Profile(listOf(fact), listOf(candidate)), drawer.shown.single())
         }
     }
 

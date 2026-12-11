@@ -31,6 +31,7 @@ import dev.jev.wechatmood.report.ReportDownloads
 import dev.jev.wechatmood.report.ReportId
 import dev.jev.wechatmood.report.ReportJobs
 import dev.jev.wechatmood.report.ReportStore
+import dev.jev.wechatmood.report.ReportReading
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -89,8 +90,17 @@ class ReportViewActivity : AppCompatActivity() {
                 download.saving.observe(this@ReportViewActivity) { binding.save.isEnabled = !it }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                binding.status.text = "无法打开报告：${e.localizedMessage ?: e.javaClass.simpleName}"
+                binding.status.text = ReportReading.message(e)
                 binding.status.visibility = View.VISIBLE
+                binding.save.text = "重新生成"
+                binding.save.isEnabled = true
+                binding.save.setOnClickListener {
+                    val host = packageManager.getLaunchIntentForPackage("com.tencent.mm")
+                    if (host != null) {
+                        Toast.makeText(this@ReportViewActivity, "在当前微信对话的「报告」页重新生成", Toast.LENGTH_LONG).show()
+                        runCatching { startActivity(host) }
+                    }
+                }
             }
         }
     }

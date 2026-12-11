@@ -253,7 +253,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             reportDialog = ReportRangeDialog(activity, selectedTalker, drawerScope).show(range, onSelected)
         }
         val reportHistory = ReportHistoryDialog(activity, selectedTalker, drawerScope,
-            onDetail = { showPage(ReplyPage.DETAIL) }) { window.isShowing && ownsDrawer() }
+            onDetail = { showPage(ReplyPage.DETAIL) }, latestId = { reportPanel.latestId },
+            onRegenerate = { message -> reportPanel.readFailed(message); showPage(ReplyPage.REPORT) }) { window.isShowing && ownsDrawer() }
         pageHost.addPage(ReplyPage.HOME, home)
         pageHost.addPage(ReplyPage.REPORT, secondaryPage("报告", reportPanel.content(
             ReportRangeDialog.savedRange(prefs), ::reportRange, reportHistory::openLatest)))

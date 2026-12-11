@@ -47,7 +47,7 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
             sample.sent.id in completed && (sample.before == null || sample.before.id in completed) &&
                 (sample.after == null || sample.after.id in completed)
             else boundary == null || (sample.sent.id < boundary && (sample.before?.id ?: 0) < boundary && (sample.after?.id ?: 0) < boundary)
-        val done = if (boundary == null) batch else batch.copy(samples = batch.samples.filter(::consumed),
+        val done = if (boundary == null && completed == null) batch else batch.copy(samples = batch.samples.filter(::consumed),
             supplements = batch.supplements.filter(::consumed))
         val doneIds = done.messages().mapTo(hashSetOf()) { it.id }
         val checked = request.messages.map { it.id }.filter { it in doneIds }
@@ -55,6 +55,10 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
         // now; only whole sources receive a receipt. A later retry can add a second topic from the same ID.
         val before = MemoryStorage.book(row).facts.toMap()
         val applied = MemoryStorage.applyProfileBatch(row, insights.changes, checked, now, isGroup, fromStart = plan?.fromStart == true)
+        val skipped = ProfileEvidenceReview.record(row, insights.skipped.filter { candidate ->
+            candidate.sourceIds.isNotEmpty() && doneIds.containsAll(candidate.sourceIds)
+        })
+        if (tracksProgress) TidyProgress.addSkipped(row, track, skipped)
         if (doneIds.isNotEmpty() || applied.isNotEmpty()) row.put("updated", now).put(track.lastOrganizedField, now)
         var rest = finished(done)
         if (tracksProgress) TidyProgress.addChanges(row, track,

@@ -251,6 +251,7 @@ object MemoryStorage {
         if (track == LearningTrack.PROFILE) {
             ProcessedMessages.clear(row)
             row.remove("book")
+            row.remove(ProfileEvidenceReview.FIELD)
         } else {
             row.remove("styleProcessed")
             row.remove("ownStyle")
@@ -317,7 +318,11 @@ object MemoryStorage {
             when (method) {
                 "memory_edit_get" -> when (LearningTrack.valueOf(requireNotNull(args.getString("track")))) {
                     LearningTrack.STYLE -> putString("style", row.optString("ownStyle"))
-                    LearningTrack.PROFILE -> putString("facts", JSONArray(book(row).facts.values.map { it.json() }).toString())
+                    LearningTrack.PROFILE -> {
+                        putString("facts", JSONArray(book(row).facts.values.map { it.json() }).toString())
+                        val effective = if (ProfileTidyPreview.ready(row)) ProfileTidyPreview.working(row) else row
+                        putString("unconfirmed", JSONArray(ProfileEvidenceReview.read(effective).map { it.json() }).toString())
+                    }
                 }
                 "memory_style_save" -> {
                     val value = editStyle(row, requireNotNull(args.getString("expected")), requireNotNull(args.getString("text")))

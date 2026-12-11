@@ -38,7 +38,7 @@ internal object ProfileTidyPreview {
     private val guardFields = listOf("book", "processedUpTo", "seenRecent", "olderProcessedIds", "processedCountLowerBound")
     private val fields = guardFields + listOf("updated", "unprocessedRanges", track.queueField, track.historyField,
         track.bufferField, track.planField, track.resultField, track.progressField, track.checkpointField,
-        track.lastOrganizedField, track.noticeField, track.skippedField)
+        track.lastOrganizedField, track.noticeField, track.skippedField, ProfileEvidenceReview.FIELD)
 
     private fun snapshot(row: JSONObject, names: List<String>) = JSONObject().apply {
         for (name in names) {

@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.Toast
 import dev.jev.wechatmood.hook.AppDialog
+import dev.jev.wechatmood.core.MoodLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +28,9 @@ import java.io.ByteArrayInputStream
 
 /** Historical name retained; both list and detail are drawer children, with no child window. */
 internal class ReportHistoryDialog(private val activity: Activity, private val talker: String,
-    parent: CoroutineScope, private val onDetail: () -> Unit, private val visible: () -> Boolean) {
+    parent: CoroutineScope, private val onDetail: () -> Unit,
+    private val latestId: () -> ReportId? = { null }, private val onRegenerate: (String) -> Unit = {},
+    private val visible: () -> Boolean) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
     private val style = AppDialog(activity)
     private val theme = style.theme
@@ -63,7 +66,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
             adapter = rows
             dividerHeight = theme.dp(6)
             setOnItemClickListener { _, _, position, _ ->
-                runCatching { open(rows.getItem(position), all) }.onFailure { showError("报告暂时无法打开，请重试") }
+                runCatching { open(rows.getItem(position), all) }.onFailure(::showReadFailure)
             }
             setOnItemLongClickListener { _, _, position, _ ->
                 runCatching { confirmDelete(rows.getItem(position), all) }.onFailure { showError("删除操作暂时不可用，请重试") }
@@ -113,12 +116,26 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     fun openLatest() {
         scope.launch {
             try {
-                val latest = withContext(Dispatchers.IO) { ReportHistoryBridge.list(activity, talker).firstOrNull() }
+                val id = latestId()
+                val latest = withContext(Dispatchers.IO) {
+                    if (id == null) ReportHistoryBridge.list(activity, talker).firstOrNull()
+                    else ReportHistoryBridge.entry(activity, talker, id)
+                }
                 if (!visible()) return@launch
-                if (latest == null) showError("这个对话还没有保存的报告") else open(latest, false)
+                if (latest == null) showReadFailure(ReportReadException(ReportReadProblem.MISSING)) else open(latest, false)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { if (visible()) showError("报告读取失败，请稍后重试") }
+            catch (e: Exception) { if (visible()) showReadFailure(e) }
         }
+    }
+
+    private fun showReadFailure(error: Throwable) {
+        MoodLog.e("REPORT_READ_FAILED stage=viewer", error)
+        if (!visible()) return
+        releasePage()
+        val message = ReportReading.message(error)
+        detail.addView(theme.label(message, 14f))
+        detail.addView(theme.action("重新生成") { onRegenerate(message) })
+        onDetail()
     }
 
     @Suppress("DEPRECATION")
@@ -144,6 +161,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         }
         web = currentWeb
         val loading = theme.label("正在打开报告…", 14f)
+        val regenerate = theme.action("重新生成") { onRegenerate(loading.text.toString()) }.apply { visibility = View.GONE }
         val save = theme.action("保存 HTML") {}.apply { textSize = 13f; minHeight = theme.dp(38); isEnabled = false }
         val heading = LinearLayout(activity).apply {
             addView(theme.label(report.title, 13f), LinearLayout.LayoutParams(0, -2, 1f))
@@ -155,6 +173,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
             addView(loading, FrameLayout.LayoutParams(-1, -2))
         }
         detail.addView(area, LinearLayout.LayoutParams(-1, theme.dp(420), 1f))
+        detail.addView(regenerate)
         val readState = ReportPageReadState()
         markLoadedPage = {
             if (web === currentWeb && visible() && readState.markIfVisible(currentWeb.isShown)) {
@@ -183,6 +202,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                 currentWeb.visibility = View.GONE
                 loading.text = "报告显示失败，请从历史列表重新打开。"
                 loading.visibility = View.VISIBLE
+                regenerate.visibility = View.VISIBLE
             }
         }
         save.setOnClickListener {
@@ -205,7 +225,16 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                 currentWeb.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
                 save.isEnabled = true
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { pageId = null; loading.text = "无法打开报告，报告可能已被删除。" }
+            catch (e: Exception) {
+                MoodLog.e("REPORT_READ_FAILED stage=page id=${report.id.stamp}", e)
+                if (web === currentWeb) {
+                    pageId = null
+                    loading.text = ReportReading.message(e)
+                    loading.visibility = View.VISIBLE
+                    currentWeb.visibility = View.GONE
+                    regenerate.visibility = View.VISIBLE
+                }
+            }
         }
     }
 

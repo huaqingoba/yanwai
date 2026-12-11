@@ -13,7 +13,8 @@ internal data class UnfinishedProfile(val firstId: Long, val reason: String)
 internal data class BatchInsights(val changes: List<MemoryChange>, val ownStyle: String,
     val styleEvidence: Set<Long> = emptySet(), val unfinished: UnfinishedProfile? = null,
     val completedIds: Set<Long>? = null, val outputTruncated: Boolean = false,
-    val requestFailure: ReplyRequestFailure? = null) {
+    val requestFailure: ReplyRequestFailure? = null,
+    val skipped: List<UnconfirmedProfileFact> = emptyList()) {
     fun completed(messages: List<MemoryMessage>): Set<Long> = completedIds ?: messages
         .filter { unfinished == null || it.id < unfinished.firstId }.mapTo(hashSetOf()) { it.id }
 }
@@ -170,6 +171,7 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         } else {
             append(if (track == LearningTrack.PROFILE) PROFILE_PROMPT else PROMPT)
             append("\n每个档案操作可附 support_ids，列出本批实际支持该结论的所有消息 id（去重，包含 id，且必须来自同一发言人）。只列确实支持相同结论的消息，不要把同话题的反驳或不同状态算作支持；不要输出猜测的支持数量。已有结论再次得到新消息支持时也应输出 keep。")
+            if (track == LearningTrack.PROFILE) append("\n多条原话可附 evidence 数组，每项为 {\"id\":消息id,\"speaker\":实际发言人,\"quote\":该消息原话片段}。引用必须来自本批实际消息；不确定的引用不要填写。")
             if (group) append(GROUP_GUIDANCE)
             if (voice) append(VOICE_GUIDANCE)
             if (images) append(IMAGE_GUIDANCE)
@@ -195,6 +197,7 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         val complete = text.filter { it.complete }
         val group = isGroup(messages)
         var retryFrom: Long? = null
+        val skipped = mutableListOf<UnconfirmedProfileFact>()
         val changes = if (track == LearningTrack.STYLE) emptyList() else {
             val operations = result.optJSONArray("memory_changes") ?: if (track == LearningTrack.PROFILE)
                 return BatchInsights(emptyList(), "", unfinished = messages.minOfOrNull { it.id }?.let {
@@ -202,15 +205,20 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
                 }, outputTruncated = output?.incomplete == "模型输出被截断")
                 else result.getJSONArray("memory_changes")
             val consumed = mutableSetOf<JSONObject>()
-            val validFields = if (track != LearningTrack.PROFILE) operations else JSONArray(operations.objects().filter { op ->
-                listOf("op", "subject", "topic", "text", "quote").all { op.opt(it) is String } && op.opt("id") is Number
-            })
+            val normalized = if (track == LearningTrack.PROFILE) (0 until operations.length()).map { index ->
+                val original = operations.optJSONObject(index)
+                ProfileEvidence.normalize(original, messages, known) to ProfileEvidence.candidate(original, messages)
+            } else emptyList()
+            val validFields = if (track != LearningTrack.PROFILE) operations else JSONArray(normalized.mapNotNull { it.first })
             // Validate the entire returned window before committing it. Retention still runs after the topic merge.
             val limit = if (wholeWindow || track == LearningTrack.PROFILE) operations.length() else 20
             val changes = if (group) memberChanges(complete, validFields, known, consumed, limit) else
                 MemoryTurn(known, complete, batch = true).apply { consumed.addAll(capture(validFields, limit)) }.changes
             if (track == LearningTrack.PROFILE) {
-                retryFrom = firstUnconsumed(messages, operations, consumed, result.optInt("memory_changes_count", operations.length()))
+                skipped += normalized.filter { (operation, _) -> operation == null || operation !in consumed }.map { it.second }
+                // Whole messages are acknowledged even if all their candidate facts were rejected.
+                // Incomplete local sources and truncated/structurally incomplete output still need recovery.
+                retryFrom = messages.filter { !it.complete && it.image == null }.minOfOrNull { it.id }
                 if (output?.incomplete != null) retryFrom = messages.minOfOrNull { it.id }
             }
             changes
@@ -242,28 +250,7 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         // A malformed declared count must not silently acknowledge an otherwise valid-looking array.
         if (track == LearningTrack.PROFILE && reason.startsWith("档案数量不符")) retryFrom = messages.minOfOrNull { it.id }
         return BatchInsights(changes, ownStyle, styleEvidence, retryFrom?.let { UnfinishedProfile(it, reason) },
-            outputTruncated = output?.incomplete == "模型输出被截断")
-    }
-
-    private fun firstUnconsumed(messages: List<MemoryMessage>, ops: JSONArray, consumed: Set<JSONObject>, claimed: Int): Long? {
-        val ids = messages.mapTo(hashSetOf()) { it.id }
-        val first = ids.minOrNull() ?: return null
-        if (claimed > ops.length()) return first // The missing operations could cite any source.
-        var retry = messages.filter { !it.complete && it.image == null }.minOfOrNull { it.id }
-        for (i in 0 until ops.length()) {
-            val op = ops.optJSONObject(i) ?: return first
-            if (op in consumed) continue
-            val id = op.optLong("id").takeIf { it in ids } ?: return first
-            retry = minOf(retry ?: id, id)
-        }
-        val boundary = retry ?: return null
-        // Keep the question/proposal with its answer if a partial commit would separate them.
-        for (op in ops.objects()) {
-            if (op.optLong("id") >= boundary && listOf("question_id", "proposal_id").any {
-                op.optLong(it) in ids && op.optLong(it) < boundary
-            }) return first
-        }
-        return boundary
+            outputTruncated = output?.incomplete == "模型输出被截断", skipped = skipped.distinctBy { it.key })
     }
 
     private fun isGroup(messages: List<MemoryMessage>) = messages.any { it.speaker != "我" && it.speaker != "对方" }

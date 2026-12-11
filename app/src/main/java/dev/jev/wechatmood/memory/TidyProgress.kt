@@ -49,6 +49,8 @@ internal data class TidyProgress(
     val attempt: Int = 1,
     val failedBatches: List<TidyBatchFailure> = emptyList(),
     val retryNumber: Int = 0,
+    val skippedFacts: Int = 0,
+    val skipReasons: List<String> = emptyList(),
 ) {
     val busy get() = phase == TidyPhase.RUNNING
     val currentBatch get() = when {
@@ -64,8 +66,9 @@ internal data class TidyProgress(
         return when (phase) {
             TidyPhase.RUNNING -> if (retryNumber > 0) "第 $currentBatch 批失败，正在重试（第 $retryNumber/3 次）" else
                 "正在整理${label} · 第 $currentBatch/$totalBatches 批 · 已处理 $processedMessages/$totalMessages 条" +
-                    (if (failedBatches.isNotEmpty()) " · ${failedBatches.size} 批未完成" else "")
-            TidyPhase.SUCCEEDED -> "${label}已整理：新增 $added 条 / 更新 $updated 条" +
+                    (if (failedBatches.isNotEmpty()) " · ${failedBatches.size} 批未完成" else "") + skipSummary(" · ")
+            TidyPhase.SUCCEEDED -> (if (skippedFacts > 0) "${completionSummary()} · " else "") +
+                "${label}已整理：新增 $added 条 / 更新 $updated 条" +
                 (if (track == LearningTrack.PROFILE) " / 删除 $deleted 条" else "") + " / 共处理 $processedMessages 条"
             TidyPhase.FAILED -> if (failedBatches.isEmpty()) "${label}整理失败：$reason" + retained() else
                 "${label}整理未完成 · 已完成 $completedBatches/$totalBatches 批，" +
@@ -75,6 +78,11 @@ internal data class TidyProgress(
         }
     }
 
+    fun skipSummary(prefix: String = "") = if (skippedFacts == 0) "" else
+        "${prefix}跳过 $skippedFacts 条（${skipReasons.ifEmpty { listOf(ProfileEvidence.INVALID_EVIDENCE) }.joinToString("、")}）"
+
+    fun completionSummary() = "已完成 $completedBatches/$totalBatches 批" + skipSummary("，")
+
     private fun retained() = if (completedBatches == 0 && processedMessages == 0) "" else
         "（已完成 $completedBatches/$totalBatches 批 / 已处理 $processedMessages 条，已完成批次已保留）"
 
@@ -83,6 +91,7 @@ internal data class TidyProgress(
         .put("completedBatches", completedBatches).put("processedMessages", processedMessages)
         .put("added", added).put("updated", updated).put("deleted", deleted).put("reason", reason).put("attempt", attempt)
         .put("failedBatches", JSONArray(failedBatches.map { it.json() })).put("retryNumber", retryNumber)
+        .put("skippedFacts", skippedFacts).put("skipReasons", JSONArray(skipReasons))
 
     fun save(row: JSONObject, track: LearningTrack) { row.put(track.progressField, json()) }
 
@@ -114,7 +123,10 @@ internal data class TidyProgress(
             data.getInt("totalBatches"), data.getInt("totalMessages"), data.optInt("completedBatches"),
             data.optInt("processedMessages"), data.optInt("added"), data.optInt("updated"), data.optInt("deleted"),
             data.optString("reason"), data.optInt("attempt", 1),
-            data.optJSONArray("failedBatches")?.objects()?.map(TidyBatchFailure::read).orEmpty(), data.optInt("retryNumber"))
+            data.optJSONArray("failedBatches")?.objects()?.map(TidyBatchFailure::read).orEmpty(), data.optInt("retryNumber"),
+            data.optInt("skippedFacts"), data.optJSONArray("skipReasons")?.let { reasons ->
+                (0 until reasons.length()).map { reasons.getString(it) }
+            }.orEmpty())
 
         fun start(row: JSONObject, track: LearningTrack, batches: Int, messages: Int, runId: String = UUID.randomUUID().toString()) =
             TidyProgress(runId, if (messages == 0) TidyPhase.SUCCEEDED else TidyPhase.RUNNING, batches, messages)
@@ -124,6 +136,13 @@ internal data class TidyProgress(
             val progress = read(row, track)?.takeIf { it.busy } ?: return
             progress.copy(added = progress.added + changes.added, updated = progress.updated + changes.updated,
                 deleted = progress.deleted + changes.deleted).save(row, track)
+        }
+
+        fun addSkipped(row: JSONObject, track: LearningTrack, candidates: List<UnconfirmedProfileFact>) {
+            if (candidates.isEmpty()) return
+            val progress = read(row, track)?.takeIf { it.busy } ?: return
+            progress.copy(skippedFacts = progress.skippedFacts + candidates.size,
+                skipReasons = (progress.skipReasons + candidates.map { it.reason }).distinct()).save(row, track)
         }
 
         fun batchFinished(row: JSONObject, track: LearningTrack, messages: Int, remainingBatches: Int) {

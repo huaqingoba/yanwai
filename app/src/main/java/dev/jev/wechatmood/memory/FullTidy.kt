@@ -100,7 +100,7 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
                 return
             }
             val total = completed(row, track) + 1
-            recordResult(row, track, "已完成 $total/$total 批")
+            recordResult(row, track, "已完成 $total/$total 批" + TidyProgress.read(row, track)?.skipSummary("，").orEmpty())
             row.remove(track.planField)
             row.remove(track.bufferField)
             if (!recent) row.remove(track.checkpointField)
@@ -184,7 +184,12 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
         // A following automatic batch may update its own media notice before the panel reads the completion.
         fun notice(row: JSONObject, track: LearningTrack): String {
             val skipped = row.optInt(track.skippedField)
-            val media = row.optString(track.noticeField)
+            val evidence = if (track == LearningTrack.PROFILE) TidyProgress.read(row, track)?.let {
+                if (it.skippedFacts > 0 && it.phase == TidyPhase.SUCCEEDED) it.completionSummary() else it.skipSummary()
+            }.orEmpty() else ""
+            val media = listOf(row.optString(track.noticeField), evidence.takeIf { it.isNotEmpty() }?.let {
+                "$it，可在档案页查看待确认列表"
+            }.orEmpty()).filter { it.isNotEmpty() }.joinToString("\n")
             if (skipped == 0) return media
             val summary = "本次跳过了 $skipped 条可能已处理的消息，如需覆盖请选『全部聊天记录』从头重跑"
             return if (media.isEmpty()) summary else "$summary\n$media"

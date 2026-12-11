@@ -267,7 +267,7 @@ class TidyBatchRecoveryTest {
         assertTrue(TidyEstimate.of(long.map { TidySize.of(it.sent, track) }, track).windows.all { it.count < 20 })
     }
 
-    @Test fun persistentInvalidOutputRetriesOnceRetainsFactsAndContinuesTheNextBatch() = runBlocking {
+    @Test fun invalidEvidenceIsSkippedWithoutOutputRetryAndLaterBatchCompletes() = runBlocking {
         MockWebServer().use { server ->
             val cfg = settings(server)
             val rows = (1L..3).map(::sample)
@@ -278,18 +278,20 @@ class TidyBatchRecoveryTest {
                 val plan = requireNotNull(FullTidy.read(row, track))
                 val work = requireNotNull(plan.selection(queue, rows))
                 val req = request(cfg, work.history)
-                if (number == 2) repeat(2) { server.enqueue(MockResponse().setBody(response(999))) }
+                if (number == 2) server.enqueue(MockResponse().setBody(response(999)))
                 else server.enqueue(MockResponse().setBody(response(number.toLong())))
                 val insights = ConversationBatchProtocol.extract(client, cfg, req, MemoryStorage.book(row).facts.values.toList(), track,
                     wait = { fail("Output retry has no network backoff") })
                 queue = work.finishProfile(row, req, insights, 100_000, false, continueUnfinished = true).queue
                 row = JSONObject(row.toString())
             }
-            assertEquals(4, server.requestCount)
+            assertEquals(3, server.requestCount)
             assertEquals(setOf(1L, 3L), MemoryStorage.book(row).facts.values.map { it.messageId }.toSet())
-            assertEquals(setOf(1L, 3L), MemoryStorage.processed(row, track).through(3))
-            assertEquals(1, FullTidy.read(row, track)?.windows?.size)
-            assertEquals(2, TidyProgress.read(row, track)?.completedBatches)
+            assertEquals((1L..3L).toSet(), MemoryStorage.processed(row, track).through(3))
+            assertNull(FullTidy.read(row, track))
+            assertEquals(3, TidyProgress.read(row, track)?.completedBatches)
+            assertEquals(1, TidyProgress.read(row, track)?.skippedFacts)
+            assertEquals(1, ProfileEvidenceReview.read(row).size)
         }
     }
 
@@ -334,6 +336,31 @@ class TidyBatchRecoveryTest {
         }
     }
 
+    @Test fun skippedSplitHalfKeepsReviewEvenWhenItsAdjacentContextStillNeedsRetry() = runBlocking {
+        MockWebServer().use { server ->
+            val cfg = settings(server)
+            val rows = (1L..4).map(::sample).map { row ->
+                if (row.sent.id == 3L) row.copy(sent = row.sent.copy(previousId = 2)) else row
+            }
+            repeat(2) { server.enqueue(MockResponse().setBody(envelope("""{"memory_changes":[""", "length"))) }
+            server.enqueue(MockResponse().setBody(response(999)))
+            val req = request(cfg, rows)
+            val insights = ConversationBatchProtocol.extract(client, cfg, req, emptyList(), track, wait = {})
+            assertEquals(setOf(3L, 4L), insights.completedIds)
+            assertEquals(setOf(3L, 4L), insights.skipped.single().sourceIds)
+            val row = JSONObject()
+            FullTidy.start(row, track, listOf(TidyWindow.of((1L..4).toList())), emptySet(), false, 0, 0, 1)
+            val rest = ManualTidy(ConversationQueue(), rows).finishProfile(row, req, insights,
+                100_000, false, continueUnfinished = true)
+            assertEquals(1, ProfileEvidenceReview.read(JSONObject(row.toString())).size)
+            assertEquals(setOf(3L, 4L), MemoryStorage.processed(row, track).through(4))
+            val retry = requireNotNull(FullTidy.read(row, track))
+            assertTrue(rest.queue.paused)
+            assertEquals(listOf(1L, 2L), requireNotNull(retry.selection(rest.queue.copy(failures = 0, retryAt = 0),
+                FullTidy.buffered(row, track))).history.map { it.sent.id })
+        }
+    }
+
     @Test fun originalHistoryAndImageTokensSurviveDeferredWorkAndCancelCleansBuffers() {
         val rows = (1L..45).map(::sample)
         var row = JSONObject()
@@ -367,7 +394,8 @@ class TidyBatchRecoveryTest {
         val invalid = ConversationBatchProtocol.parse(envelope(JSONObject().put("memory_changes", JSONArray().put(noQuote)).toString()),
             messages, emptySet(), emptyList(), track)
         assertTrue(invalid.changes.isEmpty())
-        assertTrue(requireNotNull(invalid.unfinished).reason.contains("证据校验失败"))
+        assertNull(invalid.unfinished)
+        assertEquals(ProfileEvidence.INVALID_EVIDENCE, invalid.skipped.single().reason)
     }
 
     @Test fun requestMeasurementsIncludeBoundedContextAndOnlyCurrentBatchMessages() {

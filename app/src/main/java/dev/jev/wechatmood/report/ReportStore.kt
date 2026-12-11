@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.Files
@@ -68,7 +69,10 @@ internal object ReportStore {
             var html = id.file(filesDir, "html")
             var encoded = data.toString(2)
             while (html.exists() || json.exists()) {
-                if (replayable && html.isFile && json.isFile && json.readText() == encoded) return@locked id
+                if (replayable && html.isFile && json.isFile && json.readText() == encoded) {
+                    readData(filesDir, id)
+                    return@locked id
+                }
                 id = id.copy(stamp = Math.addExact(id.stamp, 1L))
                 data.put("created_at", id.stamp)
                 encoded = data.toString(2)
@@ -78,20 +82,31 @@ internal object ReportStore {
             File(dir, ".pending").writeText(id.stamp.toString())
             val htmlDraft = File(dir, ".html.tmp")
             val jsonDraft = File(dir, ".json.tmp")
-            htmlDraft.writeText(ReportHtml.render(data))
-            jsonDraft.writeText(encoded)
+            writeClosed(htmlDraft, ReportHtml.render(data))
+            writeClosed(jsonDraft, encoded)
             Files.move(htmlDraft.toPath(), html.toPath(), ATOMIC_MOVE)
             Files.move(jsonDraft.toPath(), json.toPath(), ATOMIC_MOVE)
+            readData(filesDir, id)
             revision.update { it + 1 }
             id
+        }
+    }
+
+    private fun writeClosed(file: File, value: String) {
+        FileOutputStream(file).use { stream ->
+            stream.bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.write(value)
+                writer.flush()
+                stream.fd.sync()
+            }
         }
     }
 
     private fun readData(filesDir: File, id: ReportId): JSONObject {
         val html = id.file(filesDir, "html")
         val json = id.file(filesDir, "json")
-        check(html.isFile && json.isFile) { "报告不存在或已删除" }
-        val data = JSONObject(json.readText())
+        ReportReading.read(html)
+        val data = JSONObject(ReportReading.read(json))
         require(data.getLong("created_at") == id.stamp) { "报告时间与文件名不一致" }
         return data
     }

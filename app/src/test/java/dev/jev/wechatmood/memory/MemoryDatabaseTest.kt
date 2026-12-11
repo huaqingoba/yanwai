@@ -414,6 +414,21 @@ class MemoryDatabaseTest {
         store.close()
     }
 
+    @Test fun skippedEvidenceReviewAndProcessedWatermarkSurviveSqliteReopen() {
+        val file = folder.newFile()
+        val row = JSONObject().put("account", "test").put("name", "联系人").put("lastOrganized", start)
+        val candidate = UnconfirmedProfileFact("skipped-300", "居住地", "现居杭州", setOf(300L))
+        ProfileEvidenceReview.record(row, listOf(candidate))
+        MemoryStorage.applyProfileBatch(row, emptyList(), (1L..300L).toList(), start, false)
+        SqliteMemoryStore(Jdbc(file)).use { it.save(key, row, global) }
+        SqliteMemoryStore(Jdbc(file)).use { store ->
+            val restored = requireNotNull(store.read(key))
+            assertEquals(listOf(candidate), ProfileEvidenceReview.read(restored))
+            assertEquals(300L, MemoryStorage.processed(restored, LearningTrack.PROFILE).processedUpTo)
+            assertTrue(MemoryStorage.book(restored).facts.isEmpty())
+        }
+    }
+
     @Test fun hundredContactsThirtyFactsHaveIndexedListAndBoundedWriteWork() {
         val rows = (1..100).associate { contact ->
             val facts = (1L..30).map { id -> fact(id).copy(text = "日常偏好".repeat(15), quote = "完整证据".repeat(20)) }

@@ -4,6 +4,7 @@ import dev.jev.wechatmood.core.JsonSource
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.MemoryFact
+import dev.jev.wechatmood.memory.UnconfirmedProfileFact
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
@@ -11,11 +12,11 @@ import kotlinx.coroutines.launch
 import org.json.JSONException
 import org.json.JSONObject
 
-internal data class ContactReadReply(val enabled: Boolean, val value: String?)
+internal data class ContactReadReply(val enabled: Boolean, val value: String?, val unconfirmed: String = "[]")
 
 internal sealed interface ContactRead {
     data class Style(val text: String) : ContactRead
-    data class Profile(val facts: List<MemoryFact>) : ContactRead
+    data class Profile(val facts: List<MemoryFact>, val unconfirmed: List<UnconfirmedProfileFact> = emptyList()) : ContactRead
     enum class Problem : ContactRead { CONNECTION, FORMAT, DISABLED }
 }
 
@@ -44,7 +45,8 @@ internal fun CoroutineScope.readContactEditor(
             !reply.enabled -> ContactRead.Problem.DISABLED
             reply.value == null -> ContactRead.Problem.FORMAT
             track == LearningTrack.STYLE -> ContactRead.Style(reply.value)
-            else -> ContactRead.Profile(JsonSource(reply.value).arrayValues().map { MemoryFact.read(JSONObject(it)) })
+            else -> ContactRead.Profile(JsonSource(reply.value).arrayValues().map { MemoryFact.read(JSONObject(it)) },
+                JsonSource(reply.unconfirmed).arrayValues().map { UnconfirmedProfileFact.read(JSONObject(it)) })
         })
     } catch (e: CancellationException) { throw e }
     catch (_: JSONException) { updateCurrent { show(ContactRead.Problem.FORMAT) } }

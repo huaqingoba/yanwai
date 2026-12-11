@@ -48,7 +48,7 @@ class SettingsProvider : ContentProvider() {
                     ReportJobBridge.dispatch(ctx, caller, requireNotNull(arg), method, requireNotNull(extras))
                 ReportBridge.SAVE -> ReportBridge.receive(ctx, requireNotNull(arg), requireNotNull(extras))
                 ReportBridge.HISTORY -> ReportBridge.history(ctx, requireNotNull(arg))
-                ReportHistoryBridge.LIST, ReportHistoryBridge.PAGE, ReportHistoryBridge.READ,
+                ReportHistoryBridge.LIST, ReportHistoryBridge.PAGE, ReportHistoryBridge.ENTRY, ReportHistoryBridge.READ,
                 ReportHistoryBridge.DELETE, ReportHistoryBridge.EXPORT ->
                     ReportHistoryBridge.dispatch(ctx, requireNotNull(arg), method, requireNotNull(extras))
                 "reply_limit_get", "reply_limit_put" -> {

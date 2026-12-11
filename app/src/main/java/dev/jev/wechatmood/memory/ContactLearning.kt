@@ -359,7 +359,8 @@ object ContactLearning {
             }
             if (preview != null) {
                 putString("resultPreview", preview.json().toString())
-                putString("status", "整理结果待确认写入 · ${preview.summary}")
+                val skipped = progress?.takeIf { it.skippedFacts > 0 }?.completionSummary()?.let { "$it · " }.orEmpty()
+                putString("status", "${skipped}整理结果待确认写入 · ${preview.summary}")
                 putBoolean("canCancel", false)
                 // Success feedback is delivered only after the draft has actually been published.
                 remove("tidyProgress")

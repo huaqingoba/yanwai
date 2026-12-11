@@ -7,6 +7,8 @@ import android.os.ParcelFileDescriptor
 import androidx.core.os.BundleCompat
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.SettingsTransport
+import dev.jev.wechatmood.core.MoodLog
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -22,33 +24,55 @@ internal data class ReportHistoryEntry(val id: ReportId, val title: String, val 
     }
 }
 
-/** The module keeps ownership of report files; the host receives text through descriptors. */
+/** The module keeps ownership of report paths; the host receives bounded text through the Provider. */
 internal object ReportHistoryBridge {
     const val LIST = "report_history_list"
     const val PAGE = "report_history_page"
+    const val ENTRY = "report_history_entry"
     const val READ = "report_history_read"
     const val DELETE = "report_history_delete"
     const val EXPORT = "report_history_export"
 
     private fun call(ctx: Context, talker: String, method: String, id: ReportId? = null, dark: Boolean = false,
-        all: Boolean = false): Bundle =
-        checkNotNull(SettingsTransport.call(ctx, method, talker, Bundle().apply {
+        all: Boolean = false, offset: Int = 0): Bundle {
+        val reply = SettingsTransport.call(ctx, method, talker, Bundle().apply {
             if (id != null) { putString("hash", id.talkerHash); putString("stamp", id.stamp.toString()) }
             putBoolean("dark", dark)
             putBoolean("all", all)
-        })) { "报告读取失败" }
+            putBoolean("text_v2", true)
+            putInt("offset", offset)
+        }) ?: throw ReportReadException(ReportReadProblem.CONNECTION)
+        reply.getString("read_error")?.let { code ->
+            throw ReportReadException(ReportReadProblem.entries.firstOrNull { it.name == code } ?: ReportReadProblem.IO)
+        }
+        return reply
+    }
 
-    private fun text(reply: Bundle): String {
-        val fd = checkNotNull(BundleCompat.getParcelable(reply, "text", ParcelFileDescriptor::class.java))
-        return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    private fun text(fetch: (Int) -> Bundle): String {
+        val first = fetch(0)
+        // Compatibility with a module process still serving the previous descriptor protocol.
+        if (!first.containsKey("chunk")) {
+            val fd = BundleCompat.getParcelable(first, "text", ParcelFileDescriptor::class.java)
+                ?: throw ReportReadException(ReportReadProblem.TRANSFER)
+            return ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                .also { if (it.isBlank()) throw ReportReadException(ReportReadProblem.EMPTY) }
+        }
+        return ReportTextTransfer.read { offset ->
+            val reply = if (offset == 0) first else fetch(offset)
+            ReportTextPage(reply.getString("chunk") ?: throw ReportReadException(ReportReadProblem.TRANSFER),
+                reply.getInt("next", -1), reply.getInt("total", -1), reply.getString("digest").orEmpty())
+        }
     }
 
     fun list(ctx: Context, talker: String, all: Boolean = false): List<ReportHistoryEntry> {
-        val rows = JSONArray(text(call(ctx, talker, LIST, all = all)))
+        val rows = JSONArray(text { offset -> call(ctx, talker, LIST, all = all, offset = offset) })
         return (0 until rows.length()).map { ReportHistoryEntry.read(rows.getJSONObject(it)) }
     }
 
-    fun page(ctx: Context, talker: String, id: ReportId, dark: Boolean, all: Boolean = false) = text(call(ctx, talker, PAGE, id, dark, all))
+    fun entry(ctx: Context, talker: String, id: ReportId): ReportHistoryEntry =
+        ReportHistoryEntry.read(JSONObject(text { offset -> call(ctx, talker, ENTRY, id, offset = offset) }))
+    fun page(ctx: Context, talker: String, id: ReportId, dark: Boolean, all: Boolean = false) =
+        text { offset -> call(ctx, talker, PAGE, id, dark, all, offset) }
     fun markRead(ctx: Context, talker: String, id: ReportId, all: Boolean = false) { call(ctx, talker, READ, id, all = all) }
     fun delete(ctx: Context, talker: String, id: ReportId, all: Boolean = false) { call(ctx, talker, DELETE, id, all = all) }
     fun export(ctx: Context, talker: String, id: ReportId, all: Boolean = false): String =
@@ -63,17 +87,32 @@ internal object ReportHistoryBridge {
         val identity = Binder.clearCallingIdentity()
         try {
             val all = args.getBoolean("all")
-            if (method == LIST) return descriptor(ctx, JSONArray(ReportStore.list(ctx.filesDir, talker.takeUnless { all })
-                .map { ReportHistoryEntry.from(it).json() }).toString())
+            if (method == LIST) return textReply(ctx, JSONArray(ReportStore.list(ctx.filesDir, talker.takeUnless { all })
+                .map { ReportHistoryEntry.from(it).json() }).toString(), args)
             val id = checkedId(talker, args.getString("hash"), args.getString("stamp"), all)
             return when (method) {
-                PAGE -> descriptor(ctx, ReportStore.forDisplay(ctx.filesDir, id, args.getBoolean("dark")).second)
+                ENTRY -> textReply(ctx, ReportHistoryEntry.from(ReportStore.open(ctx.filesDir, id)).json().toString(), args)
+                PAGE -> textReply(ctx, ReportStore.forDisplay(ctx.filesDir, id, args.getBoolean("dark")).second, args)
                 READ -> Bundle().apply { ReportJobs.markRead(ctx, id) }
                 DELETE -> Bundle().apply { ReportStore.delete(ctx.filesDir, id); ReportJobs.markRead(ctx, id) }
                 EXPORT -> Bundle().apply { putString("path", ReportDownloads.save(ctx, ReportStore.open(ctx.filesDir, id))) }
                 else -> error("未知报告操作")
             }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            MoodLog.e("REPORT_READ_FAILED stage=provider method=$method hash=${args.getString("hash")} stamp=${args.getString("stamp")}", e)
+            if (!args.getBoolean("text_v2")) throw e
+            return Bundle().apply { putString("read_error", ReportReading.problem(e).name) }
         } finally { Binder.restoreCallingIdentity(identity) }
+    }
+
+    private fun textReply(ctx: Context, value: String, args: Bundle): Bundle {
+        if (!args.getBoolean("text_v2")) return descriptor(ctx, value)
+        val page = ReportTextTransfer.page(value, args.getInt("offset"))
+        return Bundle().apply {
+            putString("chunk", page.text); putInt("next", page.next)
+            putInt("total", page.total); putString("digest", page.digest)
+        }
     }
 
     private fun descriptor(ctx: Context, value: String): Bundle {

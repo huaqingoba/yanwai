@@ -29,10 +29,13 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
     private var checking = false
     private var submissionFailed = false
     private var statusError: String? = null
+    private var readFailure: String? = null
     private var statusListener: ((Bundle) -> Unit)? = null
     private var render: (() -> Unit)? = null
     private var lastWatchError = 0L
     val busy: Boolean get() = submitting
+    val latestId: ReportId? get() = ReportId.parse(state.getString("report_hash"), state.getString("report_stamp"))
+    fun readFailed(message: String) { readFailure = message; publish() }
 
     fun content(initial: ReportRange, choose: (ReportRange, (ReportRange) -> Unit) -> Unit,
         onOpenReport: () -> Unit): View {
@@ -75,16 +78,17 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
             progress.visibility = if (active || submitting || checking) View.VISIBLE else View.GONE
             generate.isEnabled = !active && !submitting && !checking
             range.isEnabled = !active && !submitting && !checking
-            generate.text = if (submitting) "准备中…" else if (failed) "重新生成" else "生成报告"
+            generate.text = if (submitting) "准备中…" else if (failed || readFailure != null) "重新生成" else "生成报告"
             status.text = when {
                 submitting -> "正在准备聊天快照，切换页面后会继续。"
                 statusError != null -> statusError
+                readFailure != null -> readFailure
                 submissionFailed -> "报告准备或提交失败，请重试生成。"
                 active || failed -> detail(state)
                 state.getBoolean("unread") -> "报告已生成，点下方查看。"
                 else -> "可为当前对话生成关系报告；已保存的结果也可在历史页查看。"
             }
-            status.setTextColor(if (failed || submissionFailed || statusError != null) theme.error else theme.ink)
+            status.setTextColor(if (failed || submissionFailed || statusError != null || readFailure != null) theme.error else theme.ink)
             resume.visibility = if (failed) View.VISIBLE else View.GONE
             retryHint.visibility = resume.visibility
             resume.isEnabled = !submitting && !checking
@@ -170,6 +174,7 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
         if (submitting || !visible()) return
         submitting = true
         submissionFailed = false
+        readFailure = null
         publish()
         onAccepted()
         ReportSubmission.start(activity.applicationContext, talker, account, range, state.getInt("ticket"), history) { success ->

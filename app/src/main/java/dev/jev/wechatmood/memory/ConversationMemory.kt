@@ -403,6 +403,7 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
         internal fun formatMemoryDate(time: Long): String = if (time <= 0) "未知" else
             dateFormatter.withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(time))
         private val sensitive = Regex("""验证码|密码|手机号|微信号|(?<!\d)1[3-9]\d{9}(?!\d)""")
+        internal fun sensitiveText(text: String) = sensitive.containsMatchIn(text)
         private val smallTalk = Regex("""(?:哈哈+|呵呵+|嗯+|哦+|好的?|收到|谢谢|晚安|早安|辛苦了|行|可以|拜拜)[啊呀啦哦。！!～~\s]*""")
 
         internal fun isGoodStyleSample(text: String): Boolean {
