@@ -1,12 +1,12 @@
 package dev.jev.wechatmood.hook
 
+import dev.jev.wechatmood.support.replyDrawerSources
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.File
 
 /** Host widget contracts complement file-backed editor state and actual HTTP payload tests. */
 class ReplyInstructionWiringTest {
-    private fun host() = File("src/main/java/dev/jev/wechatmood/hook/ReplyHostUi.kt").readText()
+    private fun host() = replyDrawerSources()
 
     @Test fun instructionButtonsShareRoleActionStyleAndFollowTheEditorOnTheRight() {
         val source = host()
@@ -36,12 +36,12 @@ class ReplyInstructionWiringTest {
         assertFalse(source.contains("setText(remembered?.direction"))
         assertTrue(source.contains("saveInstructionButton.isEnabled = !generating && instructionDraft.hasChanges"))
         assertTrue(source.contains("instructionDraft.text = s?.toString().orEmpty()"))
-        val clear = source.substringAfter("clearInstructionButton.setOnClickListener").substringBefore("identityBackground.addTextChangedListener")
+        val clear = source.substringAfter("clearInstructionButton.setOnClickListener").substringBefore("identityBackground.doAfterTextChanged")
         assertTrue(clear.contains("if (instructionDraft.hasContent)"))
         assertTrue(clear.contains(".setTitle(\"清空本次补充？\")"))
         assertTrue(clear.contains(".setNegativeButton(\"取消\", null)"))
         assertTrue(clear.contains(".setPositiveButton(\"清空\") { _, _ -> persistInstruction(clear = true) }"))
-        val persistence = source.substringAfter("fun persistInstruction(").substringBefore("saveInstructionButton.setOnClickListener")
+        val persistence = source.substringAfter("fun ReplyDrawerView.persistInstruction(").substringBefore("saveInstructionButton.setOnClickListener")
         assertTrue(persistence.contains("check(verifyAccount())"))
         assertTrue(persistence.contains("withContext(Dispatchers.IO)"))
         assertTrue(persistence.contains("if (clear) instructionDraft.clear() else instructionDraft.save()"))
@@ -49,7 +49,7 @@ class ReplyInstructionWiringTest {
         assertTrue(persistence.contains("e.message ?: \"请重试\""))
         assertTrue(source.contains("instructionClearDialog?.dismiss()"))
 
-        val generation = source.substringAfter("fun generate(direction:").substringBefore("stale.setOnClickListener")
+        val generation = source.substringAfter("fun ReplyDrawerView.generate(direction:").substringBefore("stale.setOnClickListener")
         assertTrue(generation.contains("val notes = instruction.text.toString()"))
         assertTrue(generation.contains("generate(instruction.text.toString().ifBlank"))
         assertTrue(generation.contains("client.findTopics(config, styled, baselineDraft, notes,"))

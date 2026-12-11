@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.reply
 
+import dev.jev.wechatmood.support.replyDrawerSources
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -8,8 +9,8 @@ import java.io.File
 class ReplyIdentityWiringTest {
     private fun source(path: String) = File("src/main/java/dev/jev/wechatmood/$path").readText()
     @Test fun `role library applies on explicit selection and new role revisions guard late responses`() {
-        val ui = source("hook/ReplyHostUi.kt")
-        val menu = ui.substringAfter("fun showRoleMenu(").substringBefore("invalidateRequest =")
+        val ui = replyDrawerSources()
+        val menu = ui.substringAfter("fun ReplyDrawerView.showRoleMenu(").substringBefore("fun invalidate()")
         assertTrue(menu.contains("setOnMenuItemClickListener"))
         assertTrue(menu.contains("ReplyIdentityBridge.applyRole"))
         assertTrue(menu.contains("composition.background = applied.background"))
@@ -35,15 +36,15 @@ class ReplyIdentityWiringTest {
         assertTrue(service.contains("SettingsProvider.dispatch(this@SettingsConnectionService, Binder.getCallingUid()"))
     }
     @Test fun `drawer finishes identity load before creating editor and edits save independently of generation`() {
-        val ui = source("hook/ReplyHostUi.kt")
+        val ui = replyDrawerSources()
         val open = ui.indexOf("openResolved(focusMessageId, live, owner, identity, preferredLimit, background)")
         assertTrue(open >= 0)
         assertTrue(ui.indexOf("ReplyIdentityBridge.load(") in 0 until open)
         assertTrue(ui.indexOf("ReplyLimitBridge.load(") in 0 until open)
         assertTrue(ui.indexOf("ReplyIdentityBridge.loadBackground(") in 0 until open)
-        val edits = ui.substringAfter("customRole.addTextChangedListener").substringBefore("invalidateRequest =")
+        val edits = ui.substringAfter("fun ReplyDrawerView.showRoleMenu(").substringBefore("fun invalidate()")
         assertTrue(edits.contains("saveIdentity()"))
-        assertFalse(ui.substringAfter("fun controls(").substringBefore("fun renderParts()").contains("customRole.setText"))
+        assertFalse(ui.substringAfter("fun ReplyDrawerView.controls(").substringBefore("fun ReplyDrawerView.renderParts()").contains("customRole.setText"))
         assertTrue(ui.contains("history.recall(selectedTalker, focusMessageId, owner.historyScope)"))
         assertTrue(ui.contains("history.remember(it, owner.historyScope)"))
         assertTrue(ui.substringAfter("val activeConfig =").substringBefore("val accepted =").contains("verifyAccount()"))

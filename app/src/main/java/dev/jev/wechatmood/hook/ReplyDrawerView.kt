@@ -1,0 +1,376 @@
+package dev.jev.wechatmood.hook
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Typeface
+import android.text.InputFilter
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.*
+import dev.jev.wechatmood.BuildConfig
+import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.memory.LearningTrack
+import dev.jev.wechatmood.reply.*
+import kotlinx.coroutines.CoroutineScope
+
+/** Native widget assembly only. The owner retains request state and registers business callbacks. */
+internal class ReplyDrawerView(private val activity: Activity, private val style: AppDialog,
+    private val composition: ReplyComposition, private val instructionDraft: ReplyInstructionDraft,
+    initialEffortLabel: String, initialVariantsLabel: String, private val drawerScope: CoroutineScope,
+    private val ownsDrawer: () -> Boolean, private val openSettings: () -> Unit,
+    private val onEvidence: (ReplyContext) -> Unit) {
+    val theme = style.theme
+    fun onCopy(click: () -> Unit) { copy.setOnClickListener { attempt(click) } }
+    private fun attempt(click: () -> Unit) =
+        runCatching(click).onFailure { MoodLog.w("REPLY_UI_FAILED ${it.javaClass.simpleName}"); toast("操作失败，请重试") }
+    private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+    fun dp(value: Int) = theme.dp(value)
+    fun pickerLabel(text: String, expanded: Boolean = false) = "$text ${if (expanded) "▴" else "▾"}"
+    fun action(text: String, primary: Boolean = false, destructive: Boolean = false,
+        quiet: Boolean = false, chevron: Boolean = false, click: () -> Unit = {}) =
+        theme.action(if (chevron) pickerLabel(text) else text, primary, quiet) {
+            attempt(click)
+        }.apply {
+            if (destructive) setTextColor(theme.error)
+            if (primary) setTypeface(typeface, Typeface.BOLD)
+        }
+    private fun line() = View(activity).apply { setBackgroundColor(theme.border) }
+    val body = object : LinearLayout(activity) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val available = activity.window.decorView.height.takeIf { it > 0 } ?: activity.resources.displayMetrics.heightPixels
+            val windowLimit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED)
+                available else View.MeasureSpec.getSize(heightMeasureSpec)
+            // AT_MOST lets short content shrink. A wrap-content weighted scroll region absorbs
+            // overflow while the heading and copy action remain outside the scrolling area.
+            val limit = ReplyDrawerSizing.height(available, windowLimit)
+            super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
+        }
+    }.apply {
+        orientation = LinearLayout.VERTICAL
+        style.padContent(this)
+        background = style.background()
+        clipToOutline = true
+        elevation = dp(12).toFloat()
+        isFocusableInTouchMode = true
+    }
+    init {
+        body.addView(View(activity).apply { background = theme.shape(theme.border, 2) },
+            LinearLayout.LayoutParams(dp(32), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
+    }
+    val pageHost = ReplyPageHost(activity)
+    val home = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    fun showPage(page: ReplyPage) {
+        if (!ownsDrawer()) return
+        body.requestFocus()
+        (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+            ?.hideSoftInputFromWindow(body.windowToken, 0)
+        if (page == ReplyPage.HOME) pageHost.back() else pageHost.show(page)
+    }
+    fun secondaryPage(title: String, content: View, scrolling: Boolean = true) = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        val heading = LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(action("‹ 返回", quiet = true) { showPage(ReplyPage.HOME) }.apply {
+                textSize = 13f; minHeight = dp(38); contentDescription = "返回主页"
+            }, LinearLayout.LayoutParams(-2, dp(38)))
+            addView(theme.label(title, 14f, bold = true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6) })
+        }
+        addView(heading)
+        val region = if (scrolling) ScrollView(activity).apply { addView(content); isFillViewport = false } else content
+        addView(region, LinearLayout.LayoutParams(-1, -2, 1f).apply { topMargin = dp(6) })
+    }
+    fun mountHeading(reportHeading: ReplyReportHeading) {
+        body.addView(reportHeading)
+        body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 12f, theme.muted).apply {
+            setSingleLine(true)
+            includeFontPadding = false
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(44)))
+        body.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { topMargin = dp(12); bottomMargin = dp(12) })
+        body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))
+    }
+    val progress = ReplyLoadingView(activity, theme)
+    init {
+        home.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+    }
+    val scroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
+    val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
+    val gap = dp(ReplyDrawerSizing.CONTROL_GAP_DP)
+    private fun spacedRow(margin: Int = gap) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = margin }
+    private fun buttonRow(vararg buttons: TextView, height: Int = 38, padding: Int = 3) = LinearLayout(activity).apply {
+        isBaselineAligned = false
+        buttons.forEachIndexed { index, button ->
+            button.textSize = 12.5f
+            button.minHeight = dp(height)
+            button.setSingleLine(true)
+            button.setPadding(dp(padding), 0, dp(padding), 0)
+            addView(button, LinearLayout.LayoutParams(0, dp(height), 1f).apply {
+                if (index > 0) marginStart = gap
+            })
+        }
+    }
+    fun roleLabel() = if (composition.relationship == ReplyRelationship.UNSPECIFIED) "选择对方身份"
+        else "对方身份 · ${composition.relationship.displayLabel(composition.customRelationship)}"
+    val rolePicker = action(roleLabel(), chevron = true).apply {
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+    }
+    fun historyLabel() = "最近 ${composition.historyLimit} 条"
+    val historyPicker = action(historyLabel(), chevron = true)
+    val effortButton = action(initialEffortLabel, chevron = true)
+    val variantButton = action(initialVariantsLabel, chevron = true)
+    val selectors = listOf(rolePicker, historyPicker, effortButton, variantButton)
+    val selectorGrid = object : LinearLayout(activity) {
+        private var rows: List<List<ReplyDrawerSizing.Selector>> = emptyList()
+        init { orientation = VERTICAL }
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val widthDp = View.MeasureSpec.getSize(widthMeasureSpec) / resources.displayMetrics.density
+            val next = ReplyDrawerSizing.selectorRows(widthDp, resources.configuration.fontScale)
+            if (rows != next) {
+                selectors.forEach { (it.parent as? ViewGroup)?.removeView(it) }
+                removeAllViews()
+                next.forEachIndexed { rowIndex, row ->
+                    val controls = buttonRow(*row.map { selectors[it.ordinal] }.toTypedArray(), height = 48, padding = 8)
+                    addView(controls, LinearLayout.LayoutParams(-1, -2).apply { if (rowIndex > 0) topMargin = gap })
+                }
+                rows = next
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+    init { results.addView(selectorGrid, spacedRow()) }
+    val knowledgePicker = ReplyKnowledgePicker(activity, theme) {}
+    init { results.addView(knowledgePicker, spacedRow()) }
+    val styleCapture = action("读取中…").apply { isEnabled = false }
+    val styleTidy = action("整理", chevron = true)
+    val styleButton = action("查看")
+    val styleClear = action("清空")
+    private fun thresholdButton(label: String) = action("读取中…", quiet = true).apply {
+        isEnabled = false
+        textSize = 13f
+        minHeight = dp(38)
+        setSingleLine(true)
+        setPadding(dp(3), 0, dp(3), 0)
+        contentDescription = "设置${label}的自动整理条数"
+    }
+    val styleThreshold = thresholdButton("口吻")
+    val profileThreshold = thresholdButton("档案")
+    val profileCapture = action("读取中…").apply { isEnabled = false }
+    val profileTidy = action("整理", chevron = true)
+    val profileButton = action("查看")
+    val profileClear = action("清空")
+    init {
+        styleCapture.tag = "reply_style_capture"
+        styleTidy.tag = "reply_style_tidy"
+        styleButton.tag = "reply_style_view"
+        styleClear.tag = "reply_style_clear"
+        styleThreshold.tag = "reply_tidy_threshold"
+        profileThreshold.tag = "reply_profile_tidy_threshold"
+        profileCapture.tag = "reply_profile_capture"
+        profileTidy.tag = "reply_profile_tidy"
+        profileButton.tag = "reply_profile_view"
+        profileClear.tag = "reply_profile_clear"
+    }
+    private fun learningSection(label: String, accent: Int, fill: Int, capture: TextView, tidy: TextView,
+        view: TextView, clear: TextView, threshold: TextView) = LinearLayout(activity).apply {
+        isBaselineAligned = false
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        background = theme.shape(fill, 12, theme.border)
+        addView(theme.label(label, 12f, accent, bold = true).apply {
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(30), dp(80)))
+        val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(buttonRow(capture, tidy, view, clear))
+        column.addView(threshold, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
+        addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) })
+        tidy.contentDescription = "整理${label}，选择对话条数"
+        view.contentDescription = "查看${label}"
+        clear.contentDescription = "清空${label}"
+    }
+    val learningBodies = LearningTrack.entries.associateWith {
+        LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    }
+    val learningStatus = LearningTrack.entries.associateWith {
+        theme.label("尚未开始整理", 12f, theme.muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+    }
+    val learningCancel = LearningTrack.entries.associateWith { action("取消整理", quiet = true).apply { visibility = View.GONE } }
+    val learningRetry = LearningTrack.entries.associateWith { action("重试未完成部分", primary = true).apply { visibility = View.GONE } }
+    private fun learningPage(track: LearningTrack, title: String, section: View): View {
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(section)
+            addView(learningStatus.getValue(track), spacedRow())
+            addView(learningCancel.getValue(track))
+            addView(learningRetry.getValue(track))
+            addView(learningBodies.getValue(track), spacedRow())
+        }
+        return secondaryPage(title, content)
+    }
+    init {
+        pageHost.addPage(ReplyPage.STYLE, learningPage(LearningTrack.STYLE, "口吻",
+            learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleButton, styleClear, styleThreshold)))
+        pageHost.addPage(ReplyPage.PROFILE, learningPage(LearningTrack.PROFILE, "档案",
+            learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileButton, profileClear, profileThreshold)))
+    }
+    val roleToggle = action("角色背景", quiet = true, chevron = true)
+    val instructionToggle = action("本次补充", quiet = true, chevron = true)
+    val disclosureRow = LinearLayout(activity)
+    init {
+        listOf(roleToggle, instructionToggle).forEachIndexed { index, toggle ->
+            toggle.textSize = 12f; toggle.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            toggle.maxLines = 2; toggle.ellipsize = android.text.TextUtils.TruncateAt.END
+            toggle.setPadding(dp(4), dp(4), dp(4), dp(4))
+            disclosureRow.addView(toggle, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = gap })
+        }
+        results.addView(disclosureRow, spacedRow(dp(12)))
+    }
+    val roleEditor = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }.also { results.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+    val customRole = EditText(activity).apply {
+        hint = "填写对方名称或身份，如：小林、前同事"
+        contentDescription = "自定义对方身份，最多 ${ReplyRelationship.MAX_CUSTOM_LENGTH} 字"
+        textSize = 14f; setTextColor(theme.ink); setHintTextColor(theme.muted)
+        inputType = InputType.TYPE_CLASS_TEXT; setSingleLine(true); minHeight = dp(48)
+        filters = arrayOf(InputFilter.LengthFilter(ReplyRelationship.MAX_CUSTOM_LENGTH)); isSaveEnabled = false
+        setPadding(dp(10), dp(10), dp(10), dp(10)); background = theme.shape(theme.card, 12, theme.border)
+        setText(composition.customRelationship)
+        visibility = if (composition.relationship == ReplyRelationship.OTHER) View.VISIBLE else View.GONE
+        setOnFocusChangeListener { _, focused -> background = theme.shape(theme.card, 12, if (focused) theme.accent else theme.border) }
+    }
+    init {
+        roleEditor.addView(customRole, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+    }
+    val identityBackground = EditText(activity).apply {
+        hint = "这个角色的经历、偏好或相处方式（选填）"
+        textSize = 14f; setTextColor(theme.ink); setHintTextColor(theme.muted)
+        gravity = Gravity.TOP or Gravity.START; minLines = 2; maxLines = 4
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        filters = arrayOf(InputFilter.LengthFilter(2000)); isSaveEnabled = false
+        setPadding(dp(10), dp(10), dp(10), dp(10)); background = theme.shape(theme.card, 12, theme.border)
+        setText(composition.background.text)
+    }
+    init {
+        roleEditor.addView(identityBackground, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
+    }
+    val saveIdentityButton = action("保存角色")
+    private fun styleEditorAction(button: TextView) {
+        button.textSize = 13f; button.setPadding(dp(4), dp(6), dp(4), dp(6))
+    }
+    val instructionEditor = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    val instruction = EditText(activity).apply {
+        hint = "这次想怎么回？如：委婉拒绝、别太正式（选填）"
+        textSize = 14f; setTextColor(theme.ink); setHintTextColor(theme.muted)
+        gravity = Gravity.TOP or Gravity.START; minLines = 2; maxLines = 4; minHeight = dp(48)
+        setPadding(dp(10), dp(10), dp(10), dp(10)); background = theme.shape(theme.card, 12, theme.border)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        filters = arrayOf(InputFilter.LengthFilter(ReplyInstructionDraft.MAX_LENGTH)); isSaveEnabled = false
+        setText(instructionDraft.text)
+        setOnFocusChangeListener { _, focused -> background = theme.shape(theme.card, 12, if (focused) theme.accent else theme.border) }
+    }
+    init { instructionEditor.addView(instruction, LinearLayout.LayoutParams(-1, -2)) }
+    val saveInstructionButton = action("保存")
+    val clearInstructionButton = action("清空")
+    val instructionActions = LinearLayout(activity).apply {
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        isBaselineAligned = false
+        // Match the role action's one-third width and spacing; keep both actions on the right.
+        addView(Space(activity), LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = gap })
+        listOf(saveInstructionButton, clearInstructionButton).forEachIndexed { index, button ->
+            styleEditorAction(button)
+            addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index == 0) rightMargin = gap })
+        }
+    }
+    init {
+        instructionEditor.addView(instructionActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })
+        results.addView(instructionEditor, LinearLayout.LayoutParams(-1, -2))
+    }
+    val generateButton = action("生成回复", primary = true)
+    val topicButton = action("找找话题")
+    val shorter = action("更简短", quiet = true)
+    val generationActions = LinearLayout(activity)
+    init {
+        listOf(saveIdentityButton, generateButton, topicButton).forEachIndexed { index, button ->
+            styleEditorAction(button)
+            // Let large system fonts wrap instead of clipping an action or shrinking the touch target.
+            generationActions.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index < 2) rightMargin = gap })
+        }
+        results.addView(generationActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+    }
+    val state = theme.label("", 12f, theme.muted).apply {
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        setPadding(0, dp(6), 0, dp(6))
+    }.also { results.addView(it) }
+    val stale = action("有新消息 · 重新读取", quiet = true)
+    init {
+        stale.visibility = View.GONE
+        results.addView(stale, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(8) })
+    }
+    val replyTitle = action("", quiet = true) { composition.result?.context?.let(onEvidence) }.apply {
+        textSize = 12f; gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, 0)
+    }
+    val clearResults = action("清空结果")
+    val resultHeader = LinearLayout(activity).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(replyTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(clearResults, LinearLayout.LayoutParams(-2, -2).apply { marginStart = gap })
+    }.also { results.addView(it) }
+    val topicTitle = theme.label("", 14f, bold = true).also { results.addView(it) }
+    val parts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; style.spaceItems(this) }.also { results.addView(it) }
+    val topicHint = theme.label("", 12f, theme.muted).apply { setPadding(0, dp(6), 0, dp(4)) }.also { results.addView(it) }
+    val reasonToggle = action("为什么这样回", quiet = true, chevron = true)
+    val reason = theme.label("", 12f, theme.muted).apply { visibility = View.GONE }
+    fun reasonLabel() = pickerLabel(when {
+        reason.visibility == View.VISIBLE -> "收起理由"
+        composition.result?.topics != null -> "为什么聊这个"
+        else -> "为什么这样回"
+    }, expanded = reason.visibility == View.VISIBLE)
+    init {
+        reasonToggle.setOnClickListener {
+            val expanded = reason.visibility != View.VISIBLE
+            reason.visibility = if (expanded) View.VISIBLE else View.GONE
+            reasonToggle.text = reasonLabel()
+        }
+    }
+    val resultActions = LinearLayout(activity)
+    init {
+        resultActions.addView(reasonToggle, LinearLayout.LayoutParams(0, -2, 1f))
+        resultActions.addView(shorter, LinearLayout.LayoutParams(0, -2, 1f))
+        results.addView(resultActions); results.addView(reason)
+        scroll.addView(results); home.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))
+        home.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
+    }
+    val copy = action("复制这条", primary = true)
+    val footerActions = LinearLayout(activity).apply { setPadding(0, dp(16), 0, 0) }.also { it.addView(copy, LinearLayout.LayoutParams(-1, -2)); home.addView(it) }
+    val footerHint = theme.label("复制后，请自行粘贴到聊天框发送", 12f, theme.muted).apply {
+        gravity = Gravity.CENTER; setPadding(0, gap, 0, 0)
+    }.also { home.addView(it) }
+    fun renderParts(onSelect: (Int) -> Unit) {
+        parts.removeAllViews()
+        val result = composition.result
+        resultHeader.visibility = if (result == null) View.GONE else View.VISIBLE
+        val batch = result?.topics
+        topicTitle.text = batch?.current?.title.orEmpty()
+        topicTitle.visibility = if (batch == null) View.GONE else View.VISIBLE
+        val kind = if (batch == null) "${result?.suggestion?.parts?.size ?: 0} 条建议" else "话题 ${batch.shownCount} / ${batch.items.size}"
+        replyTitle.text = result?.let { "${it.relationship.displayLabel(it.customRelationship)} · $kind${if (!composition.canUse) "（上次结果）" else ""} · 查看依据" }.orEmpty()
+        result?.suggestion?.parts?.forEachIndexed { index, text ->
+            val selected = composition.selectedPart == index
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)); minimumHeight = dp(48)
+                background = theme.shape(if (selected) theme.soft else theme.card, 12, if (selected) theme.accent else theme.border)
+                addView(theme.label("${index + 1} / ${result.suggestion.parts.size}${if (selected) " · 已选" else " · 点选"}", 12f, theme.muted))
+                addView(theme.label(text, 14f).apply { setPadding(0, dp(3), 0, 0) })
+                isClickable = true; isFocusable = true
+                contentDescription = "第 ${index + 1} 条，共 ${result.suggestion.parts.size} 条${if (selected) "，已选" else ""}，$text"
+                setOnClickListener { onSelect(index) }
+            }
+            parts.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+        reason.text = result?.suggestion?.reason.orEmpty()
+        reasonToggle.visibility = if (reason.text.isBlank()) View.GONE else View.VISIBLE
+        if (reason.text.isBlank()) reason.visibility = View.GONE
+        reasonToggle.text = reasonLabel()
+    }
+}

@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.hook
 
+import dev.jev.wechatmood.support.replyDrawerSources
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
@@ -31,7 +32,7 @@ class ReplyPageNavigationTest {
     }
 
     @Test fun sixRetainedPagesShareOneWidthAndNavigationDoesNotDisposeWork() {
-        val host = source("hook/ReplyHostUi.kt")
+        val host = replyDrawerSources()
         for (page in ReplyPage.entries) assertEquals(1, Regex("addPage\\(ReplyPage\\.${page.name},").findAll(host).count())
         val navigation = host.substringAfter("fun showPage(").substringBefore("fun secondaryPage(")
         assertFalse(navigation.contains("cancel(") || navigation.contains("dismiss(") || navigation.contains("setLayout("))
@@ -44,7 +45,7 @@ class ReplyPageNavigationTest {
     }
 
     @Test fun learningTracksKeepSeparateEditorsAndProgressMonitorsOutsideHome() {
-        val host = source("hook/ReplyHostUi.kt")
+        val host = replyDrawerSources()
         assertTrue(host.contains("mutableMapOf<LearningTrack, ManualTidyMenu>()"))
         assertTrue(host.contains("mutableMapOf<LearningTrack, ContactEditorUi>()"))
         assertTrue(host.contains("editor.show(track, title, button, embedded = content)"))
@@ -59,10 +60,13 @@ class ReplyPageNavigationTest {
     }
 
     @Test fun knowledgeSelectorFollowsReplyCountAndUsesGlobalTransport() {
-        val host = source("hook/ReplyHostUi.kt")
-        val row = host.substringAfter("val generationOptions =").substringBefore("results.addView(generationOptions")
-        assertTrue(row.indexOf("listOf(effortButton, variantButton)") < row.indexOf("addView(knowledgePicker"))
-        assertEquals(2, Regex("LayoutParams\\(0, dp\\(38\\), 1f\\)").findAll(row).count())
+        val host = replyDrawerSources()
+        val row = host.substringAfter("val selectors =").substringBefore("var knowledgeMode:")
+        assertTrue(row.contains("listOf(rolePicker, historyPicker, effortButton, variantButton)"))
+        assertTrue(row.contains("ReplyDrawerSizing.selectorRows(widthDp, resources.configuration.fontScale)"))
+        assertTrue(row.contains("height = 48, padding = 8"))
+        assertTrue(host.contains("LinearLayout.LayoutParams(0, dp(height), 1f)"))
+        assertTrue(row.indexOf("results.addView(selectorGrid") < row.indexOf("results.addView(knowledgePicker"))
         assertTrue(host.contains("KnowledgeModeProvider.putGlobal(activity, picked)"))
         val picker = source("hook/ReplyKnowledgePicker.kt")
         assertTrue(picker.contains("库：\$label ▾"))

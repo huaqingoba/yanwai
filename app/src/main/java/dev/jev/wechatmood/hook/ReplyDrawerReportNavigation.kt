@@ -1,0 +1,51 @@
+package dev.jev.wechatmood.hook
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.SharedPreferences
+import dev.jev.wechatmood.reply.ReplyIdentityOwner
+import dev.jev.wechatmood.report.ReportHistoryDialog
+import dev.jev.wechatmood.report.ReportPanel
+import dev.jev.wechatmood.report.ReportRange
+import dev.jev.wechatmood.report.ReportRangeDialog
+import kotlinx.coroutines.CoroutineScope
+
+internal enum class ReplyDrawerReportEvent { REPORT, HISTORY, LATEST }
+internal typealias ReplyDrawerReportsFactory = (CoroutineScope, () -> Boolean, () -> Boolean, (ReplyPage) -> Unit) -> ReplyDrawerReportNavigation
+
+/** Activity boundary for the existing embedded report pages. Widgets only emit navigation events. */
+internal class ReplyDrawerReportNavigation(private val activity: Activity, private val owner: ReplyIdentityOwner,
+    private val drawerScope: CoroutineScope, private val ownsDrawer: () -> Boolean,
+    visible: () -> Boolean, private val showPage: (ReplyPage) -> Unit) {
+    private var reportDialog: AlertDialog? = null
+    private val reportPanel = ReportPanel(activity, owner.talker, owner.account, drawerScope, visible)
+    private val reportHistory = ReportHistoryDialog(activity, owner.talker, drawerScope,
+        onDetail = { showPage(ReplyPage.DETAIL) }, latestId = { reportPanel.latestId },
+        onRegenerate = { message -> reportPanel.readFailed(message); showPage(ReplyPage.REPORT) }, visible = visible)
+    private fun reportRange(range: ReportRange, onSelected: (ReportRange) -> Unit) {
+        if (!ownsDrawer() || reportDialog?.isShowing == true) return
+        reportDialog = ReportRangeDialog(activity, owner.talker, drawerScope).show(range, onSelected)
+    }
+    fun mountPages(drawer: ReplyDrawerView, prefs: SharedPreferences) = with(drawer) {
+        pageHost.addPage(ReplyPage.REPORT, secondaryPage("报告", reportPanel.content(
+            ReportRangeDialog.savedRange(prefs), ::reportRange, { handle(ReplyDrawerReportEvent.LATEST) })))
+        pageHost.addPage(ReplyPage.HISTORY, secondaryPage("历史", reportHistory.content, scrolling = false))
+        pageHost.addPage(ReplyPage.DETAIL, secondaryPage("详情", reportHistory.detail, scrolling = false))
+    }
+    fun handle(event: ReplyDrawerReportEvent) {
+        when (event) {
+            ReplyDrawerReportEvent.REPORT -> showPage(ReplyPage.REPORT)
+            ReplyDrawerReportEvent.HISTORY -> openReportHistory()
+            ReplyDrawerReportEvent.LATEST -> reportHistory.openLatest()
+        }
+    }
+    fun watch(reportHeading: ReplyReportHeading) {
+        reportPanel.watch(reportHeading) { reportHeading.showStatus(it.getString("phase"), it.getBoolean("unread"), it.getString("detail"), reportPanel.busy) }
+    }
+    private fun openReportHistory() {
+        if (!ownsDrawer()) return
+        reportHistory.show()
+        showPage(ReplyPage.HISTORY)
+    }
+    fun close() { reportDialog?.dismiss(); reportHistory.dismiss(); reportPanel.dismiss() }
+}

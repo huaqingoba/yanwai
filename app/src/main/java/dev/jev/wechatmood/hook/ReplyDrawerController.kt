@@ -1,0 +1,775 @@
+package dev.jev.wechatmood.hook
+
+import dev.jev.wechatmood.voice.VoicePreparation
+import dev.jev.wechatmood.voice.VoiceState
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.*
+import androidx.core.widget.doAfterTextChanged
+import dev.jev.wechatmood.core.KnowledgeModeProvider
+import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.ReplyIdentityBridge
+import dev.jev.wechatmood.core.ReplyLimitBridge
+import dev.jev.wechatmood.memory.LearningTrack
+import dev.jev.wechatmood.memory.VisibleChatCapture
+import dev.jev.wechatmood.reply.*
+import dev.jev.wechatmood.ui.messageCountDialog
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
+
+/** One mounted drawer owns its request state; the Activity supplies only host boundaries. */
+internal class ReplyDrawerController(private val activity: Activity, private val scope: CoroutineScope,
+    private val live: ReplyContext, private val owner: ReplyIdentityOwner, identity: ReplyIdentitySetting,
+    preferredLimit: Int, contactBackground: ContactBackground, focusMessageId: Long?,
+    private val current: () -> ReplyDrawerController?, private val editor: () -> EditText?,
+    private val openSettings: () -> Unit, private val configure: () -> Unit,
+    private val showEvidence: (ReplyContext) -> Unit, private val reportNavigation: ReplyDrawerReportsFactory,
+    private val clearDraftWatcher: () -> Unit,
+    private val watchDraft: (() -> Unit) -> Unit, private val onInvalidated: () -> Unit,
+    private val onDismiss: (ReplyDrawerController) -> Unit) {
+    private val session = ReplySession()
+    private val history = ReplyHistory.process
+    private var job: Job? = null
+    private var historyJob: Job? = null
+    private var snapshot: ReplyContext? = null
+    var savingRole = false
+        private set
+    val isShowing get() = window.isShowing
+    val generating get() = job?.isActive == true || historyJob?.isActive == true
+    private val selectedTalker = owner.talker
+    private val generation = ModulePrefs.analysisSettings()?.generation
+    var rolesRevision = ModulePrefs.analysisSettings()?.rolesRevision
+        private set
+    private val remembered = history.recall(selectedTalker, focusMessageId, owner.historyScope)
+    private val group = selectedTalker.endsWith("@chatroom")
+    private val composition = ReplyComposition(remembered, if (group) ReplyIdentitySetting(
+        remembered?.relationship ?: ReplyRelationship.UNSPECIFIED, remembered?.customRelationship.orEmpty()) else identity,
+        preferredLimit, contactBackground)
+    private var selectedIdentity = identity
+    private val targetImage = live.targetImage ?: remembered?.context?.targetImage
+    private val reference = ReplyHistorySelection(selectedTalker, remembered?.context?.takeIf { it.requestedMessages == preferredLimit }
+        ?.copy(targetImage = targetImage))
+    // Reopening saved content must not depend on scrolling to the latest message or text input mode.
+    private val captured = remembered?.context ?: live
+    private val focusId = remembered?.focusMessageId ?: focusMessageId
+    private val style = AppDialog(activity)
+    private var pageBack: () -> Boolean = { false }
+    private val window = object : Dialog(activity, style.platformTheme) {
+        @Deprecated("Handled by the drawer's page navigation")
+        override fun onBackPressed() { if (!pageBack()) super.onBackPressed() }
+    }.apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
+    private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
+    private val tasks = ReplyDrawerTasks(scope)
+    private val drawerScope = tasks.scope
+    private val effortControl = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings, ModulePrefs::saveThinkingEffort)
+    private val instructionDraft = ReplyInstructionDraft(owner.account, selectedTalker,
+        read = { prefs.getString(it, null) }, write = { key, value ->
+            val edit = prefs.edit()
+            if (value == null) edit.remove(key) else edit.putString(key, value)
+            edit.commit()
+        })
+    private val drawer = ReplyDrawerView(activity, style, composition, instructionDraft, effortControl.label, variantsLabel(),
+        drawerScope, ::ownsDrawer, openSettings, showEvidence)
+    private var limitDialog: AlertDialog? = null
+    private var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
+    private var instructionExpanded = false
+    private val reports = reportNavigation(drawerScope, ::ownsDrawer,
+        { window.isShowing && ownsDrawer() }, drawer::showPage)
+    private val learning = ReplyDrawerLearningController(activity, owner, scope, drawerScope, drawer, { window.isShowing }, ::ownsDrawer, ::verifyAccount)
+    private val reportHeading = with(drawer) { ReplyReportHeading(activity, theme,
+        onStyle = { learning.open(LearningTrack.STYLE) }, onProfile = { learning.open(LearningTrack.PROFILE) },
+        onReport = { reports.handle(ReplyDrawerReportEvent.REPORT) },
+        onHistory = { reports.handle(ReplyDrawerReportEvent.HISTORY) }, onClose = window::dismiss) }
+    private var knowledgeMode: ReplyKnowledgeMode? = null
+    private var candidates = with(drawer) { registerCandidates(remembered) }
+    private var busy = false
+    private var failed = false
+    private var findingTopics = false
+    private var applyingRole = false
+    private var identitySaving = false
+    private var instructionAction: String? = null
+    private var saveRevision = 0L
+    private var instructionClearDialog: AlertDialog? = null
+    private var roleMenuLoading = false
+    private var limitSaveRevision = 0L
+    private fun ownsDrawer() = tasks.active { current() === this@ReplyDrawerController } && generation == ModulePrefs.analysisSettings()?.generation &&
+        rolesRevision == ModulePrefs.analysisSettings()?.rolesRevision &&
+        owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker())
+    private suspend fun verifyAccount(): Boolean {
+        if (!ownsDrawer()) return false
+        val currentPage = runCatching { MessageSniffer.replyContext(requireBottom = false) }.getOrNull() ?: return false
+        val account = withContext(Dispatchers.IO) { ReplyDatabaseHistory.replyAccount(currentPage) }
+        return ownsDrawer() && owner.acceptsAccount(account)
+    }
+    private fun fitWindow() = window.window?.setLayout(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
+    private fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
+    private fun variantsLabel() = "回复 ${variantCount()} 条"
+    private fun ReplyDrawerView.effortLabel() = effortControl.label
+    private fun ReplyDrawerView.showEffort() {
+        effortButton.text = if (effortControl.saving) effortLabel() else pickerLabel(effortLabel())
+        effortButton.isEnabled = !effortControl.saving
+    }
+    // Broadcasts and module-page saves update the mounted drawer from the same adopted state.
+    private fun ReplyDrawerView.loadKnowledge(picked: ReplyKnowledgeMode? = null) {
+        knowledgePicker.button.isEnabled = false
+        drawerScope.launch {
+            try {
+                val mode = withContext(Dispatchers.IO) {
+                    if (picked == null) KnowledgeModeProvider.getGlobal(activity)
+                    else KnowledgeModeProvider.putGlobal(activity, picked)
+                }
+                if (!ownsDrawer()) return@launch
+                knowledgeMode = mode
+                knowledgePicker.showMode(mode)
+                if (picked != null) toast("知识库已设为${mode.label}，所有聊天生效")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (ownsDrawer()) { knowledgePicker.showMode(knowledgeMode); toast("知识库档位读取或保存失败，请重试") }
+            }
+        }
+    }
+    private fun ReplyDrawerView.registerCandidates(result: RememberedReply?) = runCatching {
+        val account = owner.account ?: return@runCatching null
+        if (result == null) return@runCatching null
+        val texts = result.topics?.items?.flatMap { it.parts } ?: result.suggestion.parts
+        FilledReplyEvidence.Candidates(texts) { candidate, filledAt, finalText ->
+            // Paste and send happen after the drawer closes. Verify the original chat at both events.
+            if (learning.isCapturing(LearningTrack.STYLE) && ModulePrefs.conversationLearning &&
+                owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker())) {
+                VisibleChatCapture.recordDraft(activity, account, owner.talker, candidate, filledAt, finalText)
+            }
+        }
+    }.getOrNull()
+    private fun ReplyDrawerView.hasUnsavedIdentityBackground() = !group && composition.relationship != ReplyRelationship.UNSPECIFIED &&
+        (identityBackground.text.toString() != composition.background.text ||
+            composition.relationship != selectedIdentity.relationship ||
+            composition.activeCustomRelationship != selectedIdentity.relationship.customValue(selectedIdentity.customText))
+    private fun ReplyDrawerView.topicKey(current: ReplyContext, draft: String, date: String) = TopicKey(current.fingerprint, current.requestedMessages,
+        composition.relationship, instruction.text.toString(), draft, date, composition.activeCustomRelationship)
+    private fun ReplyDrawerView.preview(text: CharSequence, empty: String) = text.toString().trim().replace(Regex("\\s+"), " ").take(22).ifBlank { empty }
+    private fun ReplyDrawerView.collapseEditors() {
+        roleExpanded = false; instructionExpanded = false
+        if (customRole.hasFocus() || identityBackground.hasFocus() || instruction.hasFocus()) {
+            body.requestFocus()
+            (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                ?.hideSoftInputFromWindow(body.windowToken, 0)
+        }
+    }
+    private fun ReplyDrawerView.controls(generatingRequest: Boolean) {
+        val generating = generatingRequest || applyingRole || identitySaving || instructionAction != null
+        val reading = reference.loading
+        val ready = reference.context
+        busy = generating
+        progress.showLoading(when {
+            instructionAction != null -> "正在${instructionAction}本次补充…"
+            identitySaving -> "正在保存角色…"
+            applyingRole -> "正在应用角色…"
+            generating && findingTopics -> "正在准备 5 个新话题…"
+            generating -> "正在根据 ${ready?.messages?.size ?: 0} 条消息生成回复…"
+            reading -> "正在读取最近 ${composition.historyLimit} 条消息…"
+            else -> null
+        })
+        generateButton.isEnabled = !generating && !reading && composition.hasValidRelationship && !hasUnsavedIdentityBackground()
+        generateButton.text = when {
+            hasUnsavedIdentityBackground() && !generating -> "先保存"
+            generating -> if (findingTopics) "生成回复" else "生成中…"
+            reading -> "读取中…"
+            !composition.hasValidRelationship -> "先填身份"
+            ready == null -> "重新读取"
+            failed -> "重试生成"
+            ready.source == ReplyContextSource.LOADED_PAGE -> "生成回复"
+            composition.result == null || composition.result?.topics != null -> "生成回复"
+            !composition.canUse -> "重新生成"
+            else -> "重新生成"
+        }
+        shorter.isEnabled = !generating && !reading && ready != null && composition.canUse && !hasUnsavedIdentityBackground()
+        shorter.visibility = if (composition.result == null || composition.result?.topics != null) View.GONE else View.VISIBLE
+        val batch = composition.result?.topics
+        val currentTopicKey = ready?.let { topicKey(it.copy(background = composition.background), editor()?.text?.toString().orEmpty(), java.time.LocalDate.now().toString()) }
+        val sameTopicInputs = composition.canUse && batch != null && batch.key == currentTopicKey
+        topicButton.isEnabled = !generating && !reading && composition.hasValidRelationship && !hasUnsavedIdentityBackground()
+        topicButton.text = when {
+            generating && findingTopics -> "寻找中…"
+            sameTopicInputs -> "换个话题"
+            else -> "找找话题"
+        }
+        topicHint.visibility = if (batch == null) View.GONE else View.VISIBLE
+        topicHint.text = when {
+            !sameTopicInputs -> "参考内容、对方背景或本次要求已变化，请生成新的一组"
+            batch?.hasNext == true -> "本组还有 ${batch.items.size - batch.shownCount} 个，点「换个话题」立即切换"
+            else -> "本组已看完，再点「换个话题」生成新的一组"
+        }
+        instruction.isEnabled = !generating; rolePicker.isEnabled = !generating; stale.isEnabled = !generating
+        customRole.isEnabled = !generating
+        customRole.visibility = if (composition.relationship == ReplyRelationship.OTHER) View.VISIBLE else View.GONE
+        val editingIdentity = composition.relationship != ReplyRelationship.UNSPECIFIED && !group
+        val hasRoleDetails = editingIdentity || composition.relationship == ReplyRelationship.OTHER
+        roleToggle.visibility = if (hasRoleDetails) View.VISIBLE else View.GONE
+        roleEditor.visibility = if (hasRoleDetails && roleExpanded) View.VISIBLE else View.GONE
+        instructionEditor.visibility = if (instructionExpanded) View.VISIBLE else View.GONE
+        saveInstructionButton.isEnabled = !generating && instructionDraft.hasChanges
+        clearInstructionButton.isEnabled = !generating
+        saveInstructionButton.text = if (instructionAction == "保存") "保存中…" else "保存"
+        clearInstructionButton.text = if (instructionAction == "清空") "清空中…" else "清空"
+        roleToggle.isEnabled = !generating; instructionToggle.isEnabled = !generating
+        val roleSectionTitle = if (group) "角色名称" else "角色背景"
+        roleToggle.text = pickerLabel(roleSectionTitle + if (hasUnsavedIdentityBackground()) " · 未保存" else "", roleExpanded) + "\n" +
+            preview(if (group) customRole.text else identityBackground.text, "未填写，点此编辑")
+        instructionToggle.text = pickerLabel("本次补充", instructionExpanded) + "\n" + preview(instruction.text, "可选，点此填写")
+        roleToggle.contentDescription = "$roleSectionTitle，${if (roleExpanded) "已展开，点击收起" else "已收起，点击展开"}"
+        instructionToggle.contentDescription = "本次补充，${if (instructionExpanded) "已展开，点击收起" else "已收起，点击展开"}"
+        generateButton.contentDescription = "${generateButton.text}，已读取 ${ready?.messages?.size ?: 0} 条消息"
+        identityBackground.visibility = if (editingIdentity) View.VISIBLE else View.GONE
+        saveIdentityButton.visibility = if (!group && composition.relationship != ReplyRelationship.UNSPECIFIED) View.VISIBLE else View.GONE
+        identityBackground.isEnabled = !generating
+        saveIdentityButton.isEnabled = !generating && composition.hasValidRelationship
+        saveIdentityButton.text = if (identitySaving) "保存中…" else "保存角色"
+        rolePicker.text = pickerLabel(roleLabel())
+        rolePicker.contentDescription = "选择对方身份，当前${composition.relationship.displayLabel(composition.customRelationship)}"
+        historyPicker.isEnabled = !generating
+        historyPicker.text = pickerLabel(historyLabel())
+        historyPicker.contentDescription = "选择参考聊天消息条数，当前最近 ${composition.historyLimit} 条"
+        copy.isEnabled = !generating && !reading && composition.canUse
+        clearResults.isEnabled = !applyingRole && !identitySaving
+        copy.text = "复制这条"
+        footerActions.visibility = if (composition.result == null) View.GONE else View.VISIBLE
+        footerHint.visibility = footerActions.visibility
+        footerHint.text = if (!composition.canUse) "身份、背景或参考范围已改变，请重新生成"
+            else "复制后，请自行粘贴到聊天框发送"
+        state.visibility = if (state.text.isBlank()) View.GONE else View.VISIBLE
+        if (window.isShowing) fitWindow()
+    }
+    private fun ReplyDrawerView.revealReply() {
+        collapseEditors(); controls(false)
+        scroll.post { if (ownsDrawer() && composition.result != null) scroll.smoothScrollTo(0, resultHeader.top) }
+    }
+    private fun ReplyDrawerView.renderParts(): Unit = renderParts { index ->
+        composition.select(index); renderParts(); controls(busy)
+    }
+    private fun ReplyDrawerView.saveIdentity() {
+        if (group || !ownsDrawer()) return
+        if (owner.key == null) { toast("账号或联系人尚未确认，本次身份不会保存"); return }
+        val revision = ++saveRevision
+        val value = ReplyIdentitySetting(composition.relationship, composition.customRelationship)
+        // The immutable owner and original verified page remain attached even after closing/switching.
+        ReplyIdentityBridge.save(activity, owner, value, { ReplyDatabaseHistory.replyAccount(live) }) { saved ->
+            activity.runOnUiThread {
+                if (ownsDrawer() && revision == saveRevision && !saved) toast("身份保存失败，请重新选择后重试")
+            }
+        }
+    }
+    private fun ReplyDrawerView.persistInstruction(clear: Boolean) {
+        if (!ownsDrawer() || busy) return
+        instructionAction = if (clear) "清空" else "保存"
+        controls(false)
+        scope.launch {
+            try {
+                check(verifyAccount()) { "当前聊天或账号已变化" }
+                withContext(Dispatchers.IO) {
+                    if (clear) instructionDraft.clear() else instructionDraft.save()
+                }
+                if (ownsDrawer()) {
+                    if (clear) instruction.setText(instructionDraft.text) else collapseEditors()
+                    toast(if (clear) "已清空" else "本次补充已保存")
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (ownsDrawer()) toast("本次补充${if (clear) "清空" else "保存"}失败：" + (e.message ?: "请重试"))
+            } finally {
+                instructionAction = null
+                if (ownsDrawer()) controls(false)
+            }
+        }
+    }
+    private fun ReplyDrawerView.showRoleMenu(savedRoles: List<ReplyRole>, libraryAvailable: Boolean = true) {
+        PopupMenu(activity, rolePicker).apply {
+            // Persisted presets and custom roles share the app's catalog; never resurrect deleted presets.
+            val choices = if (libraryAvailable) listOf(ReplyRelationship.UNSPECIFIED, ReplyRelationship.OTHER)
+                else ReplyRelationship.entries
+            choices.forEach { relationship ->
+                menu.add(0, relationship.ordinal, relationship.ordinal, relationship.label).isChecked = relationship == composition.relationship
+            }
+            savedRoles.forEachIndexed { index, role -> menu.add(1, 1000 + index, 1000 + index, "角色库 · " + role.name) }
+            menu.setGroupCheckable(0, true, true)
+            setOnMenuItemClickListener { item ->
+                if (item.groupId == 1) {
+                    if (!busy && ownsDrawer() && !group) {
+                        val selected = savedRoles[item.itemId - 1000]
+                        applyingRole = true
+                        job?.cancel(); session.cancel(); controls(true)
+                        scope.launch {
+                            try {
+                                if (!verifyAccount()) return@launch
+                                val applied = ReplyIdentityBridge.applyRole(activity, owner, selected, { ReplyDatabaseHistory.replyAccount(live) })
+                                if (!ownsDrawer()) return@launch
+                                selectedIdentity = applied.identity
+                                composition.relationship = applied.identity.relationship
+                                composition.customRelationship = applied.identity.customText
+                                composition.background = applied.background
+                                identityBackground.setText(applied.background.text)
+                                customRole.setText(applied.identity.customText)
+                                failed = false; renderParts()
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { if (ownsDrawer()) toast("角色应用失败，请重新选择") }
+                            finally { applyingRole = false; if (ownsDrawer()) controls(false) }
+                        }
+                    }
+                    return@setOnMenuItemClickListener true
+                }
+                if (!busy && ownsDrawer()) {
+                    val wasEditingCustomRole = customRole.hasFocus()
+                    composition.relationship = ReplyRelationship.entries[item.itemId]
+                    selectedIdentity = ReplyIdentitySetting(composition.relationship)
+                    composition.customRelationship = ""
+                    composition.background = ContactBackground()
+                    customRole.setText("")
+                    identityBackground.setText("")
+                    roleExpanded = composition.relationship == ReplyRelationship.OTHER
+                    instructionExpanded = false
+                    saveIdentity()
+                    failed = false
+                    renderParts(); controls(false)
+                    val keyboard = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    if (composition.relationship == ReplyRelationship.OTHER) {
+                        customRole.requestFocus(); customRole.setSelection(customRole.text.length)
+                        customRole.post { if (current() === this@ReplyDrawerController && customRole.isShown && customRole.hasFocus())
+                            keyboard?.showSoftInput(customRole, InputMethodManager.SHOW_IMPLICIT) }
+                    } else if (wasEditingCustomRole) {
+                        customRole.clearFocus(); body.requestFocus(); keyboard?.hideSoftInputFromWindow(customRole.windowToken, 0)
+                    }
+                }
+                true
+            }
+        }.show()
+    }
+    fun invalidate() = with(drawer) { job?.cancel(); historyJob?.cancel(); session.cancel(); reference.cancel(); state.text = "请重新配置回复模型"; failed = true; controls(false) }
+    private fun ReplyDrawerView.remember() {
+        if (ownsDrawer()) composition.result?.let { history.remember(it, owner.historyScope) }
+    }
+    private fun ReplyDrawerView.prepareHistory(limit: Int) {
+        if (busy) return
+        if (!ownsDrawer()) { window.dismiss(); return }
+        if (!canGenerate()) { configure(); return }
+        historyJob?.cancel()
+        NativeVoiceBridge.retryFailures()
+        composition.historyLimit = limit
+        val ticket = reference.begin(limit)
+        snapshot = null; stale.visibility = View.GONE
+        failed = false
+        state.text = ""; state.setTextColor(theme.muted)
+        renderParts(); controls(false)
+        val loaded = runCatching { MessageSniffer.replyContext(requireBottom = false, targetImage = targetImage) }.getOrElse {
+            reference.fail(ticket); state.text = it.message ?: "读取聊天失败，请重试"; controls(false); return
+        }
+        if (loaded.talker != selectedTalker) { reference.cancel(); window.dismiss(); return }
+        historyJob = drawerScope.launch {
+            try {
+                if (!verifyAccount()) { window.dismiss(); return@launch }
+                val pending = ReplyDatabaseHistory.load(loaded, limit)
+                val voiceCount = pending.messages.count { it.voice != null }
+                var voiceIndex = 0
+                val current = VoicePreparation.reply(pending) { source ->
+                    ensureActive()
+                    state.text = "正在转写语音 ${++voiceIndex}/$voiceCount…"
+                    NativeVoiceBridge.transcribe(source) {
+                        ownsDrawer() && ModulePrefs.canGenerateReply && reference.isCurrent(ticket)
+                    }
+                }
+                ensureActive()
+                if (!ownsDrawer() || !ModulePrefs.canGenerateReply) return@launch
+                if (!verifyAccount()) { window.dismiss(); return@launch }
+                if (current.targetImage == null && current.messages.all { it.voiceState == VoiceState.FAILED }) {
+                    reference.fail(ticket)
+                    state.text = "尚无可用正文，语音可能未能转写，请在条数菜单中重试"
+                    return@launch
+                }
+                if (!reference.complete(ticket, current, MessageSniffer.currentReplyTalker())) return@launch
+                snapshot = current
+                state.text = when {
+                    current.targetImage != null -> "已附上所选消息的图片" +
+                        if (current.messages.isEmpty()) "。" else "，参考上下文含 ${current.messages.size} 条文字或语音。"
+                    current.messages.any { it.voiceState == VoiceState.FAILED } ->
+                        "${current.messages.count { it.voiceState == VoiceState.FAILED }} 条语音未能转写，将明确标注缺失；可在条数菜单中重试。"
+                    current.historyFailure != null -> "仅读取到页面 ${current.messages.size} 条。历史暂不可用，可切换条数重试。"
+                    current.messages.size < limit -> "本次读取到 ${current.messages.size} 条消息（含语音转写），将按实际内容回复。"
+                    else -> ""
+                }
+                updateNotice()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (reference.isCurrent(ticket) && ownsDrawer()) state.text = "历史读取失败，请重试"
+            } finally {
+                if (reference.isCurrent(ticket) && ownsDrawer()) { reference.fail(ticket); controls(busy) }
+            }
+        }
+    }
+    private fun ReplyDrawerView.selectHistory(limit: Int) {
+        if (busy || !ownsDrawer()) return
+        composition.historyLimit = limit
+        historyJob?.cancel()
+        reference.cancel(); snapshot = null; stale.visibility = View.GONE
+        failed = false; state.text = ""; renderParts(); controls(false)
+        val revision = ++limitSaveRevision
+        if (owner.account == null) toast("账号尚未确认，本次条数不会保存")
+        else ReplyLimitBridge.save(activity, owner, limit, { ReplyDatabaseHistory.replyAccount(live) }) { saved ->
+            activity.runOnUiThread {
+                if (ownsDrawer() && revision == limitSaveRevision && !saved) toast("条数保存失败，请重新选择后重试")
+            }
+        }
+        prepareHistory(limit)
+    }
+    private fun ReplyDrawerView.generate(direction: String = "", findTopics: Boolean = false) {
+        if (effortControl.saving) { toast("思考强度正在保存，请稍候"); return }
+        if (busy || reference.loading) return
+        if (hasUnsavedIdentityBackground()) { toast("请先保存身份和背景"); return }
+        if (!composition.hasValidRelationship) { customRole.requestFocus(); toast("请先填写对方身份"); return }
+        if (!ownsDrawer()) { window.dismiss(); return }
+        if (!canGenerate()) { configure(); return }
+        val current = reference.context?.copy(background = composition.background) ?: run { prepareHistory(composition.historyLimit); return }
+        val latest = MessageSniffer.replyBoundary()
+        if (latest != null && latest != current.latestLoadedId && current.messages.none { it.id == latest }) {
+            prepareHistory(composition.historyLimit); toast("聊天有更新，读取完成后再点生成"); return
+        }
+        val input = editor()
+        if (input == null && current.targetImage == null) { toast("请先切换到文字输入"); return }
+        // Read existing draft for context only. Never write to the host's chat editor.
+        val baselineDraft = input?.text?.toString().orEmpty()
+        val relationship = composition.relationship
+        val customRelationship = composition.activeCustomRelationship
+        val notes = instruction.text.toString()
+        val time = if (findTopics) TopicCalendar.current() else null
+        val requestedTopicKey = time?.let { topicKey(current, baselineDraft, it.date) }
+        if (requestedTopicKey != null && composition.nextTopic(requestedTopicKey)) {
+            failed = false; state.text = ""; reason.visibility = View.GONE
+            renderParts(); revealReply(); remember(); return
+        }
+        job?.cancel()
+        val config = ModulePrefs.replySettings()
+        val ticket = session.begin(current.talker, current.fingerprint)
+        val previous = if (composition.result?.topics == null) composition.previousText else ""
+        val previousTopics = composition.result?.takeIf { composition.canUse }?.topics?.items.orEmpty()
+        state.text = ""; state.setTextColor(theme.muted)
+        failed = false; findingTopics = findTopics
+        collapseEditors()
+        (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+            ?.hideSoftInputFromWindow(instruction.windowToken, 0)
+        body.requestFocus()
+        controls(true)
+        job = drawerScope.launch {
+            try {
+                if (!verifyAccount()) { window.dismiss(); return@launch }
+                val knowledge = withContext(Dispatchers.IO) { ReplyKnowledge.forChat(activity, current) }
+                // Upload only the prepared evidence, after rechecking configuration, conversation and settings.
+                ensureActive()
+                if (!session.accepts(ticket, MessageSniffer.currentReplyTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply || current.background != composition.background) return@launch
+                val beforeSend = ModulePrefs.replySettings()
+                if (beforeSend.endpoint != config.endpoint || beforeSend.model != config.model || beforeSend.apiKey != config.apiKey || beforeSend.effort != config.effort) {
+                    state.text = "配置已改变，请重试"; return@launch
+                }
+                // 口吻只在这里接一次：没有数据时 personalStyle 为空串，请求体与本改动之前逐字节相同。
+                // 通用口吻（面板手写）作为兜底一起读；联系人专属口吻非空时它不参与请求。
+                // 用量记账同样只接数据：动作名区分「生成」与「找话题」，联系人标签在微信进程里解析。
+                // 这三件事都要读设置，统一放到 IO 线程，避免生成前的最后一次主线程读盘。
+                val (styled, generalStyle, usageRecorder) = withContext(Dispatchers.IO) {
+                    Triple(
+                        current.copy(personalStyle = dev.jev.wechatmood.memory.HostVoiceStyle.read(activity,
+                            owner.account, current.talker)),
+                        dev.jev.wechatmood.memory.HostVoiceStyle.readGeneral(activity),
+                        dev.jev.wechatmood.usage.UsageScope.host(owner.account, current.talker,
+                            if (findTopics) "找话题" else "帮我回").recorder())
+                }
+                val client = ReplyHttpClient(recordUsage = usageRecorder)
+                val topics = if (findTopics) client.findTopics(config, styled, baselineDraft, notes, knowledge, relationship,
+                    requireNotNull(time), previousTopics, customRelationship) else null
+                val suggestion = if (findTopics) null else client.generate(config, styled, baselineDraft, direction, knowledge,
+                    previous, focusId, relationship, customRelationship, generalStyle)
+                val activeConfig = ModulePrefs.replySettings()
+                if (!session.accepts(ticket, MessageSniffer.currentReplyTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply) return@launch
+                if (!verifyAccount()) { window.dismiss(); return@launch }
+                if (activeConfig.endpoint != config.endpoint || activeConfig.model != config.model || activeConfig.apiKey != config.apiKey || activeConfig.effort != config.effort) {
+                    state.text = "配置已改变，请重试"; return@launch
+                }
+                val accepted = if (topics != null) composition.acceptTopics(current, topics, requireNotNull(requestedTopicKey), focusId)
+                    else composition.accept(current, requireNotNull(suggestion), notes, focusId, relationship, customRelationship)
+                if (!accepted) return@launch
+                candidates = registerCandidates(composition.result)
+                snapshot = current
+                reason.visibility = View.GONE; renderParts()
+                state.text = ""
+                revealReply()
+                remember(); updateNotice()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (session.accepts(ticket, MessageSniffer.currentReplyTalker()) && ownsDrawer()) {
+                    failed = true
+                    state.text = "${if (findTopics) "找话题" else "生成"}失败${if (composition.result == null) "" else " · 保留上次建议"}"
+                    state.setTextColor(theme.error)
+                    toast(e.message ?: "暂时无法生成，请重试")
+                }
+            } finally {
+                if (session.accepts(ticket, owner.talker) && ownsDrawer()) controls(false)
+            }
+        }
+    }
+    fun open(): Boolean {
+        if (captured.talker != selectedTalker) return false
+        val initialEditor = editor()
+        if (remembered == null && initialEditor == null && targetImage == null) { toast("请先切换到文字输入"); return true }
+        initialEditor?.let { (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+            ?.hideSoftInputFromWindow(it.windowToken, 0) }
+        snapshot = reference.context
+        with(drawer) {
+            pageBack = {
+                if (pageHost.navigation.current == ReplyPage.HOME) false
+                else { showPage(ReplyPage.HOME); true }
+            }
+            drawerScope.launch { ModulePrefs.settingsSnapshots.collect { if (ownsDrawer()) showEffort() } }
+            pageHost.addPage(ReplyPage.HOME, home)
+            reports.mountPages(drawer, prefs)
+            mountHeading(reportHeading)
+            knowledgePicker.button.setOnClickListener {
+                if (!ownsDrawer()) return@setOnClickListener
+                if (knowledgeMode == null) { loadKnowledge(); return@setOnClickListener }
+                PopupMenu(activity, knowledgePicker.button).apply {
+                    ReplyKnowledgeMode.entries.forEach { mode ->
+                        menu.add(0, mode.id, mode.id, mode.option).isChecked = mode == knowledgeMode
+                    }
+                    menu.setGroupCheckable(0, true, true)
+                    setOnMenuItemClickListener { item ->
+                        if (ownsDrawer()) ReplyKnowledgeMode.parse(item.itemId)?.let { loadKnowledge(it) }
+                        true
+                    }
+                }.show()
+            }
+    
+            effortButton.setOnClickListener {
+                if (!ownsDrawer() || effortControl.saving) return@setOnClickListener
+                val current = effortControl.effort
+                PopupMenu(activity, effortButton).apply {
+                    dev.jev.wechatmood.reply.ThinkingEffort.entries.forEach { effort ->
+                        menu.add(0, effort.ordinal, effort.ordinal, effort.label).isChecked = effort == current
+                    }
+                    menu.setGroupCheckable(0, true, true)
+                    setOnMenuItemClickListener { item ->
+                        val picked = dev.jev.wechatmood.reply.ThinkingEffort.entries.getOrNull(item.itemId)
+                            ?: return@setOnMenuItemClickListener false
+                        if (!ownsDrawer() || effortControl.saving) return@setOnMenuItemClickListener true
+                        drawerScope.launch {
+                            val saved = effortControl.select(picked) { if (ownsDrawer()) showEffort() }
+                            if (ownsDrawer() && !saved) toast("思考强度保存失败，请重新选择后重试")
+                        }
+                        true
+                    }
+                    show()
+                }
+            }
+            variantButton.setOnClickListener {
+                PopupMenu(activity, variantButton).apply {
+                    listOf(1, 2, 3, 5).forEach { count ->
+                        menu.add(0, count, count, count.toString() + " 条").isChecked = count == variantCount()
+                    }
+                    menu.setGroupCheckable(0, true, true)
+                    setOnMenuItemClickListener { item ->
+                        prefs.edit().putInt(ReplySettings.KEY_VARIANT_COUNT, item.itemId).apply()
+                        dev.jev.wechatmood.core.ModulePrefs.reload(force = true)
+                        variantButton.text = pickerLabel(variantsLabel())
+                        true
+                    }
+                    show()
+                }
+            }
+            onCopy {
+                composition.selectedText?.let { text ->
+                    (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                        .setPrimaryClip(ClipData.newPlainText("言外回复建议", text))
+                    runCatching {
+                        clearDraftWatcher()
+                        if (!learning.isCapturing(LearningTrack.STYLE) || !ModulePrefs.conversationLearning || !ownsDrawer()) return@runCatching
+                        val watcher = candidates?.watchCopy(text) ?: return@runCatching
+                        val input = editor() ?: return@runCatching
+                        input.addTextChangedListener(watcher)
+                        watchDraft { input.removeTextChangedListener(watcher) }
+                    }
+                    toast("已复制第 ${composition.selectedPart + 1} 条，请自行粘贴发送")
+                }
+            }
+            roleToggle.setOnClickListener {
+                if (!ownsDrawer() || busy) return@setOnClickListener
+                val expand = !roleExpanded
+                collapseEditors(); roleExpanded = expand; controls(false)
+            }
+            instructionToggle.setOnClickListener {
+                if (!ownsDrawer() || busy) return@setOnClickListener
+                val expand = !instructionExpanded
+                collapseEditors(); instructionExpanded = expand; controls(false)
+            }
+            clearResults.setOnClickListener {
+                if (!ownsDrawer() || applyingRole || identitySaving) return@setOnClickListener
+                session.cancel()
+                job?.cancel()
+                composition.clearResult()
+                candidates = null
+                history.forget(selectedTalker, owner.historyScope)
+                failed = false
+                findingTopics = false
+                state.text = ""
+                state.setTextColor(theme.muted)
+                renderParts()
+                controls(false)
+                scroll.smoothScrollTo(0, 0)
+            }
+            saveIdentityButton.setOnClickListener {
+                if (!ownsDrawer() || busy || group) return@setOnClickListener
+                if (!composition.hasValidRelationship) { customRole.requestFocus(); toast("请先填写对方身份"); return@setOnClickListener }
+                if (owner.key == null) { toast("账号或联系人尚未确认，请重新打开后保存"); return@setOnClickListener }
+                val identityValue = ReplyIdentitySetting(composition.relationship, composition.customRelationship,
+                    selectedIdentity.roleId, selectedIdentity.roleRevision)
+                val backgroundText = identityBackground.text.toString()
+                ++saveRevision
+                savingRole = true
+                identitySaving = true; controls(false)
+                scope.launch {
+                    try {
+                        check(verifyAccount()) { "当前聊天或账号已变化" }
+                        val saved = ReplyIdentityBridge.saveRole(activity, owner, identityValue, backgroundText,
+                            { ReplyDatabaseHistory.replyAccount(live) })
+                        if (current() === this@ReplyDrawerController && generation == ModulePrefs.analysisSettings()?.generation &&
+                            owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker())) {
+                            rolesRevision = saved.catalogRevision
+                        }
+                        if (ownsDrawer()) {
+                            selectedIdentity = saved.identity
+                            composition.background = saved.background
+                            collapseEditors()
+                            renderParts(); toast("角色和背景已保存")
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { if (ownsDrawer()) toast("身份或背景保存失败，请重试") }
+                    finally {
+                        savingRole = false
+                        identitySaving = false
+                        if (ownsDrawer()) controls(false) else if (current() === this@ReplyDrawerController) onInvalidated()
+                    }
+                }
+            }
+            saveInstructionButton.setOnClickListener { persistInstruction(clear = false) }
+            clearInstructionButton.setOnClickListener {
+                if (!ownsDrawer() || busy || instructionClearDialog?.isShowing == true) return@setOnClickListener
+                if (instructionDraft.hasContent) {
+                    instructionClearDialog = AppDialog.builder(activity, destructive = true)
+                        .setTitle("清空本次补充？")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("清空") { _, _ -> persistInstruction(clear = true) }
+                        .show()
+                } else persistInstruction(clear = true)
+            }
+            identityBackground.doAfterTextChanged { if (ownsDrawer()) controls(busy) }
+            customRole.doAfterTextChanged { text ->
+                if (applyingRole || !ownsDrawer()) return@doAfterTextChanged
+                composition.customRelationship = text?.toString().orEmpty()
+                failed = false; renderParts(); controls(busy)
+            }
+            rolePicker.setOnClickListener {
+                if (!roleMenuLoading && !busy && ownsDrawer()) {
+                    roleMenuLoading = true
+                    scope.launch {
+                        try {
+                            val saved = if (group || owner.key == null) emptyList() else ReplyIdentityBridge.roles(activity)
+                            if (ownsDrawer() && !busy) showRoleMenu(saved, libraryAvailable = !group && owner.key != null)
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { if (ownsDrawer()) { toast("角色库暂时不可用，请稍后重试"); showRoleMenu(emptyList()) } }
+                        finally { roleMenuLoading = false }
+                    }
+                }
+            }
+            historyPicker.setOnClickListener {
+                PopupMenu(activity, historyPicker).apply {
+                    ReplyHistorySelection.OPTIONS.forEach { limit ->
+                        menu.add(0, limit, limit, "最近 $limit 条消息").isChecked = limit == composition.historyLimit
+                    }
+                    menu.add(0, -1, 101, "自定义…").isChecked = composition.historyLimit !in ReplyHistorySelection.OPTIONS
+                    menu.setGroupCheckable(0, true, true)
+                    reference.context?.let { menu.add(1, 1, 102, "查看已读取的 ${it.messages.size} 条消息") }
+                    menu.add(1, 2, 103, "重新读取")
+                    setOnMenuItemClickListener { item ->
+                        if (ownsDrawer() && !busy) when {
+                            item.groupId == 1 && item.itemId == 1 -> reference.context?.let(showEvidence)
+                            item.groupId == 1 && item.itemId == 2 -> prepareHistory(composition.historyLimit)
+                            item.itemId == -1 -> {
+                                limitDialog?.dismiss()
+                                limitDialog = messageCountDialog(activity, "自定义参考条数", ReplyContext.MAX_MESSAGES,
+                                    composition.historyLimit) { if (ownsDrawer()) selectHistory(it) }
+                            }
+                            else -> selectHistory(item.itemId)
+                        }
+                        true
+                    }
+                }.show()
+            }
+            generateButton.setOnClickListener {
+                generate(instruction.text.toString().ifBlank { if (composition.canUse) "换一种自然表达，不要重复上一组建议" else "" })
+            }
+            topicButton.setOnClickListener { generate(findTopics = true) }
+            instruction.doAfterTextChanged { s ->
+                instructionDraft.text = s?.toString().orEmpty()
+                controls(busy)
+            }
+            shorter.setOnClickListener { generate(instruction.text.toString() + "\n保持原意，更简短一点") }
+            stale.setOnClickListener { prepareHistory(composition.historyLimit) }
+            renderParts(); controls(false)
+            window.setContentView(body)
+            window.setOnDismissListener { close() }
+            window.window?.apply {
+                setBackgroundDrawableResource(android.R.color.transparent); setGravity(Gravity.BOTTOM)
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); setDimAmount(0.32f)
+            }
+            window.show()
+            reports.watch(reportHeading)
+            fitWindow()
+            loadKnowledge()
+            body.requestFocus(); updateNotice()
+            if (reference.context == null && canGenerate()) prepareHistory(composition.historyLimit)
+            learning.bind()
+        }
+        return true
+    }
+    fun dismiss() { if (window.isShowing) window.dismiss() else close() }
+    private fun canGenerate() = ModulePrefs.canGenerateReply
+    private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+    private fun close() = with(drawer) {
+        if (tasks.closed) return
+        remember()
+        tasks.close()
+        job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()
+        reports.close()
+        limitDialog?.dismiss(); instructionClearDialog?.dismiss(); learning.close()
+        progress.showLoading(null)
+        onDismiss(this@ReplyDrawerController)
+    }
+    fun updateNotice() {
+        val captured = snapshot ?: return
+        val latest = MessageSniffer.replyBoundary() ?: return
+        drawer.stale.visibility = if (latest != captured.latestLoadedId && captured.messages.none { it.id == latest }) View.VISIBLE else View.GONE
+    }
+}
+
+/** Child cancellation never cancels explicit saves owned by the host scope. */
+internal class ReplyDrawerTasks(parent: CoroutineScope) {
+    val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+    var closed = false
+        private set
+    fun active(owns: () -> Boolean) = !closed && owns()
+    fun close() { closed = true; scope.cancel() }
+}
