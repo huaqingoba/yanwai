@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.reply
 
+import dev.jev.wechatmood.support.replyDrawerSources
 import dev.jev.wechatmood.hook.MessageMetadata
 import dev.jev.wechatmood.memory.*
 import org.json.JSONArray
@@ -131,7 +132,7 @@ class FilledReplyEvidenceTest {
     }
 
     @Test fun hostConnectsAcceptedGenerationAndClipboardSelectionToDraftCapture() {
-        val ui = java.io.File("src/main/java/dev/jev/wechatmood/hook/ReplyHostUi.kt").readText()
+        val ui = replyDrawerSources()
         val accepted = ui.substringAfter("if (!accepted) return@launch").substringBefore("} catch")
         assertTrue(accepted.contains("registerCandidates(composition.result)"))
         val copy = ui.substringAfter(".setPrimaryClip(").substringBefore("val footerActions")

@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.core
 
 import dev.jev.wechatmood.reply.*
+import dev.jev.wechatmood.support.replyDrawerSources
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -189,7 +190,7 @@ class ThinkingEffortSyncTest {
 
     @Test fun drawerAndModulePageAreWiredToSnapshotsAndLegacyEffortIsRemovedOnlyInHost() {
         fun source(name: String) = File("src/main/java/dev/jev/wechatmood/$name.kt").readText()
-        val host = source("hook/ReplyHostUi")
+        val host = replyDrawerSources()
         val selection = host.substringAfter("effortButton.setOnClickListener").substringBefore("variantButton.setOnClickListener")
         assertTrue(selection.contains("drawerScope.launch"))
         assertTrue(selection.contains("effortControl.select(picked)"))

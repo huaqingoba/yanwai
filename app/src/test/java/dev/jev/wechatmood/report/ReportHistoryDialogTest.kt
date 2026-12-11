@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.report
 
+import dev.jev.wechatmood.support.replyDrawerSources
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -36,8 +37,8 @@ class ReportHistoryDialogTest {
     }
 
     @Test fun historyAndReportDetailStayInsideTheSixPageDrawer() {
-        val host = File("src/main/java/dev/jev/wechatmood/hook/ReplyHostUi.kt").readText()
-        val launch = host.substringAfter("fun openReportHistory()").substringBefore("var openLearning:")
+        val host = replyDrawerSources()
+        val launch = host.substringAfter("fun openReportHistory()").substringBefore("fun close(")
         assertTrue(launch.contains("reportHistory.show()"))
         assertTrue(launch.contains("showPage(ReplyPage.HISTORY)"))
         assertFalse(launch.contains("ReportBridge.open") || launch.contains("startActivity") || launch.contains("window.dismiss"))
@@ -49,6 +50,19 @@ class ReportHistoryDialogTest {
         val panel = File("src/main/java/dev/jev/wechatmood/report/ReportPanel.kt").readText()
         assertTrue(panel.contains("onOpenReport: () -> Unit"))
         assertFalse(panel.contains("ReportBridge.open") || panel.contains("ReportJobBridge.OPEN"))
+    }
+
+    @Test fun drawerReportEventsAreAssembledAtTheActivityBoundary() {
+        val root = File("src/main/java/dev/jev/wechatmood/hook")
+        val host = File(root, "ReplyHostUi.kt").readText()
+        val controller = File(root, "ReplyDrawerController.kt").readText()
+        val view = File(root, "ReplyDrawerView.kt").readText()
+        assertTrue(host.contains("ReplyDrawerReportNavigation(activity, owner, reportScope, owns, visible, navigate)"))
+        assertTrue(controller.contains("reports.handle(ReplyDrawerReportEvent.REPORT)"))
+        assertTrue(controller.contains("reports.handle(ReplyDrawerReportEvent.HISTORY)"))
+        for (ui in listOf(controller, view)) {
+            assertFalse(ui.contains("ReportStore") || ui.contains("ReportViewActivity") || ui.contains("ReportHistoryDialog("))
+        }
     }
 
     @Test fun allHistoryCanOpenAnotherContactButStillRejectsMalformedIds() {

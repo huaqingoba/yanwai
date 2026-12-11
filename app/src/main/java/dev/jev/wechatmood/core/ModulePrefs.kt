@@ -18,6 +18,9 @@ object ModulePrefs {
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     @Volatile private var context: Context? = null
     @Volatile private var conversations: ConversationSwitches? = null
+    @Volatile private var accounts: AnalysisAccountAccess? = null
+    internal fun bindAccounts(access: AnalysisAccountAccess) { accounts = access }
+    private fun pendingAccountScope() = accounts?.pendingAccountScope() ?: "pending:unbound"
     private val manualAnalysis = ManualAnalysis()
     private val analysisSnapshots = AnalysisSnapshots()
     private val session: SettingsSession = SettingsSession {
@@ -241,13 +244,13 @@ object ModulePrefs {
     val apiKey get() = session.current?.api?.apiKey.orEmpty()
     fun apiSettings(): ApiSettings = session.current?.api ?: ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "")
     fun isChatEnabled(talker: String?) = conversations?.isEnabled(
-        dev.jev.wechatmood.hook.MessageSniffer.analysisAccount(talker), talker) == true
+        accounts?.analysisAccount(talker), talker) == true
     fun chatNeedsMigration(talker: String?) = conversations?.needsMigration(
-        dev.jev.wechatmood.hook.MessageSniffer.analysisAccount(talker), talker) == true
+        accounts?.analysisAccount(talker), talker) == true
     private fun isChatEnabled(input: AnalysisInput) = conversations?.isEnabled(input.accountScope, input.talker) == true
     fun canAnalyze(talker: String?) = isChatEnabled(talker) && session.current?.canAnalyze == true
     private fun scoped(input: AnalysisInput): AnalysisInput {
-        val account = dev.jev.wechatmood.hook.ReplyDatabaseHistory.accountScope(input)
+        val account = accounts?.accountScope(input) ?: pendingAccountScope()
         val key = dev.jev.wechatmood.reply.ReplyContactKey.of(account, input.talker)
         val background = if (key == null) dev.jev.wechatmood.reply.ContactBackground()
             else context?.let { ReplyIdentityBridge.background(it, key) }
@@ -266,23 +269,23 @@ object ModulePrefs {
     fun analysisInput(input: AnalysisInput): AnalysisInput {
         val current = scoped(input)
         if (!current.accountScope.startsWith("pending:")) {
-            manualAnalysis.resolveAccount(current, dev.jev.wechatmood.hook.ReplyDatabaseHistory.pendingAccountScope())
+            manualAnalysis.resolveAccount(current, pendingAccountScope())
             if (!current.accountScope.startsWith("memory:"))
-                manualAnalysis.resolveAccount(current, dev.jev.wechatmood.hook.ReplyDatabaseHistory.pendingAccountScope().replace("pending:", "memory:"))
+                manualAnalysis.resolveAccount(current, pendingAccountScope().replace("pending:", "memory:"))
         }
         val selected = manualAnalysis.selectedInput(current)?.copy(background = current.background, backgroundReady = current.backgroundReady,
             settingsFingerprint = current.settingsFingerprint)
         return selected ?: if (isChatEnabled(current)) analysisSnapshots.resolve(current) else current
     }
     fun shouldDisplay(input: AnalysisInput): Boolean =
-        input.accountScope == dev.jev.wechatmood.hook.ReplyDatabaseHistory.accountScope(input) &&
+        input.accountScope == accounts?.accountScope(input) &&
             manualAnalysis.allows(input, isChatEnabled(input))
     fun canAnalyze(input: AnalysisInput): Boolean = input.backgroundReady && backgroundCurrent(input) && !input.accountScope.startsWith("pending:") &&
         shouldDisplay(input) && session.current?.canAnalyze == true
     fun selectMessage(input: AnalysisInput): Boolean = manualAnalysis.select(scoped(input))
     fun hideMessage(input: AnalysisInput): Boolean = manualAnalysis.hide(input)
     fun setChatEnabled(talker: String?, value: Boolean): Boolean = runCatching {
-        val account = dev.jev.wechatmood.hook.MessageSniffer.analysisAccount(talker)
+        val account = accounts?.analysisAccount(talker)
         val saved = conversations?.setEnabled(account, talker, value) == true
         // Only an explicit, successfully saved switch-off resets this chat's manual choices.
         if (saved && !value && talker != null) {
@@ -307,4 +310,11 @@ object ModulePrefs {
             if (lastBridgeError == null) failure("BRIDGE_REPORT_FAILED", it)
         }
     }
+}
+
+/** Host-owned account verification; core neither scans views nor reaches into hook databases. */
+internal interface AnalysisAccountAccess {
+    fun analysisAccount(talker: String?): String?
+    fun accountScope(input: AnalysisInput): String
+    fun pendingAccountScope(): String
 }
