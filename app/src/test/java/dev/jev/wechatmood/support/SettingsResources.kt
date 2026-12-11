@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** Resource semantics only: expands includes/styles, resolves labels, and selects a visible page. */
-class SettingsResources(layout: String, panel: String? = null) {
+class SettingsResources(layout: String, panel: String? = null, private val includeHidden: Boolean = false) {
     data class Node(val id: String, val type: String, val attributes: Map<String, String>, val groupLabel: String) {
         val enabled get() = attributes["android:enabled"] != "false"
         val editable get() = attributes["android:inputType"] != "none"
@@ -43,7 +43,7 @@ class SettingsResources(layout: String, panel: String? = null) {
             val attrs = attributes(element) + overrides
             val id = attrs["android:id"].orEmpty().substringAfterLast('/')
             if (panel != null && id in pages && id != panel) return
-            if (attrs["android:visibility"] in setOf("gone", "invisible") && id != panel) return
+            if (!includeHidden && attrs["android:visibility"] in setOf("gone", "invisible") && id != panel) return
             if (element.tagName == "include") {
                 val included = xml(File("src/main/res/layout/${attrs.getValue("layout").removePrefix("@layout/")}.xml"))
                 visit(included.documentElement, group, attrs.filterKeys { it != "layout" })

@@ -106,8 +106,8 @@ class SettingsBridgeTest {
 
     @Test fun `same revision revocation takes effect immediately and survives disconnection`() {
         val session = SettingsSession()
-        session.accept(snapshot(7))
-        val bridge = SettingsBridge(session, { error("no verification needed for the same installation") },
+        session.accept(snapshot(7).settings)
+        val bridge = SettingsBridge<RuntimeSettings>(session, { error("no verification needed for the same installation") },
             { 0L }, { null }, {})
         bridge.receive(snapshot(7, key = ""))
         assertEquals(7L, session.current!!.revision)
@@ -118,11 +118,11 @@ class SettingsBridgeTest {
     }
 
     @Test fun `rejected overlapping read can overwrite disk until verification repairs it`() {
-        diskRace(snapshot(8, key = ""))
+        diskRace(snapshot(8, key = "").settings)
     }
 
     @Test fun `installation reset rejects old memory but cannot undo a disk write inside the read`() {
-        diskRace(snapshot(1, generation = "new-installation", key = ""))
+        diskRace(snapshot(1, generation = "new-installation", key = "").settings)
     }
 
     /**
@@ -141,20 +141,20 @@ class SettingsBridgeTest {
         }
         fun restore(): RuntimeSettings = java.util.Properties().apply {
             disk.inputStream().use(::load)
-        }.let { snapshot(it.getProperty("revision").toLong(), it.getProperty("generation"), it.getProperty("key")) }
-        val old = snapshot(7)
+        }.let { snapshot(it.getProperty("revision").toLong(), it.getProperty("generation"), it.getProperty("key")).settings }
+        val old = snapshot(7).settings
         persist(old)
         val session = SettingsSession().apply { accept(old) }
         val tasks = ArrayDeque<() -> Unit>()
         var reads = 0
-        lateinit var bridge: SettingsBridge
-        bridge = SettingsBridge(session, tasks::addLast, { 0L }, {
+        lateinit var bridge: SettingsBridge<RuntimeSettings>
+        bridge = SettingsBridge<RuntimeSettings>(session, tasks::addLast, { 0L }, {
             if (reads++ == 0) {
-                bridge.receive(revoked)
+                bridge.receive(SettingsCandidate(revoked, revoked))
                 persist(revoked) // The latest broadcast has already written the cleared snapshot.
                 persist(old) // The old provider read then commits its side effect before returning.
-                old
-            } else revoked.also(::persist)
+                SettingsCandidate(old, old)
+            } else SettingsCandidate(revoked, revoked).also { persist(revoked) }
         }, {})
         bridge.reload(force = true)
         assertFalse("The running session rejects the stale credential", session.current?.canAnalyze == true)

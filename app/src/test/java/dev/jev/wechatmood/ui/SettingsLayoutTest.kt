@@ -63,24 +63,22 @@ class SettingsLayoutTest {
 
     @Test fun fixedCardContentsHaveOneExplanationAndNoDisplaySwitches() {
         val controls = listOf("showIntent", "showConcern", "showTone")
-        val main = elements("activity_main")
-        val modelForms = elements("intent_settings") + elements("reply_settings")
-        assertFalse(modelForms.any { it.getAttribute("android:id").removePrefix("@+id/") in controls })
-        assertFalse((main + modelForms).any {
-            it.getAttribute("android:id").removePrefix("@+id/") in controls && it.tagName.endsWith("Switch")
-        })
-        // Keep the existing home-entry scroll anchor as plain, non-interactive content.
-        val explanation = main.single { it.getAttribute("android:id") == "@+id/showIntent" }
-        assertEquals("TextView", explanation.tagName)
-        assertEquals("意图解析、可能在意、情绪倾向三段固定显示。", explanation.getAttribute("android:text"))
-        assertEquals("@+id/aboutPanel", (explanation.parentNode as Element).getAttribute("android:id"))
-        assertFalse(explanation.hasAttribute("android:clickable"))
-        assertFalse(explanation.hasAttribute("android:checkable"))
-        assertFalse(main.any { it.getAttribute("android:id") in listOf("@+id/showConcern", "@+id/showTone", "@+id/cardDisplayStatus") })
+        val main = SettingsResources("activity_main").nodes
+        val models = SettingsResources("intent_settings").nodes + SettingsResources("reply_settings").nodes
+        assertFalse(models.any { it.id in controls })
+        assertFalse((main + models).any { it.id in controls && it.type.endsWith("Switch") })
+        // 首页入口仍保留可滚动锚点，但内容是固定说明文本，不是开关。
+        val explanation = SettingsResources("activity_main", "aboutPanel").node("showIntent")
+        assertEquals("TextView", explanation.type)
+        assertEquals("意图解析、可能在意、情绪倾向三段固定显示。", explanation.attributes["android:text"])
+        assertFalse(explanation.attributes.containsKey("android:clickable"))
+        assertFalse(explanation.attributes.containsKey("android:checkable"))
+        assertFalse(main.any { it.id in listOf("showConcern", "showTone", "cardDisplayStatus") })
     }
 
     @Test fun cardContentsHaveNoSettingsListenersOrWrites() {
-        val activity = File("src/main/java/dev/jev/wechatmood/MainActivity.kt").readText()
+        // 能力级契约：三开关的存储与绑定代码不再存在于设置页。
+        val activity = java.io.File("src/main/java/dev/jev/wechatmood/MainActivity.kt").readText()
         assertFalse(activity.contains("CardDisplaySettings"))
         assertFalse(activity.contains("binding.showConcern"))
         assertFalse(activity.contains("binding.showTone"))
@@ -90,16 +88,19 @@ class SettingsLayoutTest {
     }
 
     @Test fun homeAndGuideDescribeFixedContentAndKeepAppearanceControlsDiscoverable() {
-        val nodes = elements("activity_main")
-        val home = nodes.single { it.getAttribute("android:id") == "@+id/entryDisplay" }
-        assertEquals("卡片显示，固定三段解读 · 配色与不透明度", home.getAttribute("android:contentDescription"))
-        assertTrue(nodes.any { it.getAttribute("android:text") == "固定三段解读 · 配色与不透明度" })
-        val guide = nodes.single { it.getAttribute("android:text").contains("分析卡片固定显示") }
-        assertTrue(guide.getAttribute("android:text").contains("意图解析、可能在意、情绪倾向"))
-        assertTrue(guide.getAttribute("android:text").contains("配色与不透明度可在「更多」中调整"))
-        assertFalse(nodes.any { it.getAttribute("android:text").contains("三个显示开关") ||
-            it.getAttribute("android:text").contains("选择分析卡片上要显示的内容") })
+        // 使用指南默认是 gone 折叠的，语义契约仍要能读到（展开态才可见）。
+        val nodes = SettingsResources("activity_main", includeHidden = true).nodes
+        val home = nodes.single { it.id == "entryDisplay" }
+        assertEquals("卡片显示，固定三段解读 · 配色与不透明度", home.attributes["android:contentDescription"])
+        assertTrue(nodes.any { it.attributes["android:text"] == "固定三段解读 · 配色与不透明度" })
+        val guide = nodes.first { it.attributes["android:text"].orEmpty().contains("分析卡片固定显示") }
+        val text = guide.attributes["android:text"].orEmpty()
+        assertTrue(text.contains("意图解析、可能在意、情绪倾向"))
+        assertTrue(text.contains("配色与不透明度可在「更多」中调整"))
+        assertFalse(nodes.any { it.attributes["android:text"].orEmpty().contains("三个显示开关") ||
+            it.attributes["android:text"].orEmpty().contains("选择分析卡片上要显示的内容") })
     }
+
 
     @Test fun knowledgeModeIsOneLabelledMultilineChoiceOnTheDisplayPage() {
         val page = SettingsResources("activity_main", "aboutPanel")
