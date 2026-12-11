@@ -1,8 +1,8 @@
 package dev.jev.wechatmood.report
 
-import android.app.job.JobScheduler
 import android.content.Context
 import android.os.Bundle
+import androidx.work.ForegroundInfo
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.memory.MemorySettings
@@ -84,7 +84,12 @@ internal object ReportJobs {
             if (run(ctx, owner)?.id != id) draft.dir.deleteRecursively()
             throw e
         }
-        old?.let { work(ctx, it).dir.deleteRecursively(); ReportNotifications.clear(ctx, it.id) }
+        old?.let {
+            ReportJobService.cancelRunning(it.id)
+            runCatching { ReportWorker.cancel(ctx, owner) }
+            work(ctx, it).dir.deleteRecursively()
+            ReportNotifications.clear(ctx, it.id)
+        }
         schedule(ctx, owner, run)
     }
 
@@ -95,7 +100,10 @@ internal object ReportJobs {
     private fun schedule(ctx: Context, owner: String, run: ReportRun) {
         if (run.count >= ReportAnalyzer.MIN_MESSAGES && run.destination.isBlank()) {
             fail(ctx, owner, run, MISSING_SETTINGS)
-        } else if (ReportJobService.schedule(ctx, owner, run, network = run.count >= ReportAnalyzer.MIN_MESSAGES && !work(ctx, run).result.isFile)) {
+        } else if (runCatching {
+            ReportWorker.enqueue(ctx, owner, run,
+                network = run.count >= ReportAnalyzer.MIN_MESSAGES && !work(ctx, run).result.isFile)
+        }.isSuccess) {
             MoodLog.i("REPORT_START stage=scheduled ticket=${run.id}")
             progress(ctx, owner, run)
         } else {
@@ -112,6 +120,7 @@ internal object ReportJobs {
         val run = old.copy(id = nextId(ctx), phase = ReportPhase.ACTIVE, reason = "",
             destination = old.destination.ifBlank { if (target.isConfigured) destination(target) else "" })
         register(ctx, owner, run)
+        runCatching { ReportWorker.cancel(ctx, owner) }
         ReportNotifications.clear(ctx, old.id)
         schedule(ctx, owner, run)
     }
@@ -120,7 +129,7 @@ internal object ReportJobs {
         val run = run(ctx, owner)?.takeIf { it.accepts(ticket) } ?: return
         save(ctx, owner, run.copy(phase = ReportPhase.CANCELLED))
         ReportJobService.cancelRunning(ticket)
-        ctx.getSystemService(JobScheduler::class.java).cancel(ticket)
+        runCatching { ReportWorker.cancel(ctx, owner) }
         ReportNotifications.clear(ctx, ticket)
         changed(ctx)
     }
@@ -128,9 +137,8 @@ internal object ReportJobs {
     @Synchronized fun status(ctx: Context, owner: String): Bundle {
         cleanOrphans(ctx)
         val current = run(ctx, owner)
-        if (current?.phase == ReportPhase.ACTIVE && !ReportJobService.isRunning(current.id) &&
-            ctx.getSystemService(JobScheduler::class.java).getPendingJob(current.id) == null) {
-            // Jobs survive process death. Re-arm an interrupted handoff or a non-persisted job after reboot.
+        if (current?.phase == ReportPhase.ACTIVE && !ReportJobService.isFallback(current.id)) {
+            // KEEP makes this idempotent and also re-arms a handoff after process death/reboot.
             schedule(ctx, owner, current)
         }
         val run = run(ctx, owner)
@@ -173,11 +181,16 @@ internal object ReportJobs {
         return when {
             run.phase == ReportPhase.FAILED -> "${run.reason} · 已完成 $done/$total 批"
             run.phase == ReportPhase.CANCELLED -> "已取消 · 已完成 $done/$total 批"
-            !ReportJobService.isRunning(run.id) -> "等待系统执行 · 已完成 $done/$total 批"
             draft.result.isFile -> "正在保存报告 · 已完成 $done/$total 批"
             done == total -> "正在综合各批结论 · 已完成 $done/$total 批"
             else -> "正在生成关系报告 ${done + 1}/$total"
         }
+    }
+
+    internal fun foregroundInfo(ctx: Context, owner: String, ticket: Int): ForegroundInfo {
+        val run = synchronized(this) { active(ctx, owner, ticket) }
+        val draft = work(ctx, run)
+        return ReportNotifications.foregroundInfo(ctx, owner, run, description(ctx, run), draft.completed(run.count))
     }
 
     @Synchronized fun progress(ctx: Context, owner: String, ticket: Int) {
@@ -199,7 +212,7 @@ internal object ReportJobs {
     private fun active(ctx: Context, owner: String, ticket: Int): ReportRun =
         run(ctx, owner)?.takeIf { it.accepts(ticket) } ?: throw CancellationException("任务已结束")
 
-    /** True asks JobScheduler to retry once connectivity or a system execution window returns. */
+    /** True asks WorkManager to retry once connectivity or a system execution window returns. */
     suspend fun execute(ctx: Context, owner: String, ticket: Int): Boolean {
         val run = synchronized(this) { active(ctx, owner, ticket) }
         val draft = work(ctx, run)

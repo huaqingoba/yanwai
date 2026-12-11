@@ -41,7 +41,9 @@ class SettingsProvider : ContentProvider() {
                         putAll(ReplyEnvironment.asBundle(ReplyEnvironment.snapshot(ctx)))
                     }
                 }
-                ReportJobBridge.START, ReportJobBridge.STATUS, ReportJobBridge.CANCEL, ReportJobBridge.RESUME, ReportJobBridge.OPEN ->
+                ReportJobBridge.REPORT_SUBMIT, ReportJobBridge.REPORT_PROGRESS, ReportJobBridge.REPORT_CANCEL,
+                ReportJobBridge.RESUME, ReportJobBridge.OPEN,
+                "relationship_report_start", "relationship_report_status", "relationship_report_cancel" ->
                     ReportJobBridge.dispatch(ctx, caller, requireNotNull(arg), method, requireNotNull(extras))
                 ReportBridge.SAVE -> ReportBridge.receive(ctx, requireNotNull(arg), requireNotNull(extras))
                 ReportBridge.HISTORY -> ReportBridge.history(ctx, requireNotNull(arg))

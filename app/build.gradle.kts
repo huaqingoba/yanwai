@@ -105,6 +105,7 @@ dependencies {
     implementation(libs.material)
     implementation(libs.coroutines.android)
     implementation(libs.okhttp)
+    implementation(libs.androidx.work.runtime.ktx)
 
     // DexKit 要在微信进程里运行时读 dex，所以是 implementation
     implementation(libs.dexkit)

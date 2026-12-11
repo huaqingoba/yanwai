@@ -79,6 +79,18 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
     fun press(range: ReportRange, history: ReportHistory? = null, onAccepted: () -> Unit = {}) {
         if (!visible()) { Toast.makeText(activity, "报告面板已关闭，请重新打开", Toast.LENGTH_SHORT).show(); return }
         if (controls?.isShowing == true) { Toast.makeText(activity, "报告操作进行中，请先关闭提示", Toast.LENGTH_SHORT).show(); return }
+        // The drawer can be opened from a stale host screen. A click always gets one fresh
+        // report_progress read before deciding whether this is idle, running, failed or done.
+        scope.launch {
+            runCatching {
+                state = withContext(Dispatchers.IO) { ReportJobBridge.call(activity, owner, ReportJobBridge.REPORT_PROGRESS) }
+                statusListener?.invoke(state)
+            }
+            if (visible() && controls?.isShowing != true) showPress(range, history, onAccepted)
+        }
+    }
+
+    private fun showPress(range: ReportRange, history: ReportHistory?, onAccepted: () -> Unit) {
         val ticket = state.getInt("ticket")
         fun submit() {
             submitting = true
@@ -124,7 +136,8 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
     }
 
     private fun detail(status: Bundle) = status.getString("detail").orEmpty() +
-        if (status.getBoolean("notifications", true)) "" else "\n可在言外的关系报告列表开启结果通知。"
+        (if (status.getBoolean("fallback")) "\n后台执行受限，请保持微信在前台" else "") +
+        (if (status.getBoolean("notifications", true)) "" else "\n可在言外的关系报告列表开启结果通知。")
 
     fun dismiss() { controls?.dismiss() }
 

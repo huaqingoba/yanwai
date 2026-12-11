@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.work.ForegroundInfo
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.ui.ReportListActivity
@@ -49,14 +50,28 @@ internal object ReportNotifications {
 
     fun progress(ctx: Context, owner: String, run: ReportRun, stage: String, done: Int) {
         post(ctx, PROGRESS, run) {
-            val cancel = Intent(ctx, ReportCancelReceiver::class.java)
-                .setData(Uri.fromParts("yanwai-report-cancel", run.id.toString(), null))
-                .putExtra("owner", owner).putExtra("ticket", run.id)
+            val cancel = cancelIntent(ctx, owner, run)
             setContentTitle(stage).setContentText("${run.contact} · ${run.count} 条")
             setOngoing(true).setProgress(ReportWork.batchCount(run.count), done, false)
             addAction(Notification.Action.Builder(null, "取消", PendingIntent.getBroadcast(ctx, run.id, cancel, FLAGS)).build())
         }
     }
+
+    /** The WorkManager foreground service uses the same progress notification as the module app. */
+    fun foregroundInfo(ctx: Context, owner: String, run: ReportRun, stage: String, done: Int): ForegroundInfo {
+        channels(ctx)
+        val notification = Notification.Builder(ctx, PROGRESS).setSmallIcon(R.drawable.ic_analysis)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true)
+            .setContentTitle(stage).setContentText("${run.contact} · ${run.count} 条")
+            .setOngoing(true).setProgress(ReportWork.batchCount(run.count), done, false)
+            .addAction(Notification.Action.Builder(null, "取消", PendingIntent.getBroadcast(
+                ctx, run.id, cancelIntent(ctx, owner, run), FLAGS)).build()).build()
+        return ForegroundInfo(run.id, notification)
+    }
+
+    private fun cancelIntent(ctx: Context, owner: String, run: ReportRun) = Intent(ctx, ReportCancelReceiver::class.java)
+        .setData(Uri.fromParts("yanwai-report-cancel", run.id.toString(), null))
+        .putExtra("owner", owner).putExtra("ticket", run.id)
 
     fun complete(ctx: Context, run: ReportRun, id: ReportId) {
         clear(ctx, run.id)
