@@ -21,7 +21,7 @@
                     <TextView style="@style/Yanwai.Section" android:text="聊天里可以做什么" />
                     <TextView style="@style/Yanwai.Body" android:text="自动分析：打开「＋」横条左侧「分析」，每个聊天单独记住开关，默认关闭。\n\n单条解读：长按对方消息，选择「翻译意图」，无需打开自动分析。\n\n回复与话题：展开「＋」点「帮我回 · 找话题」横条；也可长按横条左侧「分析」，选择「帮我回 / 上次建议」。选择对方身份和参考条数，再点「生成回复」或「找找话题」。生成后复制、自行粘贴发送。\n\n对方背景：在「帮我回」面板填写对方经历、偏好等长期信息；群聊不提供此项。" />
                     <TextView style="@style/Yanwai.Section" android:text="消息与参考范围" />
-                    <TextView style="@style/Yanwai.Body" android:text="支持文字与微信语音转写。回复可选参考条数或自定义上限，以实际读到的内容为准；图片等其他媒体不参与理解。语音转写可能联网。\n\n分析卡片的三个显示开关在「更多」中调整，切换立即保存，不重新请求模型。" />
+                    <TextView style="@style/Yanwai.Body" android:text="支持文字与微信语音转写。回复可选参考条数或自定义上限，以实际读到的内容为准；图片等其他媒体不参与理解。语音转写可能联网。\n\n分析卡片固定显示「意图解析、可能在意、情绪倾向」三段。配色与不透明度可在「更多」中调整，立即保存并预览，不重新请求模型。" />
                 </LinearLayout>
                 <LinearLayout android:id="@+id/entryAnalysis" style="@style/Yanwai.Entry" android:layout_marginTop="16dp" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="聊天分析，情绪判断 · 单条解读 · 自动分析" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
@@ -39,10 +39,10 @@
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
                 </LinearLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
-                <LinearLayout android:id="@+id/entryDisplay" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="卡片显示，选择分析卡片上要显示的内容" android:importantForAccessibility="yes">
+                <LinearLayout android:id="@+id/entryDisplay" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="卡片显示，固定三段解读 · 配色与不透明度" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
                         <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="卡片显示" />
-                        <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="选择分析卡片上要显示的内容" />
+                        <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="固定三段解读 · 配色与不透明度" />
                     </LinearLayout>
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
                 </LinearLayout>
@@ -132,11 +132,8 @@
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAllModels" style="@style/Yanwai.Button.Outline" android:text="模型配置" app:icon="@drawable/ic_settings" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openReports" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="关系报告" />
                 <TextView style="@style/Yanwai.Section" android:text="分析卡片显示" android:layout_marginTop="20dp" />
-                <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/showIntent" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="显示意图解析" android:saveEnabled="false" />
-                <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/showConcern" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="显示可能在意" android:saveEnabled="false" />
-                <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/showTone" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="显示情绪倾向" android:saveEnabled="false" />
-                <TextView android:id="@+id/cardDisplayStatus" style="@style/Yanwai.Caption" android:text="切换立即保存，不重新分析。" android:accessibilityLiveRegion="polite" />
-                <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="只影响智能分析的三项解读；情绪指标和失败提示始终保留。" />
+                <TextView android:id="@+id/showIntent" style="@style/Yanwai.Body" android:text="意图解析、可能在意、情绪倾向三段固定显示。" />
+                <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="卡片也会显示情绪指标；分析失败时可点击卡片重试。" />
                 <com.google.android.material.textfield.TextInputLayout style="@style/Widget.MaterialComponents.TextInputLayout.OutlinedBox.ExposedDropdownMenu" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="卡片配色">
                     <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/cardPalette" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:saveEnabled="false" />
                 </com.google.android.material.textfield.TextInputLayout>

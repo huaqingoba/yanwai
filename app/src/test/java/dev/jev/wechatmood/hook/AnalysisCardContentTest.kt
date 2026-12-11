@@ -9,20 +9,33 @@ class AnalysisCardContentTest {
     private val full = Mood("智能分析", 0.0, 0, "", "${JevProtocol.header}\n情绪：平静 80%\n智能分析\n意图解析：说明安排\n可能在意：时间\n情绪倾向：平和\n仅供参考",
         emotions = mapOf("平静" to 0.8))
 
-    @Test fun `all legacy switch combinations retain the fixed schema without modifying cached fields`() {
+    @Test fun `cards always show all three sections without modifying cached fields`() {
         val payload = CachedAnalysisResult(full, "evidence").encode()
         val restored = CachedAnalysisResult.decode(payload).mood
-        for (intent in listOf(false, true)) for (concern in listOf(false, true)) for (tone in listOf(false, true)) {
-            val lines = AnalysisCardContent.lines(restored, CardDisplaySettings(intent, concern, tone))
-            val text = lines.joinToString("\n") { it.text }
-            assertEquals(listOf("智能分析", "意图解析：说明安排", "可能在意：时间", "情绪倾向：平和"), lines.drop(1).map { it.text })
-            assertTrue(lines.first().emotion)
-            assertFalse(text.contains("yanwai")); assertFalse(text.contains("仅供参考"))
-            assertFalse(lines.drop(1).any { it.text.isEmpty() })
-            assertEquals(100, restored.distribution.sumOf { it.percent })
-        }
+        val lines = AnalysisCardContent.lines(restored, CardDisplaySettings())
+        val text = lines.joinToString("\n") { it.text }
+        assertEquals(listOf("智能分析", "意图解析：说明安排", "可能在意：时间", "情绪倾向：平和"), lines.drop(1).map { it.text })
+        assertEquals(listOf("意图解析：", "可能在意：", "情绪倾向："), lines.drop(2).map { it.label })
+        assertTrue(lines.first().emotion)
+        assertFalse(text.contains("yanwai")); assertFalse(text.contains("仅供参考"))
+        assertFalse(lines.drop(1).any { it.text.isEmpty() })
+        assertEquals(100, restored.distribution.sumOf { it.percent })
         assertEquals(payload, CachedAnalysisResult(restored, "evidence").encode())
         assertEquals(full.detail, restored.detail)
+    }
+
+    @Test fun `stored false flags remain readable and cannot hide any fixed section`() {
+        val stored = mapOf(CardDisplaySettings.KEY_INTENT to false,
+            CardDisplaySettings.KEY_CONCERN to false, CardDisplaySettings.KEY_TONE to false)
+        val legacy = CardDisplaySettings.load(stored::get)
+        assertEquals(CardDisplaySettings(false, false, false), legacy)
+        assertEquals(AnalysisCardContent.lines(full, CardDisplaySettings()), AnalysisCardContent.lines(full, legacy))
+    }
+
+    @Test fun `incomplete results retain three explicit fallback sections`() {
+        val lines = AnalysisCardContent.lines(Mood("不明确", 0.0, 0, ""), CardDisplaySettings())
+        assertEquals(listOf("意图解析：信息不足，无法判断意图。", "可能在意：信息不足，无法判断在意的点。",
+            "情绪倾向：信息不足，无法判断文字情绪。"), lines.drop(2).map { it.text })
     }
 
     @Test fun `missing and reordered emotion nodes cannot remove the probability row`() {

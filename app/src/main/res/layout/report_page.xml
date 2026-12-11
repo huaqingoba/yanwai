@@ -12,33 +12,45 @@
         android:minHeight="56dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:paddingStart="16dp"
+        android:paddingStart="8dp"
         android:paddingEnd="8dp"
         android:background="@color/page_background">
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/back"
+            style="@style/Yanwai.ReportAction"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:maxWidth="96dp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:text="‹ 返回" />
 
         <TextView
             android:id="@+id/heading"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:layout_marginHorizontal="8dp"
             android:paddingVertical="8dp"
             android:accessibilityHeading="true"
             android:textStyle="bold"
-            android:maxLines="2"
+            android:singleLine="true"
             android:ellipsize="end"
             android:textSize="16sp"
+            android:text="关系报告"
             android:textColor="@color/text_primary" />
 
         <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/save"
             style="@style/Yanwai.ReportAction"
-            android:text="保存"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:maxWidth="144dp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:text="保存到下载"
             android:visibility="gone" />
-
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/back"
-            style="@style/Yanwai.ReportAction"
-            android:text="返回" />
     </LinearLayout>
 
     <FrameLayout

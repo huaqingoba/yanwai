@@ -40,6 +40,10 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class ReportViewActivity : AppCompatActivity() {
     private lateinit var binding: ReportPageBinding
@@ -57,7 +61,6 @@ class ReportViewActivity : AppCompatActivity() {
         binding = ReportPageBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.contentArea.setBackgroundColor(getColor(R.color.report_background))
-        binding.heading.text = title
         binding.save.visibility = View.VISIBLE
         binding.save.isEnabled = false
         binding.back.setOnClickListener { finish() }
@@ -85,8 +88,7 @@ class ReportViewActivity : AppCompatActivity() {
                 val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
                 val (contactTime, html) = withContext(Dispatchers.IO) { ReportStore.forDisplay(filesDir, id, dark) }
                 title = contactTime
-                binding.heading.text = title
-                showHtml(id, html)
+                showHtml(id, reportReaderHtml(html, id.stamp))
                 download.saving.observe(this@ReportViewActivity) { binding.save.isEnabled = !it }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -177,6 +179,15 @@ class ReportViewActivity : AppCompatActivity() {
         internal fun intent(context: Context, id: ReportId): Intent = Intent(context, ReportViewActivity::class.java)
             .setData(Uri.Builder().scheme(SCHEME).authority(id.talkerHash).appendPath(id.stamp.toString()).build())
     }
+}
+
+/** Keep the generation time visible to the second in the body of the reader. */
+internal fun reportReaderHtml(html: String, stamp: Long): String {
+    val instant = Instant.ofEpochMilli(stamp)
+    val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+        .format(instant.atZone(ZoneId.systemDefault()))
+    val generated = Regex("""(<time datetime="${Regex.escape(instant.toString())}">生成于 )[^<]*(</time>)""")
+    return generated.replace(html) { it.groupValues[1] + time + it.groupValues[2] }
 }
 
 /** Retain a user-initiated copy across rotation, including its final path or error toast. */
