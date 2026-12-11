@@ -199,7 +199,11 @@ object ModulePrefs {
     val exploreMode get() = session.current?.exploreMode == true
     val apiKey get() = session.current?.api?.apiKey.orEmpty()
     fun apiSettings(): ApiSettings = session.current?.api ?: ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "")
-    fun isChatEnabled(talker: String?) = conversations?.isEnabled(talker) == true
+    fun isChatEnabled(talker: String?) = conversations?.isEnabled(
+        dev.jev.wechatmood.hook.MessageSniffer.analysisAccount(talker), talker) == true
+    fun chatNeedsMigration(talker: String?) = conversations?.needsMigration(
+        dev.jev.wechatmood.hook.MessageSniffer.analysisAccount(talker), talker) == true
+    private fun isChatEnabled(input: AnalysisInput) = conversations?.isEnabled(input.accountScope, input.talker) == true
     fun canAnalyze(talker: String?) = isChatEnabled(talker) && session.current?.canAnalyze == true
     private fun scoped(input: AnalysisInput): AnalysisInput {
         val account = dev.jev.wechatmood.hook.ReplyDatabaseHistory.accountScope(input)
@@ -227,20 +231,21 @@ object ModulePrefs {
         }
         val selected = manualAnalysis.selectedInput(current)?.copy(background = current.background, backgroundReady = current.backgroundReady,
             settingsFingerprint = current.settingsFingerprint)
-        return selected ?: if (isChatEnabled(current.talker)) analysisSnapshots.resolve(current) else current
+        return selected ?: if (isChatEnabled(current)) analysisSnapshots.resolve(current) else current
     }
     fun shouldDisplay(input: AnalysisInput): Boolean =
         input.accountScope == dev.jev.wechatmood.hook.ReplyDatabaseHistory.accountScope(input) &&
-            manualAnalysis.allows(input, isChatEnabled(input.talker))
+            manualAnalysis.allows(input, isChatEnabled(input))
     fun canAnalyze(input: AnalysisInput): Boolean = input.backgroundReady && backgroundCurrent(input) && !input.accountScope.startsWith("pending:") &&
         shouldDisplay(input) && session.current?.canAnalyze == true
     fun selectMessage(input: AnalysisInput): Boolean = manualAnalysis.select(scoped(input))
     fun hideMessage(input: AnalysisInput): Boolean = manualAnalysis.hide(input)
     fun setChatEnabled(talker: String?, value: Boolean): Boolean = runCatching {
-        val saved = conversations?.setEnabled(talker, value) == true
+        val account = dev.jev.wechatmood.hook.MessageSniffer.analysisAccount(talker)
+        val saved = conversations?.setEnabled(account, talker, value) == true
         // Only an explicit, successfully saved switch-off resets this chat's manual choices.
         if (saved && !value && talker != null) {
-            manualAnalysis.clearConversation(talker)
+            manualAnalysis.clearConversation(account, talker)
             // Keep completed evidence/results. Disabling is not an instruction to re-analyze.
         }
         saved

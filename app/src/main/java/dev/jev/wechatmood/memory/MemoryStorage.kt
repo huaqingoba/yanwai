@@ -10,6 +10,51 @@ import dev.jev.wechatmood.reply.ReplyContactKey
 import dev.jev.wechatmood.reply.ReplyContext
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import java.util.UUID
+
+/** Uses the persisted global consent epoch plus a process-local generation for each track. */
+internal class MemoryTaskGate {
+    data class Ticket(val key: String, val track: LearningTrack, val since: Long, val generation: String)
+    private var globalGeneration = UUID.randomUUID()
+    private val generations = mutableMapOf<String, Long>()
+    private val jobs = mutableMapOf<String, MutableSet<Job>>()
+    private fun id(key: String, track: LearningTrack) = "$key:${track.name}"
+
+    @Synchronized fun generation(key: String, track: LearningTrack) =
+        "$globalGeneration/${generations[id(key, track)] ?: 0L}"
+
+    @Synchronized fun begin(key: String, track: LearningTrack, since: Long, job: Job? = null): Ticket {
+        check(since > 0) { "整理已禁用：请先打开「口吻与档案」总开关。关闭后仍可查看已有结果。" }
+        job?.let { jobs.getOrPut(id(key, track)) { mutableSetOf() }.add(it) }
+        return Ticket(key, track, since, generation(key, track))
+    }
+
+    @Synchronized fun requireCurrent(ticket: Ticket, since: Long) {
+        if (since <= 0 || ticket.since != since || ticket.generation != generation(ticket.key, ticket.track))
+            throw CancellationException("整理授权已撤销或记录已清空")
+    }
+
+    @Synchronized fun finish(key: String, track: LearningTrack, job: Job) {
+        val id = id(key, track)
+        jobs[id]?.let { if (it.remove(job) && it.isEmpty()) jobs.remove(id) }
+    }
+
+    @Synchronized fun revoke(key: String, track: LearningTrack) {
+        val id = id(key, track)
+        generations[id] = (generations[id] ?: 0L) + 1
+        jobs.remove(id)?.toList()?.forEach { it.cancel() }
+    }
+
+    @Synchronized fun revokeAll() {
+        globalGeneration = UUID.randomUUID()
+        generations.clear()
+        val active = jobs.values.flatMap { it.toList() }
+        jobs.clear()
+        active.forEach { it.cancel() }
+    }
+}
 
 /** All read-modify-write operations on contact documents use the same lock in the module process. */
 object MemoryStorage {
@@ -19,6 +64,7 @@ object MemoryStorage {
     private const val LAST_EPOCH = "contact_learning_epoch"
     private const val LEGACY_CAPTURE = "captureSince"
     private const val PREVIEW_AFTER_TIDY = "preview_after_tidy"
+    internal val taskGate = MemoryTaskGate()
     private var backend: MemoryBackend? = null
     fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     private fun storage(ctx: Context): MemoryBackend = backend ?: run {
@@ -37,6 +83,14 @@ object MemoryStorage {
         storage(ctx).summaries(track)
     internal fun since(ctx: Context): Long { migrateIfNeeded(ctx); return prefs(ctx).getLong(SINCE, 0) }
     fun enabled(ctx: Context) = since(ctx) > 0
+    @Synchronized internal fun beginStyleStudy(ctx: Context, key: String, job: Job): MemoryTaskGate.Ticket =
+        taskGate.begin(key, LearningTrack.STYLE, since(ctx), job)
+
+    /** The check and the protected read/write share the same lock as disable/clear. */
+    @Synchronized internal fun <T> withAuthorization(ctx: Context, ticket: MemoryTaskGate.Ticket, block: () -> T): T {
+        taskGate.requireCurrent(ticket, since(ctx))
+        return block()
+    }
     fun previewAfterTidy(ctx: Context): Boolean { migrateIfNeeded(ctx); return prefs(ctx).getBoolean(PREVIEW_AFTER_TIDY, true) }
 
     @Synchronized fun setPreviewAfterTidy(ctx: Context, value: Boolean) {
@@ -232,7 +286,7 @@ object MemoryStorage {
         clearTrack(row, track)
         save(ctx, key, row)
         // 正在跑的整理任务会回写同一份文档，清空后必须先让它们停下。
-        ContactLearning.trackCleared(key, track)
+        ContactLearning.trackCleared(ctx, key, track)
         if (track == LearningTrack.PROFILE) MemoryImages.prune(ctx, key, ConversationQueue())
     }
 

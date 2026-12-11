@@ -554,6 +554,20 @@ object MessageSniffer {
             adapterStatus + adapters.sorted().joinToString("|"), analysisState)
     }
 
+    /** Re-read a live visible anchor for switch reads/writes; never reuse another screen's account. */
+    fun analysisAccount(talker: String?): String? {
+        if (talker == null) return null
+        val activity = active.get() ?: return null
+        val scope = chatNodes(activity.window.decorView)
+        val rows = records(scope)
+        if (scope.isEmpty() || conversation(activity, scope, rows) != talker) return null
+        val anchor = rows.mapNotNull { it.second.input }.filter { it.talker == talker }.maxByOrNull { it.createdAt }
+            ?: latestIncoming(scope, rows, talker) ?: return null
+        return ReplyDatabaseHistory.accountScope(anchor).takeIf {
+            dev.jev.wechatmood.core.ConversationSwitches.storageKey(it, talker) != null
+        }
+    }
+
     private fun conversation(activity: Activity, scope: List<View>, records: List<Pair<View, BoundMessage>>): String? {
         val footer = scope.firstOrNull { it.javaClass.name == "com.tencent.mm.pluginsdk.ui.chat.ChatFooter" }
         val footerTalker = footer?.let {

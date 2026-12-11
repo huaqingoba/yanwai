@@ -24,7 +24,6 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.UUID
 
 enum class LearningTrack(
     val thresholdKey: String,
@@ -50,7 +49,6 @@ object ContactLearning {
     // One worker per track. A manual-only run can also receive an independent automatic trigger.
     private class Run(val job: Job, var allowAutomatic: Boolean, var inFlight: ContactBatch? = null)
     private val runs = mutableMapOf<String, Run>()
-    private var historyGeneration = UUID.randomUUID()
     private const val SHARED_THRESHOLD = "shared_learn_threshold"
 
     private fun SharedPreferences.thresholdValue(key: String) =
@@ -97,16 +95,17 @@ object ContactLearning {
 
     // Called under the MemoryStorage lock after opt-out reaches disk.
     internal fun cancelAll(ctx: Context) {
-        historyGeneration = UUID.randomUUID()
+        MemoryStorage.taskGate.revokeAll()
         val active = runs.values.map { it.job }
         runs.clear()
         active.forEach { it.cancel() }
         ContactRecoveryJob.disarm(ctx)
     }
 
-    internal fun trackCleared(key: String, track: LearningTrack) {
-        historyGeneration = UUID.randomUUID()
+    internal fun trackCleared(ctx: Context, key: String, track: LearningTrack) {
+        MemoryStorage.taskGate.revoke(key, track)
         runs.remove(jobKey(key, track))?.job?.cancel()
+        refreshRecovery(ctx)
     }
 
     internal suspend fun recover(ctx: Context) {
@@ -118,17 +117,24 @@ object ContactLearning {
             active.forEach { it.cancel() }
             throw cancelled
         }
-        synchronized(MemoryStorage) {
+        synchronized(MemoryStorage) { refreshRecovery(ctx) }
+    }
+
+    /** A shared wakeup belongs to all contacts and tracks, even while one item is being cleared. */
+    private fun refreshRecovery(ctx: Context) {
+        ContactRecoveryJob.reconcile(ctx) {
             val global = MemoryStorage.since(ctx)
-            val more = MemoryStorage.contactKeys(ctx).any { key ->
+            global > 0 && (runs.isNotEmpty() || MemoryStorage.contactKeys(ctx).any { key ->
                 val row = MemoryStorage.row(ctx, key) ?: return@any false
                 LearningTrack.entries.any { track ->
                     hasWork(track, global, row, ConversationQueue.read(row.optJSONObject(track.queueField)), threshold(ctx, track))
                 }
-            }
-            if (!more) ContactRecoveryJob.disarm(ctx)
+            })
         }
     }
+
+    private fun historyEpoch(since: Long, key: String, track: LearningTrack) =
+        "$since/${MemoryStorage.taskGate.generation(key, track)}"
 
     fun dispatch(ctx: Context, uid: Int, method: String, account: String?, extras: Bundle?): Bundle =
         synchronized(MemoryStorage) {
@@ -275,6 +281,7 @@ object ContactLearning {
             }
         }
         startIfReady(ctx.applicationContext, key, track, global, row)
+        refreshRecovery(ctx)
     }
 
     fun flush(ctx: Context, key: String, track: LearningTrack = LearningTrack.PROFILE) = synchronized(MemoryStorage) {
@@ -329,7 +336,7 @@ object ContactLearning {
         if (since == 0L) return@synchronized Bundle().apply {
             putBoolean("busy", false); putString("reason", "「口吻与档案」总开关未开启")
         }
-        progressStatus(key, track, MemoryStorage.row(ctx, key) ?: JSONObject(), "$since/$historyGeneration")
+        progressStatus(key, track, MemoryStorage.row(ctx, key) ?: JSONObject(), historyEpoch(since, key, track))
     }
 
     private fun progressStatus(key: String, track: LearningTrack, row: JSONObject, epoch: String): Bundle {
@@ -384,7 +391,7 @@ object ContactLearning {
             return@synchronized flushResult(false, "整理条数无效")
         val since = MemoryStorage.since(ctx)
         if (since == 0L) return@synchronized flushResult(false, "总开关未开启")
-        val epoch = "$since/$historyGeneration"
+        val epoch = historyEpoch(since, key, track)
         if (listOf("historyEpoch", "menuEpoch").any { args.containsKey(it) && args.getString(it) != epoch })
             return@synchronized flushResult(false, "整理状态已变化，请重新选择条数")
         val id = jobKey(key, track)
@@ -654,10 +661,11 @@ object ContactLearning {
             ProfileTidyPreview.begin(row, enabled = true, allowAutomatic = allowAutomatic)
             MemoryStorage.save(ctx, key, row)
         }
+        val authorization = MemoryStorage.taskGate.begin(key, track, since)
         val job = worker.launch(start = CoroutineStart.LAZY) {
             var drained = false
             try {
-                drain(ctx, key, track, since)
+                drain(ctx, key, track, since, authorization)
                 drained = true
             } catch (e: CancellationException) {
                 synchronized(MemoryStorage) {
@@ -701,6 +709,7 @@ object ContactLearning {
                                 startIfReady(ctx, key, track, since, latest, allowAutomatic = active.allowAutomatic, startFull = true)
                             }
                         }
+                        refreshRecovery(ctx)
                     }
                 }
             }
@@ -783,11 +792,14 @@ object ContactLearning {
         }
     }
 
-    private suspend fun drain(ctx: Context, key: String, track: LearningTrack, since: Long) {
+    private suspend fun drain(ctx: Context, key: String, track: LearningTrack, since: Long,
+        authorization: MemoryTaskGate.Ticket) {
         var skippedInRun = false
         val id = jobKey(key, track)
         val job = currentCoroutineContext()[Job]
         while (true) {
+            currentCoroutineContext().ensureActive()
+            MemoryStorage.withAuthorization(ctx, authorization) { Unit }
             if (!loadWindow(ctx, key, id, track, since, job)) return
             val task = synchronized(MemoryStorage) {
                 val active = runs[id] ?: return
@@ -827,9 +839,12 @@ object ContactLearning {
                         throw MemoryRequestFailure("本批有消息无法读取完整原文")
                 }
                 skippedImages = track == LearningTrack.PROFILE && skipImages && request.batch.messages().any { it.image != null }
+                currentCoroutineContext().ensureActive()
+                MemoryStorage.withAuthorization(ctx, authorization) { check(runs[id]?.job === job) }
                 val insights = ConversationBatchProtocol.extract(ReplyHttpClient(), config, request, task.known, track,
                     singleAttempt = task.batch.manualSelection, onRetry = { number ->
                         synchronized(MemoryStorage) {
+                            MemoryStorage.taskGate.requireCurrent(authorization, MemoryStorage.since(ctx))
                             if (runs[id]?.inFlight === task.batch && MemoryStorage.since(ctx) == since) {
                                 learningRow(ctx, key, track)?.let { latest ->
                                     TidyProgress.retrying(latest, track, number)
@@ -855,7 +870,8 @@ object ContactLearning {
             }
             synchronized(MemoryStorage) {
                 val active = runs[id] ?: return
-                if (MemoryStorage.since(ctx) != since || active.inFlight !== task.batch) return
+                if (MemoryStorage.since(ctx) != since || active.job !== job || active.inFlight !== task.batch) return
+                MemoryStorage.taskGate.requireCurrent(authorization, MemoryStorage.since(ctx))
                 active.inFlight = null
                 val row = learningRow(ctx, key, track) ?: return
                 val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
