@@ -58,13 +58,44 @@ class SettingsLayoutTest {
         }
     }
 
-    @Test fun cardDisplayControlsHaveOneHomeOutsideModelForms() {
+    @Test fun fixedCardContentsHaveOneExplanationAndNoDisplaySwitches() {
         val controls = listOf("showIntent", "showConcern", "showTone")
+        val main = elements("activity_main")
         val modelForms = elements("intent_settings") + elements("reply_settings")
         assertFalse(modelForms.any { it.getAttribute("android:id").removePrefix("@+id/") in controls })
-        controls.forEach { id ->
-            assertEquals(1, elements("activity_main").count { it.getAttribute("android:id") == "@+id/$id" })
-        }
+        assertFalse((main + modelForms).any {
+            it.getAttribute("android:id").removePrefix("@+id/") in controls && it.tagName.endsWith("Switch")
+        })
+        // Keep the existing home-entry scroll anchor as plain, non-interactive content.
+        val explanation = main.single { it.getAttribute("android:id") == "@+id/showIntent" }
+        assertEquals("TextView", explanation.tagName)
+        assertEquals("意图解析、可能在意、情绪倾向三段固定显示。", explanation.getAttribute("android:text"))
+        assertEquals("@+id/aboutPanel", (explanation.parentNode as Element).getAttribute("android:id"))
+        assertFalse(explanation.hasAttribute("android:clickable"))
+        assertFalse(explanation.hasAttribute("android:checkable"))
+        assertFalse(main.any { it.getAttribute("android:id") in listOf("@+id/showConcern", "@+id/showTone", "@+id/cardDisplayStatus") })
+    }
+
+    @Test fun cardContentsHaveNoSettingsListenersOrWrites() {
+        val activity = File("src/main/java/dev/jev/wechatmood/MainActivity.kt").readText()
+        assertFalse(activity.contains("CardDisplaySettings"))
+        assertFalse(activity.contains("binding.showConcern"))
+        assertFalse(activity.contains("binding.showTone"))
+        assertFalse(activity.contains("binding.cardDisplayStatus"))
+        assertEquals(1, Regex("binding\\.showIntent\\b").findAll(activity).count())
+        assertTrue(activity.contains("scrollTo(binding.showIntent)"))
+    }
+
+    @Test fun homeAndGuideDescribeFixedContentAndKeepAppearanceControlsDiscoverable() {
+        val nodes = elements("activity_main")
+        val home = nodes.single { it.getAttribute("android:id") == "@+id/entryDisplay" }
+        assertEquals("卡片显示，固定三段解读 · 配色与不透明度", home.getAttribute("android:contentDescription"))
+        assertTrue(nodes.any { it.getAttribute("android:text") == "固定三段解读 · 配色与不透明度" })
+        val guide = nodes.single { it.getAttribute("android:text").contains("分析卡片固定显示") }
+        assertTrue(guide.getAttribute("android:text").contains("意图解析、可能在意、情绪倾向"))
+        assertTrue(guide.getAttribute("android:text").contains("配色与不透明度可在「更多」中调整"))
+        assertFalse(nodes.any { it.getAttribute("android:text").contains("三个显示开关") ||
+            it.getAttribute("android:text").contains("选择分析卡片上要显示的内容") })
     }
 
     @Test fun knowledgeModeHasOneGlobalDropdownWithItsExplanationOnTheCardDisplayPage() {

@@ -598,25 +598,6 @@ class MainActivity : AppCompatActivity() {
                 if (saved) "已保存，聊天卡片已更新。" else "保存失败，请重试。",
                 if (saved) R.color.status_success else R.color.status_error)
         }
-        listOf(binding.showIntent to dev.jev.wechatmood.core.CardDisplaySettings.KEY_INTENT,
-            binding.showConcern to dev.jev.wechatmood.core.CardDisplaySettings.KEY_CONCERN,
-            binding.showTone to dev.jev.wechatmood.core.CardDisplaySettings.KEY_TONE).forEach { (toggle, key) ->
-            toggle.isChecked = prefs.getBoolean(key, true)
-            ViewCompat.setStateDescription(toggle, if (toggle.isChecked) "显示" else "隐藏")
-            var restoring = false
-            toggle.setOnCheckedChangeListener { _, enabled ->
-                if (!restoring) {
-                    val saved = SettingsProvider.save(this) { putBoolean(key, enabled) }
-                    if (saved) ModulePrefs.reload(force = true) else {
-                        restoring = true; toggle.isChecked = prefs.getBoolean(key, true); restoring = false
-                    }
-                    ViewCompat.setStateDescription(toggle, if (toggle.isChecked) "显示" else "隐藏")
-                    SettingsStatus.show(binding.cardDisplayStatus,
-                        if (saved) "已保存，返回聊天即可查看。" else "保存失败，请重试。",
-                        if (saved) R.color.status_success else R.color.status_error)
-                }
-            }
-        }
     }
 
     private fun tintStatus(view: TextView, tone: StatusTone) {

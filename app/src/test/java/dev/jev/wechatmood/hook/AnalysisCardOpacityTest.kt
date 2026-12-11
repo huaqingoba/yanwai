@@ -47,7 +47,7 @@ class AnalysisCardOpacityTest {
 
     @Test fun `slider pushes alpha to visible cards without rendering content or requesting a new frame`() {
         val activity = source("MainActivity").substringAfter("binding.cardOpacity.setOnSeekBarChangeListener(")
-            .substringBefore("listOf(binding.showIntent")
+            .substringBefore("binding.cardPalette.setSimpleItems(")
         assertTrue(activity.contains("override fun onProgressChanged("))
         assertTrue(activity.contains("if (!fromUser) return"))
         assertTrue(activity.contains("edit.change(progress)"))

@@ -27,7 +27,7 @@ import kotlinx.coroutines.*
 /** All management runs in the module app; host callers cannot enumerate contact profiles. */
 class ReplyRoleManagerUi(private val activity: AppCompatActivity, private val binding: RoleManagerBinding,
     private val scope: CoroutineScope, private val reveal: (View) -> Unit) {
-    private var records = emptyList<ReplyRole>()
+    private var records: List<ReplyRole>? = null
     private var editing: ReplyRole? = null
     private var busy = false
     private var load: Job? = null
@@ -61,6 +61,7 @@ class ReplyRoleManagerUi(private val activity: AppCompatActivity, private val bi
     fun onShown() {
         if (busy) return
         load?.cancel()
+        records = null
         load = scope.launch {
             binding.roleProgress.visibility = View.VISIBLE
             try {
@@ -123,16 +124,12 @@ class ReplyRoleManagerUi(private val activity: AppCompatActivity, private val bi
         binding.roleProgress.visibility = if (value) View.VISIBLE else View.GONE
     }
     private fun render() {
+        val content = replyRoleListContent(records, binding.searchRoles.text.toString()) ?: return
+        binding.searchRolesLayout.visibility = if (content.searchVisible) View.VISIBLE else View.GONE
         binding.roleList.removeAllViews()
-        val query = binding.searchRoles.text.toString().trim()
-        val visible = records.filter { query.isEmpty() || it.name.contains(query, true) || it.background.contains(query, true) }
-        SettingsStatus.show(binding.roleStatus, when {
-            records.isEmpty() -> "还没有角色，点击上方添加。"
-            visible.isEmpty() -> "没有找到匹配的角色。"
-            else -> "共 ${visible.size} 个角色"
-        })
+        SettingsStatus.show(binding.roleStatus, content.status)
         listOf(false, true).forEach { fromContact ->
-            val group = visible.filter { it.fromContact == fromContact }
+            val group = content.roles.filter { it.fromContact == fromContact }
             if (group.isNotEmpty()) {
                 binding.roleList.addView(label(if (fromContact) "聊天中保存" else "我的角色", 16f, R.color.text_primary).apply {
                     setPadding(0, dp(16), 0, dp(8))
@@ -173,4 +170,18 @@ class ReplyRoleManagerUi(private val activity: AppCompatActivity, private val bi
         this.text = text; textSize = size; setTextColor(ContextCompat.getColor(activity, color)); isSaveEnabled = false
     }
     private fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
+}
+
+/** A missing snapshot is loading or failed, never a confirmed empty role library. */
+internal data class ReplyRoleListContent(val roles: List<ReplyRole>, val searchVisible: Boolean, val status: String)
+
+internal fun replyRoleListContent(records: List<ReplyRole>?, search: String): ReplyRoleListContent? {
+    val all = records ?: return null
+    val query = search.trim()
+    val visible = all.filter { query.isEmpty() || it.name.contains(query, true) || it.background.contains(query, true) }
+    return ReplyRoleListContent(visible, all.isNotEmpty(), when {
+        all.isEmpty() -> "还没有角色，微信里保存的角色也会出现在这里"
+        visible.isEmpty() -> "换个关键词，或清除搜索查看全部"
+        else -> "共 ${visible.size} 个角色"
+    })
 }
