@@ -62,6 +62,7 @@ class HookEntry : IXposedHookLoadPackage {
         if (installed) return
         runCatching {
             MoodLog.init(context)
+            WebViewPackageIdHook.install(context)
             MoodLog.i("ENVIRONMENT\n${Diagnostics.environment(context)}")
             ModulePrefs.init(context)
             MoodLog.i("微信主进程已加载模块 ${BuildConfig.VERSION_NAME}")

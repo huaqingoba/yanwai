@@ -32,6 +32,7 @@ internal object ReportHistoryBridge {
     const val READ = "report_history_read"
     const val DELETE = "report_history_delete"
     const val EXPORT = "report_history_export"
+    const val OPEN = "report_history_open"
     const val SKIN_GET = "report_skin_get"
     const val SKIN_PUT = "report_skin_put"
 
@@ -88,6 +89,8 @@ internal object ReportHistoryBridge {
     fun delete(ctx: Context, talker: String, id: ReportId, all: Boolean = false) { call(ctx, talker, DELETE, id, all = all) }
     fun export(ctx: Context, talker: String, id: ReportId, all: Boolean = false, skin: ReportSkin? = null): String =
         checkNotNull(call(ctx, talker, EXPORT, id, all = all, skin = skin).getString("path"))
+    fun viewerIntent(ctx: Context, talker: String, id: ReportId, all: Boolean = false) =
+        ReportBridge.viewIntent(call(ctx, talker, OPEN, id, all = all))
 
     internal fun checkedId(talker: String, hash: String?, stamp: String?, all: Boolean = false): ReportId =
         requireNotNull(ReportId.parse(hash, stamp)?.takeIf { all || it.talkerHash == AnalysisCacheKey.digest(talker) }) { "报告不属于本对话" }
@@ -109,6 +112,10 @@ internal object ReportHistoryBridge {
                 .map { ReportHistoryEntry.from(it).json() }).toString(), args)
             val id = checkedId(talker, args.getString("hash"), args.getString("stamp"), all)
             return when (method) {
+                OPEN -> {
+                    ReportStore.open(ctx.filesDir, id)
+                    ReportBridge.view(ctx, id)
+                }
                 ENTRY -> textReply(ctx, ReportHistoryEntry.from(ReportStore.open(ctx.filesDir, id)).json().toString(), args)
                 // Inline under the module UID; the host never needs a module asset Context.
                 PAGE -> textReply(ctx, ReportWebContent.forEmbeddedDisplay(ctx,

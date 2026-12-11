@@ -24,6 +24,7 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.lifecycleScope
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.databinding.ReportPageBinding
+import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.report.ReportDownloads
 import dev.jev.wechatmood.report.ReportId
 import dev.jev.wechatmood.report.ReportJobs
@@ -196,7 +197,13 @@ class ReportViewActivity : AppCompatActivity() {
             ReportWebContent.load(viewer, html)
             return
         }
-        val viewer = WebView(this)
+        MoodLog.i("REPORT_WEBVIEW_CREATE stage=before host=app id=${id.stamp}")
+        val viewer = try {
+            WebView(this).also { MoodLog.i("REPORT_WEBVIEW_CREATE stage=after host=app result=ok id=${id.stamp}") }
+        } catch (e: Throwable) {
+            MoodLog.i("REPORT_WEBVIEW_CREATE stage=after host=app result=failed id=${id.stamp}")
+            throw e
+        }
         web = viewer
         viewer.setBackgroundColor(background)
         viewer.settings.apply {

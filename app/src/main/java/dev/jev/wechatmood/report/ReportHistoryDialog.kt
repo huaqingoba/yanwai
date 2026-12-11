@@ -13,6 +13,7 @@ import android.widget.ListView
 import android.widget.Toast
 import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.xposed.WebViewPackageIdHook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -146,20 +147,29 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         }
         releasePage()
         pageId = report.id
-        val currentWeb = WebView(activity).apply {
-            setBackgroundColor(theme.dialogSurface)
-            settings.apply {
-                javaScriptEnabled = true
-                allowContentAccess = false
-                allowFileAccess = false
-                allowFileAccessFromFileURLs = false
-                allowUniversalAccessFromFileURLs = false
-                blockNetworkLoads = true
-                if (android.os.Build.VERSION.SDK_INT >= 33) isAlgorithmicDarkeningAllowed = false
-                else if (android.os.Build.VERSION.SDK_INT >= 29) forceDark = android.webkit.WebSettings.FORCE_DARK_OFF
+        MoodLog.i("REPORT_WEBVIEW_CREATE stage=before host=wechat id=${report.id.stamp}")
+        val currentWeb = runCatching {
+            WebViewPackageIdHook.creatingReportWebView {
+                WebView(activity).also { web = it }.apply {
+                    setBackgroundColor(theme.dialogSurface)
+                    settings.apply {
+                        javaScriptEnabled = true
+                        allowContentAccess = false
+                        allowFileAccess = false
+                        allowFileAccessFromFileURLs = false
+                        allowUniversalAccessFromFileURLs = false
+                        blockNetworkLoads = true
+                        if (android.os.Build.VERSION.SDK_INT >= 33) isAlgorithmicDarkeningAllowed = false
+                        else if (android.os.Build.VERSION.SDK_INT >= 29) forceDark = android.webkit.WebSettings.FORCE_DARK_OFF
+                    }
+                }
             }
+        }.getOrElse { error ->
+            MoodLog.i("REPORT_WEBVIEW_CREATE stage=after host=wechat result=failed id=${report.id.stamp}")
+            showWebViewFailure(report, fromAll, error)
+            return
         }
-        web = currentWeb
+        MoodLog.i("REPORT_WEBVIEW_CREATE stage=after host=wechat result=ok id=${report.id.stamp}")
         val loading = theme.label("正在打开报告…", 14f)
         val regenerate = theme.action("重新生成") { onRegenerate(loading.text.toString()) }.apply { visibility = View.GONE }
         val save = theme.action("保存 HTML") {}.apply { textSize = 13f; minHeight = theme.dp(38); isEnabled = false }
@@ -288,6 +298,27 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         }
         onDetail()
         loadPage()
+    }
+
+    private fun showWebViewFailure(report: ReportHistoryEntry, fromAll: Boolean, error: Throwable) {
+        MoodLog.e("REPORT_READ_FAILED stage=viewer", error)
+        releasePage()
+        if (!visible()) return
+        detail.addView(theme.label(ReportViewerFallback.MESSAGE, 14f))
+        val openInApp = theme.action(ReportViewerFallback.ACTION) {}
+        openInApp.setOnClickListener {
+            openInApp.isEnabled = false
+            scope.launch {
+                try { ReportViewerFallback.open(activity, talker, report.id, fromAll, visible) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    MoodLog.e("REPORT_APP_OPEN_FAILED id=${report.id.stamp}", e)
+                    if (visible()) showError(ReportViewerFallback.OPEN_FAILED)
+                } finally { openInApp.isEnabled = true }
+            }
+        }
+        detail.addView(openInApp)
+        onDetail()
     }
 
     private fun confirmDelete(report: ReportHistoryEntry, fromAll: Boolean) {

@@ -49,7 +49,8 @@ class SettingsProvider : ContentProvider() {
                 ReportBridge.SAVE -> ReportBridge.receive(ctx, requireNotNull(arg), requireNotNull(extras))
                 ReportBridge.HISTORY -> ReportBridge.history(ctx, requireNotNull(arg))
                 ReportHistoryBridge.LIST, ReportHistoryBridge.PAGE, ReportHistoryBridge.ENTRY, ReportHistoryBridge.READ,
-                ReportHistoryBridge.DELETE, ReportHistoryBridge.EXPORT, ReportHistoryBridge.SKIN_GET, ReportHistoryBridge.SKIN_PUT ->
+                ReportHistoryBridge.DELETE, ReportHistoryBridge.EXPORT, ReportHistoryBridge.OPEN,
+                ReportHistoryBridge.SKIN_GET, ReportHistoryBridge.SKIN_PUT ->
                     ReportHistoryBridge.dispatch(ctx, requireNotNull(arg), method, requireNotNull(extras))
                 "reply_limit_get", "reply_limit_put" -> {
                     val prefs = ctx.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
