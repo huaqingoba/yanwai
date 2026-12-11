@@ -43,6 +43,7 @@ object MessageContext {
         }
         return AnalysisInput(text, message.talker, recent.asReversed().toList(), message.messageId, message.speaker(),
             message.createdAt, ContextCoverage("loaded_page", scanned, media, missing, omittedText, invalidTime,
-                cursor >= 0 || omittedText > 0), voice = message.voiceSource(), quoted = message.quotedMessage(), imageKey = imageKey)
+                cursor >= 0 || omittedText > 0), voice = message.voiceSource(), quoted = message.quotedMessage(), imageKey = imageKey,
+            imageHasText = imageKey != null && message.type == 1)
     }
 }

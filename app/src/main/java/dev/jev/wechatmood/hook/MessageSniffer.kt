@@ -10,12 +10,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.ListView
+import android.widget.Toast
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.analysis.SignalAnalyzer
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.AnalysisInput
+import dev.jev.wechatmood.core.AnalysisMedia
 import dev.jev.wechatmood.core.ManualAnalysis
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.ReplyContext
@@ -308,8 +310,12 @@ object MessageSniffer {
     fun analyzeMessage(view: View, expected: AnalysisInput, force: Boolean = false): Boolean {
         val (row, bound) = rowForView(view) ?: return false
         val input = bound.input?.let(ModulePrefs::analysisInput) ?: return false
-        if (!ManualAnalysis.sameTarget(input, expected, ReplyDatabaseHistory.pendingAccountScope()) || !ModulePrefs.selectMessage(input))
-            return false
+        if (!ManualAnalysis.sameTarget(input, expected, ReplyDatabaseHistory.pendingAccountScope())) return false
+        if (AnalysisMedia.blocked(input, ModulePrefs.analysisMediaEnabled)) {
+            Toast.makeText(view.context, AnalysisMedia.DISABLED_MESSAGE, Toast.LENGTH_SHORT).show()
+            return true
+        }
+        if (!ModulePrefs.selectMessage(input)) return false
         input.imageKey?.let { BubbleDecorator.mediaBubble(row, it, view) }
         if (force) {
             BubbleDecorator.refreshBackdrop(input.key)
@@ -346,7 +352,12 @@ object MessageSniffer {
     }
 
     /** Read pixels only on an explicit visual analysis and only after a cache miss. */
-    internal suspend fun analysisImage(input: AnalysisInput): String = withContext(Dispatchers.Main.immediate) {
+    internal suspend fun analysisImage(input: AnalysisInput): String? = AnalysisMedia.capture({ ModulePrefs.analysisMediaEnabled }) {
+        withContext(Dispatchers.Main.immediate) { captureAnalysisImage(input) }
+    }
+
+    private suspend fun captureAnalysisImage(input: AnalysisInput): String? {
+        if (!ModulePrefs.analysisMediaEnabled) return null
         val activity = active.get() ?: throw CancellationException("聊天已关闭")
         val scope = chatNodes(activity.window.decorView)
         val rows = records(scope)
@@ -357,7 +368,7 @@ object MessageSniffer {
                 bound.metadata?.messageId == input.messageId
         }?.first ?: throw CancellationException("图片已离开页面")
         val bubble = BubbleDecorator.mediaBubble(row, requireNotNull(input.imageKey)) ?: error("尚未找到这条消息的图片气泡")
-        MediaImage.capture(bubble)
+        return MediaImage.capture(bubble)
     }
 
     fun currentReplyTalker(): String? {

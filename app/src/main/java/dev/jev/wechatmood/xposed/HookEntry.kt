@@ -46,7 +46,7 @@ class HookEntry : IXposedHookLoadPackage {
                     MessageSniffer.resume(activity)
                     if (!announced) {
                         announced = true
-                        Toast.makeText(activity, "言外已加载 · 仅分析纯文本", Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, "言外已加载", Toast.LENGTH_LONG).show()
                     }
                 }.onFailure { MoodLog.e("HOST_RESUME_FAILED", it) }
             }

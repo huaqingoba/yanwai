@@ -9,6 +9,7 @@ import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.MoodStore
 import dev.jev.wechatmood.core.AnalysisInput
+import dev.jev.wechatmood.core.AnalysisMedia
 import dev.jev.wechatmood.core.Mood
 import dev.jev.wechatmood.core.CardPalette
 import java.util.IdentityHashMap
@@ -48,9 +49,10 @@ object BubbleDecorator {
         val key = message.key
         val cached = SignalAnalyzer.cachedMood(message)
         val mood = cached ?: SignalAnalyzer.partialMood(key)
+        val mediaBlocked = AnalysisMedia.blocked(message, ModulePrefs.analysisMediaEnabled)
         // Hold off on creating a card during cache IO. Only a miss starts a loading card.
         if (mood == null && SignalAnalyzer.progress(key) == null && SignalAnalyzer.failure(key) == null &&
-            ModulePrefs.canAnalyze(message)) {
+            ModulePrefs.canAnalyze(message) && !mediaBlocked) {
             if (cards[row]?.key != key) clear(row)
             else restoreVisibility(requireNotNull(cards[row]))
             return true
@@ -70,12 +72,12 @@ object BubbleDecorator {
         state.view.updateOpacity(settings?.cardOpacity ?: dev.jev.wechatmood.core.CardOpacity.DEFAULT,
             settings?.cardPalette ?: CardPalette.DEFAULT)
         state.message = message
-        val status = SignalAnalyzer.failure(key)?.let { "分析失败：$it\n点击此卡重试" }
+        val status = if (mediaBlocked) AnalysisMedia.DISABLED_MESSAGE else SignalAnalyzer.failure(key)?.let { "分析失败：$it\n点击此卡重试" }
             ?: if (ModulePrefs.canAnalyze(message))
             SignalAnalyzer.progress(key) ?: if (message.voice != null || message.context.any { it.voice != null }) "正在准备语音…" else "正在分析…"
             else if (!message.backgroundReady) "正在读取对方背景；读取失败时会重试"
             else "模型未配置或设置未连接"
-        val loading = SignalAnalyzer.failure(key) == null && cached == null && ModulePrefs.canAnalyze(message)
+        val loading = !mediaBlocked && SignalAnalyzer.failure(key) == null && cached == null && ModulePrefs.canAnalyze(message)
         val content = AnalysisCardText.content(mood ?: Mood("不明确", 0.0, 0, "", status), display, loading)
         state.view.render(content, state.presentation.bind(content, cacheHit = cached != null))
         return true

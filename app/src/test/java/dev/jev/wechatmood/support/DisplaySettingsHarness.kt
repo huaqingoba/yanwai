@@ -11,7 +11,7 @@ import org.objectweb.asm.commons.Remapper
 import org.objectweb.asm.tree.ClassNode
 
 /** Executes the production display-page binder and its actual listeners against semantic controls. */
-class DisplaySettingsHarness {
+class DisplaySettingsHarness(private val binder: String = "bindDisplaySettings", initialValues: Map<String, Any?> = emptyMap()) {
     private val loader = object : ClassLoader(javaClass.classLoader) {
         private val mapped = mapOf(
             "android/content/Context" to DisplayContext::class.java,
@@ -37,7 +37,7 @@ class DisplaySettingsHarness {
             "dev/jev/wechatmood/ui/SettingsStatus" to DisplayStatus::class.java,
         ).mapValues { it.value.name.replace('.', '/') }
         override fun loadClass(name: String, resolve: Boolean): Class<*> = synchronized(this) {
-            if (name != ACTIVITY && !name.startsWith("$ACTIVITY\$bindDisplaySettings")) return super.loadClass(name, resolve)
+            if (name != ACTIVITY && !name.startsWith("$ACTIVITY\$$binder")) return super.loadClass(name, resolve)
             val result = findLoadedClass(name) ?: run {
                 val reader = ClassReader(requireNotNull(parent.getResourceAsStream(name.replace('.', '/') + ".class")))
                 val writer = ClassWriter(0)
@@ -48,8 +48,8 @@ class DisplaySettingsHarness {
                     val node = ClassNode()
                     reader.accept(node, 0)
                     // Keep the entire binder and every compiler-generated callback, not Activity startup.
-                    node.methods.removeAll { !it.name.startsWith("bindDisplaySettings") && !it.name.startsWith("access\$bindDisplaySettings") }
-                    node.fields.removeAll { it.name !in setOf("binding", "opacityEdit") }
+                    node.methods.removeAll { !it.name.startsWith(binder) && !it.name.startsWith("access\$$binder") }
+                    node.fields.removeAll { it.name !in setOf("binding", "opacityEdit", "syncingSwitches") }
                     node.interfaces.clear(); node.attrs?.clear()
                     node.visibleAnnotations?.clear(); node.invisibleAnnotations?.clear()
                     node.accept(remapper)
@@ -74,8 +74,9 @@ class DisplaySettingsHarness {
     val values get() = activity.values
 
     init {
+        activity.values.putAll(initialValues)
         type.getDeclaredField("binding").apply { isAccessible = true }.set(activity, binding)
-        type.getDeclaredMethod("bindDisplaySettings").apply { isAccessible = true }.invoke(activity)
+        type.getDeclaredMethod(binder).apply { isAccessible = true }.invoke(activity)
     }
     companion object { private const val ACTIVITY = "dev.jev.wechatmood.MainActivity" }
 }
@@ -136,6 +137,7 @@ open class DisplayCompound : DisplayNode() {
 }
 class DisplaySwitch : DisplayCompound()
 class DisplayBinding {
+    @JvmField val analysisMediaEnabled = DisplaySwitch()
     @JvmField val cardOpacity = DisplaySlider()
     @JvmField val cardOpacityValue = DisplayText()
     @JvmField val cardOpacityStatus = DisplayText()

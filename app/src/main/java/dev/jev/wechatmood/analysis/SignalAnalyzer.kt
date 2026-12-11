@@ -43,6 +43,7 @@ object SignalAnalyzer {
     }
     /** Explicit retries revoke the old owner and skip both disk and memory caches once. */
     fun reanalyze(input: AnalysisInput) {
+        if (AnalysisMedia.blocked(input, ModulePrefs.analysisMediaEnabled)) return
         prefetchJob?.cancel(); prefetchedKey = null
         queue.cancelMessage(input.key)
         sessions.invalidateConversation(input.talker)
@@ -95,6 +96,10 @@ object SignalAnalyzer {
         }
         val key = input.key
         if (cachedMood(input) != null) return key
+        if (AnalysisMedia.blocked(input, ModulePrefs.analysisMediaEnabled)) {
+            forced.remove(key)
+            return null
+        }
         queue.submit(input, stillVisible)
         if (!MoodStore.isPending(key)) forced.remove(key)
         return key
@@ -114,7 +119,11 @@ object SignalAnalyzer {
         // Keep both rounds on the same endpoint and credential, even if settings change mid-request.
         val snapshot = requireNotNull(ModulePrefs.analysisSettings()) { "设置尚未连接" }
         val settings = snapshot.api
-        fun active(): Boolean { job.ensureActive(); return shouldContinue() && ModulePrefs.analysisSettings()?.sameAnalysis(snapshot) == true }
+        fun active(): Boolean {
+            job.ensureActive()
+            return shouldContinue() && ModulePrefs.analysisSettings()?.sameAnalysis(snapshot) == true &&
+                !AnalysisMedia.blocked(input, ModulePrefs.analysisMediaEnabled)
+        }
         check(snapshot.canAnalyze) { "请先配置所选分析模型" }
         if (!active()) throw CancellationException("分析已关闭或配置已改变")
         val verifiedAccount = dev.jev.wechatmood.hook.ReplyDatabaseHistory.matchesAnalysisAccount(input)
@@ -147,11 +156,15 @@ object SignalAnalyzer {
                 }
             }
             stage.text = "正在分析…"
-            val visual = prepared.imageKey != null && (snapshot.emotion.source == EmotionSource.LLM ||
+            val visual = ModulePrefs.analysisMediaEnabled && prepared.imageKey != null && (snapshot.emotion.source == EmotionSource.LLM ||
                 (snapshot.intent.route == IntentRoute.LLM && snapshot.intent.llm.isConfigured))
-            val target = if (visual) prepared.copy(imageDataUri = dev.jev.wechatmood.hook.MessageSniffer.analysisImage(input)) else prepared
+            val image = if (visual) dev.jev.wechatmood.hook.MessageSniffer.analysisImage(input) else null
+            val target = AnalysisMedia.requestInput(prepared.copy(imageDataUri = image), ModulePrefs.analysisMediaEnabled)
             val mood = AnalysisRouter.analyze(target, snapshot,
-                { client.exchangeSuspending(it, settings) },
+                { payload ->
+                    if (!active()) throw CancellationException("分析已关闭或配置已改变")
+                    client.exchangeSuspending(payload, settings)
+                },
                 { config, payload ->
                     sessions.exchange(prepared, config, payload, snapshot.emotion.reuseContext && verifiedAccount && !bypassCache,
                         snapshot.emotion.source == EmotionSource.LLM, ::active) { request ->
@@ -161,7 +174,7 @@ object SignalAnalyzer {
                 { emotion ->
                     stage.text = emotion.detail.substringAfter('\n') + "\n智能分析中…"
                     stage.emotion = emotion.copy(detail = emotion.detail + "\n智能分析中…")
-                })
+                }, mediaEnabled = { ModulePrefs.analysisMediaEnabled })
             val note = buildString {
                 if (input.voice != null) append("\n\n语音转写：${prepared.text}\n（仅根据转写文字分析）")
                 if (prepared.coverage.unavailableVoice > 0) append("\n前文有 ${prepared.coverage.unavailableVoice} 条语音未能转写，分析依据不完整。")
@@ -169,7 +182,7 @@ object SignalAnalyzer {
             val result = mood.copy(detail = mood.detail + note)
             if (!active()) throw CancellationException("分析已关闭或配置已改变")
             if (verifiedAccount) {
-                AnalysisResultCache.save(prepared, snapshot, result, AnalysisState.build(prepared).toString())
+                AnalysisResultCache.save(prepared, snapshot, result, AnalysisState.build(target).toString())
             }
             result
         } catch (e: CancellationException) {

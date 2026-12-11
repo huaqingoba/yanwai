@@ -210,6 +210,7 @@ object ModulePrefs {
     // No verified snapshot means disabled; a lost connection preserves the last explicit choice.
     val bridgeAvailable get() = session.current != null
     fun analysisSettings() = session.current
+    val analysisMediaEnabled get() = session.current?.analysisMediaEnabled ?: AnalysisMedia.DEFAULT_ENABLED
     fun replySettings(): dev.jev.wechatmood.reply.ReplySettings {
         val current = session.current?.reply ?: return dev.jev.wechatmood.reply.ReplySettings.empty()
         // 生成前再叠加一次本地条数，避免面板刚写完就点生成、快照还没刷新的竞态。

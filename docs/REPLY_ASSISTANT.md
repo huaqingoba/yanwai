@@ -35,7 +35,7 @@
 
 ## 上下文与知识
 
-首次打开新面板、选条数或主动重新读取时，先从当前页面取得同一聊天的消息锚点，再在 IO 线程复用微信已打开的 WCDB `EnMicroMsg.db`。核对锚点的 ID、类型、时间、发送方向及内容摘要后，按 `talker` 参数查询 `message` 表最近 N+1 条文字或语音（多一条用于判断截取），排序后保留所选 N 条（1～100），转写后正文总量最多 48,000 UTF-16 单位。屏幕外本机语音也纳入范围；双方语音先读取原生转写，缺失时调用原生转写，结果准备好后再生成。图片等仅用于锚点核对，不进入模型。生成使用已经准备好的同一份证据，不另查一份历史。不遍历联系人，不直接打开数据库文件、读取密钥、写入或关闭微信数据库；原生转写会由微信自行更新状态及保存结果。不读取已清理或仅存在另一台设备上的音频。详见[语音支持](VOICE_SUPPORT.md)。
+首次打开新面板、选条数或主动重新读取时，先从当前页面取得同一聊天的消息锚点，再在 IO 线程复用微信已打开的 WCDB `EnMicroMsg.db`。核对锚点的 ID、类型、时间、发送方向及内容摘要后，按 `talker` 参数查询 `message` 表最近 N+1 条文字或语音（多一条用于判断截取），排序后保留所选 N 条（1～100），转写后正文总量最多 48,000 UTF-16 单位。屏幕外本机语音也纳入范围；双方语音先读取原生转写，缺失时调用原生转写，结果准备好后再生成。普通历史读取不批量加载图片；长按对方图片或表情「帮我回」时，目标气泡图像会随请求附给回复模型，不受「分析图片与表情」开关影响。生成使用已经准备好的同一份证据，不另查一份历史。不遍历联系人，不直接打开数据库文件、读取密钥、写入或关闭微信数据库；原生转写会由微信自行更新状态及保存结果。不读取已清理或仅存在另一台设备上的音频。详见[语音支持](VOICE_SUPPORT.md)。
 
 兼容 `com.tencent.wcdb.compat.SQLiteDatabase` 和旧版 `com.tencent.wcdb.database.SQLiteDatabase` 的查询入口，只保留最多四个主库弱引用。表结构及新旧入口依据 [WeKit 数据服务](https://github.com/Ujhhgtg/WeKit/blob/bdc7f18033d87a2f6307d2caedfdc6502986a401/app/src/main/java/dev/ujhhgtg/wekit/features/api/core/WeDatabaseApi.kt)、[查询监听](https://github.com/Ujhhgtg/WeKit/blob/bdc7f18033d87a2f6307d2caedfdc6502986a401/app/src/main/java/dev/ujhhgtg/wekit/features/api/core/WeDatabaseListenerApi.kt)；反射方法签名核对了 [腾讯 WCDB 兼容接口](https://github.com/Tencent/wcdb/blob/39dd797099d41cf1953d5668acd8cb608016c599/src/java/compat/src/main/java/com/tencent/wcdb/compat/SQLiteDatabase.java)。这里是独立实现的只读窄接口，并未接入上游批量修改、发送或导出能力；具体微信版本仍需实机确认。
 

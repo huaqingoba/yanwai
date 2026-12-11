@@ -14,7 +14,8 @@ class RuntimeSettings(val revision: Long,
     cardOpacity: Int = CardOpacity.DEFAULT,
     val cardPalette: CardPalette = CardPalette.DEFAULT,
     /** 「口吻与档案」总开关（MemoryStorage.enabled）；关闭时宿主不采集、不读取口吻。 */
-    val conversationLearning: Boolean = false) {
+    val conversationLearning: Boolean = false,
+    val analysisMediaEnabled: Boolean = AnalysisMedia.DEFAULT_ENABLED) {
 
     val cardOpacity = CardOpacity.normalize(cardOpacity)
     val emotionLlm get() = if (emotion.reuseReply) reply else intent.llm
@@ -27,9 +28,10 @@ class RuntimeSettings(val revision: Long,
         val normalized = dev.jev.wechatmood.reply.ReplySettings.variantsOf(variants)
         if (normalized == reply.variants) return this
         return RuntimeSettings(revision, exploreMode, api, generation, reply.withVariants(normalized), replyConsent,
-            intent, cardDisplay, emotion, rolesRevision, cardOpacity, cardPalette, conversationLearning)
+            intent, cardDisplay, emotion, rolesRevision, cardOpacity, cardPalette, conversationLearning, analysisMediaEnabled)
     }
     val canAnalyze get() = if (emotion.source == EmotionSource.LLM) emotionLlm.isConfigured else api.isConfigured
+    // Media permission affects new requests, never invalidates or re-analyzes completed results.
     private val fingerprint: String by lazy { if (emotion.source == EmotionSource.LLM)
         AnalysisCacheKey.digest("llm-emotion-v1", generation, emotionLlm.endpoint, emotionLlm.apiKey, emotionLlm.model, emotionLlm.effort.name)
         else AnalysisCacheKey.digest("jev-intent-v2", generation, api.endpoint, api.apiKey, api.model, intent.route.id,

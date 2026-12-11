@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsCompat
 import dev.jev.wechatmood.analysis.ChatAnalysis
 import dev.jev.wechatmood.analysis.JevHttpClient
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.AnalysisMedia
 import dev.jev.wechatmood.core.ApiSettings
 import dev.jev.wechatmood.core.CardOpacity
 import dev.jev.wechatmood.core.CardOpacityEdit
@@ -136,6 +137,7 @@ class MainActivity : AppCompatActivity() {
         ApiCredentials.migrate(prefs)
         ModulePrefs.init(this)
         bindWeatherSettings()
+        bindAnalysisMediaSettings()
         SettingsProvider.publish(this)
         roleManagerUi = dev.jev.wechatmood.ui.ReplyRoleManagerUi(this, binding.roleManager, uiScope, ::scrollTo)
         voiceProfileUi = dev.jev.wechatmood.ui.VoiceProfileUi(this, binding.voiceProfile, uiScope, ::scrollTo)
@@ -322,6 +324,7 @@ class MainActivity : AppCompatActivity() {
         if (binding.knowledgeMode.text.toString() != knowledgeOption) binding.knowledgeMode.setText(knowledgeOption, false)
         syncingSwitches = true
         binding.switchExplore.isChecked = prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false)
+        binding.analysisMediaEnabled.isChecked = AnalysisMedia.enabled { prefs.all[it] }
         syncingSwitches = false
         val wechat = runCatching {
             @Suppress("DEPRECATION")
@@ -455,6 +458,20 @@ class MainActivity : AppCompatActivity() {
         if (id == R.id.usageStats) usageStatsUi?.onShown()
         binding.aboutPanel.visibility = if (id == R.id.tabAbout) View.VISIBLE else View.GONE
         binding.pageScroll.post { if (currentPage == id) binding.pageScroll.scrollTo(0, pagePositions[id] ?: 0) }
+    }
+
+    private fun bindAnalysisMediaSettings() {
+        val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
+        binding.analysisMediaEnabled.isChecked = AnalysisMedia.enabled { prefs.all[it] }
+        binding.analysisMediaEnabled.setOnCheckedChangeListener { _, enabled ->
+            if (syncingSwitches || enabled == AnalysisMedia.enabled { prefs.all[it] }) return@setOnCheckedChangeListener
+            if (!SettingsProvider.save(this) { putBoolean(AnalysisMedia.KEY, enabled) }) {
+                syncingSwitches = true
+                binding.analysisMediaEnabled.isChecked = AnalysisMedia.enabled { prefs.all[it] }
+                syncingSwitches = false
+                Toast.makeText(this, "图片分析开关保存失败，请重试", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun bindWeatherSettings() {
