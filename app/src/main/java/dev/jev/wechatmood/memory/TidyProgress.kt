@@ -70,7 +70,8 @@ internal data class TidyProgress(
             TidyPhase.FAILED -> if (failedBatches.isEmpty()) "${label}整理失败：$reason" + retained() else
                 "${label}整理未完成 · 已完成 $completedBatches/$totalBatches 批，" +
                     failedBatches.joinToString("；") { it.message() } + "；已处理 $processedMessages/$totalMessages 条，已完成批次已保留"
-            TidyPhase.CANCELLED -> "${label}整理已取消：已完成 $completedBatches/$totalBatches 批 / 共处理 $processedMessages 条，已完成批次已保留"
+            TidyPhase.CANCELLED -> if (reason.isNotBlank()) "${label}整理已取消：$reason" + retained() else
+                "${label}整理已取消：已完成 $completedBatches/$totalBatches 批 / 共处理 $processedMessages 条，已完成批次已保留"
         }
     }
 

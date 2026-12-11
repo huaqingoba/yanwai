@@ -38,6 +38,8 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     private var load: Job? = null
     private var contactEditor: ContactEditorUi? = null
     private var tidyMenu: ManualTidyMenu? = null
+    private val tidyAnchors = mutableMapOf<String, TextView>()
+    private val shownPreviews = mutableSetOf<String>()
 
     init {
         binding.voiceLearningSwitch.setSaveEnabled(false)
@@ -49,6 +51,9 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         binding.voiceRefresh.setOnClickListener { onShown() }
         binding.voiceClearAll.setOnClickListener { confirmClearAll() }
         binding.voiceThreshold.setOnClickListener { chooseThreshold() }
+        binding.voicePreviewSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingSwitch) savePreviewSetting(value)
+        }
         binding.voiceGeneralStyle.setOnClickListener { editGeneralStyle() }
     }
 
@@ -71,12 +76,21 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                 syncingSwitch = true
                 try {
                     binding.voiceLearningSwitch.isChecked = withContext(Dispatchers.IO) { MemoryStorage.enabled(activity) }
+                    binding.voicePreviewSwitch.isChecked = withContext(Dispatchers.IO) { MemoryStorage.previewAfterTidy(activity) }
                 } finally {
                     syncingSwitch = false
                 }
                 records = withContext(Dispatchers.IO) { MemoryStorage.contacts(activity, mode) }
                 showThreshold(withContext(Dispatchers.IO) { ContactLearning.threshold(activity, mode) })
                 render()
+                if (mode == LearningTrack.PROFILE) records.firstOrNull {
+                    it.previewId.isNotEmpty() && it.previewId !in shownPreviews
+                }?.let { contact ->
+                    tidyAnchors[contact.key]?.let { anchor ->
+                        shownPreviews.add(contact.previewId)
+                        openTidy(contact, anchor, "档案", observe = true)
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -118,6 +132,23 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         }
     }
 
+    private fun savePreviewSetting(value: Boolean) {
+        if (busy) return
+        setBusy(true)
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { MemoryStorage.setPreviewAfterTidy(activity, value) }
+                status(if (value) "档案整理后将先预览。" else "档案整理后将自动写入；已有预览仍需处理。", R.color.status_success)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                syncingSwitch = true
+                try { binding.voicePreviewSwitch.isChecked = withContext(Dispatchers.IO) { MemoryStorage.previewAfterTidy(activity) } }
+                finally { syncingSwitch = false }
+                status("预览设置保存失败，请重试。", R.color.status_error)
+            } finally { setBusy(false) }
+        }
+    }
+
     private fun renderHint() {
         val enabled = binding.voiceLearningSwitch.isChecked
         status(
@@ -132,6 +163,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         renderHint()
         binding.voiceListTitle.text = if (mode == LearningTrack.STYLE) "各聊天的口吻" else "各聊天的用户档案"
         binding.voiceList.removeAllViews()
+        tidyAnchors.clear()
         val visible = records.sortedWith(compareByDescending<MemoryStorage.Contact> { it.captureEnabled }
             .thenByDescending { it.lastOrganized })
         val accumulating = visible.count { it.captureEnabled }
@@ -276,15 +308,9 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         val track = mode
         val label = if (track == LearningTrack.STYLE) "口吻" else "档案"
         val tidy = button("整理$label") { anchor ->
-            tidyMenu?.dismiss()
-            tidyMenu = ManualTidyMenu(activity, scope, { mode == track && !activity.isDestroyed }, track,
-                dispatch = { args, rows -> ContactLearning.flushSelection(activity, contact.key, track, args) { rows } },
-                read = { limit, reserved, through ->
-                    SettingsTidyHistory.read(activity, contact.key, contact.talker, track, limit, reserved, 0, through)
-                },
-                historySizes = { reserved, through -> SettingsTidyHistory.sizes(activity, contact, track, reserved, through) },
-                onStarted = ::onShown).also { it.show(anchor, label) }
+            openTidy(contact, anchor, label)
         }
+        tidyAnchors[contact.key] = tidy
         actions.addView(tidy, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(button("查看") { show(contact) }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(button("清空") {
@@ -298,6 +324,18 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         content.addView(actions)
         card.addView(content)
         binding.voiceList.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+    }
+
+    private fun openTidy(contact: MemoryStorage.Contact, anchor: TextView, label: String, observe: Boolean = false) {
+        val track = mode
+        tidyMenu?.dismiss()
+        tidyMenu = ManualTidyMenu(activity, scope, { mode == track && !activity.isDestroyed }, track,
+            dispatch = { args, rows -> ContactLearning.flushSelection(activity, contact.key, track, args) { rows } },
+            read = { limit, reserved, through ->
+                SettingsTidyHistory.read(activity, contact.key, contact.talker, track, limit, reserved, 0, through)
+            },
+            historySizes = { reserved, through -> SettingsTidyHistory.sizes(activity, contact, track, reserved, through) },
+            onStarted = ::onShown).also { if (observe) it.observe(anchor, label) else it.show(anchor, label) }
     }
 
     private fun toggleCapture(contact: MemoryStorage.Contact) {
@@ -368,7 +406,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         busy = value
         listOf(binding.voiceLearningSwitch, binding.voiceStyleEntry, binding.voiceProfileEntry,
             binding.voiceRefresh, binding.voiceClearAll, binding.voiceThreshold,
-            binding.voiceGeneralStyle).forEach { it.isEnabled = !value }
+            binding.voiceGeneralStyle, binding.voicePreviewSwitch).forEach { it.isEnabled = !value }
         binding.voiceProgress.visibility = if (value) View.VISIBLE else View.GONE
     }
 

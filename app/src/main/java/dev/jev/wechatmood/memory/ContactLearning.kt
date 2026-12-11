@@ -206,7 +206,8 @@ object ContactLearning {
 
     internal fun hasWork(track: LearningTrack, global: Long, row: JSONObject, queue: ConversationQueue,
         threshold: Int, allowAutomatic: Boolean = true) =
-        global > 0 && queue.hasAutoWork(threshold, row.has(track.historyField) || row.has(track.planField),
+        global > 0 && !(track == LearningTrack.PROFILE && ProfileTidyPreview.ready(row)) &&
+            queue.hasAutoWork(threshold, row.has(track.historyField) || row.has(track.planField),
             allowAutomatic && captureState(track, global, row))
 
     fun dispatchCapture(ctx: Context, uid: Int, method: String, account: String?, extras: Bundle?): Bundle =
@@ -282,6 +283,7 @@ object ContactLearning {
         val since = MemoryStorage.since(ctx)
         if (since == 0L) return@synchronized
         val row = MemoryStorage.row(ctx, key) ?: return@synchronized
+        if (track == LearningTrack.PROFILE && ProfileTidyPreview.exists(row)) return@synchronized
         val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
         if (queue.pending.isEmpty() && queue.supplement.isEmpty()) return@synchronized
         val reserved = runs[jobKey(key, track)]?.inFlight?.messages()?.mapTo(mutableSetOf()) { it.id }.orEmpty()
@@ -333,16 +335,18 @@ object ContactLearning {
     }
 
     private fun progressStatus(key: String, track: LearningTrack, row: JSONObject, epoch: String): Bundle {
-        val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
+        val preview = if (track == LearningTrack.PROFILE) ProfileTidyPreview.result(row) else null
+        val effective = if (track == LearningTrack.PROFILE) ProfileTidyPreview.working(row) else row
+        val queue = ConversationQueue.read(effective.optJSONObject(track.queueField))
         val workerActive = runs[jobKey(key, track)] != null
-        val plan = FullTidy.read(row, track)
-        val progress = TidyProgress.snapshot(row, track, workerActive)
-        val work = ManualTidy.read(queue, row, track)
+        val plan = FullTidy.read(effective, track)
+        val progress = TidyProgress.snapshot(effective, track, workerActive)
+        val work = ManualTidy.read(queue, effective, track)
         return Bundle().apply {
             putString("menuEpoch", epoch)
-            putString("notice", FullTidy.notice(row, track))
-            putBoolean("busy", progress?.busy ?: (plan != null && workerActive && queue.failures == 0))
-            putBoolean("canRetry", progress?.busy != true &&
+            putString("notice", FullTidy.notice(effective, track))
+            putBoolean("busy", preview == null && (workerActive || progress?.busy == true))
+            putBoolean("canRetry", preview == null && progress?.busy != true &&
                 (work.canRetry || plan != null || (progress?.phase == TidyPhase.FAILED && work.count > 0)))
             putString("status", progress?.message(track) ?: if (plan != null && workerActive) plan.progress(row, track) else queue.status)
             progress?.let {
@@ -354,6 +358,13 @@ object ContactLearning {
                 putInt("added", it.added); putInt("updated", it.updated); putInt("deleted", it.deleted)
                 putString("failure", it.reason)
                 putBoolean("canCancel", it.busy)
+            }
+            if (preview != null) {
+                putString("resultPreview", preview.json().toString())
+                putString("status", "整理结果待确认写入 · ${preview.summary}")
+                putBoolean("canCancel", false)
+                // Success feedback is delivered only after the draft has actually been published.
+                remove("tidyProgress")
             }
             if (plan != null && workerActive) putString("activeFullRun", plan.runId)
         }
@@ -392,6 +403,33 @@ object ContactLearning {
             }
         }
         if (args.getBoolean("statusOnly")) return@synchronized tidyStatus()
+        if (track == LearningTrack.PROFILE && (args.containsKey("confirmPreview") || args.containsKey("discardPreview"))) {
+            val confirmed = args.getString("confirmPreview")
+            if (confirmed != null) {
+                val automatic = ProfileTidyPreview.confirm(row, confirmed, args.getStringArrayList("acceptedPending")?.toSet().orEmpty())
+                MemoryStorage.save(ctx, key, row)
+                MemoryImages.prune(ctx, key, ConversationQueue.read(row.optJSONObject(track.queueField)))
+                startIfReady(ctx.applicationContext, key, track, since, row, allowAutomatic = automatic, startFull = true)
+            } else {
+                ProfileTidyPreview.discard(row, requireNotNull(args.getString("discardPreview")))
+                MemoryStorage.save(ctx, key, row)
+            }
+            return@synchronized progressStatus(key, track, row, epoch).apply {
+                putBoolean("previewResolved", true)
+                putString("status", if (confirmed != null) "已确认写入整理结果" else "已放弃本次整理结果，原文仍可重跑")
+            }
+        }
+        if (track == LearningTrack.PROFILE && ProfileTidyPreview.exists(row)) {
+            if (args.containsKey("cancelRun") || args.containsKey("cancelFullRun")) {
+                val target = args.getString("cancelRun") ?: args.getString("cancelFullRun")
+                if (!ProfileTidyPreview.cancel(row, target))
+                    return@synchronized flushResult(false, "这次整理已结束")
+                runs.remove(id)?.job?.cancel()
+                MemoryStorage.save(ctx, key, row)
+                return@synchronized progressStatus(key, track, row, epoch).apply { putBoolean("cancelled", true) }
+            }
+            return@synchronized tidyStatus().apply { putString("reason", "请先确认或放弃本次整理结果") }
+        }
         if (args.containsKey("cancelRun") || args.containsKey("cancelFullRun")) {
             val target = args.getString("cancelRun") ?: args.getString("cancelFullRun")
             val remaining = target?.let { ManualTidy.cancel(row, track, queue, it) }
@@ -566,8 +604,16 @@ object ContactLearning {
 
     private fun save(ctx: Context, key: String, row: JSONObject, track: LearningTrack, queue: ConversationQueue) {
         if (hasWork(track, MemoryStorage.since(ctx), row, queue, threshold(ctx, track))) ContactRecoveryJob.arm(ctx)
-        MemoryStorage.save(ctx, key, row.put(track.queueField, queue.json()))
+        row.put(track.queueField, queue.json())
+        if (track == LearningTrack.PROFILE && ProfileTidyPreview.isWorking(row)) {
+            val latest = MemoryStorage.row(ctx, key) ?: return
+            ProfileTidyPreview.saveWorking(latest, row)
+            MemoryStorage.save(ctx, key, latest)
+        } else MemoryStorage.save(ctx, key, row)
     }
+
+    private fun learningRow(ctx: Context, key: String, track: LearningTrack): JSONObject? =
+        MemoryStorage.row(ctx, key)?.let { if (track == LearningTrack.PROFILE) ProfileTidyPreview.working(it) else it }
 
     private fun jobKey(key: String, track: LearningTrack) = "$key:${track.name}"
 
@@ -575,6 +621,21 @@ object ContactLearning {
         queue: ConversationQueue = ConversationQueue.read(row.optJSONObject(track.queueField)), allowAutomatic: Boolean = true,
         startFull: Boolean = false) {
         val id = jobKey(key, track)
+        if (track == LearningTrack.PROFILE && ProfileTidyPreview.exists(row)) {
+            runs[id]?.let { active ->
+                if (allowAutomatic && !active.allowAutomatic) {
+                    active.allowAutomatic = true
+                    ProfileTidyPreview.allowAutomatic(row)
+                    MemoryStorage.save(ctx, key, row)
+                }
+            }
+            // A recovered draft remains reviewable; it must never silently rerun a paid request.
+            if (id !in runs && !ProfileTidyPreview.ready(row)) {
+                ProfileTidyPreview.finish(row, interrupted = true)
+                MemoryStorage.save(ctx, key, row)
+            }
+            return
+        }
         // A process interruption must remain retryable and must not silently restart a paid manual request.
         val ready = if (!startFull && id !in runs && !queue.paused &&
             (row.has(track.planField) || TidyProgress.read(row, track)?.busy == true)) {
@@ -590,6 +651,10 @@ object ContactLearning {
             if (allowAutomatic) active.allowAutomatic = true
             return
         }
+        if (track == LearningTrack.PROFILE && MemoryStorage.previewAfterTidy(ctx)) {
+            ProfileTidyPreview.begin(row, enabled = true, allowAutomatic = allowAutomatic)
+            MemoryStorage.save(ctx, key, row)
+        }
         val job = worker.launch(start = CoroutineStart.LAZY) {
             var drained = false
             try {
@@ -598,7 +663,7 @@ object ContactLearning {
             } catch (e: CancellationException) {
                 synchronized(MemoryStorage) {
                     if (runs[id]?.job === coroutineContext[Job] && MemoryStorage.since(ctx) == since) {
-                        MemoryStorage.row(ctx, key)?.let { row ->
+                        learningRow(ctx, key, track)?.let { row ->
                             val reason = "整理已中断，请重试未完成部分"
                             val pending = ConversationQueue.read(row.optJSONObject(track.queueField))
                             if (row.has(track.planField)) pauseFull(ctx, key, row, track, pending, reason)
@@ -614,7 +679,7 @@ object ContactLearning {
                 MoodLog.w("CONTACT_LEARNING_FAILED reason=UNKNOWN")
                 synchronized(MemoryStorage) {
                     if (runs[id]?.job === coroutineContext[Job] && MemoryStorage.since(ctx) == since) {
-                        MemoryStorage.row(ctx, key)?.let { latest ->
+                        learningRow(ctx, key, track)?.let { latest ->
                             val reason = TidyProgress.failureReason(e)
                             TidyProgress.fail(latest, track, reason)
                             val pending = ConversationQueue.read(latest.optJSONObject(track.queueField))
@@ -627,6 +692,10 @@ object ContactLearning {
                     val active = runs[id]
                     if (active != null && active.job === coroutineContext[Job] && MemoryStorage.since(ctx) == since) {
                         runs.remove(id)
+                        if (track == LearningTrack.PROFILE) MemoryStorage.row(ctx, key)?.takeIf(ProfileTidyPreview::exists)?.let {
+                            ProfileTidyPreview.finish(it)
+                            MemoryStorage.save(ctx, key, it)
+                        }
                         // A new batch can become ready between the final queue read and this cleanup.
                         if (drained) {
                             MemoryStorage.row(ctx, key)?.let { latest ->
@@ -657,7 +726,7 @@ object ContactLearning {
     private suspend fun loadWindow(ctx: Context, key: String, id: String, track: LearningTrack, since: Long, job: Job?): Boolean {
         val (plan, talker) = synchronized(MemoryStorage) {
             if (runs[id]?.job !== job || MemoryStorage.since(ctx) != since) return false
-            val row = MemoryStorage.row(ctx, key) ?: return false
+            val row = learningRow(ctx, key, track) ?: return false
             val plan = FullTidy.read(row, track) ?: return true
             val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
             if (queue.manualIds.isNotEmpty() || row.has(track.historyField)) return true
@@ -690,7 +759,7 @@ object ContactLearning {
                 } while (upper > plan.after)
                 synchronized(MemoryStorage) {
                     if (runs[id]?.job !== job || MemoryStorage.since(ctx) != since) return@synchronized false
-                    val row = MemoryStorage.row(ctx, key) ?: return@synchronized false
+                    val row = learningRow(ctx, key, track) ?: return@synchronized false
                     if (FullTidy.read(row, track) != plan) return@synchronized false
                     val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
                     val work = checkNotNull(plan.selection(queue, rows)) { unavailable ?: "聊天记录已变化，请重新选择" }
@@ -706,7 +775,7 @@ object ContactLearning {
         catch (e: Exception) {
             synchronized(MemoryStorage) {
                 if (runs[id]?.job !== job || MemoryStorage.since(ctx) != since) return false
-                val row = MemoryStorage.row(ctx, key) ?: return false
+                val row = learningRow(ctx, key, track) ?: return false
                 if (FullTidy.read(row, track) == plan)
                     pauseFull(ctx, key, row, track, ConversationQueue.read(row.optJSONObject(track.queueField)),
                         e.message ?: "无法读取本批聊天记录")
@@ -724,7 +793,7 @@ object ContactLearning {
             val task = synchronized(MemoryStorage) {
                 val active = runs[id] ?: return
                 if (active.job !== job || MemoryStorage.since(ctx) != since) return
-                val row = MemoryStorage.row(ctx, key) ?: return
+                val row = learningRow(ctx, key, track) ?: return
                 val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
                 val limit = threshold(ctx, track)
                 val hasHistory = row.has(track.historyField)
@@ -763,7 +832,7 @@ object ContactLearning {
                     singleAttempt = task.batch.manualSelection, onRetry = { number ->
                         synchronized(MemoryStorage) {
                             if (runs[id]?.inFlight === task.batch && MemoryStorage.since(ctx) == since) {
-                                MemoryStorage.row(ctx, key)?.let { latest ->
+                                learningRow(ctx, key, track)?.let { latest ->
                                     TidyProgress.retrying(latest, track, number)
                                     save(ctx, key, latest, track, ConversationQueue.read(latest.optJSONObject(track.queueField)))
                                 }
@@ -789,7 +858,7 @@ object ContactLearning {
                 val active = runs[id] ?: return
                 if (MemoryStorage.since(ctx) != since || active.inFlight !== task.batch) return
                 active.inFlight = null
-                val row = MemoryStorage.row(ctx, key) ?: return
+                val row = learningRow(ctx, key, track) ?: return
                 val queue = ConversationQueue.read(row.optJSONObject(track.queueField))
                 // A manual plan can arrive during an automatic call. Leave an unsuccessful automatic
                 // batch pending and let the accepted plan load its own frozen selection.
@@ -879,7 +948,7 @@ object ContactLearning {
                 val nextQueue = if (task.window != null && TidyProgress.read(row, track)?.phase == TidyPhase.FAILED)
                     remaining.queue.pauseForRetry(requireNotNull(TidyProgress.read(row, track)).reason, emptyList()) else remaining.queue
                 save(ctx, key, row, track, nextQueue)
-                if (track == LearningTrack.PROFILE) MemoryImages.prune(ctx, key, nextQueue)
+                if (track == LearningTrack.PROFILE && !ProfileTidyPreview.isWorking(row)) MemoryImages.prune(ctx, key, nextQueue)
                 if (nextQueue.paused || (insights.unfinished != null && task.window == null)) return
             }
         }

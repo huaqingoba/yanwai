@@ -169,6 +169,7 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
             if (edits) append("\ncandidate_before_edit 是模型候选，text 是本人实际发送的版本。只从用户改动的措辞和标点学习，候选原文不能作为本人口吻证据。")
         } else {
             append(if (track == LearningTrack.PROFILE) PROFILE_PROMPT else PROMPT)
+            append("\n每个档案操作可附 support_ids，列出本批实际支持该结论的所有消息 id（去重，包含 id，且必须来自同一发言人）。只列确实支持相同结论的消息，不要把同话题的反驳或不同状态算作支持；不要输出猜测的支持数量。已有结论再次得到新消息支持时也应输出 keep。")
             if (group) append(GROUP_GUIDANCE)
             if (voice) append(VOICE_GUIDANCE)
             if (images) append(IMAGE_GUIDANCE)

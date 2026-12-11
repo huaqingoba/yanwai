@@ -18,9 +18,15 @@ object MemoryStorage {
     private const val SINCE = "contact_learning_since"
     private const val LAST_EPOCH = "contact_learning_epoch"
     private const val LEGACY_CAPTURE = "captureSince"
+    private const val PREVIEW_AFTER_TIDY = "preview_after_tidy"
     fun prefs(ctx: Context) = ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE)
     internal fun since(ctx: Context) = prefs(ctx).getLong(SINCE, 0)
     fun enabled(ctx: Context) = since(ctx) > 0
+    fun previewAfterTidy(ctx: Context) = prefs(ctx).getBoolean(PREVIEW_AFTER_TIDY, true)
+
+    @Synchronized fun setPreviewAfterTidy(ctx: Context, value: Boolean) {
+        check(prefs(ctx).edit().putBoolean(PREVIEW_AFTER_TIDY, value).commit()) { "预览设置保存失败" }
+    }
 
     @Synchronized fun enable(ctx: Context, value: Boolean) {
         val global = since(ctx)
@@ -35,7 +41,7 @@ object MemoryStorage {
             for ((key, raw) in prefs.all) {
                 if (!key.startsWith("book.") || raw !is String) continue
                 val row = JSONObject(raw)
-                if (LearningTrack.entries.none { row.has(it.queueField) || row.has(it.historyField) || row.has(it.planField) }) continue
+                row.remove(ProfileTidyPreview.FIELD)
                 for (track in LearningTrack.entries) {
                     row.remove(track.queueField)
                     row.remove(track.historyField)
@@ -134,11 +140,12 @@ object MemoryStorage {
         val pending: Int, val ownStyle: String, val status: String,
         val lastOrganized: Long, val hasSupplement: Boolean, val captureEnabled: Boolean,
         val group: Boolean = false, val notice: String = "",
-        val talker: String = "", val rawName: String = "")
+        val talker: String = "", val rawName: String = "", val previewId: String = "")
 
     @Synchronized fun contacts(ctx: Context, track: LearningTrack = LearningTrack.PROFILE): List<Contact> = prefs(ctx).all.mapNotNull { (key, value) ->
         if (!key.startsWith("book.") || value !is String) return@mapNotNull null
         val row = JSONObject(value)
+        val preview = if (track == LearningTrack.PROFILE) ProfileTidyPreview.result(row) else null
         val learning = row.optJSONObject(track.queueField)
         val otherLearning = row.optJSONObject(
             if (track == LearningTrack.PROFILE) LearningTrack.STYLE.queueField else LearningTrack.PROFILE.queueField
@@ -161,8 +168,9 @@ object MemoryStorage {
         val rawName = row.optString("name")
         val label = row.optString("alias").ifBlank { rawName.ifBlank { talker } }
         val contact = Contact(key, label, row.getString("account"), book, pending, own,
-            learning?.optString("status").orEmpty(), lastOrganized, supplements > 0, captureSince(track, since(ctx), row) > 0,
-            talker.endsWith("@chatroom"), FullTidy.notice(row, track), talker, rawName)
+            preview?.let { "待确认写入 · ${it.summary}" } ?: learning?.optString("status").orEmpty(),
+            lastOrganized, supplements > 0, captureSince(track, since(ctx), row) > 0,
+            talker.endsWith("@chatroom"), FullTidy.notice(row, track), talker, rawName, preview?.id.orEmpty())
         contact to maxOf(row.optLong("updated"), book.facts.values.maxOfOrNull { it.time } ?: 0)
     }.sortedByDescending { it.second }.map { it.first }
 
@@ -213,6 +221,7 @@ object MemoryStorage {
     }
 
     internal fun clearTrack(row: JSONObject, track: LearningTrack) {
+        if (track == LearningTrack.PROFILE) row.remove(ProfileTidyPreview.FIELD)
         row.remove(track.queueField)
         row.remove(track.historyField)
         row.remove(track.bufferField)

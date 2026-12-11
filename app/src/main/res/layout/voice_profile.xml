@@ -11,6 +11,8 @@
                 <com.google.android.material.button.MaterialButton android:id="@+id/voiceProfileEntry" style="@style/Yanwai.Button.Outline" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:layout_weight="1" android:text="用户档案" />
             </LinearLayout>
             <com.google.android.material.button.MaterialButton android:id="@+id/voiceThreshold" style="@style/Yanwai.Button.Text" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="自动整理条数" />
+            <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/voicePreviewSwitch" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:text="整理后先预览" android:checked="true" android:saveEnabled="false" />
+            <TextView style="@style/Yanwai.Caption" android:text="用户档案整理完成后，预览变化并确认写入。关闭后自动写入。" />
             <!-- 通用口吻：从宿主面板搬来；联系人专属口吻为空时宿主生成用它兜底，键 voice_general_style。 -->
             <com.google.android.material.button.MaterialButton android:id="@+id/voiceGeneralStyle" style="@style/Yanwai.Button.Outline" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:text="通用口吻（兜底）" />
             <TextView android:id="@+id/voiceListTitle" style="@style/Yanwai.Section" android:text="口吻" />

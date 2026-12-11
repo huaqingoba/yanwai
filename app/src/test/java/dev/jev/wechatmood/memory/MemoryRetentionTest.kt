@@ -69,6 +69,41 @@ class MemoryRetentionTest {
         assertTrue(autoLeft.size <= MemoryBook.MAX_AUTO_GROUP_FACTS)
     }
 
+    @Test fun compactionEvictsOldSingleSourcesBeforeTwentyFiveRecentFactsAndKeepsManual() {
+        val now = 100L * 24 * 60 * 60_000
+        val day = 24 * 60 * 60_000L
+        val recent = (1..25).map { autoFact("近期$it", now - (26 - it) * day, it.toLong()) }
+        val stale = (1..10).map { autoFact("旧单条$it", now - (31 + it) * day, (100 + it).toLong()) }
+        val manual = manualFact("永远保留", 1)
+        val book = MemoryBook((recent + stale + manual).associateBy { it.key }.toMutableMap())
+        book.compact(now)
+        assertEquals(20, book.facts.values.count { !it.manual })
+        assertTrue(stale.all { it.key !in book.facts })
+        assertEquals(recent.takeLast(20).toSet(), book.facts.values.filterNot { it.manual }.toSet())
+        assertEquals(manual, book.facts[manual.key])
+    }
+
+    @Test fun staleMultipleSourcesOutliveNewerStaleSingleSourcesAtEachGroupBudget() {
+        val now = 100L * 24 * 60 * 60_000
+        val day = 24 * 60 * 60_000L
+        val supported = mutableListOf<MemoryFact>()
+        val book = MemoryBook()
+        for (member in 1..5) {
+            val speaker = "群成员 · 成员$member"
+            val strong = autoFact("长期偏好", now - 80 * day, member.toLong(), speaker).copy(support = 3)
+            supported += strong
+            book.facts[strong.key] = strong
+            for (index in 1..10) {
+                val single = autoFact("旧单条$index", now - 40 * day + index, (100 * member + index).toLong(), speaker)
+                book.facts[single.key] = single
+            }
+        }
+        book.compact(now, isGroup = true)
+        assertEquals(MemoryBook.MAX_AUTO_GROUP_FACTS, book.facts.size)
+        assertTrue(supported.all { book.facts[it.key] == it })
+        assertTrue(book.facts.values.groupBy { it.speaker }.values.all { it.size <= MemoryBook.MAX_AUTO_GROUP_MEMBER_FACTS })
+    }
+
     @Test fun staleSharedAgreementExpiresWhileManualAgreementStays() {
         val source = MemoryMessage(1, 1000, "我", "周六三点见？")
         val now = 1000L + MemoryBook.SHARED_TTL_MS + 1000L

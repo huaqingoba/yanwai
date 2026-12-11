@@ -1,0 +1,95 @@
+package dev.jev.wechatmood.memory
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class MemorySupportTest {
+    private val old = MemoryFact("居住地", "现居杭州", "我住杭州", "对方", 3, 3000, support = 3, supportIds = setOf(1, 2, 3))
+    private val newer = MemoryFact("居住地", "现居成都", "我搬到成都了", "对方", 4, 4000)
+
+    @Test fun multipleSourcesAreNotOverwrittenByOneNewMessageAndConflictSurvivesReopen() {
+        val book = MemoryBook(mutableMapOf(old.key to old))
+        assertTrue(book.apply(listOf(MemoryChange(newer)), listOf(4)).isEmpty())
+        val reopened = MemoryBook.read(book.json())
+        assertEquals(old, reopened.facts[old.key])
+        assertEquals(MemoryChange(newer), reopened.pending[old.key])
+    }
+
+    @Test fun newerConclusionWithMultipleSourcesReplacesTheEstablishedConclusion() {
+        val book = MemoryBook(mutableMapOf(old.key to old))
+        val supported = newer.copy(support = 3, supportIds = setOf(4, 5, 6))
+        book.apply(listOf(MemoryChange(supported)), listOf(4, 5, 6))
+        assertEquals(supported, book.facts[old.key])
+        assertTrue(book.pending.isEmpty())
+        book.apply(listOf(MemoryChange(old.copy(support = 100))), emptyList())
+        assertEquals(supported, book.facts[old.key])
+    }
+
+    @Test fun manualConclusionWinsRegardlessOfNewSupport() {
+        val manual = old.copy(manual = true, support = 1)
+        val book = MemoryBook(mutableMapOf(old.key to manual))
+        book.apply(listOf(MemoryChange(newer.copy(support = 20))), listOf(4))
+        assertEquals(manual, book.facts[old.key])
+        assertTrue(book.pending.isEmpty())
+    }
+
+    @Test fun repeatedSourcesAreCountedOnceAcrossReplayAndNewEvidenceReinforcesTheConclusion() {
+        val book = MemoryBook(mutableMapOf(old.key to old))
+        val extra = newer.copy(text = old.text, support = 2, supportIds = setOf(3, 4))
+        book.apply(listOf(MemoryChange(extra)), listOf(4))
+        assertEquals(4, book.facts[old.key]?.support)
+        assertEquals(old.quote, book.facts[old.key]?.quote)
+        book.apply(listOf(MemoryChange(extra)), listOf(4), fromStart = true)
+        assertEquals(4, book.facts[old.key]?.support)
+        assertEquals(setOf(1L, 2L, 3L, 4L), MemoryBook.read(book.json()).facts[old.key]?.supportIds)
+    }
+
+    @Test fun legacyFactsDefaultToOneSupportAndRoundTripNewSupport() {
+        val legacy = newer.json().apply { remove("support"); remove("supportIds") }
+        assertEquals(1, MemoryFact.read(legacy).support)
+        assertEquals(old, MemoryFact.read(old.json()))
+    }
+
+    @Test fun independentMessagesCanReinforceAPendingConclusion() {
+        val book = MemoryBook(mutableMapOf(old.key to old))
+        book.apply(listOf(MemoryChange(newer)), listOf(4))
+        assertEquals(old, book.facts[old.key])
+        book.apply(listOf(MemoryChange(newer.copy(messageId = 5, time = 5000))), listOf(5))
+        assertEquals("现居成都", book.facts[old.key]?.text)
+        assertEquals(2, book.facts[old.key]?.support)
+        assertTrue(book.pending.isEmpty())
+    }
+
+    @Test fun invalidManualCorrectionPreservesPendingEvidence() {
+        val book = MemoryBook(mutableMapOf(old.key to old))
+        book.apply(listOf(MemoryChange(newer)), listOf(4))
+        val original = book.json()
+        assertThrows(IllegalArgumentException::class.java) { book.correct(listOf(FactEdit(old, "  "))) }
+        assertEquals(original, book.json())
+        assertTrue(book.correct(listOf(FactEdit(old, "以用户纠正为准"))))
+        assertTrue(book.pending.isEmpty())
+        assertTrue(requireNotNull(book.facts[old.key]).manual)
+    }
+
+    @Test fun supportCountsDistinctValidatedSourceIdsAndRejectsForgedOrForeignSources() {
+        val messages = (1L..3).map { MemoryMessage(it, it * 1000, "对方", "我现在住杭州$it") }
+        val op = JSONObject().put("op", "keep").put("subject", "contact").put("topic", old.topic)
+            .put("text", old.text).put("id", 3).put("quote", messages.last().text)
+            .put("support", 1000).put("support_ids", JSONArray(listOf(1, 2, 2, 3)))
+        val turn = MemoryTurn(emptyList(), messages, batch = true)
+        turn.capture(JSONArray().put(op))
+        assertEquals(3, turn.changes.single().fact.support)
+        op.put("support_ids", JSONArray(listOf(1, 99)))
+        turn.capture(JSONArray().put(op))
+        assertTrue(turn.changes.isEmpty())
+        op.put("support_ids", JSONArray(listOf(1, 3)))
+        val foreign = MemoryTurn(emptyList(), listOf(messages.first().copy(speaker = "我")) + messages.drop(1), batch = true)
+        foreign.capture(JSONArray().put(op))
+        assertTrue(foreign.changes.isEmpty())
+        op.remove("support_ids")
+        turn.capture(JSONArray().put(op))
+        assertEquals(1, turn.changes.single().fact.support)
+    }
+}

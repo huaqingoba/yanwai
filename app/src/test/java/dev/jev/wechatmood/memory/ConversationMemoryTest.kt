@@ -89,11 +89,13 @@ class ConversationMemoryTest {
         assertTrue(sameSpeaker.changes.isEmpty())
     }
 
-    @Test fun repeatedFactDoesNotReplaceOriginalEvidence() {
+    @Test fun repeatedFactAddsSupportWithoutReplacingOriginalEvidence() {
         val later = msg.copy(id = 14, time = 3000)
         val turn = MemoryTurn(listOf(fact), listOf(later))
         turn.capture(response(operation(later)))
-        assertTrue(turn.changes.isEmpty())
+        val book = MemoryBook(mutableMapOf(fact.key to fact))
+        book.apply(turn.changes, turn.checked)
+        assertEquals(fact.copy(support = 2, supportIds = setOf(fact.messageId, later.id)), book.facts[fact.key])
     }
 
     @Test fun sourceMustBeFromThisTurnAndCannotStealQuoteFromAnotherMessage() {

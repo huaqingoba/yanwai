@@ -25,6 +25,7 @@ import dev.jev.wechatmood.memory.TidyHistoryTransfer
 import dev.jev.wechatmood.memory.TidySize
 import dev.jev.wechatmood.memory.TidySizePage
 import dev.jev.wechatmood.memory.TidyProgress
+import dev.jev.wechatmood.memory.TidyResultPreview
 import dev.jev.wechatmood.reply.parseMessageCount
 import dev.jev.wechatmood.reply.ChatHistoryUnavailable
 import dev.jev.wechatmood.usage.ModelPrice
@@ -73,6 +74,8 @@ internal class ManualTidyMenu(
     private var startFailure: Bundle? = null
     private var lastServerRun: String? = null
     private var cancellation: Job? = null
+    private var shownResult: String? = null
+    private var reviewing: Job? = null
 
     private fun publish(status: Bundle) {
         latest = status
@@ -98,6 +101,27 @@ internal class ManualTidyMenu(
 
     private fun feedback(progress: TidyProgress?) {
         if (progress != null && TidyFeedback.take(progress)) toast(progress.message(track))
+    }
+
+    private suspend fun reviewResult(status: Bundle, force: Boolean = false): Boolean {
+        val raw = status.getString("resultPreview") ?: return false
+        val preview = TidyResultPreview.read(JSONObject(raw))
+        if (!force && shownResult == preview.id) return true
+        shownResult = preview.id
+        custom?.dismiss()
+        val decision = tidyPreviewDialog(activity, preview) { custom = it } ?: return true
+        check(verify()) { "聊天账号已变化，请重新打开预览" }
+        val result = call(Bundle().apply {
+            putString(if (decision.write) "confirmPreview" else "discardPreview", preview.id)
+            putString("menuEpoch", status.getString("menuEpoch"))
+            putStringArrayList("acceptedPending", ArrayList(decision.acceptedPending))
+        })
+        check(result.getBoolean("previewResolved")) { result.getString("reason") ?: "预览处理失败，请重试" }
+        state.prepared(progress(result))
+        publish(result)
+        toast(result.getString("status").orEmpty())
+        onStarted()
+        return true
     }
 
     /** Drawer pages keep their own monitor even while another page is visible. */
@@ -196,6 +220,16 @@ internal class ManualTidyMenu(
             try {
                 val info = call(Bundle().apply { putBoolean("preview", true); putBoolean("estimate", true) })
                 if (!current()) return@launch
+                if (info.containsKey("resultPreview")) {
+                    menu.dismiss()
+                    // Dismissing the popup cancels its counting job; the result dialog owns a new one.
+                    reviewing = scope.launch {
+                        try { reviewResult(info, force = true) }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { if (current()) toast(e.message ?: "预览处理失败，请重试") }
+                    }
+                    return@launch
+                }
                 if (info.getBoolean("busy")) {
                     menu.dismiss()
                     state.prepared(progress(info))
@@ -449,6 +483,13 @@ internal class ManualTidyMenu(
                     failedStart = null; startFailure = null
                     lastServerRun = latestProgress?.runId
                     publish(status)
+                    if (status.containsKey("resultPreview")) {
+                        progressDialog?.dismiss()
+                        reviewResult(status)
+                        if (onStatus == null) return@launch
+                        delay(500)
+                        continue
+                    }
                     feedback(latestProgress)
                     if (status.getBoolean("busy")) progressDialog?.setMessage(status.getString("status"))
                     else if (onStatus == null) {
@@ -485,7 +526,7 @@ internal class ManualTidyMenu(
         }
     }
 
-    fun dismiss() { starting?.cancel(); monitor?.cancel(); cancellation?.cancel(); popup?.dismiss(); custom?.dismiss() }
+    fun dismiss() { starting?.cancel(); monitor?.cancel(); reviewing?.cancel(); cancellation?.cancel(); popup?.dismiss(); custom?.dismiss() }
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
 
     private companion object { const val RETRY = "重试未完成部分" }
