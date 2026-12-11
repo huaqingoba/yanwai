@@ -25,6 +25,7 @@ import dev.jev.wechatmood.core.ApiSettings
 import dev.jev.wechatmood.core.CardOpacity
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.ApiProfiles
+import dev.jev.wechatmood.core.ApiCredentials
 import dev.jev.wechatmood.core.JevProvider
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.Diagnostics
@@ -130,8 +131,7 @@ class MainActivity : AppCompatActivity() {
         }.onSuccess { MoodLog.i("BRIDGE_VISIBILITY_GRANTED 微信读取授权已授予") }
             .onFailure { MoodLog.e("BRIDGE_VISIBILITY_GRANT_FAILED", it) }
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
-        prefs.all.filterKeys { it == ModulePrefs.KEY_API_KEY || it.endsWith("_key") }
-            .values.filterIsInstance<String>().forEach(MoodLog::protect)
+        ApiCredentials.migrate(prefs)
         ModulePrefs.init(this)
         bindWeatherSettings()
         SettingsProvider.publish(this)
@@ -140,7 +140,7 @@ class MainActivity : AppCompatActivity() {
         if (currentPage == R.id.tabReply) { roleManagerUi?.onShown(); voiceProfileUi?.onShown() }
         val savedEndpoint = prefs.getString(ModulePrefs.KEY_API_BASE, ApiSettings.DEFAULT_ENDPOINT).orEmpty()
         selectedProvider = JevProvider.resolve(prefs.getString(ModulePrefs.KEY_API_PROVIDER, null), savedEndpoint)
-        drafts[selectedProvider] = ApiDraft(savedEndpoint, prefs.getString(ModulePrefs.KEY_API_KEY, "").orEmpty(),
+        drafts[selectedProvider] = ApiDraft(savedEndpoint, ApiCredentials.getString(prefs, ModulePrefs.KEY_API_KEY, "").orEmpty(),
             prefs.getString(ModulePrefs.KEY_API_MODEL, "").orEmpty())
         binding.inputProvider.setSimpleItems(JevProvider.entries.map { it.label }.toTypedArray())
         showProvider()
@@ -218,7 +218,7 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
         val draft = drafts[selectedProvider] ?: ApiDraft(
             prefs.getString("channel_${selectedProvider.id}_endpoint", selectedProvider.endpoint).orEmpty(),
-            prefs.getString("channel_${selectedProvider.id}_key", "").orEmpty(),
+            ApiCredentials.getString(prefs, "channel_${selectedProvider.id}_key", "").orEmpty(),
             prefs.getString("channel_${selectedProvider.id}_model", selectedProvider.model).orEmpty())
         val custom = selectedProvider == JevProvider.CUSTOM
         binding.inputProvider.setText(selectedProvider.label, false)
@@ -273,7 +273,7 @@ class MainActivity : AppCompatActivity() {
         }
         MoodLog.protect(settings.apiKey)
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
-        val values = ApiProfiles.valuesToSave(settings) { prefs.getString(it, null) }
+        val values = ApiProfiles.valuesToSave(settings) { ApiCredentials.getString(prefs, it) }
         val saved = SettingsProvider.save(this) {
             values.forEach { (name, value) -> putString(name, value) }
         }
@@ -411,7 +411,7 @@ class MainActivity : AppCompatActivity() {
         val draft = runCatching { ApiSettings.fromInput(binding.inputApiBase.text.toString(),
             binding.inputApiKey.text.toString(), selectedProvider.id, binding.inputApiModel.text.toString()) }.getOrNull() ?: return true
         val saved = runCatching { ApiSettings.fromInput(prefs.getString(ModulePrefs.KEY_API_BASE, ApiSettings.DEFAULT_ENDPOINT).orEmpty(),
-            prefs.getString(ModulePrefs.KEY_API_KEY, "").orEmpty(), prefs.getString(ModulePrefs.KEY_API_PROVIDER, null),
+            ApiCredentials.getString(prefs, ModulePrefs.KEY_API_KEY, "").orEmpty(), prefs.getString(ModulePrefs.KEY_API_PROVIDER, null),
             prefs.getString(ModulePrefs.KEY_API_MODEL, "").orEmpty()) }.getOrNull() ?: return true
         return draft.endpoint != saved.endpoint || draft.apiKey != saved.apiKey || draft.model != saved.model || draft.provider != saved.provider
     }
@@ -419,7 +419,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderOverview() {
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
         val dirty = draftDirty()
-        val hasKey = !prefs.getString(ModulePrefs.KEY_API_KEY, "").isNullOrBlank()
+        val hasKey = !ApiCredentials.getString(prefs, ModulePrefs.KEY_API_KEY, "").isNullOrBlank()
         val state = SetupPresenter.resolve(hasKey, dirty, probeState, 0, System.currentTimeMillis())
         binding.textModelStatus.text = "JEV · ${state.modelLabel}"
         tintStatus(binding.textModelStatus, state.modelTone)

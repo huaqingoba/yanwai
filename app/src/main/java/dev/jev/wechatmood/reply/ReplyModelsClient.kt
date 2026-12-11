@@ -13,6 +13,7 @@ class ReplyModelsClient(private val client: Call.Factory = dev.jev.wechatmood.co
     suspend fun list(settings: ReplySettings): List<String> {
         require(settings.endpoint.isNotBlank() && settings.apiKey.isNotBlank()) { "请先填写 API 地址和 Key" }
         val url = settings.endpoint.removeSuffix("/chat/completions") + "/models"
+        dev.jev.wechatmood.core.CredentialEndpoint.requireAllowed(url)
         return suspendCancellableCoroutine { continuation ->
             val request = Request.Builder().url(url).get()
             if (settings.endpoint == ReplyProvider.ANTHROPIC.chatEndpoint) {

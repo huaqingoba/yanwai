@@ -43,13 +43,13 @@ object SettingsSync {
                 dev.jev.wechatmood.reply.ReplySettings.DEFAULT_VARIANTS)
         }.getOrDefault(dev.jev.wechatmood.reply.ReplySettings.DEFAULT_VARIANTS)
         val emotion = EmotionSettings.load { bundle.getString(it) }
-        val api = runCatching { ApiSettings.fromInput(
+        val api = runCatching { ApiSettings.fromStoredInput(
             bundle.getString(ModulePrefs.KEY_API_BASE).orEmpty(), bundle.getString(ModulePrefs.KEY_API_KEY).orEmpty(),
             bundle.getString(ModulePrefs.KEY_API_PROVIDER), bundle.getString(ModulePrefs.KEY_API_MODEL).orEmpty()) }
             .getOrElse { if (emotion.source == EmotionSource.LLM) ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "") else throw it }
         RuntimeSettings(bundle.getLong(SettingsProvider.KEY_REVISION, 0L),
             bundle.getBoolean(ModulePrefs.KEY_EXPLORE), api, generation,
-            runCatching { dev.jev.wechatmood.reply.ReplySettings.fromInput(
+            runCatching { dev.jev.wechatmood.reply.ReplySettings.fromStoredInput(
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_ENDPOINT).orEmpty(),
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_API_KEY).orEmpty(),
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_MODEL).orEmpty(),

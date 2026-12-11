@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -28,6 +29,7 @@ import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /** Jev uses loaded rows. Manual LLM replies capture live identity here, then read history separately. */
 object MessageSniffer {
@@ -42,6 +44,46 @@ object MessageSniffer {
     @Volatile private var visibleKeys = emptySet<String>()
     private var ui: HostUi? = null
     private var displayedTalker: String? = null
+    private val scanGate = VisibleScanGate()
+    private val bindingRevision = AtomicLong()
+    private var layoutRevision = 0L
+    private data class NodeLayout(val identity: Int, val left: Int, val top: Int, val right: Int, val bottom: Int,
+        val scrollX: Int, val scrollY: Int, val shown: Boolean)
+    private var nodeLayouts = emptyList<NodeLayout>()
+    private var topologyDirty = true
+    private var cachedRoot = WeakReference<View>(null)
+    private var cachedNodes = emptyList<WeakReference<View>>()
+    private var cachedLists = emptyList<WeakReference<ListView>>()
+    private var cachedRows = emptyList<WeakReference<View>>()
+    private var cachedBindingRevision = -1L
+    private var cachedFooter = WeakReference<View>(null)
+    private var lastTreeValidation = 0L
+    private var observedTree: ViewTreeObserver? = null
+    private var lastInputKeys = emptyList<String>()
+    private var needsContextRetry = false
+    private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { treeChanged() }
+    private val scrollListener = ViewTreeObserver.OnScrollChangedListener { treeChanged() }
+
+    private fun treeChanged() { topologyDirty = true }
+
+    private fun clearScanCache() {
+        observedTree?.takeIf { it.isAlive }?.let {
+            it.removeOnGlobalLayoutListener(layoutListener)
+            it.removeOnScrollChangedListener(scrollListener)
+        }
+        observedTree = null
+        cachedRoot.clear()
+        cachedFooter.clear()
+        cachedNodes = emptyList()
+        cachedLists = emptyList()
+        cachedRows = emptyList()
+        cachedBindingRevision = -1L
+        lastInputKeys = emptyList()
+        needsContextRetry = false
+        nodeLayouts = emptyList()
+        topologyDirty = true
+        scanGate.invalidate()
+    }
     private data class PendingCard(val observer: ViewTreeObserver, val listener: ViewTreeObserver.OnPreDrawListener)
     private val pendingCards = mutableMapOf<View, PendingCard>()
     private val tick = object : Runnable {
@@ -53,6 +95,7 @@ object MessageSniffer {
                 SignalAnalyzer.cancelAll()
                 clearPendingCards()
                 BubbleDecorator.clearAll()
+                scanGate.invalidate()
                 report("读取当前页面失败：${it.javaClass.simpleName}")
                 ui?.showStatus("Jev · 页面读取失败，点击查看", emptyList())
             }
@@ -102,7 +145,10 @@ object MessageSniffer {
                             val holder = param.args.firstOrNull() ?: return
                             runCatching {
                                 val row = fields(holder.javaClass).firstOrNull { it.type == View::class.java }?.get(holder) as? View
-                                if (row != null) { cancelPendingCard(row); BubbleDecorator.prepareForBind(row); bindings.remove(row) }
+                                if (row != null) {
+                                    cancelPendingCard(row); BubbleDecorator.prepareForBind(row); bindings.remove(row)
+                                    bindingRevision.incrementAndGet()
+                                }
                             }
                         }
                         override fun afterHookedMethod(param: MethodHookParam) {
@@ -113,6 +159,7 @@ object MessageSniffer {
                             }.getOrNull() ?: return
                             // Clear first, even on a non-text rebind or a host reflection failure.
                             bindings.remove(row)
+                            bindingRevision.incrementAndGet()
                             runCatching {
                                 val position = param.args[2] as Int
                                 val message = adapterFields.firstNotNullOfOrNull { field ->
@@ -204,6 +251,7 @@ object MessageSniffer {
     }
 
     fun resume(activity: Activity) {
+        clearScanCache()
         ReplyDatabaseHistory.resetAccountScope()
         main.removeCallbacks(tick)
         SignalAnalyzer.cancelAll()
@@ -213,11 +261,16 @@ object MessageSniffer {
         ui = null
         visibleKeys = emptySet()
         active = WeakReference(activity)
+        observedTree = activity.window.decorView.viewTreeObserver.also {
+            it.addOnGlobalLayoutListener(layoutListener)
+            it.addOnScrollChangedListener(scrollListener)
+        }
         main.post(tick)
     }
 
     fun pause(activity: Activity) {
         if (active.get() !== activity) return
+        clearScanCache()
         ReplyDatabaseHistory.resetAccountScope()
         main.removeCallbacks(tick)
         SignalAnalyzer.cancelAll()
@@ -231,6 +284,8 @@ object MessageSniffer {
     }
 
     fun refresh() {
+        scanGate.invalidate()
+        topologyDirty = true
         main.removeCallbacks(tick)
         if (active.get() != null) main.post(tick)
     }
@@ -426,6 +481,79 @@ object MessageSniffer {
         return nodes(chatRoot)
     }
 
+    /** Periodic scans reuse weak node references. Manual tap-time identity checks stay live. */
+    private fun updateScanNodes(root: View) {
+        val now = SystemClock.elapsedRealtime()
+        val validationDue = now - lastTreeValidation >= 10_000L
+        if (validationDue && needsContextRetry) scanGate.invalidate()
+        if (cachedRoot.get() !== root || topologyDirty || cachedBindingRevision != bindingRevision.get() ||
+            cachedFooter.get()?.let { !isVisible(it) } == true || validationDue) {
+            val fresh = chatNodes(root)
+            val layouts = fresh.map {
+                NodeLayout(System.identityHashCode(it), it.left, it.top, it.right, it.bottom, it.scrollX, it.scrollY, it.isShown)
+            }
+            // A global-layout notification from our own status/card update need not change geometry.
+            if (layouts != nodeLayouts) { layoutRevision++; nodeLayouts = layouts }
+            cachedRoot = WeakReference(root)
+            cachedNodes = fresh.map(::WeakReference)
+            cachedLists = fresh.filterIsInstance<ListView>().map(::WeakReference)
+            cachedRows = fresh.filter(bindings::containsKey).map(::WeakReference)
+            cachedBindingRevision = bindingRevision.get()
+            cachedFooter = WeakReference(fresh.firstOrNull {
+                it.javaClass.name == "com.tencent.mm.pluginsdk.ui.chat.ChatFooter"
+            })
+            topologyDirty = false
+            lastTreeValidation = now
+        }
+    }
+
+    /** Reads only visible row identities and adapter boundaries, never MessageContext or DFS. */
+    private fun scanStamp(activity: Activity): VisibleScanGate.Stamp {
+        val visible = mutableListOf<MessageMetadata>()
+        val adapters = mutableListOf<String>()
+        cachedLists.mapNotNull { it.get()?.takeIf(::isVisible) }.forEach { list ->
+            adapters += "${System.identityHashCode(list)}:${list.firstVisiblePosition}:${list.count}:${list.childCount}"
+            for (index in 0 until list.childCount) {
+                if (isVisible(list.getChildAt(index))) MessageMetadata.read(runCatching {
+                    list.getItemAtPosition(list.firstVisiblePosition + index)
+                }.getOrNull())?.let(visible::add)
+            }
+            MessageMetadata.read(runCatching { list.getItemAtPosition(list.count - 1) }.getOrNull())?.let {
+                adapters += "${it.talker}:${it.messageId}:${it.createdAt}"
+            }
+        }
+        val bound = cachedRows.mapNotNull { reference ->
+            val row = reference.get()?.takeIf(::isVisible) ?: return@mapNotNull null
+            bindings[row]?.let { row to it }
+        }
+        bound.forEach { (row, message) ->
+            message.metadata?.let(visible::add)
+            adapters += "${System.identityHashCode(row)}:${message.position}"
+        }
+        bound.mapNotNull { it.second.adapter?.get() }.distinctBy(System::identityHashCode).forEach { adapter ->
+            runCatching {
+                val count = adapter.javaClass.methods.firstOrNull {
+                    it.parameterCount == 0 && it.name in setOf("getItemCount", "getCount") && it.returnType == Int::class.javaPrimitiveType
+                }?.invoke(adapter) as? Int ?: return@runCatching
+                val tail = MessageMetadata.read(adapter.javaClass.getMethod("getItem", Int::class.javaPrimitiveType).invoke(adapter, count - 1))
+                adapters += "${System.identityHashCode(adapter)}:$count:${tail?.messageId}:${tail?.createdAt}"
+            }
+        }
+        val settings = ModulePrefs.analysisSettings()
+        val analysisState = lastInputKeys.map { key ->
+            listOf(dev.jev.wechatmood.core.MoodStore.get(key), SignalAnalyzer.progress(key),
+                SignalAnalyzer.partialMood(key), SignalAnalyzer.failure(key))
+        }.hashCode()
+        val footerTalker = cachedFooter.get()?.let {
+            runCatching { it.javaClass.getMethod("getTalkerUserName").invoke(it) as? String }.getOrNull()
+        }
+        val dedicated = if (activity.javaClass.name.endsWith(".ChattingUI")) activity.intent?.getStringExtra("Chat_User") else null
+        return VisibleScanGate.Stamp(VisibleScanGate.fingerprint(visible), layoutRevision, bindingRevision.get(),
+            "${settings?.generation}:${settings?.revision}:${settings?.rolesRevision}",
+            "${ReplyDatabaseHistory.pendingAccountScope()}:${ReplyDatabaseHistory.analysisAccountRevision()}", footerTalker ?: dedicated,
+            adapterStatus + adapters.sorted().joinToString("|"), analysisState)
+    }
+
     private fun conversation(activity: Activity, scope: List<View>, records: List<Pair<View, BoundMessage>>): String? {
         val footer = scope.firstOrNull { it.javaClass.name == "com.tencent.mm.pluginsdk.ui.chat.ChatFooter" }
         val footerTalker = footer?.let {
@@ -448,7 +576,7 @@ object MessageSniffer {
                 MessageMetadata.read(item)?.let { current ->
                     records += row to BoundMessage(current.talker, MessageContext.collect(current, position) { previous ->
                         MessageMetadata.read(list.getItemAtPosition(previous))
-                    }, metadata = current)
+                    }, position = position, metadata = current)
                 }
             }
         }
@@ -492,10 +620,14 @@ object MessageSniffer {
         ModulePrefs.requestReload()
         // Embedded ChattingUILayout is a sibling of LauncherUI's content frame.
         val root = activity.window.decorView as? ViewGroup ?: return
+        updateScanNodes(root)
+        scanGate.scan(scanStamp(activity)) { scanChangedPage(activity, cachedNodes.mapNotNull { it.get() }) }
+    }
+
+    private fun scanChangedPage(activity: Activity, chatScope: List<View>) {
         val settings = activity.javaClass.name.let {
             it.endsWith(".SettingsUI") || it.endsWith(".MainSettingsUI")
         }
-        val chatScope = chatNodes(root)
         val chat = chatScope.isNotEmpty()
         if (!settings && !chat) {
             SignalAnalyzer.cancelAll()
@@ -503,6 +635,7 @@ object MessageSniffer {
             BubbleDecorator.clearAll()
             ui?.hide()
             visibleKeys = emptySet()
+            lastInputKeys = emptyList()
             return
         }
         val panel = ui ?: HostUi(activity).also { ui = it }
@@ -511,11 +644,12 @@ object MessageSniffer {
             clearPendingCards()
             BubbleDecorator.clearAll()
             visibleKeys = emptySet()
+            lastInputKeys = emptyList()
             panel.showSettings()
             report(HostSettingsEntry.status(activity))
             return
         }
-        val records = records(chatScope)
+        val records = records(chatScope).distinctBy { it.first }
         val talker = conversation(activity, chatScope, records)
         if (displayedTalker != talker) {
             ReplyDatabaseHistory.resetAccountScope()
@@ -531,12 +665,20 @@ object MessageSniffer {
                 records.mapNotNull { (_, bound) -> bound.metadata?.let { meta -> VisibleChatCapture.Row(bound.position, meta) } }
             }
         }
-        val messages = records.sortedBy { (view, _) ->
-            IntArray(2).also { view.getLocationOnScreen(it) }[1]
-        }.mapNotNull { (_, message) -> message.input?.takeIf { it.talker == talker } }
-            .map(ModulePrefs::analysisInput).distinctBy { it.key }
+        val prepared = records.associate { (row, message) ->
+            row to message.input?.takeIf { it.talker == talker }?.let(ModulePrefs::analysisInput)
+        }
+        val location = IntArray(2)
+        val messages = prepared.mapNotNull { (row, input) ->
+            input?.let { row.getLocationOnScreen(location); location[1] to it }
+        }.sortedBy { it.first }.map { it.second }.distinctBy { it.key }
+        lastInputKeys = messages.map { it.key }
+        needsContextRetry = messages.any { !it.backgroundReady }
         if (talker != null) {
-            latestIncoming(chatScope, records, talker)?.let(ModulePrefs::analysisInput)?.let(SignalAnalyzer::prefetch)
+            latestIncoming(chatScope, records, talker)?.let { latest ->
+                messages.firstOrNull { it.messageId == latest.messageId && it.createdAt == latest.createdAt && it.talker == latest.talker }
+                    ?: ModulePrefs.analysisInput(latest)
+            }?.let(SignalAnalyzer::prefetch)
         }
         val selected = messages.filter(ModulePrefs::shouldDisplay)
         visibleKeys = selected.map { it.key }.toSet()
@@ -547,10 +689,9 @@ object MessageSniffer {
         }
         BubbleDecorator.prune()
         var unsupported = 0
-        records.distinctBy { it.first }.forEach { (row, message) ->
+        records.forEach { (row, _) ->
             runCatching {
-                val input = message.input?.takeIf { it.talker == talker }?.let(ModulePrefs::analysisInput)
-                    ?.takeIf(ModulePrefs::shouldDisplay)
+                val input = prepared[row]?.takeIf(ModulePrefs::shouldDisplay)
                 if (!BubbleDecorator.show(row, input) && input != null) unsupported++
             }
                 .onFailure { BubbleDecorator.clear(row); MoodLog.w("气泡绘制失败：${it.javaClass.simpleName}") }

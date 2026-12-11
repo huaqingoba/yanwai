@@ -10,13 +10,21 @@ class ApiSettings private constructor(val endpoint: String, val apiKey: String,
     companion object {
         const val DEFAULT_ENDPOINT = "https://api.typesafe.ai/v1/systemone"
 
-        fun fromInput(endpoint: String, apiKey: String, providerId: String? = null, model: String = ""): ApiSettings {
+        fun fromInput(endpoint: String, apiKey: String, providerId: String? = null, model: String = ""): ApiSettings =
+            parse(endpoint, apiKey, providerId, model, checkTransport = true)
+
+        internal fun fromStoredInput(endpoint: String, apiKey: String, providerId: String? = null,
+            model: String = ""): ApiSettings = parse(endpoint, apiKey, providerId, model, checkTransport = false)
+
+        private fun parse(endpoint: String, apiKey: String, providerId: String?, model: String,
+            checkTransport: Boolean): ApiSettings {
             val provider = JevProvider.resolve(providerId, endpoint)
             val address = if (provider == JevProvider.CUSTOM) endpoint.trim() else provider.endpoint
             val url = address.toHttpUrlOrNull()
             require(url != null && url.username.isEmpty() && url.password.isEmpty()) {
                 "请填写完整的 HTTP 或 HTTPS 接口地址，地址中不要包含账号密码"
             }
+            if (checkTransport) CredentialEndpoint.requireAllowed(url)
             val key = apiKey.trim()
             require(key.all { it.code in 33..126 }) { "API Key 不能包含空格、换行或中文字符" }
             val selectedModel = if (provider == JevProvider.CUSTOM) model.trim().ifBlank { provider.model } else provider.model

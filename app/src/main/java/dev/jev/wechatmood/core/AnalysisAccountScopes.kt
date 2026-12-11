@@ -7,13 +7,16 @@ class AnalysisAccountScopes(private val dispatch: (() -> Unit) -> Unit,
     private val lookup: (AnalysisInput) -> String?) {
     private var session = UUID.randomUUID().toString()
     private var databaseRevision = 0L
+    @Volatile var revision = 0L
+        private set
     private val scopes = LinkedHashMap<String, String>(16, 0.75f, true)
     private val pending = mutableSetOf<String>()
 
     @Synchronized fun pendingScope() = "pending:$session"
-    @Synchronized fun reset() { session = UUID.randomUUID().toString(); scopes.clear(); pending.clear() }
+    @Synchronized fun reset() { session = UUID.randomUUID().toString(); scopes.clear(); pending.clear(); revision++ }
     @Synchronized fun retryUnverified() {
         databaseRevision++
+        revision++
         scopes.entries.removeAll { it.value.startsWith("memory:") }
     }
 
@@ -38,6 +41,7 @@ class AnalysisAccountScopes(private val dispatch: (() -> Unit) -> Unit,
                     // Leave it unresolved so the next scan retries using all current handles.
                     if (revision == databaseRevision) {
                         scopes[identity] = found
+                        this.revision++
                         while (scopes.size > 512) scopes.remove(scopes.keys.first())
                     }
                 }

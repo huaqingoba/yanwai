@@ -35,6 +35,7 @@ object ReplyDatabaseHistory {
     private val accountScopes = AnalysisAccountScopes({ accountWorker.execute(it) }, ::findAnalysisAccount)
     fun accountScope(input: AnalysisInput): String = accountScopes.scope(input)
     fun pendingAccountScope(): String = accountScopes.pendingScope()
+    fun analysisAccountRevision(): Long = accountScopes.revision
     fun resetAccountScope() = accountScopes.reset()
     private fun scope(db: Any): String? = (db.javaClass.getMethod("getPath").invoke(db) as? String)
         ?.replace('\\', '/')?.takeIf { it.endsWith("/EnMicroMsg.db") }?.let { AnalysisCacheKey.digest(it) }

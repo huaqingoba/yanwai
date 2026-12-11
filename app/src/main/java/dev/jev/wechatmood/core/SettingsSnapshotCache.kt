@@ -5,12 +5,9 @@ import android.os.Bundle
 import android.os.Parcel
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.Base64
 import java.security.KeyStore
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * 微信进程冷启动时的设置回落。
@@ -26,8 +23,7 @@ object SettingsSnapshotCache {
     private const val KEY_PAYLOAD = "payload"
     private const val KEY_SAVED_AT = "saved_at"
     private const val ALIAS = "yanwai_settings_snapshot_key"
-    private const val GCM_TAG_BITS = 128
-    private const val IV_BYTES = 12
+    private val cipher = AesGcmCipher(::key)
 
     fun save(context: Context, snapshot: Bundle) {
         runCatching {
@@ -75,25 +71,18 @@ object SettingsSnapshotCache {
     }
 
     internal fun seal(plain: ByteArray): String? = runCatching {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        Base64.encodeToString(cipher.iv + cipher.doFinal(plain), Base64.NO_WRAP)
+        cipher.seal(plain)
     }.onFailure { MoodLog.w("SNAPSHOT_SEAL_FAILED ${it.javaClass.simpleName}") }.getOrNull()
 
     internal fun unseal(sealed: String): ByteArray? = runCatching {
-        val bytes = Base64.decode(sealed, Base64.NO_WRAP)
-        if (bytes.size <= IV_BYTES) return null
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(),
-            GCMParameterSpec(GCM_TAG_BITS, bytes.copyOfRange(0, IV_BYTES)))
-        cipher.doFinal(bytes.copyOfRange(IV_BYTES, bytes.size))
+        cipher.unseal(sealed)
     }.onFailure { MoodLog.w("SNAPSHOT_UNSEAL_FAILED ${it.javaClass.simpleName}") }.getOrNull()
 
     internal fun sealText(value: String): String? = seal(value.toByteArray(Charsets.UTF_8))
 
     internal fun unsealText(sealed: String): String? = unseal(sealed)?.toString(Charsets.UTF_8)
 
-    private fun key(): SecretKey {
+    @Synchronized private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")

@@ -5,6 +5,7 @@ import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.ApiCredentials
 import dev.jev.wechatmood.core.SettingsProvider
 import dev.jev.wechatmood.databinding.ReplySettingsBinding
 import dev.jev.wechatmood.reply.*
@@ -22,7 +23,7 @@ class ReplySettingsUi(private val activity: AppCompatActivity, private val bindi
             ReplyProvider.resolve(prefs.getString(ReplyProfiles.KEY_PROVIDER, null), endpoint)
         connection = ModelConnectionForm(activity, binding.connection, scope, provider,
             prefs.getBoolean(ReplyProfiles.KEY_PRESET_SELECTED, false),
-            { ReplyProfiles.load(it) { key -> prefs.getString(key, null) } },
+            { ReplyProfiles.load(it) { key -> ApiCredentials.getString(prefs, key) } },
             { ReplySettings.readEffort { prefs.getString(it, null) } }, openUrl, ::markDirty, ::setBusy,
             { result(it, true) })
         status(if (prefs.getString(ReplySettings.KEY_MODEL, "").isNullOrBlank()) "尚未配置" else "已保存 · 尚未检测", R.color.status_neutral)
@@ -42,7 +43,7 @@ class ReplySettingsUi(private val activity: AppCompatActivity, private val bindi
 
     private fun save(): ReplySettings? {
         val settings = connection.read() ?: return null
-        val values = ReplyProfiles.valuesToSave(connection.provider, settings) { prefs.getString(it, null) }
+        val values = ReplyProfiles.valuesToSave(connection.provider, settings) { ApiCredentials.getString(prefs, it) }
         val saved = SettingsProvider.save(activity) {
             values.forEach { (key, value) -> putString(key, value) }
             putBoolean(ReplyProfiles.KEY_PRESET_SELECTED, connection.presetSelected)

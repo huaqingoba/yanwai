@@ -75,7 +75,7 @@ object ReplyProfiles {
         val endpoint = if (legacy) activeEndpoint else read(key(provider, "endpoint")).orEmpty()
         val apiKey = read(if (legacy) ReplySettings.KEY_API_KEY else key(provider, "key")).orEmpty()
         val model = read(if (legacy) ReplySettings.KEY_MODEL else key(provider, "model")).orEmpty()
-        return ReplySettings.fromInput(endpoint.ifBlank { provider.endpoint }, apiKey, model,
+        return ReplySettings.fromStoredInput(endpoint.ifBlank { provider.endpoint }, apiKey, model,
             ReplySettings.readEffort(read))
     }
 

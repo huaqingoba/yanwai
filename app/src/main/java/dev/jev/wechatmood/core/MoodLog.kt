@@ -47,6 +47,7 @@ object MoodLog {
 
     @Synchronized fun read(): String = sanitize(buildString {
         journal?.diskFailure?.let { appendLine("[LOG_DISK_FAILURE] $it；以下保留内存日志，请在关闭微信前导出。") }
+        journal?.droppedLines?.takeIf { it > 0 }?.let { appendLine("[LOG_QUEUE_DROPPED] $it 条未落盘；以下包含内存尾部。") }
         append(journal?.read() ?: early)
     })
 }

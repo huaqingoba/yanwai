@@ -125,6 +125,7 @@ class SettingsProvider : ContentProvider() {
 
         @Synchronized fun snapshot(context: Context): Bundle {
             val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
+            ApiCredentials.migrate(prefs)
             val generation = prefs.getString(KEY_GENERATION, null) ?: UUID.randomUUID().toString().also {
                 check(prefs.edit().putString(KEY_GENERATION, it).commit())
             }
@@ -138,16 +139,16 @@ class SettingsProvider : ContentProvider() {
                 putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })
                 putString(CardPalette.KEY, CardPalette.load { prefs.all[it] }.id)
                 putString(ModulePrefs.KEY_API_BASE, prefs.getString(ModulePrefs.KEY_API_BASE, ApiSettings.DEFAULT_ENDPOINT))
-                putString(ModulePrefs.KEY_API_KEY, prefs.getString(ModulePrefs.KEY_API_KEY, ""))
+                putString(ModulePrefs.KEY_API_KEY, ApiCredentials.getString(prefs, ModulePrefs.KEY_API_KEY, ""))
                 putString(ModulePrefs.KEY_API_PROVIDER, prefs.getString(ModulePrefs.KEY_API_PROVIDER, null))
                 putString(ModulePrefs.KEY_API_MODEL, prefs.getString(ModulePrefs.KEY_API_MODEL, ""))
                 listOf(IntentSettings.KEY_ROUTE, IntentSettings.KEY_ENDPOINT, IntentSettings.KEY_API_KEY,
                     IntentSettings.KEY_MODEL, EmotionSettings.KEY_SOURCE, EmotionSettings.KEY_REUSE_REPLY,
-                    EmotionSettings.KEY_REUSE_CONTEXT).forEach { putString(it, prefs.getString(it, "")) }
+                    EmotionSettings.KEY_REUSE_CONTEXT).forEach { putString(it, ApiCredentials.getString(prefs, it, "")) }
                 listOf(dev.jev.wechatmood.reply.ReplySettings.KEY_ENDPOINT,
                     dev.jev.wechatmood.reply.ReplySettings.KEY_API_KEY,
                     dev.jev.wechatmood.reply.ReplySettings.KEY_MODEL,
-                    dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT).forEach { putString(it, prefs.getString(it, "")) }
+                    dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT).forEach { putString(it, ApiCredentials.getString(prefs, it, "")) }
                 putBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT,
                     prefs.getBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT, false))
                 // Older running hosts only understand the all-or-nothing selection flag.
@@ -163,8 +164,12 @@ class SettingsProvider : ContentProvider() {
 
         @Synchronized fun save(context: Context, edit: SharedPreferences.Editor.() -> Unit): Boolean {
             val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
-            val saved = prefs.edit().apply(edit)
-                .putLong(KEY_REVISION, prefs.getLong(KEY_REVISION, 0L) + 1L).commit()
+            val saved = runCatching {
+                ApiCredentials.commit(prefs) {
+                    edit()
+                    putLong(KEY_REVISION, prefs.getLong(KEY_REVISION, 0L) + 1L)
+                }
+            }.onFailure { MoodLog.w("SETTINGS_ENCRYPTED_SAVE_FAILED ${it.javaClass.simpleName}") }.getOrDefault(false)
             MoodLog.i("SETTINGS_DISK_SAVE saved=$saved revision=${prefs.getLong(KEY_REVISION, 0L)}")
             if (saved) publish(context)
             return saved

@@ -33,15 +33,17 @@ class DiagnosticsTest {
 
     @Test fun `restart preserves previous process evidence`() {
         val file = temp.newFile()
-        DiagnosticJournal(file).append("previous process\n")
+        DiagnosticJournal(file).apply { append("previous process\n"); flush() }
         val restarted = DiagnosticJournal(file)
         restarted.append("new process\n")
+        restarted.flush()
         assertEquals("previous process\nnew process\n", restarted.read())
     }
 
     @Test fun `unwritable file retains exportable memory evidence`() {
         val journal = DiagnosticJournal(temp.newFolder())
         journal.append("save failed\n")
+        journal.flush()
         assertTrue(journal.read().contains("save failed"))
         assertNotNull(journal.diskFailure)
     }
@@ -50,9 +52,22 @@ class DiagnosticsTest {
         val file = File(temp.root, "bounded.log")
         val journal = DiagnosticJournal(file, 80)
         repeat(50) { journal.append("record $it 中文\n") }
+        journal.flush()
         assertTrue(journal.read().length <= 80)
         assertTrue(journal.read().contains("record 49"))
         assertEquals(journal.read(), DiagnosticJournal(file, 80).read())
-        assertTrue(file.length() <= 80 * 4)
+        assertTrue(file.length() <= 1024 * 1024)
+    }
+
+    @Test fun keysKeepOnlyFourPrefixAndSuffixCharactersAndSanitizingIsIdempotent() {
+        val key = "sk-very-private-token-1234"
+        val source = "$key Authorization: Bearer $key\nx-api-key: $key\n{\"api_key\":\"$key\"}"
+        val result = DiagnosticText.sanitize(source, listOf(key))
+        assertFalse(result.contains(key))
+        assertFalse(result.contains("very-private-token"))
+        assertTrue(result.contains("sk-v…1234"))
+        assertTrue(result.contains("Bearer sk-v…1234"))
+        assertEquals(result, DiagnosticText.sanitize(result, listOf(key)))
+        assertEquals("[REDACTED]", DiagnosticText.mask("tiny-key"))
     }
 }

@@ -2,6 +2,7 @@ package dev.jev.wechatmood.memory
 
 import android.content.Context
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.ApiCredentials
 import dev.jev.wechatmood.reply.ReplySettings
 
 /**
@@ -17,7 +18,7 @@ internal object MemorySettings {
         val prefs = ctx.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
         return ReplySettings.fromInput(
             prefs.getString(ReplySettings.KEY_ENDPOINT, "").orEmpty(),
-            prefs.getString(ReplySettings.KEY_API_KEY, "").orEmpty(),
+            ApiCredentials.getString(prefs, ReplySettings.KEY_API_KEY, "").orEmpty(),
             prefs.getString(ReplySettings.KEY_MODEL, "").orEmpty(),
             ReplySettings.readEffort { key -> prefs.getString(key, null) },
         )

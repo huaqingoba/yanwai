@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AnalysisAccountScopesTest {
+    @Test fun scanRevisionChangesOnAccountResolutionAndResetWithoutRepeatingLookups() {
+        val tasks = mutableListOf<() -> Unit>()
+        var queries = 0
+        val scopes = AnalysisAccountScopes({ tasks += it }, { queries++; a })
+        val initial = scopes.revision
+        scopes.scope(input)
+        assertEquals(initial, scopes.revision)
+        tasks.removeAt(0)()
+        val resolved = scopes.revision
+        assertTrue(resolved > initial)
+        repeat(100) { assertEquals(resolved, scopes.revision) }
+        assertEquals(1, queries)
+        scopes.retryUnverified()
+        assertTrue(scopes.revision > resolved)
+        val retry = scopes.revision
+        scopes.reset()
+        assertTrue(scopes.revision > retry)
+    }
+
     @org.junit.Test fun `settings and contact background cannot change stable account lookup identity`() {
         var reads = 0
         val scopes = AnalysisAccountScopes({ it() }, { reads++; "a".repeat(64) })

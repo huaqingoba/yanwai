@@ -32,12 +32,22 @@ class ReplySettings private constructor(val endpoint: String, val apiKey: String
         fun empty(effort: ThinkingEffort = ThinkingEffort.MINIMAL, variants: Int = DEFAULT_VARIANTS) =
             ReplySettings("", "", "", effort, variants)
         fun fromInput(endpoint: String, apiKey: String, model: String,
-            effort: ThinkingEffort = ThinkingEffort.MINIMAL, variants: Int = DEFAULT_VARIANTS): ReplySettings {
+            effort: ThinkingEffort = ThinkingEffort.MINIMAL, variants: Int = DEFAULT_VARIANTS): ReplySettings =
+            parse(endpoint, apiKey, model, effort, variants, checkTransport = true)
+
+        /** Keep an old HTTP profile editable; saving it and every network request still validate. */
+        internal fun fromStoredInput(endpoint: String, apiKey: String, model: String,
+            effort: ThinkingEffort = ThinkingEffort.MINIMAL, variants: Int = DEFAULT_VARIANTS): ReplySettings =
+            parse(endpoint, apiKey, model, effort, variants, checkTransport = false)
+
+        private fun parse(endpoint: String, apiKey: String, model: String, effort: ThinkingEffort,
+            variants: Int, checkTransport: Boolean): ReplySettings {
             if (endpoint.isBlank() && apiKey.isBlank() && model.isBlank()) return empty(effort, variants)
             val url = endpoint.trim().toHttpUrlOrNull()
             require(url != null && url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null) {
                 "请填写 HTTP(S) 地址，不要包含账号密码、查询参数或锚点"
             }
+            if (checkTransport) dev.jev.wechatmood.core.CredentialEndpoint.requireAllowed(url)
             val key = apiKey.trim()
             require(key.all { it.code in 33..126 }) { "API Key 不能包含空格、换行或中文字符" }
             val name = model.trim()

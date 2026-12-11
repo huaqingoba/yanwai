@@ -122,6 +122,7 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
 
     private suspend fun exchange(settings: ReplySettings, payload: JSONObject, singleAttempt: Boolean = false): HttpResult =
         suspendCancellableCoroutine { continuation ->
+            dev.jev.wechatmood.core.CredentialEndpoint.requireAllowed(settings.endpoint)
             val json = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
             // OkHttp can otherwise repeat a POST, e.g. on HTTP 503 with Retry-After: 0.
             val body = if (!singleAttempt) json else object : RequestBody() {

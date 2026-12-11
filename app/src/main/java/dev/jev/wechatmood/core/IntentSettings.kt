@@ -18,7 +18,7 @@ class IntentSettings(val route: IntentRoute = IntentRoute.JEV, val llm: ReplySet
         const val KEY_API_KEY = "intent_api_key"
         const val KEY_MODEL = "intent_model"
         fun load(read: (String) -> String?): IntentSettings = IntentSettings(IntentRoute.resolve(read(KEY_ROUTE)),
-            runCatching { ReplySettings.fromInput(read(KEY_ENDPOINT).orEmpty(), read(KEY_API_KEY).orEmpty(), read(KEY_MODEL).orEmpty(),
+            runCatching { ReplySettings.fromStoredInput(read(KEY_ENDPOINT).orEmpty(), read(KEY_API_KEY).orEmpty(), read(KEY_MODEL).orEmpty(),
                 ReplySettings.readEffort(read)) }
                 .getOrDefault(ReplySettings.empty(ReplySettings.readEffort(read))))
     }

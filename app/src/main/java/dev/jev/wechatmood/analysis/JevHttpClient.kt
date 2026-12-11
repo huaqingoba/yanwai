@@ -44,6 +44,7 @@ class JevHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core.H
 
     private fun request(payload: JSONObject, settings: ApiSettings): Request {
         check(settings.isConfigured) { "请先填写并保存 API Key" }
+        dev.jev.wechatmood.core.CredentialEndpoint.requireAllowed(settings.endpoint)
         return Request.Builder().url(settings.endpoint)
             .header("Authorization", "Bearer ${settings.apiKey}")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()

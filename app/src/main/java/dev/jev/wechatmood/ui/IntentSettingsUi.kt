@@ -29,7 +29,7 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
             ReplyProvider.resolve(prefs.getString(IntentProfiles.KEY_PROVIDER, null), endpoint)
         connection = ModelConnectionForm(activity, modelBinding.connection, scope, provider,
             prefs.getBoolean(IntentProfiles.KEY_PRESET_SELECTED, false),
-            { IntentProfiles.load(it) { key -> prefs.getString(key, null) } },
+            { IntentProfiles.load(it) { key -> ApiCredentials.getString(prefs, key) } },
             { effort }, openUrl, ::dirty, ::setBusy, { result(it, true) })
         binding.emotionSource.setSimpleItems(arrayOf("决策模型（JEV）", "智能模型（LLM）"))
         binding.configSource.setSimpleItems(arrayOf("独立分析模型", "复用回复模型"))
@@ -113,7 +113,7 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
 
     private fun saveModel(): ReplySettings? {
         val settings = connection.read() ?: return null
-        val values = IntentProfiles.valuesToSave(connection.provider, settings) { prefs.getString(it, null) }
+        val values = IntentProfiles.valuesToSave(connection.provider, settings) { ApiCredentials.getString(prefs, it) }
         if (!SettingsProvider.save(activity) {
             values.forEach { (key, value) -> putString(key, value) }
             putBoolean(IntentProfiles.KEY_PRESET_SELECTED, connection.presetSelected)
@@ -127,7 +127,7 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
     }
 
     private fun savedModelFingerprint(): String {
-        val saved = IntentSettings.load { prefs.getString(it, null) }.llm
+        val saved = IntentSettings.load { ApiCredentials.getString(prefs, it) }.llm
         return AnalysisCacheKey.digest("analysis-connection", ModulePrefs.analysisSettings()?.generation.orEmpty(), saved.endpoint, saved.apiKey, saved.model, saved.effort.name)
     }
 
