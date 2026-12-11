@@ -6,6 +6,35 @@ import org.json.JSONObject
 /** Text and encoded thumbnails have separate budgets; a queued sample always stays together. */
 internal data class ContactModelRequest(val batch: ContactBatch, val messages: List<MemoryMessage>,
     val known: List<MemoryFact>, val payload: JSONObject) {
+    val textChars: Int get() = payload.getJSONArray("messages").let { parts ->
+        (0 until parts.length()).sumOf { index ->
+            val content = parts.getJSONObject(index).get("content")
+            if (content is String) content.length else (content as org.json.JSONArray).objects()
+                .filter { it.optString("type") == "text" }.sumOf { it.getString("text").length }
+        }
+    }
+
+    /** Reuse already loaded image parts. At most one adjacent message is added as context at the cut. */
+    fun halves(config: ReplySettings): List<ContactModelRequest> {
+        val samples = (batch.samples + batch.supplements).sortedBy { it.sent.id }
+        if (samples.size < 2) return emptyList()
+        val imageParts = payload.getJSONArray("messages").getJSONObject(1).optJSONArray("content")?.objects()
+            .orEmpty().filter { it.optString("type") == "image_url" }
+        val images = messages.mapNotNull { it.image }.zip(imageParts.map { it.getJSONObject("image_url").getString("url") }).toMap()
+        val cut = (samples.size + 1) / 2
+        return listOf(samples.take(cut), samples.drop(cut)).map { selected ->
+            val ids = selected.mapTo(hashSetOf()) { it.sent.id }
+            val part = batch.copy(samples = batch.samples.filter { it.sent.id in ids },
+                supplements = batch.supplements.filter { it.sent.id in ids })
+            val submittedIds = part.messages().mapTo(hashSetOf()) { it.id }
+            val contextIds = messages.filter { it.id in submittedIds }.map { it.previousId }.filter { it > 0 }.toSet()
+            val text = messages.filter { it.id in submittedIds || it.id in contextIds }
+            val request = ConversationBatchProtocol.request(config, text, part.authoredOwn, known, "",
+                LearningTrack.PROFILE, compact = batch.compact) { requireNotNull(images[it]) }
+            ContactModelRequest(part, text, known, request)
+        }
+    }
+
     companion object {
         const val MAX_CHARS = 16_000
         const val MAX_IMAGES = 4
@@ -52,7 +81,7 @@ internal data class ContactModelRequest(val batch: ContactBatch, val messages: L
                 return texts.map { if (it.previousId in ids) it else it.copy(previousId = 0) }
             }
             if (manual) {
-                // The frozen window already fits both budgets. Never split a priced window behind the user's back.
+                // Keep the frozen input intact. Output truncation can explicitly split it during recovery.
                 val messages = submitted(candidates)
                 require(messages.size <= TidyEstimate.BATCH_MESSAGES && messages.count { it.image != null } <= MANUAL_IMAGES)
                 val request = payload(candidates, messages) { load(it) ?: throw MemoryRequestFailure("图片不可用") }

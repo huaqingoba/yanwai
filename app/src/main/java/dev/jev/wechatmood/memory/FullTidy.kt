@@ -21,21 +21,33 @@ internal data class BatchCheckpoint(val lastBatchUpTo: Long, val lastBatchAt: Lo
     }
 }
 
-/** Only ID boundaries survive between windows. The ordinary manual queue holds the current window's text. */
+internal data class DeferredTidyWindow(val after: Long, val window: TidyWindow) {
+    fun json() = JSONObject().put("after", after).put("window", window.json())
+    companion object {
+        fun read(data: JSONObject) = DeferredTidyWindow(data.getLong("after"), TidyWindow.read(data.getJSONArray("window")))
+    }
+}
+
+/** Plans retain ID boundaries. The manual buffer holds preloaded history and deferred source text. */
 internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val reserved: Set<Long>,
     val runId: String = UUID.randomUUID().toString(), val skipped: Int = 0, val fromStart: Boolean = false,
-    val selectedIds: Set<Long>? = null, val recentBatches: Int = 0) {
+    val selectedIds: Set<Long>? = null, val recentBatches: Int = 0,
+    val deferred: List<DeferredTidyWindow> = emptyList(), val windowStarts: Map<Long, Long> = emptyMap()) {
     private val recent get() = selectedIds != null
     fun includes(id: Long) = id !in reserved && (selectedIds == null || id in selectedIds)
 
     fun completed(row: JSONObject, track: LearningTrack) = if (recent) recentBatches else checkpoint(row, track)?.batches ?: 0
 
     fun progress(row: JSONObject, track: LearningTrack): String {
+        TidyProgress.read(row, track)?.takeIf { it.runId == runId }?.let { return "第 ${it.currentBatch}/${it.totalBatches} 批" }
         val done = completed(row, track)
         return "第 ${done + 1}/${done + windows.size} 批"
     }
 
     fun failure(row: JSONObject, track: LearningTrack, reason: String): String {
+        TidyProgress.read(row, track)?.takeIf { it.runId == runId }?.let {
+            return "已完成 ${it.completedBatches}/${it.totalBatches} 批，第 ${it.currentBatch} 批（${windows.first().count} 条）失败（$reason）"
+        }
         val done = completed(row, track)
         return "已完成 $done/${done + windows.size} 批，第 ${done + 1} 批失败（$reason）"
     }
@@ -59,6 +71,8 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
         row.put(track.planField, JSONObject().put("windows", JSONArray(windows.map { it.json() }))
             .put("after", after).put("excludedIds", ProcessedMessages.encodeIds(reserved)).put("runId", runId)
             .put("skipped", skipped).put("fromStart", fromStart).put("recentBatches", recentBatches)
+            .put("deferred", JSONArray(deferred.map { it.json() }))
+            .put("windowStarts", JSONArray(windowStarts.map { JSONArray().put(it.key).put(it.value) }))
             .apply { selectedIds?.let { put("selectedIds", ProcessedMessages.encodeIds(it)) } })
     }
 
@@ -67,6 +81,7 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
         val upTo = ids.max()
         val current = windows.first()
         check(ids.size + rest.count == current.count && ids.all { it > after && it <= current.upTo })
+        saveBuffer(row, track, buffered(row, track).filterNot { it.sent.id in ids })
         val remaining = windows.drop(1).toMutableList()
         if (rest.count > 0) {
             val outstanding = (rest.queue.manualIds + rest.history.map { it.sent.id }).sorted()
@@ -75,15 +90,26 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
         }
         TidyProgress.batchFinished(row, track, ids.size, remaining.size)
         if (remaining.isEmpty()) {
+            if (deferred.isNotEmpty()) {
+                if (!recent) {
+                    val progress = requireNotNull(TidyProgress.read(row, track))
+                    row.put(track.checkpointField, BatchCheckpoint(maxOf(checkpoint(row, track)?.lastBatchUpTo ?: 0, upTo),
+                        now, progress.completedBatches, progress.totalBatches, progress.processedMessages).json())
+                }
+                restoreDeferred(row, track)
+                return
+            }
             val total = completed(row, track) + 1
             recordResult(row, track, "已完成 $total/$total 批")
             row.remove(track.planField)
+            row.remove(track.bufferField)
             if (!recent) row.remove(track.checkpointField)
             if (skipped > 0) row.put(track.skippedField, skipped)
             return
         }
         if (recent) {
-            copy(windows = remaining, after = upTo, recentBatches = recentBatches + 1).save(row, track)
+            copy(windows = remaining, after = if (rest.count > 0) upTo else windowStarts[remaining.first().upTo] ?: upTo,
+                recentBatches = recentBatches + 1).save(row, track)
             return
         }
         val previous = checkpoint(row, track)
@@ -91,10 +117,58 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
         val progress = BatchCheckpoint(maxOf(previous?.lastBatchUpTo ?: 0, upTo), now, done,
             done + remaining.size, (previous?.messages ?: 0) + ids.size)
         row.put(track.checkpointField, progress.json())
-        copy(windows = remaining, after = upTo).save(row, track)
+        copy(windows = remaining, after = if (rest.count > 0) upTo else windowStarts[remaining.first().upTo] ?: upTo).save(row, track)
+    }
+
+    private fun restoreDeferred(row: JSONObject, track: LearningTrack) {
+        val progress = requireNotNull(TidyProgress.read(row, track))
+        copy(windows = deferred.map { it.window }, after = deferred.first().after,
+            recentBatches = if (recent) progress.completedBatches else recentBatches,
+            windowStarts = deferred.associate { it.window.upTo to it.after }, deferred = emptyList()).save(row, track)
+        recordResult(row, track, progress.message(track))
+    }
+
+    /** Park only ID ranges, retain unacknowledged queue rows, and move on to the following window. */
+    fun defer(row: JSONObject, track: LearningTrack, rest: ManualTidy, checked: Set<Long>, reason: String): ManualTidy {
+        val current = windows.first()
+        val outstanding = (rest.queue.manualIds + rest.history.map { it.sent.id }).sorted()
+        check(outstanding.isNotEmpty() && outstanding.all { it > after && it <= current.upTo })
+        val remaining = windows.drop(1)
+        val next = copy(deferred = deferred + DeferredTidyWindow(after, TidyWindow.of(outstanding)), reserved = reserved + checked)
+        requireNotNull(TidyProgress.read(row, track)).batchDeferred(current.count, checked.size, remaining.size, reason).save(row, track)
+        var queue = rest.queue.copy(manualIds = emptySet(), failures = 0, retryAt = 0, status = "", retryBatchSize = 0)
+        row.remove(track.historyField)
+        saveBuffer(row, track, (rest.history + buffered(row, track)).distinctBy { it.sent.id }.filterNot { it.sent.id in checked })
+        if (remaining.isEmpty()) {
+            next.restoreDeferred(row, track)
+            queue = queue.pauseForRetry(requireNotNull(TidyProgress.read(row, track)).reason, emptyList())
+        } else {
+            next.copy(windows = remaining, after = windowStarts[remaining.first().upTo] ?: current.upTo).save(row, track)
+        }
+        return ManualTidy(queue, emptyList())
     }
 
     companion object {
+        fun buffered(row: JSONObject, track: LearningTrack) = row.optJSONArray(track.bufferField)?.objects().orEmpty()
+            .map { requireNotNull(ContactSample.read(it, 1, TidyEstimate.BATCH_CHARS)) }
+
+        private fun saveBuffer(row: JSONObject, track: LearningTrack, samples: List<ContactSample>) {
+            if (samples.isEmpty()) row.remove(track.bufferField)
+            else row.put(track.bufferField, JSONArray(samples.map { it.json() }))
+        }
+
+        /** Older entry points already loaded their history. Give them the same per-window recovery. */
+        fun attach(row: JSONObject, track: LearningTrack, work: ManualTidy): ManualTidy {
+            val progress = requireNotNull(TidyProgress.read(row, track))
+            val plan = FullTidy(work.estimate(track).windows, 0, emptySet(), progress.runId,
+                selectedIds = work.queue.manualIds + work.history.map { it.sent.id }, recentBatches = progress.completedBatches)
+            plan.save(row, track)
+            saveBuffer(row, track, work.history)
+            val first = requireNotNull(plan.selection(work.queue, work.history))
+            first.saveHistory(row, track)
+            return first
+        }
+
         fun needsConfirmation(windows: List<TidyWindow>, confirmed: Boolean) = windows.size > 1 && !confirmed
 
         suspend fun <T> attempt(retry: Boolean, action: suspend () -> T): T = try {
@@ -123,6 +197,7 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
         fun interrupt(row: JSONObject, track: LearningTrack, queue: ConversationQueue): ConversationQueue {
             row.remove(track.planField)
             row.remove(track.historyField)
+            row.remove(track.bufferField)
             return queue.copy(manualIds = emptySet())
         }
 
@@ -134,7 +209,12 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
             FullTidy(windows(it.getJSONArray("windows")), it.getLong("after"), it.optJSONArray("reserved")?.ids()?.toSet()
                 ?: ProcessedMessages.decodeIds(it.optJSONArray("excludedIds")),
                 it.getString("runId"), it.optInt("skipped"), it.optBoolean("fromStart"),
-                it.optJSONArray("selectedIds")?.let(ProcessedMessages::decodeIds), it.optInt("recentBatches"))
+                it.optJSONArray("selectedIds")?.let(ProcessedMessages::decodeIds), it.optInt("recentBatches"),
+                it.optJSONArray("deferred")?.objects()?.map(DeferredTidyWindow::read).orEmpty(),
+                it.optJSONArray("windowStarts")?.let { starts -> (0 until starts.length()).associate { index ->
+                    val range = starts.getJSONArray(index)
+                    range.getLong(0) to range.getLong(1)
+                } }.orEmpty())
         }
 
         fun forBatch(row: JSONObject, track: LearningTrack, batch: ContactBatch): FullTidy? {
@@ -159,6 +239,7 @@ internal data class FullTidy(val windows: List<TidyWindow>, val after: Long, val
             }
             if (selectedIds == null && (!resume || windows.isEmpty())) row.remove(track.checkpointField)
             row.remove(track.historyField)
+            row.remove(track.bufferField)
             row.remove(track.planField)
             row.remove(track.noticeField)
             row.remove(track.skippedField)

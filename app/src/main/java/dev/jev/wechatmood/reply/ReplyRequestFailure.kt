@@ -10,14 +10,13 @@ import org.json.JSONObject
  */
 internal enum class ReplyFailureKind(val guidance: String) {
     NETWORK("连接超时或网络中断，请检查网络后重试"),
-    AUTH("API Key 或模型权限不可用，请检查模型配置"),
+    AUTH("API Key 无效或模型权限不可用，请检查模型配置"),
     QUOTA("模型账户额度不足，请检查余额或配额"),
     RATE_LIMIT("请求过于频繁，请稍后重试"),
     CONTEXT_LIMIT("输入超过模型长度上限，请减少参考消息或换用更大上下文的模型"),
     IMAGE_UNSUPPORTED("当前模型不支持图片输入"),
     IMAGE_UNAVAILABLE("待整理图片暂时无法使用，已保留本批消息"),
-    /** 本机 2.7.7 把 400/422 与 404 合在同一句提示里，这里沿用原文案以免用户看到的行为变化。 */
-    BAD_REQUEST("接口地址、模型或上下文长度不受支持，请检查配置"),
+    BAD_REQUEST("请求参数错误：接口地址、模型或上下文长度不受支持，请检查配置"),
     ENDPOINT("接口地址或模型名不可用，请检查模型配置"),
     REDIRECT("模型接口发生重定向，请填写最终地址"),
     SERVICE("模型服务暂不可用，请稍后重试"),
@@ -33,15 +32,20 @@ internal enum class ReplyFailureKind(val guidance: String) {
 
 /** Only these local messages and numeric status codes may reach the UI or diagnostic journal. */
 internal class ReplyRequestFailure(val kind: ReplyFailureKind, val httpStatus: Int? = null,
-    val rejectsStreamOptions: Boolean = false, val reportField: String? = null) :
-    IllegalStateException(kind.guidance + (reportField?.takeIf {
+    val rejectsStreamOptions: Boolean = false, val reportField: String? = null, val retryCount: Int = 0) :
+    IllegalStateException((if (retryCount > 0) kind.guidance.substringBefore("，") + "，已重试 $retryCount 次" else kind.guidance) + (reportField?.takeIf {
         kind == ReplyFailureKind.REPORT_FIELDS && it.matches(Regex("[a-z_]+(?:\\.[a-z_]+)*"))
     }?.let { "（$it）" } ?: "") + (httpStatus?.let { "（HTTP $it）" } ?: "")) {
     val diagnostic get() = "reason=${kind.name}" + (httpStatus?.let { " http=$it" } ?: "")
+    val retryable get() = kind == ReplyFailureKind.NETWORK ||
+        (kind in setOf(ReplyFailureKind.SERVICE, ReplyFailureKind.RATE_LIMIT) && httpStatus in setOf(429, 502, 503, 504))
+    fun afterRetries(count: Int) = ReplyRequestFailure(kind, httpStatus, rejectsStreamOptions, reportField, count)
 
     companion object {
         private val authCodes = setOf("invalid_api_key", "authentication_error", "permission_denied")
-        private val quotaCodes = setOf("insufficient_quota", "insufficient_balance", "quota_exceeded", "billing_hard_limit_reached")
+        private val quotaCodes = setOf("insufficient_quota", "insufficient_balance", "quota_exceeded", "billing_hard_limit_reached",
+            "insufficient_user_quota", "insufficient_funds", "quota_error")
+        private val quotaMessage = Regex("insufficient[ _-]+(?:quota|balance|credits?|funds)|exceeded your current quota|额度不足|余额不足|配额已用尽")
         private val imageCodes = setOf("image_input_not_supported", "unsupported_image_input")
         private val invalidRequestStatuses = setOf(400, 415, 422)
 
@@ -51,8 +55,10 @@ internal class ReplyRequestFailure(val kind: ReplyFailureKind, val httpStatus: I
             val rejectsImage = codes.any(imageCodes::contains) || ("unsupported_modality" in codes && "image" in message) ||
                 imageCapability.containsMatchIn(message)
             val kind = when {
-                status == 401 || status == 403 || codes.any(authCodes::contains) -> ReplyFailureKind.AUTH
-                status == 402 || codes.any(quotaCodes::contains) -> ReplyFailureKind.QUOTA
+                status == 401 -> ReplyFailureKind.AUTH
+                status == 402 || codes.any(quotaCodes::contains) ||
+                    (status in setOf(400, 403, 429) && quotaMessage.containsMatchIn(message)) -> ReplyFailureKind.QUOTA
+                status == 403 || codes.any(authCodes::contains) -> ReplyFailureKind.AUTH
                 status == 429 || "rate_limit_exceeded" in codes -> ReplyFailureKind.RATE_LIMIT
                 status == 404 -> ReplyFailureKind.ENDPOINT
                 status != null && status in 300..399 -> ReplyFailureKind.REDIRECT

@@ -39,6 +39,7 @@ object MemoryStorage {
                 for (track in LearningTrack.entries) {
                     row.remove(track.queueField)
                     row.remove(track.historyField)
+                    row.remove(track.bufferField)
                     row.remove(track.planField)
                     row.remove(track.progressField)
                 }
@@ -214,6 +215,7 @@ object MemoryStorage {
     internal fun clearTrack(row: JSONObject, track: LearningTrack) {
         row.remove(track.queueField)
         row.remove(track.historyField)
+        row.remove(track.bufferField)
         row.remove(track.planField)
         row.remove(track.resultField)
         row.remove(track.progressField)

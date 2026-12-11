@@ -214,21 +214,23 @@ class TidyRecoveryTest {
         }
     }
 
-    @Test fun twentyFirstFactRetriesAloneAfterConsumedPrefix() {
+    @Test fun twentyFirstMessageStartsTheNextSmallerWindow() {
         val all = (1L..21L).map { sample(it, "群成员 · 成员${it % 3}") }
         val row = JSONObject()
         val queue = ConversationQueue().append(21, all.filter { it.sent.id % 2 == 1L })
-        val plan = FullTidy.start(row, track, listOf(TidyWindow.of(all.map { it.sent.id })), emptySet(), false, 0, 0, 10)
+        val plan = FullTidy.start(row, track, TidyEstimate.of(all.map { TidySize.of(it.sent, track) }, track).windows,
+            emptySet(), false, 0, 0, 10)
         val work = requireNotNull(plan.selection(queue, all))
         val request = prepare(work)
         // The model can list operations in a different order from the evidence timestamps.
-        val partial = finish(work, row, request, response(all.map { op(it.sent) }), group = true)
+        val partial = finish(work, row, request, response(request.messages.map { op(it) }), group = true)
         val (saved, paused) = reopen(row, partial)
         assertEquals(20L, saved.getLong("processedUpTo"))
         assertEquals(20L, FullTidy.checkpoint(saved, track)?.lastBatchUpTo)
         assertEquals((1L..20).toSet(), MemoryStorage.book(saved).facts.values.map { it.messageId }.toSet())
         assertFalse(21L in paused.queue.receipts)
-        val retry = paused.retry(emptyList())
+        assertFalse(paused.canRetry)
+        val retry = requireNotNull(FullTidy.read(saved, track)?.selection(paused.queue, all))
         val again = prepare(retry)
         assertEquals(listOf(21L), again.messages.map { it.id })
         assertEquals(0, finish(retry, saved, again, group = true).count)
@@ -249,31 +251,29 @@ class TidyRecoveryTest {
         assertEquals(setOf(41L, 42L), MemoryStorage.book(row).facts.values.map { it.messageId }.toSet())
     }
 
-    @Test fun aMessageWithBothAcceptedAndOverflowOperationsRetainsItsReceiptForRetry() {
+    @Test fun allValidFactsFromSameMessageAreSavedWithoutArtificialTwentyFactLimit() {
         val rows = listOf(sample(40), sample(41))
         val row = JSONObject()
         val work = ManualTidy(ConversationQueue().append(41, rows).flush(0), emptyList())
         val ops = listOf(op(rows.first().sent)) + List(19) { op(rows.last().sent, "看展计划") } + op(rows.last().sent, "城市")
         val rest = finish(work, row, prepare(work), response(ops))
-        assertEquals(setOf(40L), rest.queue.receipts.keys)
-        assertEquals(setOf(41L), rest.queue.manualIds)
-        assertEquals(40L, row.optLong("processedUpTo"))
-        assertEquals(setOf("计划40", "看展计划"), MemoryStorage.book(row).facts.values.map { it.topic }.toSet())
-        val retry = rest.retry(emptyList())
-        assertEquals(listOf(41L), prepare(retry).messages.map { it.id })
-        finish(retry, row, prepare(retry), response(listOf(ops.last())))
+        assertEquals(setOf(40L, 41L), rest.queue.receipts.keys)
+        assertTrue(rest.queue.manualIds.isEmpty())
+        assertFalse(rest.canRetry)
+        assertEquals(41L, row.optLong("processedUpTo"))
         assertEquals(setOf("计划40", "看展计划", "城市"), MemoryStorage.book(row).facts.values.map { it.topic }.toSet())
     }
 
-    @Test fun privateFact21RetriesAloneAndUpdatesTheRightTopic() {
+    @Test fun privateTwentyFirstMessageIsNextBatchAndUpdatesTheRightTopic() {
         val all = (1L..21).map { id -> sample(id).let { it.copy(sent = it.sent.copy(time = id)) } }
         val ops = all.dropLast(1).map { op(it.sent) } + op(all.last().sent, "计划1").put("text", "已订好去杭州的车票")
         val row = JSONObject()
         val work = ManualTidy(ConversationQueue().append(21, all).flush(0), emptyList())
-        val paused = finish(work, row, prepare(work), response(ops))
+        val paused = finish(work, row, prepare(work), response(ops.take(20)))
         assertEquals(20L, row.getLong("processedUpTo"))
         assertEquals((1L..20).toSet(), paused.queue.receipts.keys)
-        val retry = paused.retry(emptyList())
+        assertFalse(paused.canRetry)
+        val retry = paused
         assertEquals(listOf(21L), prepare(retry).messages.map { it.id })
         val done = finish(retry, row, prepare(retry), response(listOf(ops.last())))
         val facts = MemoryStorage.book(row).facts.values
@@ -309,7 +309,7 @@ class TidyRecoveryTest {
         assertEquals((40L..43).toSet(), MemoryStorage.book(row).facts.values.map { it.messageId }.toSet())
     }
 
-    @Test fun aFailedSeventhWindowHasTwoHttpAttemptsAndKeepsSixCommittedWindows() = runBlocking {
+    @Test fun aFailedSeventhWindowExhaustsThreeRetriesAndKeepsSixCommittedWindows() = runBlocking {
         val row = JSONObject()
         val ids = (1L..10L).toList()
         FullTidy.start(row, track, ids.map { TidyWindow.of(listOf(it)) }, emptySet(), false, 0, 0, 1)
@@ -325,16 +325,16 @@ class TidyRecoveryTest {
         val before = row.toString()
         MockWebServer().use { server ->
             val actual = ReplySettings.fromInput(server.url("/v1").toString(), "test", "chat")
-            repeat(2) { server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0")) }
+            repeat(4) { server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0")) }
             val client = ReplyHttpClient(recordUsage = { _, _ -> })
-            val error = runCatching { FullTidy.attempt(true) {
-                ConversationBatchProtocol.extract(client, actual, request, emptyList(), track, singleAttempt = true)
-            } }.exceptionOrNull()
+            val error = runCatching {
+                ConversationBatchProtocol.extract(client, actual, request, emptyList(), track, singleAttempt = true, wait = {})
+            }.exceptionOrNull()
             assertNotNull(error)
-            assertEquals(2, server.requestCount)
+            assertEquals(4, server.requestCount)
             assertEquals(before, row.toString())
             val failure = plan.failure(row, track, "服务暂不可用")
-            assertEquals("已完成 6/10 批，第 7 批失败（服务暂不可用）", failure)
+            assertEquals("已完成 6/10 批，第 7 批（1 条）失败（服务暂不可用）", failure)
             plan.recordResult(row, track, failure)
             FullTidy.interrupt(row, track, work.queue)
             assertEquals((1L..6L).toSet(), MemoryStorage.processed(JSONObject(row.toString()), track).through(10))

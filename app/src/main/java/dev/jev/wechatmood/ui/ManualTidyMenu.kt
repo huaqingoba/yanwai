@@ -12,6 +12,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.widget.doAfterTextChanged
 import dev.jev.wechatmood.hook.AppDialog
+import dev.jev.wechatmood.hook.ReplyTheme
 import dev.jev.wechatmood.memory.BatchCheckpoint
 import dev.jev.wechatmood.memory.ContactSample
 import dev.jev.wechatmood.memory.LearningTrack
@@ -394,7 +395,7 @@ internal class ManualTidyMenu(
                 startFailure = Bundle().apply { putString("status", message); putBoolean("canRetry", true) }
                 publish(requireNotNull(startFailure))
                 if (onStatus == null) custom = AppDialog.builder(activity).setTitle("${label}整理未完成").setMessage(message)
-                    .setPositiveButton(RETRY) { _, _ -> retryUnfinished(button, label) }.setNegativeButton("关闭", null).show()
+                    .setPositiveButton(RETRY) { _, _ -> retryUnfinished(button, label) }.setNegativeButton("关闭", null).show().also(::emphasizeRetry)
                 if (monitor?.isActive != true) watch(button, label, null, null, null)
             } }
             finally {
@@ -454,7 +455,7 @@ internal class ManualTidyMenu(
                         if (status.getBoolean("canRetry")) {
                             custom = AppDialog.builder(activity).setTitle("${label}整理未完成").setMessage(status.getString("status"))
                                 .setPositiveButton(RETRY) { _, _ -> retryUnfinished(button, label) }
-                                .setNegativeButton("关闭", null).show()
+                                .setNegativeButton("关闭", null).show().also(::emphasizeRetry)
                         }
                         return@launch
                     }
@@ -472,6 +473,16 @@ internal class ManualTidyMenu(
             return
         }
         custom = AppDialog.builder(activity).setTitle("${label}整理提示").setMessage(message).setPositiveButton("确定", null).show()
+    }
+
+    private fun emphasizeRetry(dialog: AlertDialog) {
+        val theme = ReplyTheme(activity)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+            backgroundTintList = null
+            background = theme.shape(theme.accent, 12)
+            setTextColor(theme.onAccent)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
     }
 
     fun dismiss() { starting?.cancel(); monitor?.cancel(); cancellation?.cancel(); popup?.dismiss(); custom?.dismiss() }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.Base64
 import dev.jev.wechatmood.core.AnalysisCacheKey
+import org.json.JSONObject
 import java.io.File
 
 /** Private, per-conversation previews. Call mutations under the MemoryStorage lock. */
@@ -44,8 +45,18 @@ internal object MemoryImages {
         "data:image/jpeg;base64," + Base64.encodeToString(it, Base64.NO_WRAP)
     }
 
+    internal fun retained(queue: ConversationQueue, row: JSONObject?): Set<String> = buildSet {
+        addAll(queue.pendingDetails().mapNotNull { it.message.image })
+        for (track in LearningTrack.entries) for (field in listOf(track.historyField, track.bufferField)) {
+            for (sample in row?.optJSONArray(field)?.objects().orEmpty()) {
+                for (source in listOfNotNull(sample, sample.optJSONObject("before"), sample.optJSONObject("after")))
+                    source.optString("image").takeIf(tokenPattern::matches)?.let(::add)
+            }
+        }
+    }
+
     fun prune(ctx: Context, key: String, queue: ConversationQueue) {
-        val keep = queue.pendingDetails().mapNotNull { it.message.image }.toSet()
+        val keep = retained(queue, MemoryStorage.row(ctx, key))
         directory(ctx, key).listFiles()?.filter { it.isFile && it.name !in keep }?.forEach { it.delete() }
     }
 }

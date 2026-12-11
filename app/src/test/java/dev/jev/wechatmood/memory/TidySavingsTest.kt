@@ -168,7 +168,7 @@ class TidySavingsTest {
         }
     }
 
-    @Test fun tenWindowsCommitAll18342IdsAndMergeTheSameTopicAcrossWindows() {
+    @Test fun smallWindowsCommitAll18342IdsAndMergeTheSameTopicAcrossWindows() {
         val rows = (1L..18_342L).map { id ->
             ContactSample(MemoryMessage(id, id, "对方", "好"), false, null, null, "text", 100_000)
         }
@@ -176,14 +176,14 @@ class TidySavingsTest {
         val choices = TidyChoices(sizes.take(200), sizes, profile)
         val estimate = choices.full()
         assertEquals(18_342, estimate.count)
-        assertEquals(List(9) { 2000 } + 342, estimate.windows.map { it.count })
+        assertEquals(List(917) { 20 } + 2, estimate.windows.map { it.count })
         assertEquals((8343L..18_342L).toList().reversed(), choices.recentIds(10_000))
         val row = JSONObject()
         FullTidy.start(row, profile, estimate.windows, emptySet(), false, 0, 0, 1)
         val sent = mutableListOf<Long>()
         for ((i, window) in estimate.windows.withIndex()) {
             val plan = requireNotNull(FullTidy.read(row, profile))
-            assertEquals("第 ${i + 1}/10 批", plan.progress(row, profile))
+            assertEquals("第 ${i + 1}/${estimate.windows.size} 批", plan.progress(row, profile))
             val work = requireNotNull(plan.selection(ConversationQueue(), rows.subList(sent.size, sent.size + window.count)))
             val request = ContactModelRequest.prepare(config, work.batch(20, profile), MemoryStorage.book(row).facts.values.toList(), "", track = profile)
             val parts = request.payload.getJSONArray("messages")
@@ -195,7 +195,7 @@ class TidySavingsTest {
         }
         assertEquals(rows.map { it.sent.id }, sent)
         assertNull(FullTidy.read(row, profile))
-        assertEquals("已完成 10/10 批", row.getJSONObject(profile.resultField).getString("message"))
+        assertEquals("已完成 ${estimate.windows.size}/${estimate.windows.size} 批", row.getJSONObject(profile.resultField).getString("message"))
         val reopened = JSONObject(row.toString())
         assertEquals(18_342L, MemoryStorage.book(reopened).facts.values.single().messageId)
         val processed = MemoryStorage.processed(reopened, profile)

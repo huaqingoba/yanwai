@@ -82,9 +82,10 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
     }
 
     internal suspend fun <T> request(settings: ReplySettings, payload: JSONObject, parse: (String) -> T): T =
-        request(settings, payload, singleAttempt = false, parse)
+        request(settings, payload, singleAttempt = false, parse = parse)
 
-    internal suspend fun <T> request(settings: ReplySettings, payload: JSONObject, singleAttempt: Boolean, parse: (String) -> T): T {
+    internal suspend fun <T> request(settings: ReplySettings, payload: JSONObject, singleAttempt: Boolean,
+        allowTruncated: Boolean = false, parse: (String) -> T): T {
         currentCoroutineContext().ensureActive()
         // A single-attempt caller hands off its fresh payload, which can contain the full loaded page.
         // Reply callers retain their payload for cache continuations and compatibility retries.
@@ -99,8 +100,8 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         }
         currentCoroutineContext().ensureActive()
         if (response.code !in 200..299) throw ReplyRequestFailure.ofBody(response.code, response.body)
-        // finish_reason=length 说明输出被截断：不许当成解析失败，也不重发（非流式重发等于再付一次钱）。
-        if (finishReason(response.body) == "length") throw ReplyRequestFailure(ReplyFailureKind.TRUNCATED)
+        // Profile learning owns recovery and splitting; other callers still reject truncated output.
+        if (!allowTruncated && finishReason(response.body) == "length") throw ReplyRequestFailure(ReplyFailureKind.TRUNCATED)
         return try {
             parse(response.body)
         } catch (e: ReplyRequestFailure) {
@@ -138,10 +139,11 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
                 }
                 override fun onResponse(call: Call, response: Response) {
                     val result = runCatching { response.use {
-                        // Other HTTP failures keep their existing fast failure path; no downgrade is possible.
+                        // Keep bounded error details for classification (notably 403 quota), never for display.
                         if (!it.isSuccessful && it.code !in setOf(400, 415, 422)) {
-                            runCatching { it.peekBody(8192).string() }.getOrNull()?.let { raw -> record(settings, raw) }
-                            return@use HttpResult(it.code, "")
+                            val raw = runCatching { it.peekBody(8192).string() }.getOrDefault("")
+                            record(settings, raw)
+                            return@use HttpResult(it.code, raw)
                         }
                         val source = it.body?.source()
                         val limit = if (it.isSuccessful) 1024 * 1024L else 64 * 1024L

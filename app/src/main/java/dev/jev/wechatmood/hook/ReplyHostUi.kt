@@ -409,7 +409,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             theme.label("尚未开始整理", 12f, theme.muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         }
         val learningCancel = LearningTrack.entries.associateWith { action("取消整理", quiet = true).apply { visibility = View.GONE } }
-        val learningRetry = LearningTrack.entries.associateWith { action("重试未完成部分", quiet = true).apply { visibility = View.GONE } }
+        val learningRetry = LearningTrack.entries.associateWith { action("重试未完成部分", primary = true).apply { visibility = View.GONE } }
         fun learningPage(track: LearningTrack, title: String, section: View): View {
             val content = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL

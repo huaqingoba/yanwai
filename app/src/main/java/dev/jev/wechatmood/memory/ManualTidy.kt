@@ -36,16 +36,19 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
 
     /** Facts, receipts, remaining text and the full-history checkpoint share one contact-row commit. */
     fun finishProfile(row: JSONObject, request: ContactModelRequest, insights: BatchInsights, now: Long,
-        isGroup: Boolean, candidates: ContactBatch = request.batch): ManualTidy {
+        isGroup: Boolean, candidates: ContactBatch = request.batch, continueUnfinished: Boolean = false): ManualTidy {
         val track = LearningTrack.PROFILE
         val plan = FullTidy.forBatch(row, track, request.batch)
         val tracksProgress = request.batch.manualSelection && (plan != null || !row.has(track.planField))
         val boundary = insights.unfinished?.firstId
         val batch = request.batch
-        fun consumed(sample: ContactSample) = boundary == null || (sample.sent.id < boundary &&
-            (sample.before?.id ?: 0) < boundary && (sample.after?.id ?: 0) < boundary)
-        val done = if (boundary == null) batch else batch.copy(samples = batch.samples.takeWhile(::consumed),
-            supplements = batch.supplements.takeWhile(::consumed))
+        val completed = insights.completedIds
+        fun consumed(sample: ContactSample) = if (completed != null)
+            sample.sent.id in completed && (sample.before == null || sample.before.id in completed) &&
+                (sample.after == null || sample.after.id in completed)
+            else boundary == null || (sample.sent.id < boundary && (sample.before?.id ?: 0) < boundary && (sample.after?.id ?: 0) < boundary)
+        val done = if (boundary == null) batch else batch.copy(samples = batch.samples.filter(::consumed),
+            supplements = batch.supplements.filter(::consumed))
         val doneIds = done.messages().mapTo(hashSetOf()) { it.id }
         val checked = request.messages.map { it.id }.filter { it in doneIds }
         // A source may already have a valid fact and still owe another operation. Save the fact
@@ -56,6 +59,8 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
         var rest = finished(done)
         if (tracksProgress) TidyProgress.addChanges(row, track,
             TidyChanges.between(before, MemoryStorage.book(row).facts))
+        if (continueUnfinished && insights.unfinished != null && plan != null)
+            return plan.defer(row, track, rest, checked.toSet(), insights.unfinished.reason)
         if (done.samples.isNotEmpty()) plan?.finished(row, track, done.samples.map { it.sent.id }, rest, now)
         if (tracksProgress && plan == null)
             TidyProgress.batchFinished(row, track, checked.size, rest.estimate(track).windows.size)
@@ -67,6 +72,8 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
         } else if (rest.count == 0 && !row.has(track.planField)) {
             rest = rest.copy(queue = rest.queue.copy(retryBatchSize = 0))
         }
+        if (plan != null && TidyProgress.read(row, track)?.phase == TidyPhase.FAILED)
+            rest = rest.copy(queue = rest.queue.pauseForRetry(requireNotNull(TidyProgress.read(row, track)).reason, emptyList()))
         rest.saveHistory(row, track)
         return rest
     }

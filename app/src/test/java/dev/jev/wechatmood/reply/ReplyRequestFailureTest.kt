@@ -23,10 +23,10 @@ class ReplyRequestFailureTest {
         assertEquals(ReplyFailureKind.RATE_LIMIT,
             ReplyRequestFailure.service(400, error("""{"error":{"code":"rate_limit_exceeded"}}""")).kind)
         assertEquals(ReplyFailureKind.QUOTA, ReplyRequestFailure.service(402, null).kind)
-        // 403 + 额度错误码仍按 AUTH 归类（与 2.33 的判定顺序一致）；额度靠状态码或 4xx 错误码识别。
+        // Gateways can return 403 for quota: the explicit quota code must win over generic permission status.
         assertEquals(ReplyFailureKind.QUOTA,
             ReplyRequestFailure.service(400, error("""{"error":{"code":"insufficient_balance"}}""")).kind)
-        assertEquals(ReplyFailureKind.AUTH,
+        assertEquals(ReplyFailureKind.QUOTA,
             ReplyRequestFailure.service(403, error("""{"error":{"code":"insufficient_quota"}}""")).kind)
         assertEquals("模型账户额度不足，请检查余额或配额（HTTP 402）", ReplyRequestFailure.service(402, null).message)
     }
@@ -76,6 +76,6 @@ class ReplyRequestFailureTest {
         val failure = ReplyRequestFailure.service(401,
             error("""{"error":{"message":"Incorrect API key provided: sk-abc123"}}"""))
         assertFalse(failure.message!!.contains("sk-abc123"))
-        assertEquals("API Key 或模型权限不可用，请检查模型配置（HTTP 401）", failure.message)
+        assertEquals("API Key 无效或模型权限不可用，请检查模型配置（HTTP 401）", failure.message)
     }
 }

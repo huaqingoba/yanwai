@@ -1,17 +1,22 @@
 package dev.jev.wechatmood.memory
 
 import dev.jev.wechatmood.core.OrderedJson
-import dev.jev.wechatmood.reply.ReplyFailureKind
 import dev.jev.wechatmood.reply.ReplyHttpClient
 import dev.jev.wechatmood.reply.ReplyProtocol
-import dev.jev.wechatmood.reply.ReplyRequestFailure
 import dev.jev.wechatmood.reply.ReplySettings
+import dev.jev.wechatmood.reply.ReplyRequestFailure
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class UnfinishedProfile(val firstId: Long, val reason: String)
 internal data class BatchInsights(val changes: List<MemoryChange>, val ownStyle: String,
-    val styleEvidence: Set<Long> = emptySet(), val unfinished: UnfinishedProfile? = null)
+    val styleEvidence: Set<Long> = emptySet(), val unfinished: UnfinishedProfile? = null,
+    val completedIds: Set<Long>? = null, val outputTruncated: Boolean = false,
+    val requestFailure: ReplyRequestFailure? = null) {
+    fun completed(messages: List<MemoryMessage>): Set<Long> = completedIds ?: messages
+        .filter { unfinished == null || it.id < unfinished.firstId }.mapTo(hashSetOf()) { it.id }
+}
 
 internal object ConversationBatchProtocol {
     private const val GROUP_MEMBER_PREFIX = "群成员 · "
@@ -146,11 +151,16 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         val prompt = systemPrompt(track, group, messages.any { it.voice }, pictures.isNotEmpty(), hasEdits)
         return dev.jev.wechatmood.analysis.AnalysisThinking.apply(
             config,
-            JSONObject().put("model", config.model).put("temperature", 0.2).put("max_tokens", 2400)
+            JSONObject().put("model", config.model).put("temperature", 0.2)
+                .put("max_tokens", outputBudget(prompt.length + evidence.toString().length, messages.size))
                 .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", prompt))
                     .put(JSONObject().put("role", "user").put("content", content))),
         )
     }
+
+    internal fun outputBudget(textChars: Int, messages: Int): Int =
+        maxOf(2_000L, ((textChars.toLong() + 999) / 1_000) * 500, messages.toLong() * 200)
+            .coerceAtMost(8_000).toInt()
 
     internal fun systemPrompt(track: LearningTrack?, group: Boolean, voice: Boolean, images: Boolean,
         edits: Boolean): String = buildString {
@@ -165,36 +175,42 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         }
     }
 
+    @Suppress("UNUSED_PARAMETER") // Legacy callers can still request one-shot transport; all tidy POSTs now use it.
     suspend fun extract(client: ReplyHttpClient, config: ReplySettings, request: ContactModelRequest,
-        known: List<MemoryFact>, track: LearningTrack, singleAttempt: Boolean = false): BatchInsights {
-        if (request.messages.isEmpty()) return BatchInsights(emptyList(), "")
-        return try {
-            client.request(config, request.payload, singleAttempt) { body ->
-                parse(body, request.messages, request.batch.authoredOwn, known, track, wholeWindow = request.batch.compact)
-            }
-        } catch (e: ReplyRequestFailure) {
-            if (track != LearningTrack.PROFILE || e.kind != ReplyFailureKind.TRUNCATED) throw e
-            // The HTTP client rejects length before attempting JSON parsing. No source is acknowledged.
-            BatchInsights(emptyList(), "", unfinished = UnfinishedProfile(request.messages.minOf { it.id }, "模型输出被截断"))
-        }
-    }
+        known: List<MemoryFact>, track: LearningTrack, singleAttempt: Boolean = false,
+        onRetry: (Int) -> Unit = {}, wait: suspend (Long) -> Unit = ::delay): BatchInsights =
+        TidyBatchExtractor.extract(client, config, request, known, track, onRetry, wait)
 
     fun parse(body: String, messages: List<MemoryMessage>, authoredOwn: Set<Long>, known: List<MemoryFact>,
         track: LearningTrack? = null, wholeWindow: Boolean = false): BatchInsights {
-        val result = ReplyProtocol.responseObject(body)
+        val output = if (track == LearningTrack.PROFILE) try { ProfileModelOutput.read(body) }
+            catch (e: MemoryRequestFailure) {
+                return BatchInsights(emptyList(), "", unfinished = messages.minOfOrNull { it.id }?.let {
+                    UnfinishedProfile(it, requireNotNull(e.message))
+                })
+            } else null
+        val result = output?.result ?: ReplyProtocol.responseObject(body)
         val text = messages.filter { it.image == null }
         val complete = text.filter { it.complete }
         val group = isGroup(messages)
         var retryFrom: Long? = null
         val changes = if (track == LearningTrack.STYLE) emptyList() else {
-            val operations = result.getJSONArray("memory_changes")
+            val operations = result.optJSONArray("memory_changes") ?: if (track == LearningTrack.PROFILE)
+                return BatchInsights(emptyList(), "", unfinished = messages.minOfOrNull { it.id }?.let {
+                    UnfinishedProfile(it, "模型结果缺少 memory_changes 数组字段")
+                }, outputTruncated = output?.incomplete == "模型输出被截断")
+                else result.getJSONArray("memory_changes")
             val consumed = mutableSetOf<JSONObject>()
+            val validFields = if (track != LearningTrack.PROFILE) operations else JSONArray(operations.objects().filter { op ->
+                listOf("op", "subject", "topic", "text", "quote").all { op.opt(it) is String } && op.opt("id") is Number
+            })
             // Validate the entire returned window before committing it. Retention still runs after the topic merge.
-            val limit = if (wholeWindow) operations.length() else 20
-            val changes = if (group) memberChanges(complete, operations, known, consumed, limit) else
-                MemoryTurn(known, complete, batch = true).apply { consumed.addAll(capture(operations, limit)) }.changes
+            val limit = if (wholeWindow || track == LearningTrack.PROFILE) operations.length() else 20
+            val changes = if (group) memberChanges(complete, validFields, known, consumed, limit) else
+                MemoryTurn(known, complete, batch = true).apply { consumed.addAll(capture(validFields, limit)) }.changes
             if (track == LearningTrack.PROFILE) {
                 retryFrom = firstUnconsumed(messages, operations, consumed, result.optInt("memory_changes_count", operations.length()))
+                if (output?.incomplete != null) retryFrom = messages.minOfOrNull { it.id }
             }
             changes
         }
@@ -215,7 +231,17 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
             val own = text.filter { !it.voice && it.speaker == "我" && it.id in authoredOwn }.map { it.id }.toSet()
             style("my_style", own)
         }
-        return BatchInsights(changes, ownStyle, styleEvidence, retryFrom?.let { UnfinishedProfile(it, "档案证据或模型结果不完整") })
+        val reason = output?.incomplete ?: when {
+            result.has("memory_changes_count") && (result.opt("memory_changes_count") !is Number ||
+                result.optInt("memory_changes_count") != result.optJSONArray("memory_changes")?.length()) ->
+                "档案数量不符（声明 ${result.optInt("memory_changes_count")} 条，返回 ${result.optJSONArray("memory_changes")?.length() ?: 0} 条）"
+            messages.any { !it.complete && it.image == null } -> "档案来源消息原文不完整"
+            else -> "档案字段或证据校验失败（消息 ID、发言人、原话或约定引用无效）"
+        }
+        // A malformed declared count must not silently acknowledge an otherwise valid-looking array.
+        if (track == LearningTrack.PROFILE && reason.startsWith("档案数量不符")) retryFrom = messages.minOfOrNull { it.id }
+        return BatchInsights(changes, ownStyle, styleEvidence, retryFrom?.let { UnfinishedProfile(it, reason) },
+            outputTruncated = output?.incomplete == "模型输出被截断")
     }
 
     private fun firstUnconsumed(messages: List<MemoryMessage>, ops: JSONArray, consumed: Set<JSONObject>, claimed: Int): Long? {

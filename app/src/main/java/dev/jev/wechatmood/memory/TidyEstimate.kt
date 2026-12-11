@@ -170,9 +170,13 @@ internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long
     companion object {
         const val BATCH_MESSAGES = 2_000
         const val BATCH_CHARS = 60_000
+        const val PROFILE_BATCH_MESSAGES = 20
+        const val PROFILE_BATCH_CHARS = 16_000
         private const val CONTEXT_AND_HEADERS = 3_200
 
         fun of(rows: List<TidySize>, track: LearningTrack): TidyEstimate {
+            val maxMessages = if (track == LearningTrack.PROFILE) PROFILE_BATCH_MESSAGES else BATCH_MESSAGES
+            val maxChars = if (track == LearningTrack.PROFILE) PROFILE_BATCH_CHARS else BATCH_CHARS
             val windows = mutableListOf<TidyWindow>()
             val prompts = mutableMapOf<Int, Int>()
             fun prompt(flags: Int) = prompts.getOrPut(flags) {
@@ -197,7 +201,7 @@ internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long
             for (row in rows.sortedBy { it.id }) {
                 val image = row.flags and TidySize.IMAGE != 0
                 // Leave room for the existing contact context and the request envelope.
-                if (ids.size == BATCH_MESSAGES || wire + row.wireChars + prompt(flags or row.flags) + CONTEXT_AND_HEADERS > BATCH_CHARS ||
+                if (ids.size == maxMessages || wire + row.wireChars + prompt(flags or row.flags) + CONTEXT_AND_HEADERS > maxChars ||
                     (image && images == ContactModelRequest.MANUAL_IMAGES)) finish()
                 chars += row.chars
                 metadata += row.wireChars - row.chars
