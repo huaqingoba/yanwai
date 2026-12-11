@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>P2-11 模型连接反馈小样</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; background: #edf0ee; color: #182b24; font: 14px/1.5 system-ui, sans-serif; }
+  h1 { margin: 0 0 8px; font-size: 22px; }
+  h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; }
+  h3 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
+  p { margin: 0; }
+  .intro { margin-bottom: 24px; max-width: 760px; }
+  .samples { display: grid; grid-template-columns: repeat(auto-fit, 360px); gap: 20px; align-items: start; }
+  .sample { width: 360px; padding: 20px; border-radius: 20px; overflow-wrap: anywhere;
+    --page: #f3f6f4; --surface: #fcfefc; --ink: #182b24; --muted: #52655b; --outline: #d1ddd5;
+    --primary: #20685c; --on-primary: #f5fff9; --neutral: #456258; --neutral-bg: #e5ede8;
+    --success: #1b6651; --success-bg: #ddefe5; --error: #9b3336; --error-bg: #f8e3e2;
+    --info: #285e92; --info-bg: #e2edf8; color: var(--ink); background: var(--page); }
+  .sample.dark { --page: #101916; --surface: #19251f; --ink: #e1eee6; --muted: #abbcb1; --outline: #394b40;
+    --primary: #8cd7c0; --on-primary: #10382d; --neutral: #bdd0c4; --neutral-bg: #293b32;
+    --success: #9de0bb; --success-bg: #203d30; --error: #ffb4b0; --error-bg: #48292b;
+    --info: #a7ccf5; --info-bg: #20374c; }
+  .caption { color: var(--muted); font-size: 12px; }
+  .sample-label { margin-bottom: 16px; }
+  .tabs { display: flex; margin-bottom: 20px; }
+  .tab { flex: 1; min-height: 52px; padding: 12px 8px; display: grid; place-items: center;
+    border: 1px solid var(--outline); font-size: 13px; text-align: center; }
+  .tab:first-child { border-radius: 14px 0 0 14px; }
+  .tab:last-child { border-radius: 0 14px 14px 0; }
+  .tab.selected { color: var(--primary); background: var(--success-bg); }
+  .field { position: relative; margin-top: 16px; min-height: 56px; padding: 16px;
+    border: 1px solid var(--outline); border-radius: 4px; background: var(--surface); font-size: 16px; }
+  .field-label { position: absolute; left: 12px; top: -10px; padding: 0 4px; color: var(--muted);
+    background: var(--page); font-size: 12px; }
+  .hint { margin-top: 8px; }
+  .disclosure { margin-top: 16px; }
+  button { width: 100%; border: 0; border-radius: 14px; padding: 12px 16px; min-height: 52px;
+    margin-top: 12px; background: var(--primary); color: var(--on-primary); font: inherit;
+    white-space: normal; overflow-wrap: anywhere; cursor: default; }
+  button.secondary { min-height: 48px; margin: 0; background: transparent; color: var(--primary); }
+  button:disabled { background: var(--outline); color: var(--muted); }
+  .feedback { margin-top: 12px; padding: 6px 12px; border-radius: 10px; width: fit-content;
+    max-width: 100%; color: var(--neutral); background: var(--neutral-bg); font-size: 12px; }
+  .feedback.success { color: var(--success); background: var(--success-bg); }
+  .feedback.error { color: var(--error); background: var(--error-bg); }
+  .feedback.info { color: var(--info); background: var(--info-bg); }
+  .result { margin-top: 8px; padding: 16px; border-radius: 10px; color: var(--neutral); background: var(--neutral-bg); }
+  .result.error { color: var(--error); background: var(--error-bg); }
+  .progress { margin-top: 8px; height: 4px; border-radius: 2px; background: var(--info-bg); }
+  .progress::before { content: ""; display: block; width: 42%; height: 4px; border-radius: 2px; background: var(--info); }
+  @media (max-width: 407px) { body { padding: 16px 0; } h1, .intro { padding: 0 20px; } .samples { gap: 16px; } }
+</style>
+<h1>P2-11 模型连接反馈小样</h1>
+<p class="intro">360dp 布局示意，含浅色与深色。用于核对操作与反馈的位置、文案和语义色，并非设备截图；示例内容不发起请求或保存配置。主动作始终为「保存并检测」，检测中由原流程禁用按钮。</p>
+<main class="samples" id="samples"></main>
+<script>
+  const pages = [
+    { name: 'JEV', title: 'JEV 连接', detail: '这份 JEV 连接独立保存，仅用于聊天分析。',
+      fields: [['服务渠道', 'TypeSafe'], ['API Key', '••••••••••••']],
+      hint: '检测只发送示例聊天，不读取微信消息，可能产生 API 费用。',
+      states: [
+        { name: '检测成功', status: 'JEV · 本次检测通过', tone: 'success', result: 'JEV 检测通过\n示例消息的情绪与解读已返回。\n\n仅验证 JEV 连接；微信模块状态见首页。' }
+      ] },
+    { name: '分析 LLM', title: '分析模型', detail: '这份配置独立保存，仅用于聊天分析。',
+      fields: [['搜索或选择模型预设', 'DeepSeek Chat'], ['API Key', '••••••••••••']],
+      hint: '检测使用示例聊天，不读取微信消息，可能产生 API 费用。',
+      states: [
+        { name: '检测成功', status: '分析模型连接成功', tone: 'success', result: '对方在回应关心并结束当晚聊天，表达放松和亲近。' },
+        { name: '检测中', status: '正在检测分析模型…', tone: 'info', result: '使用示例聊天检测，不读取微信消息。', busy: true },
+        { name: '检测失败', status: '分析模型连接失败', tone: 'error', result: '连接暂时不可用。请检查地址和 API Key 后，点击「保存并检测」重试。' }
+      ] },
+    { name: '回复 LLM', title: '回复模型', detail: '「帮我回」和「找找话题」共用这份模型配置。',
+      fields: [['搜索或选择模型预设', 'DeepSeek Chat'], ['API Key', '••••••••••••']],
+      hint: '检测会发送示例聊天和相关知识资料，可能产生 API 费用，不读取微信消息。列表可见不代表一定能调用。',
+      states: [
+        { name: '仅保存', status: '已保存 · 可在微信中手动生成', tone: '', result: '' },
+        { name: '检测成功', status: '回复连接成功 · 可手动生成', tone: 'success', result: '示例回复（1 条）：\n1. 想去公园走走，你呢？\n\n顺着对方的问题，直接给出想法。\n\n接口和回复格式可用，聊天入口请在微信中体验。' }
+      ] }
+  ];
+  const samples = document.getElementById('samples');
+  for (const dark of [false, true]) for (const page of pages) for (const state of page.states) {
+    const card = document.createElement('article');
+    card.className = `sample${dark ? ' dark' : ''}`;
+    const tabs = pages.map(p => `<span class="tab${p === page ? ' selected' : ''}">${p.name}</span>`).join('');
+    const fields = page.fields.map(([label, value]) => `<div class="field"><span class="field-label">${label}</span>${value}</div>`).join('');
+    card.innerHTML = `<p class="caption sample-label">${dark ? '深色' : '浅色'} · ${state.name} · 360dp</p>
+      <div class="tabs">${tabs}</div><h2>${page.title}</h2><p class="caption">${page.detail}</p>${fields}
+      ${page.name !== 'JEV' ? '<button class="secondary" type="button">去官方平台获取 Key ↗</button><button class="secondary" type="button">获取账户模型列表</button>' : ''}
+      <p class="caption disclosure">${page.hint}</p><button type="button" ${state.busy ? 'disabled' : ''}>保存并检测</button>
+      ${page.name === '回复 LLM' ? '<button class="secondary" type="button">仅保存配置</button>' : ''}
+      ${state.busy ? '<div class="progress" aria-label="正在检测"></div>' : ''}
+      <p class="feedback ${state.tone}">${state.status}</p>
+      ${state.result ? `<p class="result${state.tone === 'error' ? ' error' : ''}">${state.result.replaceAll('\n', '<br>')}</p>` : ''}`;
+    samples.append(card);
+  }
+</script>
+</html>

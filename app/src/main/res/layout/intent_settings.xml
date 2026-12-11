@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
     <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="16dp">
-    <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="分析方式" />
+    <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="聊天分析方式" />
     <TextView android:id="@+id/intentStatus" style="@style/Yanwai.Badge" android:layout_marginTop="12dp" android:accessibilityLiveRegion="polite" />
     <com.google.android.material.textfield.TextInputLayout android:id="@+id/emotionSourceLayout" style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="情绪分析">
         <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/emotionSource" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:saveEnabled="false" android:importantForAutofill="no" />
@@ -19,12 +19,14 @@
         <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/intentRoute" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:saveEnabled="false" android:importantForAutofill="no" />
     </com.google.android.material.textfield.TextInputLayout>
     <TextView android:id="@+id/routeHint" style="@style/Yanwai.Caption" android:layout_marginTop="8dp" />
+    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/reuseContext" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:layout_marginTop="8dp" android:text="连续分析时复用同一聊天的 LLM 上下文" android:saveEnabled="false" />
+    <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="分析会将消息与相关前文发送给所选服务，仅供参考。" />
+    <TextView style="@style/Yanwai.Section" android:layout_marginTop="16dp" android:text="LLM 共用设置" />
     <com.google.android.material.textfield.TextInputLayout android:id="@+id/thinkingEffortLayout" style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="思考强度">
         <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/thinkingEffort" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:saveEnabled="false" android:importantForAutofill="no" />
     </com.google.android.material.textfield.TextInputLayout>
-    <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="越低越快越省钱，情绪概率分布通常不需要深度思考。此档位同时用于 LLM 分析、回复建议和话题推荐；保存后下次请求生效。" />
-    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/reuseContext" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="连续分析时复用同一聊天的 LLM 上下文" android:saveEnabled="false" />
-    <TextView style="@style/Yanwai.Caption" android:layout_marginTop="16dp" android:text="分析会将消息与相关前文发送给所选服务，仅供参考。" />
+    <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="分析、回复、找话题共用，下次请求生效" />
+    <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="越低越快越省钱，情绪概率分布通常不需要深度思考。" />
     <com.google.android.material.button.MaterialButton android:id="@+id/saveIntent" style="@style/Yanwai.Button" android:layout_marginTop="16dp" android:text="保存分析方式" />
     </LinearLayout>
     </com.google.android.material.card.MaterialCardView>

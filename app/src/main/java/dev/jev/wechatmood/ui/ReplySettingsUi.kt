@@ -58,7 +58,6 @@ class ReplySettingsUi(private val activity: AppCompatActivity, private val bindi
         if (checking) return
         val settings = save() ?: return
         setBusy(true)
-        binding.testReply.text = "正在检测…"
         status("正在检测回复", R.color.status_info)
         result("使用示例聊天和相关知识资料检测，不读取微信消息。")
         scope.launch {
@@ -85,12 +84,6 @@ class ReplySettingsUi(private val activity: AppCompatActivity, private val bindi
     }
     private fun status(text: String, color: Int) {
         SettingsStatus.show(binding.replyStatus, text, color)
-        SettingsStatus.show(binding.testReply, when (color) {
-            R.color.status_success -> "连接成功 · 重新检测"
-            R.color.status_error -> "连接失败 · 点击重试"
-            R.color.status_info -> "正在检测…"
-            else -> "保存并检测回复"
-        }, color)
     }
     private fun result(text: String, error: Boolean = false) {
         binding.replyResult.visibility = View.VISIBLE; binding.replyResult.text = text
