@@ -689,23 +689,47 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         }
         roleEditor.addView(identityBackground, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         val saveIdentityButton = action("保存角色")
+        fun styleEditorAction(button: TextView) {
+            button.textSize = 13f; button.setPadding(dp(4), dp(6), dp(4), dp(6))
+        }
+        val instructionDraft = ReplyInstructionDraft(owner.account, selectedTalker,
+            read = { prefs.getString(it, null) }, write = { key, value ->
+                val edit = prefs.edit()
+                if (value == null) edit.remove(key) else edit.putString(key, value)
+                edit.commit()
+            })
+        val instructionEditor = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val instruction = EditText(activity).apply {
             hint = "这次想怎么回？如：委婉拒绝、别太正式（选填）"
             textSize = 14f; setTextColor(theme.ink); setHintTextColor(theme.muted)
             gravity = Gravity.TOP or Gravity.START; minLines = 2; maxLines = 4; minHeight = dp(48)
             setPadding(dp(10), dp(10), dp(10), dp(10)); background = theme.shape(theme.card, 12, theme.border)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            filters = arrayOf(InputFilter.LengthFilter(2000)); isSaveEnabled = false
-            setText(remembered?.direction.orEmpty())
+            filters = arrayOf(InputFilter.LengthFilter(ReplyInstructionDraft.MAX_LENGTH)); isSaveEnabled = false
+            setText(instructionDraft.text)
             setOnFocusChangeListener { _, focused -> background = theme.shape(theme.card, 12, if (focused) theme.accent else theme.border) }
         }
-        results.addView(instruction, LinearLayout.LayoutParams(-1, -2))
+        instructionEditor.addView(instruction, LinearLayout.LayoutParams(-1, -2))
+        val saveInstructionButton = action("保存")
+        val clearInstructionButton = action("清空")
+        val instructionActions = LinearLayout(activity).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            // Match the role action's one-third width and spacing; keep both actions on the right.
+            addView(Space(activity), LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = dp(6) })
+            listOf(saveInstructionButton, clearInstructionButton).forEachIndexed { index, button ->
+                styleEditorAction(button)
+                addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index == 0) rightMargin = dp(6) })
+            }
+        }
+        instructionEditor.addView(instructionActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        results.addView(instructionEditor, LinearLayout.LayoutParams(-1, -2))
         val generateButton = action("生成回复", primary = true)
         val topicButton = action("找找话题")
         val shorter = action("更简短", quiet = true)
         val generationActions = LinearLayout(activity)
         listOf(saveIdentityButton, generateButton, topicButton).forEachIndexed { index, button ->
-            button.textSize = 13f; button.setPadding(dp(4), dp(6), dp(4), dp(6))
+            styleEditorAction(button)
             // Let large system fonts wrap instead of clipping an action or shrinking the touch target.
             generationActions.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index < 2) rightMargin = dp(6) })
         }
@@ -794,6 +818,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         var findingTopics = false
         var applyingRole = false
         var identitySaving = false
+        var instructionAction: String? = null
         fun hasUnsavedIdentityBackground() = !group && composition.relationship != ReplyRelationship.UNSPECIFIED &&
             (identityBackground.text.toString() != composition.background.text ||
                 composition.relationship != selectedIdentity.relationship ||
@@ -810,11 +835,12 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             }
         }
         fun controls(generatingRequest: Boolean) {
-            val generating = generatingRequest || applyingRole || identitySaving
+            val generating = generatingRequest || applyingRole || identitySaving || instructionAction != null
             val reading = reference.loading
             val ready = reference.context
             busy = generating
             progress.showLoading(when {
+                instructionAction != null -> "正在${instructionAction}本次补充…"
                 identitySaving -> "正在保存角色…"
                 applyingRole -> "正在应用角色…"
                 generating && findingTopics -> "正在准备 5 个新话题…"
@@ -859,7 +885,11 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             val hasRoleDetails = editingIdentity || composition.relationship == ReplyRelationship.OTHER
             roleToggle.visibility = if (hasRoleDetails) View.VISIBLE else View.GONE
             roleEditor.visibility = if (hasRoleDetails && roleExpanded) View.VISIBLE else View.GONE
-            instruction.visibility = if (instructionExpanded) View.VISIBLE else View.GONE
+            instructionEditor.visibility = if (instructionExpanded) View.VISIBLE else View.GONE
+            saveInstructionButton.isEnabled = !generating && instructionDraft.hasChanges
+            clearInstructionButton.isEnabled = !generating
+            saveInstructionButton.text = if (instructionAction == "保存") "保存中…" else "保存"
+            clearInstructionButton.text = if (instructionAction == "清空") "清空中…" else "清空"
             roleToggle.isEnabled = !generating; instructionToggle.isEnabled = !generating
             val roleSectionTitle = if (group) "角色名称" else "角色背景"
             roleToggle.text = pickerLabel(roleSectionTitle + if (hasUnsavedIdentityBackground()) " · 未保存" else "", roleExpanded) + "\n" +
@@ -991,6 +1021,41 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     if (ownsDrawer()) controls(false) else if (window === dialog) hide()
                 }
             }
+        }
+        var instructionClearDialog: AlertDialog? = null
+        fun persistInstruction(clear: Boolean) {
+            if (!ownsDrawer() || busy) return
+            instructionAction = if (clear) "清空" else "保存"
+            controls(false)
+            scope.launch {
+                try {
+                    check(verifyAccount()) { "当前聊天或账号已变化" }
+                    withContext(Dispatchers.IO) {
+                        if (clear) instructionDraft.clear() else instructionDraft.save()
+                    }
+                    if (ownsDrawer()) {
+                        if (clear) instruction.setText(instructionDraft.text) else collapseEditors()
+                        toast(if (clear) "已清空" else "本次补充已保存")
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (ownsDrawer()) toast("本次补充${if (clear) "清空" else "保存"}失败：" + (e.message ?: "请重试"))
+                } finally {
+                    instructionAction = null
+                    if (ownsDrawer()) controls(false)
+                }
+            }
+        }
+        saveInstructionButton.setOnClickListener { persistInstruction(clear = false) }
+        clearInstructionButton.setOnClickListener {
+            if (!ownsDrawer() || busy || instructionClearDialog?.isShowing == true) return@setOnClickListener
+            if (instructionDraft.hasContent) {
+                instructionClearDialog = AppDialog.builder(activity, destructive = true)
+                    .setTitle("清空本次补充？")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("清空") { _, _ -> persistInstruction(clear = true) }
+                    .show()
+            } else persistInstruction(clear = true)
         }
         identityBackground.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -1281,7 +1346,10 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         instruction.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) { controls(busy) }
+            override fun afterTextChanged(s: Editable?) {
+                instructionDraft.text = s?.toString().orEmpty()
+                controls(busy)
+            }
         })
         shorter.setOnClickListener { generate(instruction.text.toString() + "\n保持原意，更简短一点") }
         stale.setOnClickListener { prepareHistory(composition.historyLimit) }
@@ -1293,6 +1361,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             reportHistory.dismiss()
             reportPanel.dismiss()
             limitDialog?.dismiss()
+            instructionClearDialog?.dismiss()
             tidyMenus.values.forEach { it.dismiss() }
             contactEditors.values.forEach { it.dismiss() }
             if (dialog !== window) return@setOnDismissListener
