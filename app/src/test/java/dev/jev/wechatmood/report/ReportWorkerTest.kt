@@ -1,10 +1,10 @@
 package dev.jev.wechatmood.report
 
-import dev.jev.wechatmood.usage.ChatKind
-import dev.jev.wechatmood.usage.UsageScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import androidx.work.BackoffPolicy
+import androidx.work.ListenableWorker
 
 class ReportWorkerTest {
     private val run = ReportRun(42, 42, ReportPhase.ACTIVE, "friend", "林", 301, "model")
@@ -25,5 +25,20 @@ class ReportWorkerTest {
         assertEquals("report_progress", ReportJobBridge.REPORT_PROGRESS)
         assertEquals("report_cancel", ReportJobBridge.REPORT_CANCEL)
         assertEquals(2, ReportWork.batchCount(301))
+    }
+
+    @Test fun workRequestUsesThirtySecondExponentialBackoff() {
+        val request = ReportWorker.request("owner-a", run)
+        assertEquals(BackoffPolicy.EXPONENTIAL, request.workSpec.backoffPolicy)
+        assertEquals(30_000L, request.workSpec.backoffDelayDuration)
+        assertEquals(androidx.work.NetworkType.NOT_REQUIRED, request.workSpec.constraints.requiredNetworkType)
+        assertEquals(ReportWorker.uniqueName("owner-a"), request.tags.first { it.startsWith("relationship-report:") })
+    }
+
+    @Test fun workerResultKeepsFailureDistinctFromSuccessAndStopsAfterThreeAttempts() {
+        assertEquals(ListenableWorker.Result.success(), ReportWorker.result(ReportExecution.SUCCESS))
+        assertEquals(ListenableWorker.Result.failure(), ReportWorker.result(ReportExecution.FAILURE))
+        assertEquals(ListenableWorker.Result.retry(), ReportWorker.result(ReportExecution.RETRY))
+        assertEquals(listOf(true, true, false, false, false), (0..4).map(ReportLifecycle::shouldRetry))
     }
 }

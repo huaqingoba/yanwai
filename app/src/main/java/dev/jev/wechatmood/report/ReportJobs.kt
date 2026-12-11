@@ -12,24 +12,34 @@ import dev.jev.wechatmood.reply.ReplyRequestFailure
 import dev.jev.wechatmood.reply.ReplySettings
 import dev.jev.wechatmood.usage.TokenUsageMonitor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
 
 internal enum class ReportPhase { ACTIVE, CANCELLED, FAILED }
+internal enum class ReportExecution { SUCCESS, FAILURE, RETRY }
 
 internal data class ReportRun(val id: Int, val draft: Int, val phase: ReportPhase, val talker: String,
-    val contact: String, val count: Int, val destination: String, val reason: String = "") {
+    val contact: String, val count: Int, val destination: String, val reason: String = "", val rangeKey: String = "",
+    val lastProgressAt: Long = 0, val attempts: Int = 0, val analyzingLogged: Boolean = false) {
     fun json() = JSONObject().put("id", id).put("draft", draft).put("phase", phase.name)
         .put("talker", talker).put("contact", contact).put("count", count).put("destination", destination)
-        .put("reason", reason).toString()
+        .put("reason", reason).put("range", rangeKey).put("last_progress_at", lastProgressAt)
+        .put("attempts", attempts).put("analyzing_logged", analyzingLogged).toString()
     fun accepts(ticket: Int) = id == ticket && phase == ReportPhase.ACTIVE
 
     companion object {
         fun read(raw: String) = JSONObject(raw).let { ReportRun(it.getInt("id"), it.getInt("draft"),
             ReportPhase.valueOf(it.getString("phase")), it.getString("talker"), it.getString("contact"),
-            it.getInt("count"), it.getString("destination"), it.getString("reason")) }
+            it.getInt("count"), it.getString("destination"), it.getString("reason"), it.optString("range", ""),
+            it.optLong("last_progress_at"), it.optInt("attempts"), it.optBoolean("analyzing_logged")) }
     }
 }
 
@@ -39,22 +49,66 @@ internal object ReportJobs {
     const val UNREAD = "unread."
     private const val JOB = "job."
     private const val SEQUENCE = "last_run"
+    private const val MISSING_SETTINGS = "请先在言外的回复设置中保存地址、API Key 和模型名"
+    private class ReportProblem(message: String) : Exception(message)
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private fun run(ctx: Context, owner: String) = prefs(ctx).getString(JOB + owner, null)?.let(ReportRun::read)
     private fun work(ctx: Context, run: ReportRun) = ReportWork(File(ctx.filesDir, "report-work/${run.draft}"))
     private fun nextId(ctx: Context) = Math.addExact(prefs(ctx).getInt(SEQUENCE, 0x52000000), 1)
     private fun save(ctx: Context, owner: String, run: ReportRun) {
-        check(prefs(ctx).edit().putString(JOB + owner, run.json()).commit()) { "报告任务状态写入失败" }
+        check(prefs(ctx).edit().putInt(SEQUENCE, maxOf(prefs(ctx).getInt(SEQUENCE, 0x52000000), run.id))
+            .putString(JOB + owner, run.json()).commit()) { "报告任务状态写入失败" }
     }
     private fun destination(settings: ReplySettings) = AnalysisCacheKey.digest(settings.endpoint, settings.model)
     private fun settings(ctx: Context) = runCatching { MemorySettings.settings(ctx) }.getOrElse { ReplySettings.empty() }
-
     private fun changed(ctx: Context) {
         runCatching { ctx.contentResolver.notifyChange(ReportJobBridge.changes, null, 0) }
     }
 
-    private class ReportProblem(message: String) : Exception(message)
-    private const val MISSING_SETTINGS = "请先在言外的回复设置中保存地址、API Key 和模型名"
+    private val monitorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val monitors = mutableMapOf<Int, Job>()
+    private fun monitor(ctx: Context, owner: String, ticket: Int) {
+        if (monitors.containsKey(ticket)) return
+        monitors[ticket] = monitorScope.launch {
+            while (true) {
+                val remaining = synchronized(this@ReportJobs) {
+                    val current = run(ctx, owner)?.takeIf { it.accepts(ticket) } ?: return@launch
+                    if (lifecycle(ctx).expire(owner, ticket)) {
+                        stop(ctx, owner, current)
+                        return@launch
+                    }
+                    lifecycle(ctx).remaining(owner, ticket)
+                }
+                delay(remaining.coerceAtLeast(1L))
+            }
+        }
+    }
+    private fun stopMonitor(ticket: Int) { monitors.remove(ticket)?.cancel() }
+    private fun stop(ctx: Context, owner: String, run: ReportRun) {
+        stopMonitor(run.id)
+        ReportJobService.cancelRunning(run.id)
+        runCatching { ReportWorker.cancel(ctx, owner, run.id) }
+    }
+
+    private fun lifecycle(ctx: Context) = ReportLifecycle(object : ReportLifecycle.Host {
+        override fun read(owner: String) = run(ctx, owner)
+        override fun save(owner: String, run: ReportRun) = save(ctx, owner, run)
+        override fun enqueue(owner: String, run: ReportRun) = schedule(ctx, owner, run)
+        override fun stop(owner: String, run: ReportRun) {
+            stop(ctx, owner, run)
+            if (run(ctx, owner)?.draft != run.draft) work(ctx, run).dir.deleteRecursively()
+        }
+        override fun clear(ticket: Int) { stopMonitor(ticket); ReportNotifications.clear(ctx, ticket) }
+        override fun progress(owner: String, run: ReportRun) {
+            if (ReportJobService.isFallback(run.id)) {
+                ReportNotifications.progress(ctx, owner, run, description(ctx, run), work(ctx, run).completed(run.count))
+            }
+        }
+        override fun changed() = changed(ctx)
+        override fun log(message: String) {
+            if (message.startsWith("REPORT_FAILED")) MoodLog.e(message) else MoodLog.i(message)
+        }
+    })
 
     private var cleaned = false
     @Synchronized private fun cleanOrphans(ctx: Context) {
@@ -64,101 +118,79 @@ internal object ReportJobs {
         cleaned = true
     }
 
-    @Synchronized fun submit(ctx: Context, owner: String, expected: Int, input: ReportInput) {
-        MoodLog.i("REPORT_START stage=submit owner=$owner range=${input.sample.range.key} count=${input.sample.messages.size}")
-        cleanOrphans(ctx)
-        val old = run(ctx, owner)
-        check(old?.phase != ReportPhase.ACTIVE && (old?.id ?: 0) == expected) {
-            "报告状态已变化，请重新打开面板"
+    /** Application-start recovery never enqueues or shows a notification. WorkManager owns recovery. */
+    @Synchronized fun recover(ctx: Context) {
+        val app = ctx.applicationContext
+        cleanOrphans(app)
+        val runs = prefs(app).all.filterKeys { it.startsWith(JOB) }.map { (key, value) ->
+            key.removePrefix(JOB) to ReportRun.read(value as String)
         }
-        val id = nextId(ctx)
-        val target = settings(ctx)
-        val run = ReportRun(id, id, ReportPhase.ACTIVE, input.sample.talker, input.contact, input.sample.messages.size,
-            if (target.isConfigured) destination(target) else "")
-        val draft = work(ctx, run)
-        draft.dir.mkdirs()
-        try {
-            ReportWork.write(draft.input, input::writeTo)
-            register(ctx, owner, run)
-        } catch (e: Exception) {
-            if (run(ctx, owner)?.id != id) draft.dir.deleteRecursively()
-            throw e
+        runs.forEach { (owner, current) ->
+            if (current.phase == ReportPhase.ACTIVE) {
+                if (lifecycle(app).expire(owner, current.id)) stop(app, owner, current)
+                else monitor(app, owner, current.id)
+            }
         }
-        old?.let {
-            ReportJobService.cancelRunning(it.id)
-            runCatching { ReportWorker.cancel(ctx, owner) }
-            work(ctx, it).dir.deleteRecursively()
-            ReportNotifications.clear(ctx, it.id)
-        }
-        schedule(ctx, owner, run)
+        val active = runs.mapNotNull { (owner, _) -> run(app, owner)?.takeIf { it.phase == ReportPhase.ACTIVE }?.id }.toSet()
+        ReportNotifications.clearOrphans(app, active)
     }
 
-    private fun register(ctx: Context, owner: String, run: ReportRun) {
-        check(prefs(ctx).edit().putInt(SEQUENCE, run.id).putString(JOB + owner, run.json()).commit()) { "报告任务写入失败" }
+    @Synchronized fun submit(ctx: Context, owner: String, expected: Int, input: ReportInput) {
+        cleanOrphans(ctx)
+        lifecycle(ctx).submit(owner, expected, input.sample.talker, ReportLifecycle.rangeKey(input.sample.range)) {
+            val id = nextId(ctx)
+            val target = settings(ctx)
+            val run = ReportRun(id, id, ReportPhase.ACTIVE, input.sample.talker, input.contact, input.sample.messages.size,
+                if (target.isConfigured) destination(target) else "", rangeKey = ReportLifecycle.rangeKey(input.sample.range))
+            val draft = work(ctx, run)
+            check(draft.dir.mkdirs()) { "无法创建报告快照目录" }
+            try { ReportWork.write(draft.input, input::writeTo) }
+            catch (e: Exception) { draft.dir.deleteRecursively(); throw e }
+            MoodLog.i("REPORT_START stage=submit owner=$owner range=${run.rangeKey} count=${run.count} ticket=$id")
+            run
+        }
     }
 
     private fun schedule(ctx: Context, owner: String, run: ReportRun) {
         if (run.count >= ReportAnalyzer.MIN_MESSAGES && run.destination.isBlank()) {
-            fail(ctx, owner, run, MISSING_SETTINGS)
-        } else if (runCatching {
-            ReportWorker.enqueue(ctx, owner, run,
-                network = run.count >= ReportAnalyzer.MIN_MESSAGES && !work(ctx, run).result.isFile)
-        }.isSuccess) {
+            lifecycle(ctx).fail(owner, run.id, MISSING_SETTINGS, "settings")
+            return
+        }
+        monitor(ctx.applicationContext, owner, run.id)
+        try {
+            ReportWorker.enqueue(ctx, owner, run)
             MoodLog.i("REPORT_START stage=scheduled ticket=${run.id}")
-            progress(ctx, owner, run)
-        } else {
-            MoodLog.w("REPORT_START stage=schedule_fallback ticket=${run.id}")
-            ReportJobService.startFallback(ctx, owner, run)
-            progress(ctx, owner, run)
+        } catch (e: Exception) {
+            MoodLog.w("REPORT_START stage=schedule_fallback ticket=${run.id} reason=${e.javaClass.simpleName}")
+            ReportJobService.startFallback(ctx.applicationContext, owner, run)
         }
     }
 
     @Synchronized fun resume(ctx: Context, owner: String, ticket: Int) {
-        val old = run(ctx, owner) ?: return
-        if (old.id != ticket || old.phase == ReportPhase.ACTIVE) return
-        val target = settings(ctx)
-        val run = old.copy(id = nextId(ctx), phase = ReportPhase.ACTIVE, reason = "",
-            destination = old.destination.ifBlank { if (target.isConfigured) destination(target) else "" })
-        register(ctx, owner, run)
-        runCatching { ReportWorker.cancel(ctx, owner) }
-        ReportNotifications.clear(ctx, old.id)
-        schedule(ctx, owner, run)
+        lifecycle(ctx).resume(owner, ticket) { old ->
+            val target = settings(ctx)
+            old.copy(id = nextId(ctx), destination = old.destination.ifBlank { if (target.isConfigured) destination(target) else "" })
+        }
     }
-
-    @Synchronized fun cancel(ctx: Context, owner: String, ticket: Int) {
-        val run = run(ctx, owner)?.takeIf { it.accepts(ticket) } ?: return
-        save(ctx, owner, run.copy(phase = ReportPhase.CANCELLED))
-        ReportJobService.cancelRunning(ticket)
-        runCatching { ReportWorker.cancel(ctx, owner) }
-        ReportNotifications.clear(ctx, ticket)
-        changed(ctx)
-    }
+    @Synchronized fun cancel(ctx: Context, owner: String, ticket: Int) { lifecycle(ctx).cancel(owner, ticket) }
 
     @Synchronized fun status(ctx: Context, owner: String): Bundle {
-        cleanOrphans(ctx)
-        val current = run(ctx, owner)
-        if (current?.phase == ReportPhase.ACTIVE && !ReportJobService.isFallback(current.id)) {
-            // KEEP makes this idempotent and also re-arms a handoff after process death/reboot.
-            schedule(ctx, owner, current)
-        }
-        val run = run(ctx, owner)
+        val current = lifecycle(ctx).status(owner)
         return Bundle().apply {
-            if (run != null) {
-                putInt("ticket", run.id)
-                putString("phase", run.phase.name)
-                putString("detail", description(ctx, run))
+            if (current != null) {
+                putInt("ticket", current.id)
+                putString("phase", current.phase.name)
+                putString("detail", description(ctx, current))
             }
             putBoolean("unread", unread(ctx, owner) != null)
-            putBoolean("notifications", ReportNotifications.resultsEnabled(ctx))
-            putBoolean("fallback", run?.let { ReportJobService.isFallback(it.id) } == true)
+            putBoolean("notifications", ReportNotifications.progressEnabled(ctx))
+            putBoolean("fallback", current?.let { ReportJobService.isFallback(it.id) } == true)
         }
     }
-
     private fun unread(ctx: Context, owner: String): ReportId? {
         val marker = prefs(ctx).getString(UNREAD + owner, null) ?: return null
         return ReportId.parse(marker.substringBefore('/'), marker.substringAfter('/'))
     }
-
     @Synchronized fun unreadIntent(ctx: Context, owner: String): Bundle =
         ReportBridge.view(ctx, checkNotNull(unread(ctx, owner)) { "这份报告已读，可在历史中查看" })
 
@@ -168,10 +200,8 @@ internal object ReportJobs {
         if (prefs(ctx).edit().apply { keys.forEach(::remove) }.commit()) changed(ctx)
         else MoodLog.w("REPORT_READ_MARKER_WRITE_FAILED")
     }
-
     internal fun readMarkers(values: Map<String, *>, id: ReportId) =
         values.filter { (key, value) -> key.startsWith(UNREAD) && value == marker(id) }.keys
-
     internal fun marker(id: ReportId) = "${id.talkerHash}/${id.stamp}"
 
     private fun description(ctx: Context, run: ReportRun): String {
@@ -187,83 +217,86 @@ internal object ReportJobs {
         }
     }
 
-    internal fun foregroundInfo(ctx: Context, owner: String, ticket: Int): ForegroundInfo {
-        val run = synchronized(this) { active(ctx, owner, ticket) }
-        val draft = work(ctx, run)
-        return ReportNotifications.foregroundInfo(ctx, owner, run, description(ctx, run), draft.completed(run.count))
+    @Synchronized internal fun begin(ctx: Context, owner: String, ticket: Int, runAttemptCount: Int): ReportRun? =
+        lifecycle(ctx).begin(owner, ticket, runAttemptCount)
+    @Synchronized internal fun showFallbackProgress(ctx: Context, owner: String, ticket: Int) {
+        val current = lifecycle(ctx).active(owner, ticket)
+        ReportNotifications.progress(ctx, owner, current, description(ctx, current), work(ctx, current).completed(current.count))
     }
-
-    @Synchronized fun progress(ctx: Context, owner: String, ticket: Int) {
-        run(ctx, owner)?.takeIf { it.accepts(ticket) }?.let { progress(ctx, owner, it) }
+    @Synchronized internal fun foregroundInfo(ctx: Context, owner: String, ticket: Int): ForegroundInfo {
+        val current = lifecycle(ctx).active(owner, ticket)
+        return ReportNotifications.foregroundInfo(ctx, owner, current, description(ctx, current), work(ctx, current).completed(current.count))
     }
-
-    private fun progress(ctx: Context, owner: String, run: ReportRun) {
-        ReportNotifications.progress(ctx, owner, run, description(ctx, run), work(ctx, run).completed(run.count))
+    @Synchronized internal fun fail(ctx: Context, owner: String, ticket: Int, reason: String, stage: String) {
+        lifecycle(ctx).fail(owner, ticket, reason, stage)
+    }
+    @Synchronized internal fun cancelledBySystem(ctx: Context, owner: String, ticket: Int) {
+        val current = run(ctx, owner)?.takeIf { it.accepts(ticket) } ?: return
+        save(ctx, owner, current.copy(phase = ReportPhase.CANCELLED, reason = "系统已停止报告任务"))
+        stopMonitor(ticket)
+        ReportNotifications.clear(ctx, ticket)
         changed(ctx)
     }
 
-    private fun fail(ctx: Context, owner: String, run: ReportRun, reason: String) {
-        MoodLog.e("REPORT_FAILED ticket=${run.id} stage=state reason=$reason")
-        save(ctx, owner, run.copy(phase = ReportPhase.FAILED, reason = reason))
-        ReportNotifications.failed(ctx, run, reason)
-        changed(ctx)
-    }
-
-    private fun active(ctx: Context, owner: String, ticket: Int): ReportRun =
-        run(ctx, owner)?.takeIf { it.accepts(ticket) } ?: throw CancellationException("任务已结束")
-
-    /** True asks WorkManager to retry once connectivity or a system execution window returns. */
-    suspend fun execute(ctx: Context, owner: String, ticket: Int): Boolean {
-        val run = synchronized(this) { active(ctx, owner, ticket) }
-        val draft = work(ctx, run)
+    /** All I/O and HTTP calls stay in the module Worker; only a persisted checkpoint advances the deadline. */
+    suspend fun execute(ctx: Context, owner: String, ticket: Int, updateForeground: suspend () -> Unit = {}): ReportExecution {
+        val current = synchronized(this) { lifecycle(ctx).active(owner, ticket) }
+        val draft = work(ctx, current)
         try {
-            MoodLog.i("REPORT_START stage=execute ticket=$ticket count=${run.count}")
-            progress(ctx, owner, ticket)
-            if (!draft.result.isFile) {
-                val input = draft.input.bufferedReader().use(ReportInput::readFrom)
-                MoodLog.i("REPORT_PICK_RANGE ticket=$ticket selected=${input.sample.messages.size}")
-                val config = settings(ctx)
-                if (run.count >= ReportAnalyzer.MIN_MESSAGES) {
-                    if (!config.isConfigured) throw ReportProblem(MISSING_SETTINGS)
-                    if (destination(config) != run.destination) throw ReportProblem("回复模型或地址已变化，请重新生成报告")
-                }
-                TokenUsageMonitor.init(ctx)
-                MoodLog.i("REPORT_LLM_CALL ticket=$ticket stage=generate batches=${ReportWork.batchCount(input.sample.messages.size)}")
-                draft.generate(input, config, ReplyHttpClient(recordUsage = input.usage.recorder())) { file, json ->
-                    synchronized(this) {
-                        active(ctx, owner, ticket)
-                        ReportWork.write(file, json)
-                        MoodLog.i("REPORT_RENDER ticket=$ticket file=${file.name}")
-                        progress(ctx, owner, run)
+            withReportProgressTimeout(remaining = { synchronized(this) { lifecycle(ctx).remaining(owner, ticket) } }) {
+                if (!draft.result.isFile) {
+                    val input = draft.input.bufferedReader().use(ReportInput::readFrom)
+                    require(input.sample.talker == current.talker && input.sample.messages.size == current.count) { "报告快照与任务不一致" }
+                    MoodLog.i("REPORT_PICK_RANGE ticket=$ticket selected=${input.sample.messages.size}")
+                    val config = settings(ctx)
+                    if (current.count >= ReportAnalyzer.MIN_MESSAGES) {
+                        if (!config.isConfigured) throw ReportProblem(MISSING_SETTINGS)
+                        if (destination(config) != current.destination) throw ReportProblem("回复模型或地址已变化，请重新生成报告")
+                    }
+                    TokenUsageMonitor.init(ctx)
+                    synchronized(this) { lifecycle(ctx).analyzing(owner, ticket) }
+                    MoodLog.i("REPORT_LLM_CALL ticket=$ticket stage=generate batches=${ReportWork.batchCount(input.sample.messages.size)}")
+                    draft.generate(input, config, ReplyHttpClient(recordUsage = input.usage.recorder())) { file, json ->
+                        synchronized(this) {
+                            lifecycle(ctx).progress(owner, ticket) {
+                                ReportWork.write(file, json)
+                                MoodLog.i("REPORT_RENDER ticket=$ticket file=${file.name}")
+                            }
+                        }
+                        updateForeground()
                     }
                 }
+                currentCoroutineContext().ensureActive()
+                synchronized(this) {
+                    lifecycle(ctx).active(owner, ticket)
+                    if (lifecycle(ctx).expire(owner, ticket)) throw ReportProgressTimeout()
+                    val id = ReportStore.receive(ctx.filesDir, AnalysisCacheKey.digest(current.talker), draft.result.readText())
+                    MoodLog.i("REPORT_RENDER ticket=$ticket stage=store id=${id.stamp}")
+                    check(prefs(ctx).edit().putString(UNREAD + owner, marker(id)).remove(JOB + owner).commit())
+                    stopMonitor(ticket)
+                    ReportNotifications.clear(ctx, ticket)
+                    draft.dir.deleteRecursively()
+                    changed(ctx)
+                    MoodLog.i("REPORT_DONE ticket=$ticket id=${id.stamp}")
+                }
             }
-            currentCoroutineContext().ensureActive()
-            synchronized(this) {
-                active(ctx, owner, ticket)
-                val id = ReportStore.receive(ctx.filesDir, AnalysisCacheKey.digest(run.talker), draft.result.readText())
-                MoodLog.i("REPORT_RENDER ticket=$ticket stage=store id=${id.stamp}")
-                ReportNotifications.complete(ctx, run, id)
-                check(prefs(ctx).edit().putString(UNREAD + owner, marker(id)).remove(JOB + owner).commit())
-                draft.dir.deleteRecursively()
-                changed(ctx)
-                MoodLog.i("REPORT_DONE ticket=$ticket id=${id.stamp}")
-            }
+            return ReportExecution.SUCCESS
+        } catch (e: ReportProgressTimeout) {
+            fail(ctx, owner, ticket, ReportLifecycle.TIMEOUT_REASON, "timeout")
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             if (e is ReplyRequestFailure && e.kind == ReplyFailureKind.NETWORK && ReportJobService.networkDeferred(ctx)) {
-                MoodLog.w("REPORT_START stage=network_deferred ticket=$ticket")
-                return true
+                return if (synchronized(this) { lifecycle(ctx).deferred(owner, ticket) }) ReportExecution.RETRY else ReportExecution.FAILURE
             }
             val reason = when (e) {
                 is ReplyRequestFailure -> e.message ?: e.kind.guidance
                 is ReportProblem -> requireNotNull(e.message)
                 else -> "报告读取或写入失败，请重试"
             }
-            synchronized(this) { fail(ctx, owner, active(ctx, owner, ticket), reason) }
-            MoodLog.e("REPORT_FAILED ticket=$ticket stage=execute reason=$reason", e)
+            fail(ctx, owner, ticket, reason, "execute")
+            MoodLog.e("REPORT_EXECUTION_ERROR ticket=$ticket", e)
         }
-        return false
+        return ReportExecution.FAILURE
     }
 }

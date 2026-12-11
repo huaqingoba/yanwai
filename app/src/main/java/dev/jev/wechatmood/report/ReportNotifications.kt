@@ -7,12 +7,12 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.os.Build
 import androidx.work.ForegroundInfo
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.MoodLog
-import dev.jev.wechatmood.ui.ReportListActivity
-import dev.jev.wechatmood.ui.ReportViewActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -23,16 +23,15 @@ internal object ReportNotifications {
     private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
 
     private fun manager(ctx: Context) = ctx.getSystemService(NotificationManager::class.java)
-    fun resultsEnabled(ctx: Context): Boolean {
+    fun progressEnabled(ctx: Context): Boolean {
         val manager = manager(ctx)
         return manager.areNotificationsEnabled() &&
-            manager.getNotificationChannel(RESULTS)?.importance != NotificationManager.IMPORTANCE_NONE
+            manager.getNotificationChannel(PROGRESS)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     fun channels(ctx: Context) {
-        manager(ctx).createNotificationChannels(listOf(
-            NotificationChannel(PROGRESS, "关系报告进度", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
-            NotificationChannel(RESULTS, "关系报告结果", NotificationManager.IMPORTANCE_DEFAULT)))
+        manager(ctx).createNotificationChannel(
+            NotificationChannel(PROGRESS, "关系报告进度", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
     }
 
     private fun post(ctx: Context, channel: String, run: ReportRun, build: Notification.Builder.() -> Unit) {
@@ -57,7 +56,7 @@ internal object ReportNotifications {
         }
     }
 
-    /** The WorkManager foreground service uses the same progress notification as the module app. */
+    /** The WorkManager foreground service owns the untagged progress notification. */
     fun foregroundInfo(ctx: Context, owner: String, run: ReportRun, stage: String, done: Int): ForegroundInfo {
         channels(ctx)
         val notification = Notification.Builder(ctx, PROGRESS).setSmallIcon(R.drawable.ic_analysis)
@@ -66,36 +65,30 @@ internal object ReportNotifications {
             .setOngoing(true).setProgress(ReportWork.batchCount(run.count), done, false)
             .addAction(Notification.Action.Builder(null, "取消", PendingIntent.getBroadcast(
                 ctx, run.id, cancelIntent(ctx, owner, run), FLAGS)).build()).build()
-        return ForegroundInfo(run.id, notification)
+        return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(run.id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else ForegroundInfo(run.id, notification)
     }
 
     private fun cancelIntent(ctx: Context, owner: String, run: ReportRun) = Intent(ctx, ReportCancelReceiver::class.java)
         .setData(Uri.fromParts("yanwai-report-cancel", run.id.toString(), null))
         .putExtra("owner", owner).putExtra("ticket", run.id)
 
-    fun complete(ctx: Context, run: ReportRun, id: ReportId) {
-        clear(ctx, run.id)
-        post(ctx, RESULTS, run) {
-            setContentTitle("报告已生成 · ${run.contact} · ${run.count} 条").setAutoCancel(true)
-            setContentIntent(PendingIntent.getActivity(ctx, run.id, ReportViewActivity.intent(ctx, id), FLAGS))
-        }
-    }
-
-    fun failed(ctx: Context, run: ReportRun, reason: String) {
-        clear(ctx, run.id)
-        post(ctx, RESULTS, run) {
-            setContentTitle("报告生成失败 · ${run.contact}").setContentText(reason)
-            setStyle(Notification.BigTextStyle().bigText(reason)).setAutoCancel(true)
-            val history = Intent(ctx, ReportListActivity::class.java).putExtra(ReportListActivity.EXTRA_TALKER, run.talker)
-            setContentIntent(PendingIntent.getActivity(ctx, run.id, history, FLAGS))
-        }
-    }
-
     fun clear(ctx: Context, ticket: Int) {
         runCatching {
             val manager = manager(ctx)
+            manager.cancel(ticket)
             manager.cancel(PROGRESS, ticket)
             manager.cancel(RESULTS, ticket)
+        }.onFailure { MoodLog.w("REPORT_NOTIFY_CLEAR_FAILED ${it.javaClass.simpleName}") }
+    }
+
+    /** Remove notifications written by the old status/enqueue feedback loop, without posting any. */
+    fun clearOrphans(ctx: Context, activeTickets: Set<Int>) {
+        runCatching {
+            val manager = manager(ctx)
+            manager.activeNotifications.filter {
+                it.notification.channelId in setOf(PROGRESS, RESULTS) && it.id !in activeTickets
+            }.forEach { manager.cancel(it.tag, it.id) }
         }.onFailure { MoodLog.w("REPORT_NOTIFY_CLEAR_FAILED ${it.javaClass.simpleName}") }
     }
 }

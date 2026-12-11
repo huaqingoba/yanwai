@@ -1,5 +1,7 @@
 # 关系报告后台生成评审与验收
 
+> 本文记录早期 JobScheduler 方案。当前 WorkManager 的调度、通知与超时规则，以及卡在 1/1 的修复和验收，见 [REPORT_LOOP_FIX.md](REPORT_LOOP_FIX.md)。
+
 ## 评审结论
 
 | 原方案 | 判断与实施选择 |

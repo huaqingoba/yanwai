@@ -92,7 +92,7 @@ internal class ReportRangeDialog(private val activity: Activity, private val tal
             if (onRangeSelected != null) confirmSelection()
             else if (stillOpen()) selected()?.let { range ->
                 remember(range)
-                panel?.press(range, history, dialog::dismiss)
+                panel?.press(range, history, rangeConfirmed = true, onAccepted = dialog::dismiss)
             }
         }
         // A preset takes one tap. A custom value is a draft until the user confirms it.

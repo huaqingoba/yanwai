@@ -38,17 +38,32 @@ class ReportJobService : JobService() {
         internal fun startFallback(ctx: Context, owner: String, run: ReportRun) {
             if (fallback.containsKey(run.id)) return
             val job = fallbackScope.launch(start = CoroutineStart.LAZY) {
-                var retry = false
-                try { retry = ReportJobs.execute(ctx.applicationContext, owner, run.id) }
-                catch (e: CancellationException) { throw e }
-                catch (e: Exception) { MoodLog.e("REPORT_FAILED stage=fallback", e) }
-                finally { fallback.remove(run.id) }
-                if (retry) {
-                    delay(30_000L)
-                    startFallback(ctx.applicationContext, owner, run)
+                try {
+                    for (attempt in 0 until ReportLifecycle.MAX_ATTEMPTS) {
+                        val current = ReportJobs.begin(ctx, owner, run.id, attempt) ?: break
+                        ReportJobs.showFallbackProgress(ctx, owner, current.id)
+                        val outcome = try { ReportJobs.execute(ctx, owner, run.id) }
+                        finally { ReportNotifications.clear(ctx, run.id) }
+                        if (outcome != ReportExecution.RETRY) break
+                        if (!ReportLifecycle.shouldRetry(attempt)) {
+                            ReportJobs.fail(ctx, owner, run.id, ReportLifecycle.RETRY_EXHAUSTED, "retry_exhausted")
+                            break
+                        }
+                        // Keep this Job registered during the delay so cancel also cancels the retry.
+                        delay((ReportLifecycle.BACKOFF_SECONDS * 1000L) shl attempt)
+                    }
+                } catch (e: CancellationException) {
+                    ReportJobs.cancelledBySystem(ctx, owner, run.id)
+                    throw e
+                } catch (e: Exception) {
+                    ReportJobs.fail(ctx, owner, run.id, "报告后台执行失败，请重试", "fallback")
+                    MoodLog.e("REPORT_EXECUTION_ERROR ticket=${run.id} stage=fallback", e)
+                } finally {
+                    fallback.remove(run.id)
+                    ReportNotifications.clear(ctx, run.id)
                 }
             }
-            fallback[run.id] = job
+            if (fallback.putIfAbsent(run.id, job) != null) { job.cancel(); return }
             job.start()
         }
 

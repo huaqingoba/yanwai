@@ -91,7 +91,7 @@ internal class ReportWork(val dir: File) {
 
     /** Each checkpoint is a validated model response. A saved final response only needs publication. */
     suspend fun generate(request: ReportInput, settings: ReplySettings, http: ReplyHttpClient,
-        checkpoint: (File, String) -> Unit) {
+        checkpoint: suspend (File, String) -> Unit) {
         if (result.isFile) return
         val sample = request.sample
         val size = sample.messages.size

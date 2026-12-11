@@ -38,13 +38,13 @@ internal object ReportSubmission {
         onFinished: (Boolean) -> Unit = {}) {
         val app = context.applicationContext
         val owner = ReportJobBridge.owner(account, talker)
-        MoodLog.i("REPORT_START talker=$talker range=${range.key}:${range.requested ?: range.title} ticket=$ticket")
         if (!preparing.add(owner)) {
             MoodLog.w("REPORT_FAILED stage=handoff reason=already_preparing")
             Toast.makeText(app, "报告正在准备中，请稍候", Toast.LENGTH_SHORT).show()
             onFinished(false)
             return
         }
+        MoodLog.i("REPORT_START stage=confirmed talker=$talker range=${range.key}:${range.requested ?: range.title} ticket=$ticket")
         scope.launch {
             try {
                 val source = history ?: MessageSniffer.reportAnchor(talker).let { anchor ->
@@ -63,8 +63,8 @@ internal object ReportSubmission {
                 val message = when {
                     result.getString("phase") in setOf(ReportPhase.FAILED.name, ReportPhase.CANCELLED.name) -> result.getString("detail")
                     result.getBoolean("fallback") -> "无法显示状态栏进度，任务已在后台继续"
-                    !result.getBoolean("notifications") -> "报告已受理。可在面板查看结果，在言外的关系报告列表开启通知。"
-                    else -> "报告已受理，完成后通知"
+                    !result.getBoolean("notifications") -> "报告已受理。可在面板查看结果，在言外的关系报告列表开启进度通知。"
+                    else -> "报告已受理，开始执行后显示进度，完成后可在面板查看结果"
                 }
                 Toast.makeText(app, message, Toast.LENGTH_LONG).show()
                 onFinished(true)
@@ -77,7 +77,7 @@ internal object ReportSubmission {
             catch (e: Exception) {
                 MoodLog.w("REPORT_HANDOFF_FAILED ${e.javaClass.simpleName}")
                 MoodLog.e("REPORT_FAILED stage=handoff", e)
-                Toast.makeText(app, "报告提交未确认，请在原聊天面板查看状态后重试", Toast.LENGTH_LONG).show()
+                Toast.makeText(app, "报告提交失败，请确认状态后重试", Toast.LENGTH_LONG).show()
                 onFinished(false)
             } finally { preparing.remove(owner) }
         }

@@ -47,7 +47,7 @@ class ReportListActivity : AppCompatActivity() {
     }
 
     private fun updateNotificationAction() {
-        binding.save.visibility = if (ReportNotifications.resultsEnabled(this)) View.GONE else View.VISIBLE
+        binding.save.visibility = if (ReportNotifications.progressEnabled(this)) View.GONE else View.VISIBLE
     }
 
     private fun enableNotifications() {
@@ -60,7 +60,7 @@ class ReportListActivity : AppCompatActivity() {
         } else {
             ReportNotifications.channels(this)
             val settings = if (getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
-                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, ReportNotifications.RESULTS)
+                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, ReportNotifications.PROGRESS)
             else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             startActivity(settings.putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }

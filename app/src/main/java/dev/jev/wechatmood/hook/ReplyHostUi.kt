@@ -234,7 +234,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             }
         }
         val reportHeading = ReplyReportHeading(activity, theme, ReportRangeDialog.savedRange(prefs),
-            onGenerate = { reportPanel.heading(it) { reportRange(it) { selected -> reportPanel.press(selected) } } }, onChoose = ::reportRange,
+            onGenerate = { reportPanel.heading(it) { reportRange(it) { selected -> reportPanel.press(selected, rangeConfirmed = true) } } }, onChoose = ::reportRange,
             onHistory = ::openReportHistory, onClose = window::dismiss)
         body.addView(reportHeading)
         body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(44)))

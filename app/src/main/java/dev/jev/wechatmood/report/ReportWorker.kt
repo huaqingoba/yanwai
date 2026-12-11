@@ -2,33 +2,90 @@ package dev.jev.wechatmood.report
 
 import android.content.Context
 import androidx.work.BackoffPolicy
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import dev.jev.wechatmood.core.MoodLog
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-/**
- * The report executor is deliberately a Worker: WorkManager always binds this class in the
- * module application's process. Nothing in the WeChat process is eligible to execute it.
- */
+/** WorkManager binds this class in the module process; WeChat only submits a frozen snapshot. */
 class ReportWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+    internal interface Host {
+        fun begin(owner: String, ticket: Int, attempt: Int): Boolean
+        suspend fun foreground(owner: String, ticket: Int)
+        suspend fun execute(owner: String, ticket: Int, progress: suspend () -> Unit): ReportExecution
+        fun fail(owner: String, ticket: Int, reason: String, stage: String)
+        fun cancelled(owner: String, ticket: Int)
+        fun clear(ticket: Int)
+    }
+
+    private var host: Host = object : Host {
+        private var manualNotification = false
+        override fun begin(owner: String, ticket: Int, attempt: Int) = ReportJobs.begin(applicationContext, owner, ticket, attempt) != null
+        override suspend fun foreground(owner: String, ticket: Int) {
+            if (!manualNotification) {
+                try { setForeground(ReportJobs.foregroundInfo(applicationContext, owner, ticket)) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    MoodLog.w("REPORT_FOREGROUND_UNAVAILABLE ticket=$ticket reason=${e.javaClass.simpleName}")
+                    manualNotification = true
+                }
+            }
+            if (manualNotification) ReportJobs.showFallbackProgress(applicationContext, owner, ticket)
+        }
+        override suspend fun execute(owner: String, ticket: Int, progress: suspend () -> Unit) =
+            ReportJobs.execute(applicationContext, owner, ticket, progress)
+        override fun fail(owner: String, ticket: Int, reason: String, stage: String) = ReportJobs.fail(applicationContext, owner, ticket, reason, stage)
+        override fun cancelled(owner: String, ticket: Int) = ReportJobs.cancelledBySystem(applicationContext, owner, ticket)
+        override fun clear(ticket: Int) = ReportNotifications.clear(applicationContext, ticket)
+    }
+    internal constructor(appContext: Context, params: WorkerParameters, host: Host) : this(appContext, params) { this.host = host }
+
     override suspend fun doWork(): Result {
-        val owner = inputData.getString(OWNER) ?: return Result.failure()
+        val owner = inputData.getString(OWNER)?.takeIf { it.isNotBlank() } ?: return Result.failure()
         val ticket = inputData.getInt(TICKET, 0)
-        if (ticket == 0) return Result.failure()
-        running.add(ticket)
+        if (ticket <= 0) return Result.failure()
+        if (!running.add(ticket)) return Result.failure()
+        var foreground = false
         try {
-            setForeground(ReportJobs.foregroundInfo(applicationContext, owner, ticket))
-            return if (ReportJobs.execute(applicationContext, owner, ticket)) Result.retry() else Result.success()
+            if (!host.begin(owner, ticket, runAttemptCount)) return Result.failure()
+            // Android may refuse a foreground service from the background. Execution must still
+            // reach the reader/LLM; do not strand an ACTIVE task at setForeground().
+            try {
+                host.foreground(owner, ticket)
+                foreground = true
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                MoodLog.w("REPORT_FOREGROUND_UNAVAILABLE ticket=$ticket reason=${e.javaClass.simpleName}")
+            }
+            val outcome = host.execute(owner, ticket) {
+                if (foreground) {
+                    try { host.foreground(owner, ticket) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { MoodLog.w("REPORT_FOREGROUND_UPDATE_FAILED ticket=$ticket reason=${e.javaClass.simpleName}") }
+                }
+            }
+            if (outcome == ReportExecution.RETRY && !ReportLifecycle.shouldRetry(runAttemptCount)) {
+                host.fail(owner, ticket, ReportLifecycle.RETRY_EXHAUSTED, "retry_exhausted")
+                return Result.failure()
+            }
+            return result(outcome)
+        } catch (e: CancellationException) {
+            host.cancelled(owner, ticket)
+            throw e
+        } catch (e: Exception) {
+            host.fail(owner, ticket, "报告执行失败，请重试", "worker")
+            MoodLog.e("REPORT_EXECUTION_ERROR ticket=$ticket stage=worker", e)
+            return Result.failure()
         } finally {
             running.remove(ticket)
+            host.clear(ticket)
         }
     }
 
@@ -37,36 +94,31 @@ class ReportWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
         private const val TICKET = "ticket"
         private const val WORK_PREFIX = "relationship-report:"
         private val running = ConcurrentHashMap.newKeySet<Int>()
-
         internal fun uniqueName(owner: String) = WORK_PREFIX + owner
+        private fun uniqueName(owner: String, ticket: Int) = "${uniqueName(owner)}:$ticket"
         internal fun isRunning(ticket: Int) = running.contains(ticket)
-
-        internal fun enqueue(ctx: Context, owner: String, run: ReportRun, network: Boolean) {
-            val constraints = Constraints.Builder().apply {
-                if (network) setRequiredNetworkType(NetworkType.CONNECTED)
-            }.build()
-            val request = OneTimeWorkRequestBuilder<ReportWorker>()
-                .setInputData(inputData(owner, run))
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                .build()
-            WorkManager.getInstance(ctx.applicationContext)
-                .enqueueUniqueWork(uniqueName(owner), ExistingWorkPolicy.KEEP, request)
+        internal fun result(outcome: ReportExecution): Result = when (outcome) {
+            ReportExecution.SUCCESS -> Result.success()
+            ReportExecution.FAILURE -> Result.failure()
+            ReportExecution.RETRY -> Result.retry()
         }
 
-        internal fun cancel(ctx: Context, owner: String) {
+        internal fun enqueue(ctx: Context, owner: String, run: ReportRun) {
+            // Ticket-scoped KEEP also avoids racing an old ticket's asynchronous cancellation.
+            WorkManager.getInstance(ctx.applicationContext)
+                .enqueueUniqueWork(uniqueName(owner, run.id), ExistingWorkPolicy.KEEP, request(owner, run))
+        }
+        internal fun cancel(ctx: Context, owner: String, ticket: Int) {
+            // Also cancel the old owner-only name left by an in-place upgrade.
+            WorkManager.getInstance(ctx.applicationContext).cancelUniqueWork(uniqueName(owner, ticket))
             WorkManager.getInstance(ctx.applicationContext).cancelUniqueWork(uniqueName(owner))
         }
-
-        internal fun requestForTest(owner: String, run: ReportRun, network: Boolean): OneTimeWorkRequest {
-            val constraints = Constraints.Builder().apply {
-                if (network) setRequiredNetworkType(NetworkType.CONNECTED)
-            }.build()
-            return OneTimeWorkRequestBuilder<ReportWorker>()
+        internal fun request(owner: String, run: ReportRun): OneTimeWorkRequest =
+            OneTimeWorkRequestBuilder<ReportWorker>()
                 .setInputData(inputData(owner, run))
-                .setConstraints(constraints).build()
-        }
-
+                .addTag(uniqueName(owner))
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, ReportLifecycle.BACKOFF_SECONDS, TimeUnit.SECONDS)
+                .build()
         internal fun inputData(owner: String, run: ReportRun) =
             Data.Builder().putString(OWNER, owner).putInt(TICKET, run.id).build()
     }
