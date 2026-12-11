@@ -6,7 +6,24 @@
             <LinearLayout android:id="@+id/homePanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
                 <TextView style="@style/Yanwai.PageTitle" android:text="今天想用什么？" />
                 <TextView style="@style/Yanwai.Body" android:text="选好功能，回到微信里使用。" />
-                <LinearLayout android:id="@+id/entryAnalysis" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="聊天分析，情绪判断 · 单条解读 · 自动分析" android:importantForAccessibility="yes">
+                <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" app:cardBackgroundColor="@color/panel_surface" app:cardCornerRadius="20dp" app:cardElevation="0dp" app:strokeWidth="1dp" app:strokeColor="@color/outline_subtle">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="微信模块" />
+                        <TextView android:id="@+id/textHostBadge" style="@style/Yanwai.Badge" />
+                        <TextView android:id="@+id/textFrameworkStatus" style="@style/Yanwai.Caption" android:layout_marginTop="12dp" android:accessibilityLiveRegion="polite" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/buttonOpenWechat" style="@style/Yanwai.Button" android:text="打开微信" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/buttonSetupGuide" style="@style/Yanwai.Button.Text" android:text="使用指南" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+                <LinearLayout android:id="@+id/setupGuidePanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                    <TextView style="@style/Yanwai.Section" android:text="第一次使用" />
+                    <TextView style="@style/Yanwai.Body" android:text="1. 在「分析」或「回复」中配置模型并检测。\n2. 在 LSPosed 启用言外，作用域勾选微信。\n3. 彻底关闭并重新打开微信，进入一个聊天。" />
+                    <TextView style="@style/Yanwai.Section" android:text="聊天里可以做什么" />
+                    <TextView style="@style/Yanwai.Body" android:text="自动分析：打开「＋」横条左侧「分析」，每个聊天单独记住开关，默认关闭。\n\n单条解读：长按对方消息，选择「翻译意图」，无需打开自动分析。\n\n回复与话题：展开「＋」点「帮我回 · 找话题」横条；也可长按横条左侧「分析」，选择「帮我回 / 上次建议」。选择对方身份和参考条数，再点「生成回复」或「找找话题」。生成后复制、自行粘贴发送。\n\n对方背景：在「帮我回」面板填写对方经历、偏好等长期信息；群聊不提供此项。" />
+                    <TextView style="@style/Yanwai.Section" android:text="消息与参考范围" />
+                    <TextView style="@style/Yanwai.Body" android:text="支持文字与微信语音转写。回复可选参考条数或自定义上限，以实际读到的内容为准；图片等其他媒体不参与理解。语音转写可能联网。\n\n分析卡片的三个显示开关在「更多」中调整，切换立即保存，不重新请求模型。" />
+                </LinearLayout>
+                <LinearLayout android:id="@+id/entryAnalysis" style="@style/Yanwai.Entry" android:layout_marginTop="16dp" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="聊天分析，情绪判断 · 单条解读 · 自动分析" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
                         <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="聊天分析" />
                         <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="情绪判断 · 单条解读 · 自动分析" />
@@ -30,14 +47,6 @@
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
                 </LinearLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
-                <LinearLayout android:id="@+id/entryGuide" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="使用指南，启用模块和微信内的功能入口" android:importantForAccessibility="yes">
-                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
-                        <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="使用指南" />
-                        <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="启用模块和微信内的功能入口" />
-                    </LinearLayout>
-                    <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
-                </LinearLayout>
-                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
                 <LinearLayout android:id="@+id/entryUsage" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="用量与预算，查看 token 用量估算费用和预算提示" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
                         <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="用量与预算" />
@@ -46,23 +55,6 @@
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
                 </LinearLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
-                <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" app:cardBackgroundColor="@color/panel_surface" app:cardCornerRadius="20dp" app:cardElevation="0dp" app:strokeWidth="1dp" app:strokeColor="@color/outline_subtle">
-                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
-                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="微信模块" />
-                        <TextView android:id="@+id/textHostBadge" style="@style/Yanwai.Badge" />
-                        <TextView android:id="@+id/textFrameworkStatus" style="@style/Yanwai.Caption" android:layout_marginTop="12dp" android:accessibilityLiveRegion="polite" />
-                        <com.google.android.material.button.MaterialButton android:id="@+id/buttonOpenWechat" style="@style/Yanwai.Button" android:text="打开微信" />
-                        <com.google.android.material.button.MaterialButton android:id="@+id/buttonSetupGuide" style="@style/Yanwai.Button.Text" android:text="查看启用与使用指南" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-                <LinearLayout android:id="@+id/setupGuidePanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                    <TextView style="@style/Yanwai.Section" android:text="第一次使用" />
-                    <TextView style="@style/Yanwai.Body" android:text="1. 在「分析」或「回复」中配置模型并检测。\n2. 在 LSPosed 启用言外，作用域勾选微信。\n3. 彻底关闭并重新打开微信，进入一个聊天。" />
-                    <TextView style="@style/Yanwai.Section" android:text="聊天里可以做什么" />
-                    <TextView style="@style/Yanwai.Body" android:text="自动分析：打开「＋」横条左侧「分析」，每个聊天单独记住开关，默认关闭。\n\n单条解读：长按对方消息，选择「翻译意图」，无需打开自动分析。\n\n回复与话题：展开「＋」点「帮我回 · 找话题」横条；也可长按横条左侧「分析」，选择「帮我回 / 上次建议」。选择对方身份和参考条数，再点「生成回复」或「找找话题」。生成后复制、自行粘贴发送。\n\n对方背景：在「帮我回」面板填写对方经历、偏好等长期信息；群聊不提供此项。" />
-                    <TextView style="@style/Yanwai.Section" android:text="消息与参考范围" />
-                    <TextView style="@style/Yanwai.Body" android:text="支持文字与微信语音转写。回复可选参考条数或自定义上限，以实际读到的内容为准；图片等其他媒体不参与理解。语音转写可能联网。\n\n分析卡片的三个显示开关在「更多」中调整，切换立即保存，不重新请求模型。" />
-                </LinearLayout>
             </LinearLayout>
             <LinearLayout android:id="@+id/emotionPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                 <TextView style="@style/Yanwai.PageTitle" android:text="聊天分析" />
@@ -102,8 +94,7 @@
                 </com.google.android.material.button.MaterialButtonToggleGroup>
                 <LinearLayout android:id="@+id/jevModelPage" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
                 <TextView android:id="@+id/modelSection" style="@style/Yanwai.Section" android:layout_marginTop="20dp" android:text="JEV 连接" />
-                <TextView android:id="@+id/jevSectionHint" style="@style/Yanwai.Caption" android:text="保存后自动检测，成功显示绿色，失败显示红色。" />
-                <TextView android:id="@+id/textModelStatus" style="@style/Yanwai.Badge" android:text="先选择渠道，再填写对应的 API Key。" />
+                <TextView android:id="@+id/jevSectionHint" style="@style/Yanwai.Caption" android:text="这份 JEV 连接独立保存，仅用于聊天分析。" />
                 <LinearLayout android:id="@+id/jevConfigPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
                     <com.google.android.material.textfield.TextInputLayout android:id="@+id/layoutProvider" style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="服务渠道">
                         <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/inputProvider" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:saveEnabled="false" />
@@ -124,11 +115,12 @@
                         <com.google.android.material.button.MaterialButton android:id="@+id/buttonGetKey" style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:text="前往申请 Key ↗" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/buttonProviderDocs" style="@style/Yanwai.Button.Text" android:text="查看渠道文档 ↗" />
                     </LinearLayout>
-                    <com.google.android.material.button.MaterialButton android:id="@+id/buttonTestModel" style="@style/Yanwai.Button" android:layout_marginTop="16dp" android:text="保存并检测连接" />
-                    <com.google.android.material.progressindicator.LinearProgressIndicator android:id="@+id/progressModel" android:layout_width="match_parent" android:layout_height="4dp" android:indeterminate="true" android:visibility="gone" app:trackCornerRadius="2dp" android:contentDescription="正在检测模型连接" />
-                    <TextView android:id="@+id/textTestResult" style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:padding="16dp" android:background="@drawable/status_pill" android:accessibilityLiveRegion="polite" android:visibility="gone" />
+                    <TextView style="@style/Yanwai.Caption" android:layout_marginTop="16dp" android:text="检测只发送示例聊天，不读取微信消息，可能产生 API 费用。" />
+                    <com.google.android.material.button.MaterialButton android:id="@+id/buttonTestModel" style="@style/Yanwai.Button" android:layout_marginTop="12dp" android:text="保存并检测" />
+                    <com.google.android.material.progressindicator.LinearProgressIndicator android:id="@+id/progressModel" android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="8dp" android:indeterminate="true" android:visibility="gone" app:trackCornerRadius="2dp" android:contentDescription="正在检测模型连接" />
+                    <TextView android:id="@+id/textModelStatus" style="@style/Yanwai.Badge" android:layout_marginTop="12dp" android:text="先选择渠道，再填写对应的 API Key。" />
+                    <TextView android:id="@+id/textTestResult" style="@style/Yanwai.Body" android:layout_marginTop="8dp" android:padding="16dp" android:background="@drawable/status_pill" android:accessibilityLiveRegion="polite" android:textIsSelectable="true" android:visibility="gone" />
                 </LinearLayout>
-                <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="检测只发送示例聊天，可能产生 API 费用。" />
                 </LinearLayout>
                 <include android:id="@+id/analysisModelSettings" layout="@layout/analysis_model_settings" />
                 <include android:id="@+id/replySettings" layout="@layout/reply_settings" />

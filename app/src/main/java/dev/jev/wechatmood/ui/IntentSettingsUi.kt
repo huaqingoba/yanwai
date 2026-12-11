@@ -152,7 +152,7 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
             catch (e: Exception) {
                 if (savedModelFingerprint() != fingerprint) return@launch
                 testedFingerprint = fingerprint
-                modelStatus("分析模型连接失败 · 点击重试", R.color.status_error)
+                modelStatus("分析模型连接失败", R.color.status_error)
                 result(e.message ?: "检测失败，请重试", true)
             } finally {
                 setBusy(false)
@@ -205,12 +205,6 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
     }
     private fun modelStatus(text: String, color: Int) {
         SettingsStatus.show(modelBinding.modelStatus, text, color)
-        SettingsStatus.show(modelBinding.testSelected, when (color) {
-            R.color.status_success -> "连接成功 · 重新检测"
-            R.color.status_error -> "连接失败 · 点击重试"
-            R.color.status_info -> "正在检测…"
-            else -> "保存并检测分析模型"
-        }, color)
     }
     private fun status(text: String, color: Int) {
         SettingsStatus.show(binding.intentStatus, text, color)

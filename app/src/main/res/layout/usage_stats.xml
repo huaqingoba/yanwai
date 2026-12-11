@@ -9,27 +9,38 @@
     <TextView style="@style/Yanwai.Body"
         android:text="每次模型调用结束后记账，只统计 token 与估算费用，不保存聊天内容。费用按下方单价换算。" />
 
+    <TextView android:id="@+id/usageStatus" style="@style/Yanwai.Caption" android:layout_marginTop="12dp"
+        android:padding="16dp" android:background="@drawable/status_pill"
+        android:backgroundTint="@color/status_neutral_bg" android:textColor="@color/status_neutral"
+        android:text="正在读取用量" android:accessibilityLiveRegion="polite" />
+
     <TextView android:id="@+id/usageAlert" style="@style/Yanwai.Body" android:layout_marginTop="12dp"
         android:padding="16dp" android:background="@drawable/status_pill" android:visibility="gone"
         android:accessibilityLiveRegion="polite" />
 
-    <TextView android:id="@+id/usageTodayBadge" style="@style/Yanwai.Badge" android:layout_marginTop="16dp" />
-    <TextView android:id="@+id/usageTodayDetail" style="@style/Yanwai.Caption" android:layout_marginTop="8dp" />
-    <TextView android:id="@+id/usageMonthDetail" style="@style/Yanwai.Caption" android:layout_marginTop="4dp" />
-    <TextView android:id="@+id/usageCostDetail" style="@style/Yanwai.Caption" android:layout_marginTop="4dp" />
+    <LinearLayout android:id="@+id/usageSummary" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+        <TextView android:id="@+id/usageTodayBadge" style="@style/Yanwai.Badge" android:layout_marginTop="16dp" />
+        <TextView android:id="@+id/usageTodayDetail" style="@style/Yanwai.Caption" android:layout_marginTop="8dp" />
+        <TextView android:id="@+id/usageMonthDetail" style="@style/Yanwai.Caption" android:layout_marginTop="4dp" />
+        <TextView android:id="@+id/usageCostDetail" style="@style/Yanwai.Caption" android:layout_marginTop="4dp" />
+    </LinearLayout>
 
     <com.google.android.material.button.MaterialButton android:id="@+id/usageRefresh"
         style="@style/Yanwai.Button.Text" android:text="刷新用量" />
 
-    <TextView android:id="@+id/usageTodaySection" style="@style/Yanwai.Section" android:text="今日按模型" />
-    <LinearLayout android:id="@+id/usageTodayModels" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:orientation="vertical" />
-    <TextView android:id="@+id/usageTodayEmpty" style="@style/Yanwai.Caption" android:text="今天还没有调用记录。" />
+    <LinearLayout android:id="@+id/usageModels" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+        <TextView android:id="@+id/usageTodaySection" style="@style/Yanwai.Section" android:text="今日按模型" />
+        <LinearLayout android:id="@+id/usageTodayModels" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical" />
+        <TextView android:id="@+id/usageTodayEmpty" style="@style/Yanwai.Caption" android:text="今天还没有调用记录。" android:visibility="gone" />
 
-    <TextView android:id="@+id/usageMonthSection" style="@style/Yanwai.Section" android:text="本月按模型" />
-    <LinearLayout android:id="@+id/usageMonthModels" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:orientation="vertical" />
-    <TextView android:id="@+id/usageMonthEmpty" style="@style/Yanwai.Caption" android:text="本月还没有调用记录。" />
+        <TextView android:id="@+id/usageMonthSection" style="@style/Yanwai.Section" android:text="本月按模型" />
+        <LinearLayout android:id="@+id/usageMonthModels" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical" />
+        <TextView android:id="@+id/usageMonthEmpty" style="@style/Yanwai.Caption" android:text="本月还没有调用记录。" android:visibility="gone" />
+    </LinearLayout>
 
     <TextView android:id="@+id/usagePriceSection" style="@style/Yanwai.Section" android:text="单价（每百万 token）" />
     <TextView style="@style/Yanwai.Caption" android:text="输入和输出单价都需填写，免费请填 0。" />
@@ -57,6 +68,9 @@
     </com.google.android.material.textfield.TextInputLayout>
     <com.google.android.material.button.MaterialButton android:id="@+id/usageSavePrice"
         style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:enabled="false" android:text="保存单价" />
+    <TextView android:id="@+id/usagePriceStatus" style="@style/Yanwai.Caption" android:layout_marginTop="8dp"
+        android:padding="12dp" android:background="@drawable/status_pill"
+        android:accessibilityLiveRegion="polite" android:visibility="gone" />
     <com.google.android.material.button.MaterialButton android:id="@+id/usageRemovePrice"
         style="@style/Yanwai.Button.Text" android:enabled="false" android:text="移除单价" />
 
@@ -79,7 +93,7 @@
     <com.google.android.material.button.MaterialButton android:id="@+id/usageSaveBudget"
         style="@style/Yanwai.Button" android:layout_marginTop="12dp" android:enabled="false" android:text="保存预算" />
 
-    <TextView android:id="@+id/usageStatus" style="@style/Yanwai.Caption" android:layout_marginTop="12dp"
-        android:padding="16dp" android:background="@drawable/status_pill"
+    <TextView android:id="@+id/usageBudgetStatus" style="@style/Yanwai.Caption" android:layout_marginTop="8dp"
+        android:padding="12dp" android:background="@drawable/status_pill"
         android:accessibilityLiveRegion="polite" android:visibility="gone" />
 </LinearLayout>

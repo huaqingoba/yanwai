@@ -100,7 +100,6 @@ class MainActivity : AppCompatActivity() {
             scrollTo(binding.showIntent)
         }
         binding.entryUsage.setOnClickListener { openUsage() }
-        binding.entryGuide.setOnClickListener { showSetupGuide(true); scrollTo(binding.setupGuidePanel) }
         bindDisplaySettings()
         val repository = getString(R.string.project_repository)
         binding.sourceDetails.text = getString(R.string.about_source_details, BuildConfig.VERSION_NAME, repository)
@@ -333,11 +332,12 @@ class MainActivity : AppCompatActivity() {
         // 预算超支只在首页入口上做一行文字提示，不弹通知、不加角标。
         val budget = dev.jev.wechatmood.usage.BudgetNotifier.lastAlert
         binding.entryUsageDetail.text = budget ?: "token 用量 · 费用估算 · 预算提示"
+        binding.entryUsage.contentDescription = "用量与预算，${binding.entryUsageDetail.text}"
         binding.entryUsageDetail.setTextColor(androidx.core.content.ContextCompat.getColor(this,
             if (budget == null) R.color.text_secondary else R.color.status_error))
         val host = SetupPresenter.resolve(false, false, ProbeState.UNTESTED, last, System.currentTimeMillis())
         binding.textHostBadge.text = host.hostLabel
-        tintStatus(binding.textHostBadge, host.hostTone)
+        tintStatus(binding.textHostBadge, if (last == 0L) StatusTone.NEUTRAL else host.hostTone)
         if (binding.debugPanel.visibility == View.VISIBLE) binding.textLog.text = Diagnostics.collect(this)
         renderOverview()
     }
@@ -356,7 +356,6 @@ class MainActivity : AppCompatActivity() {
         binding.layoutApiBase.isEnabled = false
         binding.layoutApiKey.isEnabled = false
         binding.layoutApiModel.isEnabled = false
-        binding.buttonTestModel.text = "正在检测…"
         probeState = ProbeState.CHECKING
         binding.progressModel.visibility = View.VISIBLE
         showResult("正在使用示例消息检测\n不会读取你的微信聊天，请稍等。", StatusTone.NEUTRAL)
@@ -383,7 +382,7 @@ class MainActivity : AppCompatActivity() {
                     return@launch
                 }
                 probeState = ProbeState.FAILED
-                showResult("检测失败\n${e.message}\n\n修正配置或检查网络后，点击「重试连接检测」。", StatusTone.ERROR)
+                showResult("检测失败\n${e.message}\n\n修正配置或检查网络后，点击「保存并检测」重试。", StatusTone.ERROR)
                 MoodLog.e("模型连接检测失败：${e.message}")
             } finally {
                 if (!sameJevSettings(testedSettings.api)) {
@@ -395,7 +394,6 @@ class MainActivity : AppCompatActivity() {
                 binding.layoutApiBase.isEnabled = selectedProvider == JevProvider.CUSTOM
                 binding.layoutApiKey.isEnabled = true
                 binding.layoutApiModel.isEnabled = true
-                binding.buttonTestModel.text = if (probeState == ProbeState.FAILED) "重试连接检测" else "重新检测 JEV"
                 binding.progressModel.visibility = View.GONE
                 refresh()
             }
@@ -426,20 +424,8 @@ class MainActivity : AppCompatActivity() {
         binding.textModelStatus.text = "JEV · ${state.modelLabel}"
         tintStatus(binding.textModelStatus, state.modelTone)
         if (probeState == ProbeState.CHECKING) SettingsStatus.show(binding.textModelStatus, "JEV · 正在检测", R.color.status_info)
-        SettingsStatus.show(binding.buttonTestModel, "", when (probeState) {
-            ProbeState.PASSED -> R.color.status_success
-            ProbeState.FAILED -> R.color.status_error
-            ProbeState.CHECKING -> R.color.status_info
-            ProbeState.UNTESTED -> R.color.status_neutral
-        })
         val reply = ModulePrefs.replySettings()
         SettingsStatus.show(binding.replySummary, if (reply.isConfigured) "当前模型：" + reply.model else "先连接回复模型", if (reply.isConfigured) R.color.status_neutral else R.color.status_warning)
-        binding.buttonTestModel.text = when (probeState) {
-            ProbeState.CHECKING -> "正在检测…"
-            ProbeState.FAILED -> "连接失败 · 点击重试"
-            ProbeState.PASSED -> "连接成功 · 重新检测"
-            ProbeState.UNTESTED -> "保存并检测 JEV"
-        }
     }
 
     private fun showPage(id: Int) {
@@ -676,7 +662,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSetupGuide(open: Boolean) {
         binding.setupGuidePanel.visibility = if (open) View.VISIBLE else View.GONE
-        binding.buttonSetupGuide.text = if (open) "收起使用指南" else "查看启用与使用指南"
+        binding.buttonSetupGuide.text = if (open) "收起使用指南" else "使用指南"
     }
 
     private fun openWechat() {

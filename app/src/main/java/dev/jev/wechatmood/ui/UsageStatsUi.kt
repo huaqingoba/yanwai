@@ -93,8 +93,8 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
         } catch (e: Exception) { Frame(null, null, prices, budget, null, e.javaClass.simpleName) }
     }
 
-    private fun load(clearStatus: Boolean = true) {
-        if (clearStatus) binding.usageStatus.visibility = View.GONE
+    private fun load() {
+        report(binding.usageStatus, "正在读取用量", R.color.status_neutral)
         // 顺手重算一次阈值：首页入口的红色提示读的就是 BudgetNotifier.lastAlert。
         BudgetNotifier.checkAsync(activity)
         loading?.cancel()
@@ -103,7 +103,7 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
                 withContext(Dispatchers.IO) { read() }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                report("单价或预算暂时不可读，请刷新后重试。", R.color.status_error)
+                report(binding.usageStatus, "单价或预算暂时不可读，请刷新后重试。", R.color.status_error)
                 return@launch
             }
             render(frame)
@@ -115,11 +115,15 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
         val today = frame.today
         val month = frame.month
         if (frame.error != null || today == null || month == null) {
-            SettingsStatus.show(binding.usageTodayBadge, "用量账本暂时不可读（${frame.error ?: "未知错误"}）", R.color.status_error)
-            SettingsStatus.show(binding.usageStatus, "读取失败，可稍后点「刷新用量」重试。", R.color.status_error)
-            binding.usageStatus.visibility = View.VISIBLE
+            binding.usageSummary.visibility = View.GONE
+            binding.usageModels.visibility = View.GONE
+            binding.usageAlert.visibility = View.GONE
+            report(binding.usageStatus, "用量账本暂时不可读（${frame.error ?: "未知错误"}）。可稍后点「刷新用量」重试。", R.color.status_error)
             return
         }
+        binding.usageStatus.visibility = View.GONE
+        binding.usageSummary.visibility = View.VISIBLE
+        binding.usageModels.visibility = View.VISIBLE
         SettingsStatus.show(binding.usageTodayBadge,
             "今日 ${tokens(today.summary.total)} tokens · ${today.summary.responses} 次调用", R.color.status_neutral)
         binding.usageTodayDetail.text = "输入 ${tokens(today.summary.input)} · 输出 ${tokens(today.summary.output)}" +
@@ -132,7 +136,9 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
         if (alert == null) {
             binding.usageAlert.visibility = View.GONE
         } else {
-            SettingsStatus.show(binding.usageAlert, alert, R.color.status_error)
+            val color = if (today.budgetMeters.any { it.level == BudgetLevel.EXCEEDED } || frame.alert != null)
+                R.color.status_error else R.color.status_warning
+            SettingsStatus.show(binding.usageAlert, alert, color)
             binding.usageAlert.visibility = View.VISIBLE
         }
 
@@ -165,7 +171,7 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
         val warn = meters.filter { it.level == BudgetLevel.WARNING }.map { meterLine(it) }
         // 冷启动后 lastAlert 还是空的，所以超支直接由本次读到的 meter 判定，不依赖后台线程时序。
         return when {
-            exceeded.isNotEmpty() -> exceeded.joinToString(" · ") + "（已超支）"
+            exceeded.isNotEmpty() -> exceeded.joinToString(" · ") + "（已达上限）"
             frame.alert != null -> frame.alert
             warn.isNotEmpty() -> warn.joinToString(" · ") + "（接近上限）"
             else -> null
@@ -249,13 +255,13 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
     private fun savePrice() {
         val model = binding.usagePriceModel.text?.toString()?.trim().orEmpty()
         if (model.isEmpty()) {
-            report("请先填写或选择模型名。", R.color.status_error)
+            report(binding.usagePriceStatus, "请先填写或选择模型名。", R.color.status_error)
             return
         }
         val input = amountEdit(binding.usagePriceInput, shownPrice?.inputPerMillion)
         val output = amountEdit(binding.usagePriceOutput, shownPrice?.outputPerMillion)
         if (input.value == null || output.value == null) return
-        persist("已保存 $model 的单价。") { storage.savePrice(model, input, output) }
+        persist(binding.usagePriceStatus, "已保存 $model 的单价。") { storage.savePrice(model, input, output) }
     }
 
     private fun confirmRemoval() {
@@ -265,7 +271,7 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
             .setMessage("输入、输出、缓存单价和分时规则将一并移除。")
             .setNegativeButton("取消", null)
             .setPositiveButton("移除单价") { _, _ ->
-                persist("已移除 $model 的单价。") {
+                persist(binding.usagePriceStatus, "已移除 $model 的单价。") {
                     storage.removePrice(model)
                     shownModel = null
                 }
@@ -277,26 +283,26 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
         val daily = amountEdit(binding.usageBudgetDaily, budget.dailyLimit ?: 0.0)
         val monthly = amountEdit(binding.usageBudgetMonthly, budget.monthlyLimit ?: 0.0)
         if (daily.value == null || monthly.value == null) return
-        persist("预算已保存。") { storage.saveBudget(daily, monthly) }
+        persist(binding.usageBudgetStatus, "预算已保存。") { storage.saveBudget(daily, monthly) }
     }
 
-    private fun persist(message: String, write: () -> Unit) {
+    private fun persist(feedback: TextView, message: String, write: () -> Unit) {
         try {
             write()
         } catch (_: JSONException) {
-            report("原始记录格式异常，已保留原文，本次未写入。", R.color.status_error)
+            report(feedback, "原始记录格式异常，已保留原文，本次未写入。", R.color.status_error)
             return
         } catch (e: Exception) {
-            report(e.localizedMessage ?: "保存失败，请刷新后重试。", R.color.status_error)
+            report(feedback, e.localizedMessage ?: "保存失败，请刷新后重试。", R.color.status_error)
             return
         }
-        report(message, R.color.status_success)
-        load(clearStatus = false)
+        report(feedback, message, R.color.status_success)
+        load()
     }
 
-    private fun report(message: String, color: Int) {
-        SettingsStatus.show(binding.usageStatus, message, color)
-        binding.usageStatus.visibility = View.VISIBLE
+    private fun report(view: TextView, message: String, color: Int) {
+        SettingsStatus.show(view, message, color)
+        view.visibility = View.VISIBLE
     }
 }
 
