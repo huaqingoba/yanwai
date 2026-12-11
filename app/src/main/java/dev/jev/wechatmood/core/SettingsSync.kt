@@ -73,6 +73,7 @@ object SettingsSync {
             bundle.getLong(ReplyIdentityProvider.KEY_ROLE_REVISION, 0),
             CardOpacity.load { bundle.getInt(it, CardOpacity.DEFAULT) },
             CardPalette.load { bundle.getString(it) },
-            bundle.getBoolean(SettingsProvider.CONVERSATION_LEARNING))
+            bundle.getBoolean(SettingsProvider.CONVERSATION_LEARNING),
+            AnalysisMedia.enabled { bundle.getBoolean(it, AnalysisMedia.DEFAULT_ENABLED) })
     }.getOrNull()
 }

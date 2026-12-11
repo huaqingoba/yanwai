@@ -158,6 +158,7 @@ class SettingsProvider : ContentProvider() {
                 putLong(KEY_REVISION, prefs.getLong(KEY_REVISION, 0L))
                 putLong(ReplyIdentityProvider.KEY_ROLE_REVISION, ReplyIdentityProvider.rolesRevision(context))
                 putBoolean(ModulePrefs.KEY_EXPLORE, prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false))
+                putBoolean(AnalysisMedia.KEY, AnalysisMedia.enabled { prefs.all[it] })
                 CardDisplaySettings.KEYS.forEach { putBoolean(it, prefs.getBoolean(it, true)) }
                 putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })
                 putString(CardPalette.KEY, CardPalette.load { prefs.all[it] }.id)
