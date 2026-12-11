@@ -22,7 +22,7 @@ internal object ReportAnalyzer {
                 null, empty, "本次只有 $count 条可用消息，关系分析至少需要 $MIN_MESSAGES 条。")
         }
         check(settings.isConfigured) { "请先在言外的「回复」设置中保存地址、API Key 和模型名" }
-        val findings = http.request(settings, payload(sample, settings), singleAttempt = true) { parse(it, sample) }
+        val findings = requestFindings(sample, settings, http) { payload(sample, settings) }
         return ReportResult(sample.talker, contact, System.currentTimeMillis(), sample.range, sample.available, count,
             settings.model, findings)
     }
@@ -100,17 +100,37 @@ internal object ReportAnalyzer {
         val payload = JSONObject().put("model", settings.model).put("stream", false).put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", instructions))
             .put(JSONObject().put("role", "user").put("content", data.toString())))
-        val findings = http.request(settings, payload, singleAttempt = true) { parse(it, supported) }
+        val findings = requestFindings(supported, settings, http) { JSONObject(payload.toString()) }
         return ReportResult(sample.talker, contact, System.currentTimeMillis(), sample.range, sample.available,
             sample.messages.size, settings.model, findings)
     }
 
-    internal fun parse(body: String, sample: ReportSample): JSONObject {
+    private suspend fun requestFindings(sample: ReportSample, settings: ReplySettings, http: ReplyHttpClient,
+        payload: () -> JSONObject): JSONObject {
+        var previous: ReplyRequestFailure? = null
+        repeat(2) { attempt ->
+            val request = payload()
+            if (attempt > 0) {
+                val system = request.getJSONArray("messages").getJSONObject(0)
+                system.put("content", system.getString("content") +
+                    "\n上次报告未能解析。重新输出完整 JSON，仅引用本轮输入的原始消息 id；无依据的项用 null。" +
+                    "分数用范围内的整数，证据用非空数组。上次校验问题字段：${previous?.reportField ?: "JSON 语法或输出截断"}")
+            }
+            try {
+                return http.request(settings, request, singleAttempt = true) { parse(it, sample, relaxed = attempt > 0) }
+            } catch (error: ReplyRequestFailure) {
+                if (error.kind !in setOf(ReplyFailureKind.REPORT_JSON, ReplyFailureKind.REPORT_FIELDS,
+                    ReplyFailureKind.REPORT_VALIDATION, ReplyFailureKind.TRUNCATED)) throw error
+                if (attempt > 0) throw error.afterRetries(1)
+                previous = error
+            }
+        }
+        error("Unreachable")
+    }
+
+    internal fun parse(body: String, sample: ReportSample, relaxed: Boolean = false): JSONObject {
         val content = responseContent(body)
-        val result = ReportJson(content).read()
-        return try { validate(result, sample) }
-        catch (e: ReplyRequestFailure) { throw e }
-        catch (_: Exception) { throw ReplyRequestFailure(ReplyFailureKind.REPORT_VALIDATION) }
+        return ReportValidator(sample, relaxed).validate(ReportJson(content, relaxed).read())
     }
 
     private fun responseContent(body: String): String = try {
@@ -129,82 +149,4 @@ internal object ReportAnalyzer {
         message.get("content") as String
     } catch (e: ReplyRequestFailure) { throw e }
     catch (_: Exception) { throw ReplyRequestFailure(ReplyFailureKind.REPORT_RESPONSE) }
-
-    private fun validate(result: JSONObject, sample: ReportSample): JSONObject {
-        result.requireKeys(*(fields + "insufficient_reasons").toTypedArray())
-        val reasons = result.getJSONObject("insufficient_reasons")
-        val missing = mutableSetOf<String>()
-        val speakers = sample.messages.associate { it.id.toString() to it.speaker }
-
-        fun metric(parent: JSONObject, key: String, path: String = key, validate: (Any) -> Unit) {
-            if (!parent.has(key)) throw ReplyRequestFailure(ReplyFailureKind.REPORT_FIELDS, reportField = path)
-            val value = parent.get(key)
-            if (value === JSONObject.NULL) {
-                if (!reasons.has(path)) throw ReplyRequestFailure(ReplyFailureKind.REPORT_FIELDS, reportField = "insufficient_reasons.$path")
-                val reason = reasons.text(path).trimEnd('。', '.', '！', ' ')
-                require(reason.isNotBlank() && reason !in setOf("数据不足", "信息不足", "证据不足", "样本不足", "无法判断", "未知"))
-                missing += path
-            } else validate(value)
-        }
-        fun finding(raw: Any, vararg keys: String): JSONObject {
-            val obj = raw as JSONObject
-            obj.requireKeys(*keys, "evidence_ids")
-            val evidence = obj.getJSONArray("evidence_ids")
-            require(evidence.length() in 1..speakers.size)
-            val used = mutableSetOf<String>()
-            for (i in 0 until evidence.length()) {
-                val id = evidence.get(i) as String
-                require(id in speakers && used.add(id))
-            }
-            for (key in keys) if (key != "score" && key != "effective_samples") obj.text(key)
-            return obj
-        }
-        fun claim(raw: Any) { finding(raw, "text") }
-        fun score(raw: Any, maximum: Int) { require(finding(raw, "score", "basis").get("score") as Int in 0..maximum) }
-
-        for (key in reportIndices.keys) metric(result, key) { score(it, 100) }
-        metric(result, "symmetry") {
-            val obj = finding(it, "score", "basis", "effective_samples")
-            require(obj.get("score") as Int in 0..10)
-            val ids = obj.getJSONArray("evidence_ids")
-            val cited = (0 until ids.length()).map { i -> speakers.getValue(ids.getString(i)) }
-            val self = cited.count { speaker -> speaker == "我" }
-            require(cited.filterNot { speaker -> speaker == "我" }.distinct().size == 1)
-            require(obj.get("effective_samples") as Int in 1..minOf(self, cited.size - self))
-        }
-        metric(result, "power", validate = ::claim)
-        metric(result, "attachment") { finding(it, "type", "basis") }
-        metric(result, "sternberg") {
-            val obj = it as JSONObject
-            obj.requireKeys("passion", "intimacy", "commitment", "type", path = "sternberg")
-            for (key in sternbergAxes.keys) metric(obj, key, "sternberg.$key") { value -> score(value, 10) }
-            metric(obj, "type", "sternberg.type") { value ->
-                require(sternbergAxes.keys.none(obj::isNull))
-                claim(value)
-            }
-        }
-        metric(result, "danger") {
-            val list = it as JSONArray
-            for (i in 0 until list.length()) {
-                val signal = finding(list.get(i), "type", "severity", "basis")
-                require(signal.getString("severity") in setOf("high", "medium", "low"))
-            }
-        }
-        metric(result, "advice") {
-            val obj = it as JSONObject
-            obj.requireKeys("diagnosis", "stop", "start", "red_line", path = "advice")
-            for (key in adviceActions.keys + "diagnosis") metric(obj, key, "advice.$key", ::claim)
-        }
-        metric(result, "summary", validate = ::claim)
-        require(reasons.keys().asSequence().toSet() == missing)
-        return result
-    }
-
-    private fun JSONObject.requireKeys(vararg names: String, path: String = "") {
-        val missing = names.firstOrNull { !has(it) }
-        if (missing != null) throw ReplyRequestFailure(ReplyFailureKind.REPORT_FIELDS,
-            reportField = if (path.isEmpty()) missing else "$path.$missing")
-        require(keys().asSequence().toSet() == names.toSet())
-    }
-    private fun JSONObject.text(key: String) = (get(key) as String).trim().also { require(it.isNotEmpty()) }
 }

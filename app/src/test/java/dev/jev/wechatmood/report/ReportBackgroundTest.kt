@@ -114,17 +114,20 @@ class ReportBackgroundTest {
         MockWebServer().use { server ->
             server.enqueue(response(first))
             server.enqueue(response(first + 150))
-            server.enqueue(response(first + 1)) // Belongs to the chat, but no batch supplied it to synthesis.
+            // Belongs to the chat, but no batch supplied it to either synthesis attempt.
+            repeat(2) { server.enqueue(response(first + 1)) }
             val settings = config(server)
             val error = assertThrows(ReplyRequestFailure::class.java) {
                 runBlocking { work.generate(request, settings, client(), ReportWork::write) }
             }
             assertEquals(ReplyFailureKind.REPORT_VALIDATION, error.kind)
+            assertEquals(1, error.retryCount)
+            assertTrue(error.message.orEmpty().contains("summary.evidence_ids"))
             assertEquals(2, work.completed(301))
             assertFalse(work.result.exists())
             server.enqueue(response(first + 150))
             runBlocking { ReportWork(work.dir).generate(request, settings, client(), ReportWork::write) }
-            assertEquals(4, server.requestCount)
+            assertEquals(5, server.requestCount)
             assertEquals((first + 150).toString(), JSONObject(work.result.readText())
                 .getJSONObject("summary").getJSONArray("evidence_ids").getString(0))
         }
@@ -137,7 +140,9 @@ class ReportBackgroundTest {
         var checkpoints = 0
         MockWebServer().use { server ->
             server.enqueue(response(first))
-            server.enqueue(MockResponse().setBody("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{invalid}\"}}]}"))
+            repeat(2) {
+                server.enqueue(MockResponse().setBody("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"{invalid}\"}}]}"))
+            }
             val error = try {
                 work.generate(request, config(server), client()) { file, json -> ReportWork.write(file, json); checkpoints++ }
                 error("malformed batch accepted")
@@ -148,6 +153,7 @@ class ReportBackgroundTest {
             assertFalse(work.result.exists())
             modelInput(server)
             val failedBatch = modelInput(server)
+            assertEquals(failedBatch.toString(), modelInput(server).toString())
             val retained = File(work.dir, "batch-0.json").readText()
 
             server.enqueue(response(first + 150))
@@ -166,7 +172,7 @@ class ReportBackgroundTest {
             val fromStart = modelInput(server).getJSONArray("messages")
             assertEquals(first.toString(), fromStart.getJSONObject(0).getString("id"))
             assertEquals(150, fromStart.length())
-            assertEquals(7, server.requestCount)
+            assertEquals(8, server.requestCount)
         }
     }
 

@@ -269,6 +269,10 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             onStyle = { openLearning(LearningTrack.STYLE) }, onProfile = { openLearning(LearningTrack.PROFILE) },
             onReport = { showPage(ReplyPage.REPORT) }, onHistory = ::openReportHistory, onClose = window::dismiss)
         body.addView(reportHeading)
+        body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 11f, theme.muted).apply {
+            setSingleLine(true)
+            includeFontPadding = false
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(44)))
         body.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { topMargin = dp(6); bottomMargin = dp(6) })
         body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))
@@ -810,9 +814,6 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0)
         }
         home.addView(footerHint)
-        home.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 11f, theme.muted).apply {
-            setPadding(0, dp(6), 0, 0)
-        })
         var busy = false
         var failed = false
         var findingTopics = false

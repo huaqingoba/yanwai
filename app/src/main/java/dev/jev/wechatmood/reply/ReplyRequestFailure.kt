@@ -5,8 +5,8 @@ import org.json.JSONObject
 /**
  * 失败类型化：UI 只说「额度不足 / Key 不可用 / 请求过于频繁」，不再把一切都报成网络错误。
  *
- * [guidance] 是唯一允许出现在 UI 与诊断日志里的文案；服务端原文（可能带 Key 或账号信息）
- * 一律不外露，[diagnostic] 只保留类型名与 HTTP 状态码。
+ * UI 使用 [guidance] 或报告校验器生成的字段诊断，不展示服务端错误原文；
+ * [diagnostic] 只保留类型名与 HTTP 状态码。
  */
 internal enum class ReplyFailureKind(val guidance: String) {
     NETWORK("连接超时或网络中断，请检查网络后重试"),
@@ -30,16 +30,21 @@ internal enum class ReplyFailureKind(val guidance: String) {
     UNKNOWN("整理遇到未知错误，请重试")
 }
 
-/** Only these local messages and numeric status codes may reach the UI or diagnostic journal. */
+/** reportDetail is a local validation diagnostic, never a provider error body. */
 internal class ReplyRequestFailure(val kind: ReplyFailureKind, val httpStatus: Int? = null,
-    val rejectsStreamOptions: Boolean = false, val reportField: String? = null, val retryCount: Int = 0) :
-    IllegalStateException((if (retryCount > 0) kind.guidance.substringBefore("，") + "，已重试 $retryCount 次" else kind.guidance) + (reportField?.takeIf {
+    val rejectsStreamOptions: Boolean = false, val reportField: String? = null, val retryCount: Int = 0,
+    val reportDetail: String? = null) :
+    IllegalStateException((reportDetail?.takeIf { kind in setOf(ReplyFailureKind.REPORT_JSON, ReplyFailureKind.REPORT_FIELDS,
+        ReplyFailureKind.REPORT_VALIDATION, ReplyFailureKind.TRUNCATED) }?.let {
+        it + if (retryCount > 0) "（已重试 $retryCount 次）" else ""
+    } ?: if (retryCount > 0) kind.guidance.substringBefore("，") + "，已重试 $retryCount 次" else kind.guidance) + (reportField?.takeIf {
+        reportDetail == null &&
         kind == ReplyFailureKind.REPORT_FIELDS && it.matches(Regex("[a-z_]+(?:\\.[a-z_]+)*"))
     }?.let { "（$it）" } ?: "") + (httpStatus?.let { "（HTTP $it）" } ?: "")) {
     val diagnostic get() = "reason=${kind.name}" + (httpStatus?.let { " http=$it" } ?: "")
     val retryable get() = kind == ReplyFailureKind.NETWORK ||
         (kind in setOf(ReplyFailureKind.SERVICE, ReplyFailureKind.RATE_LIMIT) && httpStatus in setOf(429, 502, 503, 504))
-    fun afterRetries(count: Int) = ReplyRequestFailure(kind, httpStatus, rejectsStreamOptions, reportField, count)
+    fun afterRetries(count: Int) = ReplyRequestFailure(kind, httpStatus, rejectsStreamOptions, reportField, count, reportDetail)
 
     companion object {
         private val authCodes = setOf("invalid_api_key", "authentication_error", "permission_denied")

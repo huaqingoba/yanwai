@@ -164,24 +164,25 @@ class ReportTest {
         }
     }
 
-    @Test fun invalidMetricsAndUntraceableConclusionsCannotReachStorage() {
-        val edits = listOf<(JSONObject) -> Unit>(
-            { it.getJSONObject("initiative").put("score", 101) },
-            { it.getJSONObject("beloved").put("score", "3") },
-            { it.getJSONObject("symmetry").put("effective_samples", 6) },
-            { it.getJSONObject("symmetry").put("effective_samples", 2) },
-            { it.getJSONObject("symmetry").put("evidence_ids", JSONArray().put(first.toString())) },
-            { it.getJSONObject("advice").getJSONObject("start").put("evidence_ids", JSONArray().put("1")) },
-            { it.getJSONObject("sternberg").getJSONObject("intimacy").put("evidence_ids", JSONArray()) },
-            { it.getJSONArray("danger").getJSONObject(0).put("severity", "critical") },
-            { it.getJSONObject("summary").remove("evidence_ids") },
-            { it.getJSONObject("insufficient_reasons").remove("cold") },
-            { it.getJSONObject("insufficient_reasons").put("cold", "数据不足。") },
-            { it.remove("attachment") },
+    @Test fun invalidMetricsAndUntraceableConclusionsAreDroppedWithoutDiscardingTheirSiblings() {
+        val edits = listOf<Pair<String, (JSONObject) -> Unit>>(
+            "initiative" to { it.getJSONObject("initiative").put("score", 101) },
+            "symmetry" to { it.getJSONObject("symmetry").put("effective_samples", 6) },
+            "symmetry" to { it.getJSONObject("symmetry").put("effective_samples", 2) },
+            "symmetry" to { it.getJSONObject("symmetry").put("evidence_ids", JSONArray().put(first.toString())) },
+            "advice.start" to { it.getJSONObject("advice").getJSONObject("start").put("evidence_ids", JSONArray().put("1")) },
+            "sternberg.intimacy" to { it.getJSONObject("sternberg").getJSONObject("intimacy").put("evidence_ids", JSONArray()) },
+            "summary" to { it.getJSONObject("summary").remove("evidence_ids") },
+            "attachment" to { it.remove("attachment") },
         )
-        for (edit in edits) {
-            val raw = findings().also(edit).toString()
-            assertThrows(Exception::class.java) { ReportAnalyzer.parse(envelope(raw), sample()) }
+        for ((path, edit) in edits) {
+            val checked = ReportAnalyzer.parse(envelope(findings().also(edit).toString()), sample())
+            val parent = if ('.' in path) checked.getJSONObject(path.substringBefore('.')) else checked
+            assertTrue(path, parent.isNull(path.substringAfterLast('.')))
+            assertTrue(checked.getJSONObject("insufficient_reasons").getString(path).contains(path))
+            assertEquals(0, checked.getJSONObject("beloved").getInt("score"))
+            // The normalized result must remain renderable and serializable after partial acceptance.
+            assertTrue(ReportHtml.render(ReportResult("friend", "林", 1, recent, 10, 10, "model", checked)).contains("关系分析报告"))
         }
         val good = findings().toString()
         for (bad in listOf("~~~json\n$good\n~~~", "$good 附言", "{'a':1}", "{a:3}", "{\"a\":1,}", "{\"a\":1,\"a\":2}")) {
@@ -190,14 +191,16 @@ class ReportTest {
     }
 
     @Test fun reportFailureDistinguishesJsonMissingFieldsValidationAndTruncationAcrossHttp() {
+        fun onlyInitiative(edit: (JSONObject) -> Unit) = insufficientFindings()
+            .put("initiative", score(73).also(edit))
         val cases = listOf(
             envelope("{not json}") to ReplyFailureKind.REPORT_JSON,
-            envelope(findings().also { it.remove("summary") }.toString()) to ReplyFailureKind.REPORT_FIELDS,
-            envelope(findings().also { it.getJSONObject("summary").remove("evidence_ids") }.toString()) to ReplyFailureKind.REPORT_FIELDS,
-            envelope(findings().also { it.getJSONObject("initiative").put("score", 101) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
-            envelope(findings().also { it.put("initiative", false) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
-            envelope(findings().also { it.getJSONObject("initiative").put("score", -1) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
-            envelope(findings().also { it.getJSONObject("initiative").put("score", 1.5) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
+            envelope("{}") to ReplyFailureKind.REPORT_FIELDS,
+            envelope(onlyInitiative { it.remove("evidence_ids") }.toString()) to ReplyFailureKind.REPORT_FIELDS,
+            envelope(onlyInitiative { it.put("score", 101) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
+            envelope(insufficientFindings().put("initiative", false).toString()) to ReplyFailureKind.REPORT_VALIDATION,
+            envelope(onlyInitiative { it.put("score", -1) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
+            envelope(onlyInitiative { it.put("score", 1.5) }.toString()) to ReplyFailureKind.REPORT_VALIDATION,
             envelope(findings().toString().dropLast(1)) to ReplyFailureKind.TRUNCATED,
             JSONObject(envelope("{")).also { it.getJSONArray("choices").getJSONObject(0).put("finish_reason", "length") }
                 .toString() to ReplyFailureKind.TRUNCATED,
@@ -207,20 +210,212 @@ class ReportTest {
         )
         MockWebServer().use { server ->
             val config = ReplySettings.fromInput(server.url("/v1").toString(), "test-key", "chat-model")
+            var expectedRequests = 0
             for ((body, kind) in cases) {
                 server.enqueue(MockResponse().setBody(body))
+                val retry = kind in setOf(ReplyFailureKind.REPORT_JSON, ReplyFailureKind.REPORT_FIELDS,
+                    ReplyFailureKind.REPORT_VALIDATION, ReplyFailureKind.TRUNCATED)
+                if (retry) server.enqueue(MockResponse().setBody(body))
+                expectedRequests += if (retry) 2 else 1
                 val error = assertThrows(ReplyRequestFailure::class.java) {
                     runBlocking { ReportAnalyzer.analyze(sample(), "林", config, ReplyHttpClient(recordUsage = { _, _ -> })) }
                 }
                 assertEquals(body, kind, error.kind)
                 assertFalse(error.message.orEmpty().contains("not json"))
+                assertEquals(if (retry) 1 else 0, error.retryCount)
             }
-            assertEquals(cases.size, server.requestCount)
+            assertEquals(expectedRequests, server.requestCount)
         }
         val missing = assertThrows(ReplyRequestFailure::class.java) {
-            ReportAnalyzer.parse(envelope(findings().also { it.remove("summary") }.toString()), sample())
+            ReportAnalyzer.parse(envelope(insufficientFindings().put("summary", claim().also { it.remove("evidence_ids") }).toString()), sample())
         }
-        assertTrue(missing.message.orEmpty().contains("summary"))
+        assertTrue(missing.message.orEmpty().contains("summary.evidence_ids"))
+    }
+
+    private fun insufficientFindings() = JSONObject().apply {
+        val reasons = JSONObject()
+        for (key in findings().keys().asSequence().filter { it != "insufficient_reasons" }) {
+            put(key, JSONObject.NULL)
+            reasons.put(key, "只有一方提及此事，缺少对方的回应")
+        }
+        put("insufficient_reasons", reasons)
+    }
+
+    @Test fun invalidEvidenceIdsAreRemovedAndAtLeastOneValidIdIsEnough() {
+        val raw = findings().apply {
+            getJSONObject("summary").put("evidence_ids", JSONArray().put("does-not-exist").put(first.toString())
+                .put(first.toString()).put(123).put(false).put(JSONObject.NULL))
+        }
+        val checked = ReportAnalyzer.parse(envelope(raw.toString()), sample())
+        assertEquals(JSONArray().put(first.toString()).toString(), checked.getJSONObject("summary").getJSONArray("evidence_ids").toString())
+        assertEquals(100, checked.getJSONObject("initiative").getInt("score"))
+    }
+
+    @Test fun numericStringsAndIntegralDecimalsAreConvertedWithoutRounding() {
+        val raw = findings().apply {
+            getJSONObject("initiative").put("score", "73")
+            getJSONObject("beloved").put("score", " 0.0 ")
+            getJSONObject("symmetry").put("score", "7.0").put("effective_samples", "1")
+            getJSONObject("sternberg").getJSONObject("passion").put("score", "3e0")
+        }
+        val checked = ReportAnalyzer.parse(envelope(raw.toString()), sample())
+        assertEquals(73, checked.getJSONObject("initiative").get("score"))
+        assertEquals(0, checked.getJSONObject("beloved").get("score"))
+        assertEquals(7, checked.getJSONObject("symmetry").get("score"))
+        assertEquals(1, checked.getJSONObject("symmetry").get("effective_samples"))
+        assertEquals(3, checked.getJSONObject("sternberg").getJSONObject("passion").get("score"))
+        for (value in listOf("73 分", "73.1", "100.00000000000000001", "NaN", "Infinity", true)) {
+            val invalid = insufficientFindings().put("initiative", score(73).put("score", value))
+            val error = assertThrows(ReplyRequestFailure::class.java) { ReportAnalyzer.parse(envelope(invalid.toString()), sample()) }
+            assertEquals("initiative.score", error.reportField)
+            assertTrue(error.message.orEmpty().contains("0-100"))
+            assertTrue(error.message.orEmpty().contains(value.toString()))
+        }
+    }
+
+    @Test fun stringBooleansNormalizeOnlyAtScalarBoundaries() {
+        assertEquals(true, ReportJson.scalar("true"))
+        assertEquals(false, ReportJson.scalar(" FALSE "))
+        assertEquals("truthy", ReportJson.scalar("truthy"))
+        val checked = ReportAnalyzer.parse(envelope(findings().apply { getJSONObject("summary").put("text", "true") }.toString()), sample())
+        assertEquals("true", checked.getJSONObject("summary").get("text"))
+    }
+
+    @Test fun invalidDangerItemIsDroppedWhileOtherLevelsNormalizeAndRemain() {
+        val raw = findings().put("danger", JSONArray().put(signal("critical")).put(signal("HIGH"))
+            .put(signal("中风险")).put(signal("low")))
+        val danger = ReportAnalyzer.parse(envelope(raw.toString()), sample()).getJSONArray("danger")
+        assertEquals(listOf("high", "medium", "low"), (0 until danger.length()).map { danger.getJSONObject(it).getString("severity") })
+        val allBad = ReportAnalyzer.parse(envelope(findings().put("danger", JSONArray().put(signal("critical"))).toString()), sample())
+        assertTrue(allBad.isNull("danger"))
+        assertTrue(allBad.getJSONObject("insufficient_reasons").getString("danger").contains("danger[0].severity"))
+    }
+
+    @Test fun extraFieldsAndMissingNullExplanationsDoNotDiscardValidFindings() {
+        val raw = findings().apply {
+            put("extra", "ignored")
+            getJSONObject("initiative").put("extra", false)
+            getJSONObject("insufficient_reasons").remove("cold")
+            getJSONObject("insufficient_reasons").put("orphan", "不应留下的多余说明")
+            getJSONObject("insufficient_reasons").put("sternberg.type", "数据不足。")
+        }
+        val checked = ReportAnalyzer.parse(envelope(raw.toString()), sample())
+        assertFalse(checked.has("extra") || checked.getJSONObject("initiative").has("extra"))
+        val reasons = checked.getJSONObject("insufficient_reasons")
+        assertFalse(reasons.has("orphan"))
+        assertTrue(reasons.getString("cold").contains("模型将 cold 留空"))
+        assertTrue(reasons.getString("sternberg.type").contains("未提供可核对"))
+    }
+
+    @Test fun exactNumericEvidenceIdsKeepAllDigitsAboveDoublePrecision() {
+        val raw = findings().apply { getJSONObject("summary").put("evidence_ids", JSONArray().put(first)) }
+        val checked = ReportAnalyzer.parse(envelope(raw.toString()), sample())
+        assertEquals(first.toString(), checked.getJSONObject("summary").getJSONArray("evidence_ids").get(0))
+    }
+
+    @Test fun completelyNonJsonFailsWithLocationAndExpectedSyntax() {
+        val error = assertThrows(ReplyRequestFailure::class.java) { ReportAnalyzer.parse(envelope("这不是 JSON"), sample()) }
+        assertEquals(ReplyFailureKind.REPORT_JSON, error.kind)
+        assertTrue(error.message.orEmpty().contains("第 1 行第 1 列"))
+        assertTrue(error.message.orEmpty().contains("应为对象、数组"))
+    }
+
+    @Test fun invalidWholeReportGetsOneRelaxedRetryWithSameModelAndFrozenEvidence() = runBlocking {
+        val onlyClaim = insufficientFindings().put("summary", claim())
+        onlyClaim.getJSONObject("summary").put("evidence_ids", first.toString())
+        val wrapped = JSONObject().put("report", onlyClaim)
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(envelope("这不是 JSON")))
+            server.enqueue(MockResponse().setBody(envelope("```json\n$wrapped\n```")))
+            val settings = ReplySettings.fromInput(server.url("/v1").toString(), "test-key", "chat-model")
+            val report = ReportAnalyzer.analyze(sample(), "林", settings, ReplyHttpClient(recordUsage = { _, _ -> }))
+            assertEquals(first.toString(), report.findings.getJSONObject("summary").getJSONArray("evidence_ids").getString(0))
+            assertEquals(2, server.requestCount)
+            val before = JSONObject(server.takeRequest().body.readUtf8())
+            val after = JSONObject(server.takeRequest().body.readUtf8())
+            assertEquals(before.getString("model"), after.getString("model"))
+            assertEquals(before.getJSONArray("messages").getJSONObject(1).toString(), after.getJSONArray("messages").getJSONObject(1).toString())
+            assertTrue(after.getJSONArray("messages").getJSONObject(0).getString("content").contains("上次校验问题"))
+        }
+    }
+
+    @Test fun secondInvalidReportFailsWithSpecificFieldValueAndRetryCount() = runBlocking {
+        val invalid = insufficientFindings().put("initiative", score(73).put("score", "73 分"))
+        MockWebServer().use { server ->
+            repeat(2) { server.enqueue(MockResponse().setBody(envelope(invalid.toString()))) }
+            val settings = ReplySettings.fromInput(server.url("/v1").toString(), "test-key", "chat-model")
+            val error = try {
+                ReportAnalyzer.analyze(sample(), "林", settings, ReplyHttpClient(recordUsage = { _, _ -> }))
+                error("invalid report accepted")
+            } catch (e: ReplyRequestFailure) { e }
+            assertEquals(2, server.requestCount)
+            assertEquals(1, error.retryCount)
+            assertEquals("initiative.score", error.reportField)
+            assertTrue(error.message.orEmpty().contains("initiative.score 应为 0-100 的整数，实际收到 \"73 分\""))
+            assertTrue(error.message.orEmpty().contains("已重试 1 次"))
+            server.takeRequest()
+            val correction = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("messages")
+                .getJSONObject(0).getString("content")
+            assertTrue(correction.contains("initiative.score"))
+            assertFalse(correction.contains("73 分"))
+        }
+    }
+
+    @Test fun relaxedRetryStillRejectsAllInventedEvidenceAndDoesNotInventIds() {
+        val raw = insufficientFindings().put("summary", claim().put("evidence_ids", JSONArray().put("made-up-id")))
+        val error = assertThrows(ReplyRequestFailure::class.java) { ReportAnalyzer.parse(envelope(raw.toString()), sample(), relaxed = true) }
+        assertEquals(ReplyFailureKind.REPORT_VALIDATION, error.kind)
+        assertEquals("summary.evidence_ids", error.reportField)
+        assertTrue(error.message.orEmpty().contains("made-up-id"))
+    }
+
+    @Test fun truncatedFirstOutputCanRecoverOnTheSecondAttempt() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(envelope(findings().toString().dropLast(1))))
+            server.enqueue(MockResponse().setBody(envelope(findings().toString())))
+            val settings = ReplySettings.fromInput(server.url("/v1").toString(), "test-key", "chat-model")
+            val report = ReportAnalyzer.analyze(sample(), "林", settings, ReplyHttpClient(recordUsage = { _, _ -> }))
+            assertEquals(2, server.requestCount)
+            assertEquals(100, report.findings.getJSONObject("initiative").getInt("score"))
+        }
+    }
+
+    @Test fun partialAcceptanceDoesNotTriggerAnExtraModelRequest() = runBlocking {
+        val partial = findings().apply {
+            getJSONObject("initiative").put("score", "73 分")
+            getJSONObject("summary").put("evidence_ids", JSONArray().put("wrong-id").put(first.toString()))
+        }
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(envelope(partial.toString())))
+            val settings = ReplySettings.fromInput(server.url("/v1").toString(), "test-key", "chat-model")
+            val report = ReportAnalyzer.analyze(sample(), "林", settings, ReplyHttpClient(recordUsage = { _, _ -> }))
+            assertEquals(1, server.requestCount)
+            assertTrue(report.findings.isNull("initiative"))
+            assertEquals(first.toString(), report.findings.getJSONObject("summary").getJSONArray("evidence_ids").getString(0))
+        }
+    }
+
+    @Test fun groupSymmetryNeedsSelfAndOneOtherSpeakerAndTriangleTypeNeedsAllAxes() {
+        val group = sample().copy(talker = "room@chatroom", messages = sample().messages.mapIndexed { index, message ->
+            message.copy(speaker = if (index == 3) "其他成员" else message.speaker)
+        })
+        val raw = findings().apply {
+            getJSONObject("symmetry").put("evidence_ids", refs().put((first + 3).toString()))
+            getJSONObject("sternberg").put("type", claim())
+        }
+        val checked = ReportAnalyzer.parse(envelope(raw.toString()), group)
+        assertTrue(checked.isNull("symmetry"))
+        assertTrue(checked.getJSONObject("sternberg").isNull("type"))
+        assertEquals(7, checked.getJSONObject("sternberg").getJSONObject("intimacy").getInt("score"))
+        val reasons = checked.getJSONObject("insufficient_reasons")
+        assertTrue(reasons.getString("symmetry").contains("对方人数 2"))
+        assertTrue(reasons.getString("sternberg.type").contains("三个有效的维度分数"))
+    }
+
+    @Test fun relaxedWrappersStillRejectDuplicateKeysAndNonObjectRoots() {
+        for (content in listOf("```json\n{\"summary\":null,\"summary\":null}\n```", "[]", "true", "\"text\"")) {
+            assertThrows(ReplyRequestFailure::class.java) { ReportAnalyzer.parse(envelope(content), sample(), relaxed = true) }
+        }
     }
 
     @Test fun strictReportJsonReportsIncompleteObjectsArraysAndStringsAsTruncated() {
