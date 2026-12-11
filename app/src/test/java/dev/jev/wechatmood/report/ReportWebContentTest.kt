@@ -25,10 +25,15 @@ class ReportWebContentTest {
         for (url in listOf("https://cdn.jsdelivr.net/npm/chart.js", "http://example.com", "//example.com/a.js",
             "content://dev.jev.wechatmood.settings", "file:///data/data/com.tencent.mm/shared_prefs/private.xml",
             "file:///android_asset/report/../xposed_init", "file:///android_asset/xposed_init",
-            "file:///android_asset/report/chart.umd.min.js?extra", "javascript:alert(1)", "data:text/html,private")) {
+            "file:///android_asset/report/chart.umd.min.js?extra", "javascript:alert(1)")) {
             assertFalse(url, ReportWebContent.isAllowed(url, false, document))
             assertFalse(url, ReportWebContent.isAllowed(url, true, document))
         }
+        // loadDataWithBaseURL 在 WebView 内部以 data:text/html 发起主帧；只放行这一种主帧形态，
+        // 子资源与其它 data: 仍拒（曾因拒掉自己的主帧导致 ERR_HTTP_RESPONSE_CODE_FAILURE）。
+        assertTrue(ReportWebContent.isAllowed("data:text/html;charset=utf-8;base64,PGh0bWw+", true, document))
+        assertFalse(ReportWebContent.isAllowed("data:text/html,private", false, document))
+        assertFalse(ReportWebContent.isAllowed("data:text/javascript,alert(1)", true, document))
         assertFalse(ReportWebContent.isAllowed(document, false, document))
         assertFalse(ReportWebContent.isAllowed(ReportCharts.SCRIPT_URL, true, document))
     }

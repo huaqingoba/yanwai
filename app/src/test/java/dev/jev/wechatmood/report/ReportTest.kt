@@ -572,13 +572,15 @@ class ReportTest {
         val name = ReportDownloads.filename(report)
         assertTrue(name.startsWith("yanwai-report-_林_同学___-") && name.endsWith(".html"))
         assertFalse(name.contains('/'))
-        val first = ReportDownloads.copyToDirectory(report.html, downloads, name)
-        val second = ReportDownloads.copyToDirectory(report.html, downloads, name)
+        val html = report.html.readText()
+        val first = ReportDownloads.copyToDirectory(html, downloads, name)
+        val second = ReportDownloads.copyToDirectory(html, downloads, name)
         assertEquals(name, first.name)
         assertEquals("${name.removeSuffix(".html")} (1).html", second.name)
-        assertArrayEquals(report.html.readBytes(), first.readBytes())
+        assertArrayEquals(html.toByteArray(Charsets.UTF_8), first.readBytes())
         ReportStore.delete(files, report.id)
-        assertThrows(java.io.IOException::class.java) { ReportDownloads.copyToDirectory(report.html, downloads, name) }
+        // 产物被删后导出在读取阶段失败（save() 先 readText 再落地）。
+        assertThrows(java.io.IOException::class.java) { report.html.readText() }
         assertEquals(setOf(first, second), downloads.listFiles()!!.toSet())
         assertArrayEquals(first.readBytes(), second.readBytes())
     }

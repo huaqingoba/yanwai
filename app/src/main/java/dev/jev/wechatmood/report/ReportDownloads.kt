@@ -29,13 +29,15 @@ internal object ReportDownloads {
     @Suppress("DEPRECATION")
     fun save(context: Context, report: StoredReport): String {
         val name = filename(report)
-        if (Build.VERSION.SDK_INT >= 29) return publish(context, report.html, name)
+        // 导出的 HTML 必须自带图表库：外部浏览器打不开 file:///android_asset/，原样复制会只剩表格。
+        val html = ReportWebContent.forEmbeddedDisplay(context, report.html.readText(Charsets.UTF_8))
+        if (Build.VERSION.SDK_INT >= 29) return publish(context, html, name)
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        return copyToDirectory(report.html, downloads, name).absolutePath
+        return copyToDirectory(html, downloads, name).absolutePath
     }
 
     @RequiresApi(29)
-    private fun publish(context: Context, html: File, name: String): String {
+    private fun publish(context: Context, html: String, name: String): String {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -46,7 +48,7 @@ internal object ReportDownloads {
         val downloads = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val uri = resolver.insert(downloads, values) ?: throw IOException("下载目录无法创建文件")
         try {
-            html.inputStream().use { source ->
+            html.toByteArray(Charsets.UTF_8).inputStream().use { source ->
                 val output = resolver.openOutputStream(uri) ?: throw IOException("无法写入下载目录")
                 output.use { source.copyTo(it) }
             }
@@ -65,11 +67,11 @@ internal object ReportDownloads {
         }
     }
 
-    @Synchronized fun copyToDirectory(html: File, downloads: File, name: String): File {
+    @Synchronized fun copyToDirectory(html: String, downloads: File, name: String): File {
         Files.createDirectories(downloads.toPath())
         val draft = File.createTempFile(".yanwai-report-", ".tmp", downloads)
         try {
-            html.inputStream().use { source -> draft.outputStream().use { source.copyTo(it) } }
+            draft.outputStream().use { it.write(html.toByteArray(Charsets.UTF_8)) }
             var suffix = 0
             while (true) {
                 val candidate = if (suffix == 0) name else "${name.removeSuffix(".html")} ($suffix).html"

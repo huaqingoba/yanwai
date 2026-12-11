@@ -11,7 +11,17 @@ internal object ReportWebContent {
     const val DOCUMENT_URL = "file:///android_asset/report/index.html"
 
     fun isAllowed(url: String, mainFrame: Boolean, documentUrl: String): Boolean =
-        if (mainFrame) url == documentUrl else url == ReportCharts.SCRIPT_URL
+        if (mainFrame) url == documentUrl || url.startsWith(DATA_DOCUMENT_PREFIX) else url == ReportCharts.SCRIPT_URL
+
+    /**
+     * loadDataWithBaseURL 在 WebView 内部把 HTML 转成
+     * `data:text/html;charset=utf-8;base64,<base64>` 发起主帧请求（AwContents.s / WV.ea1.a），
+     * 正文可能另传、URL 只带前缀。曾因主帧只认 documentUrl，把自己的主文档判成 403，
+     * 页面报 ERR_HTTP_RESPONSE_CODE_FAILURE。
+     * 只放行 WebView 生成的确切形态：`data:text/htmlx`、`data:text/html-evil`、`text/html,`（非 base64）都不放行。
+     * 主帧内容只来自我们注入的 HTML（跳转已被 shouldOverrideUrlLoading 全拦）。
+     */
+    private const val DATA_DOCUMENT_PREFIX = "data:text/html;charset=utf-8;base64,"
 
     fun intercept(context: Context, url: String, mainFrame: Boolean, documentUrl: String): WebResourceResponse? {
         if (!isAllowed(url, mainFrame, documentUrl)) return rejected(403, "Forbidden")

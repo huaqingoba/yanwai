@@ -16,7 +16,7 @@ import kotlin.math.ceil
 internal class ReplyReportHeading(
     context: Context, private val theme: ReplyTheme,
     onStyle: () -> Unit, onProfile: () -> Unit, onReport: () -> Unit,
-    onHistory: () -> Unit, onClose: () -> Unit,
+    onHistory: () -> Unit, onClose: () -> Unit, onOpenApp: () -> Unit,
 ) : LinearLayout(context) {
     private var unread = false
     private var generating = false
@@ -30,6 +30,9 @@ internal class ReplyReportHeading(
     private val title = theme.label("帮我回", 18f, bold = true).apply {
         isAccessibilityHeading = true
         setSingleLine(true)
+        contentDescription = "帮我回，长按打开言外"
+        // 长按标题直达言外 App；点击仍无动作，避免误触改版。
+        setOnLongClickListener { onOpenApp(); true }
     }
     private val style = button("口吻", onStyle)
     private val profile = button("档案", onProfile)

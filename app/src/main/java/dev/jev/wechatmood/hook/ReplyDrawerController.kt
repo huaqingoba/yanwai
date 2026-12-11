@@ -90,7 +90,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val reportHeading = with(drawer) { ReplyReportHeading(activity, theme,
         onStyle = { learning.open(LearningTrack.STYLE) }, onProfile = { learning.open(LearningTrack.PROFILE) },
         onReport = { reports.handle(ReplyDrawerReportEvent.REPORT) },
-        onHistory = { reports.handle(ReplyDrawerReportEvent.HISTORY) }, onClose = window::dismiss) }
+        onHistory = { reports.handle(ReplyDrawerReportEvent.HISTORY) }, onClose = window::dismiss,
+        onOpenApp = openSettings) }
     private var knowledgeMode: ReplyKnowledgeMode? = null
     private var candidates = with(drawer) { registerCandidates(remembered) }
     private var busy = false
