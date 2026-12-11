@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.report
 
+import android.content.Context
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -112,9 +113,12 @@ internal object ReportStore {
     }
 
     /** Render saved reports with today's viewer styles, including pairs written by earlier versions. */
-    fun forDisplay(filesDir: File, id: ReportId, dark: Boolean): Pair<String, String> {
+    fun forDisplay(context: Context, id: ReportId, dark: Boolean?): Pair<String, String> =
+        forDisplay(context.filesDir, id, dark, ReportSkinSettings.load(context))
+
+    fun forDisplay(filesDir: File, id: ReportId, dark: Boolean?, skin: ReportSkin = ReportSkin.CLASSIC): Pair<String, String> {
         val data = readData(filesDir, id)
-        return StoredReport.title(data.getString("contact"), id.stamp) to ReportHtml.render(data, dark)
+        return StoredReport.title(data.getString("contact"), id.stamp) to ReportRenderer.render(data, dark, skin)
     }
 
     fun open(filesDir: File, id: ReportId): StoredReport {

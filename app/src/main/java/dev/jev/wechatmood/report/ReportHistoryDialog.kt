@@ -35,11 +35,13 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     private val theme = style.theme
     private val rows = Rows()
     private var confirmation: AlertDialog? = null
+    private var skinPicker: AlertDialog? = null
     private var refresh: Job? = null
     private var pageJob: Job? = null
     private var web: WebView? = null
     private var pageId: ReportId? = null
     private var markLoadedPage: () -> Unit = {}
+    private var refreshPage: () -> Unit = {}
     private var all = false
     private var registered = false
     private val status = theme.label("正在读取报告…", 14f)
@@ -142,6 +144,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         if (!visible()) return
         if (pageId == report.id && web != null) {
             onDetail()
+            refreshPage()
             detail.post { markLoadedPage() }
             return
         }
@@ -164,8 +167,13 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         val loading = theme.label("正在打开报告…", 14f)
         val regenerate = theme.action("重新生成") { onRegenerate(loading.text.toString()) }.apply { visibility = View.GONE }
         val save = theme.action("保存 HTML") {}.apply { textSize = 13f; minHeight = theme.dp(38); isEnabled = false }
+        val skin = theme.action("样式") {}.apply { textSize = 13f; minHeight = theme.dp(38); isEnabled = false }
+        var selectedSkin: ReportSkin? = null
+        var pageRevision = 0
+        var saving = false
         val heading = LinearLayout(activity).apply {
             addView(theme.label(report.title, 13f), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(skin, LinearLayout.LayoutParams(-2, theme.dp(38)))
             addView(save, LinearLayout.LayoutParams(-2, theme.dp(38)))
         }
         detail.addView(heading)
@@ -207,39 +215,85 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
             }
         }
         save.setOnClickListener {
+            val exportedSkin = selectedSkin ?: return@setOnClickListener
+            saving = true
             save.isEnabled = false
             scope.launch {
                 try {
-                    val path = withContext(Dispatchers.IO) { ReportHistoryBridge.export(activity, talker, report.id, fromAll) }
+                    val path = withContext(Dispatchers.IO) { ReportHistoryBridge.export(activity, talker, report.id, fromAll, exportedSkin) }
                     if (visible()) Toast.makeText(activity, "已保存到 $path", Toast.LENGTH_LONG).show()
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { if (visible()) showError("保存失败，请重试") }
-                finally { if (web === currentWeb) save.isEnabled = true }
+                finally {
+                    saving = false
+                    if (web === currentWeb) save.isEnabled = pageJob?.isActive != true
+                }
             }
+        }
+        // Only fetch/render the committed report. Switching does not submit a generation request.
+        fun loadPage(requested: ReportSkin? = null, onlyIfChanged: Boolean = false) {
+            val revision = ++pageRevision
+            pageJob?.cancel()
+            skin.isEnabled = false
+            save.isEnabled = false
+            pageJob = scope.launch {
+                try {
+                    val selected = requested ?: withContext(Dispatchers.IO) { ReportHistoryBridge.skin(activity, talker) }
+                    if (onlyIfChanged && selectedSkin == selected) return@launch
+                    val html = withContext(Dispatchers.IO) {
+                        val page = ReportHistoryBridge.page(activity, talker, report.id, theme.dark, fromAll, selected)
+                        ReportWebContent.forEmbeddedDisplay(activity, page)
+                    }
+                    if (!visible() || web !== currentWeb) return@launch
+                    selectedSkin = selected
+                    currentWeb.setBackgroundColor(if (selected == ReportSkin.WRAPPED) 0xff0a0a0f.toInt() else theme.dialogSurface)
+                    loading.visibility = View.GONE
+                    regenerate.visibility = View.GONE
+                    currentWeb.visibility = View.VISIBLE
+                    currentWeb.loadDataWithBaseURL(ReportWebContent.DOCUMENT_URL, html, "text/html", "UTF-8", null)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    MoodLog.e("REPORT_READ_FAILED stage=page id=${report.id.stamp}", e)
+                    if (web === currentWeb && revision == pageRevision) {
+                        pageId = null
+                        loading.text = ReportReading.message(e)
+                        loading.visibility = View.VISIBLE
+                        currentWeb.visibility = View.GONE
+                        regenerate.visibility = View.VISIBLE
+                    }
+                } finally {
+                    if (web === currentWeb && revision == pageRevision) {
+                        skin.isEnabled = selectedSkin != null
+                        save.isEnabled = selectedSkin != null && !saving
+                    }
+                }
+            }
+        }
+        refreshPage = { loadPage(onlyIfChanged = true) }
+        skin.setOnClickListener {
+            if (skinPicker?.isShowing == true) return@setOnClickListener
+            val selected = selectedSkin ?: return@setOnClickListener
+            skinPicker = style.builder().setTitle("报告样式")
+                .setSingleChoiceItems(ReportSkin.entries.map { it.label }.toTypedArray(), selected.ordinal) { dialog, index ->
+                    dialog.dismiss()
+                    val picked = ReportSkin.entries[index]
+                    if (picked != selected) {
+                        skin.isEnabled = false
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { ReportHistoryBridge.selectSkin(activity, talker, picked) }
+                                if (web === currentWeb) loadPage(picked)
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) {
+                                if (web === currentWeb) skin.isEnabled = true
+                                if (visible()) showError(e.localizedMessage ?: "报告样式未能保存，请重试")
+                            }
+                        }
+                    }
+                }.setNegativeButton("取消", null).show()
         }
         onDetail()
-        pageJob = scope.launch {
-            try {
-                val html = withContext(Dispatchers.IO) {
-                    val page = ReportHistoryBridge.page(activity, talker, report.id, theme.dark, fromAll)
-                    ReportWebContent.forEmbeddedDisplay(activity, page)
-                }
-                if (!visible() || web !== currentWeb) return@launch
-                loading.visibility = View.GONE
-                currentWeb.loadDataWithBaseURL(ReportWebContent.DOCUMENT_URL, html, "text/html", "UTF-8", null)
-                save.isEnabled = true
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                MoodLog.e("REPORT_READ_FAILED stage=page id=${report.id.stamp}", e)
-                if (web === currentWeb) {
-                    pageId = null
-                    loading.text = ReportReading.message(e)
-                    loading.visibility = View.VISIBLE
-                    currentWeb.visibility = View.GONE
-                    regenerate.visibility = View.VISIBLE
-                }
-            }
-        }
+        loadPage()
     }
 
     private fun confirmDelete(report: ReportHistoryEntry, fromAll: Boolean) {
@@ -259,10 +313,13 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
 
     private fun releasePage() {
         pageJob?.cancel()
+        skinPicker?.dismiss()
+        skinPicker = null
         web?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() }
         web = null
         pageId = null
         markLoadedPage = {}
+        refreshPage = {}
         detail.removeAllViews()
     }
 

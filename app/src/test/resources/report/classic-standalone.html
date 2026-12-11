@@ -1,0 +1,158 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' file:; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta name="color-scheme" content="light dark"><title>小林 &amp; 同学 · 关系分析报告</title>
+            <style>:root{color-scheme:light dark;--page-padding:12px 16px}:root{--bg:#FFFFFF;--card:#FCFEFC;--ink:#182B24;--muted:#52655B;--line:#D1DDD5;--soft:#DDEFE5;--primary:#20685C;--accent:#79520C;--danger:#9B3336;--neutral:#52655B}@media(prefers-color-scheme:dark){:root{--bg:#1E1F22;--card:#19251F;--ink:#E1EEE6;--muted:#ABBCB1;--line:#394B40;--soft:#203D30;--primary:#8CD7C0;--accent:#EFD08E;--danger:#FFB4B0;--neutral:#ABBCB1}}
+        *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
+          font:normal .875rem/1.65 system-ui,sans-serif;overflow-wrap:anywhere}
+        main{width:100%;margin:auto;padding:var(--page-padding);display:grid;gap:12px}
+        main>*{min-width:0}header,section{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--card)}
+        header{border-top:3px solid var(--primary)}h1,h2,h3,p{margin:0}h1,h2{font-size:1rem;line-height:1.4}
+        h2,h3,.contact,.number{font-weight:650}h2{margin-bottom:10px}h3{font-size:.875rem}
+        .contact{margin:8px 0}.meta,.refs,.signal,.reading{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+        .meta,.refs,.ticks,.sample,footer,.badge{font-size:.75rem;color:var(--muted)}
+        .meta>span,.number,.sample,.badge,.quantity{white-space:nowrap}.reading{justify-content:space-between}
+        .number{color:var(--primary);font-variant-numeric:tabular-nums}
+        article+article,.divided{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+        p{margin-top:5px}.rail{position:relative;height:8px;margin:8px 0 2px;background:var(--line);border-radius:8px;overflow:hidden}
+        .rail i{display:block;height:100%;background:var(--primary)}.rail:after{content:"";position:absolute;
+          left:50%;top:0;bottom:0;border-left:1px solid var(--card)}
+        .ticks{display:grid;grid-template-columns:1fr 1fr 1fr;font-variant-numeric:tabular-nums}
+        .ticks span:nth-child(2){text-align:center}.ticks span:last-child{text-align:right}
+        .dots{display:grid;grid-template-columns:repeat(10,minmax(0,12px));gap:6px;margin:10px 0}
+        .dots i{height:12px;border-radius:50%;border:1px solid var(--muted)}.dots .on{background:var(--primary);border-color:var(--primary)}
+        .refs{margin-top:6px;gap:3px 6px}.ref{max-width:100%}.ref,.badge{padding:1px 6px;border-radius:5px;background:var(--soft)}
+        .badge{font-weight:650;border:1px solid currentColor}.high{color:var(--danger)}.medium{color:var(--accent)}.low{color:var(--primary)}
+        .action{margin-top:10px;padding:10px 12px;border:0;border-left:3px solid var(--primary);border-radius:0 12px 12px 0;background:var(--soft)}
+        dl,dd,figure{margin:0}.eyebrow,.panel-caption,.chart-caption,.stat-detail{color:var(--muted)}
+        .eyebrow{font-size:.875rem;margin:0 0 4px}.ingredients{border-top:2px solid var(--ink);border-bottom:2px solid var(--ink);padding:4px 0}
+        .ingredient{padding:10px 0}.ingredient+.ingredient{border-top:1px solid var(--line)}
+        .ingredient-line{display:flex;align-items:baseline;gap:8px}.ingredient-line>span:first-child{flex-shrink:0}
+        .ingredient-line strong{max-width:55%;text-align:right;font-family:ui-monospace,monospace;color:var(--primary)}
+        .ingredient-leader{flex:1;min-width:12px;border-bottom:2px dotted var(--muted)}
+        .evidence-count{display:block;text-align:right;font-size:.6875rem;color:var(--muted);margin-top:3px}
+        .ingredient-basis{color:var(--muted)}.panel-caption{margin-bottom:12px}
+        .stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px}
+        .stat{padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}
+        .stat dt{color:var(--muted)}.stat strong{display:block;font-size:1.25rem;line-height:1.5;color:var(--primary);font-variant-numeric:tabular-nums}
+        .stat-detail{margin-top:4px}.time-range{display:grid;gap:8px;margin-top:14px}.time-range>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px}
+        .time-range dt{color:var(--muted)}.time-range dd{font-variant-numeric:tabular-nums}
+        details{margin-top:12px}summary{color:var(--primary);cursor:pointer;padding:4px 0}
+        .chart{margin-top:16px;min-width:0}.chart+.chart{border-top:1px solid var(--line);padding-top:16px}
+        .chart-caption{margin-top:4px;font-size:.875rem}
+        [hidden]{display:none!important}.chart-canvas{position:relative;width:100%;height:240px;margin-top:12px}
+        .chart-canvas canvas{width:100%;height:100%}.chart-ready .chart-fallback{display:none}
+        .chart-notice{padding:10px 12px;margin:0;border:1px solid var(--accent);border-radius:10px;color:var(--accent)}
+        .chart-fallback{margin-top:8px}.table-scroll{overflow-x:auto;margin-top:6px}
+        table{width:100%;border-collapse:collapse;font-size:.8125rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+        th,td{padding:6px 8px;text-align:right;border-bottom:1px solid var(--line)}
+        th:first-child{text-align:left}thead th{color:var(--muted)}tbody th{font-weight:400}
+        .verdict{border:2px solid var(--primary);padding:20px 16px}.verdict-summary{padding:12px 0 18px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+        .relationship-type{font-size:1.25rem;line-height:1.5;font-weight:750;color:var(--primary)}
+        .verdict-takeaway{margin-top:12px}.advice-title{font-size:1rem;margin-bottom:8px}
+        .red-line{border-left:3px solid var(--danger);border-top:1px solid var(--line);border-radius:0 12px 12px 0;padding:12px;margin-top:16px}
+        .red-line h3{color:var(--danger)}
+        @media(min-width:640px){.stats-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+        @media(max-width:340px){header,section{padding:12px}.stat{padding:8px}}
+        .missing,footer{color:var(--muted)}footer{padding:0 2px}footer p{margin:0 0 4px}
+    </style></head><body><main><header><h1>关系分析报告</h1><p class="contact">小林 &amp; 同学</p>
+            <div class="meta"><time datetime="2026-12-01T08:09:00Z">生成于 2026-12-01 08:09</time>
+            <span>最近 300 条</span><span>分析可用 10&nbsp;条</span></div></header><p id="chart-fallback-notice" class="chart-notice" role="status">图表加载失败，已显示文字摘要</p><section id="data-panel" aria-labelledby="data-title"><p class="eyebrow">聊天留下的足迹</p><h2 id="data-title">数据面板</h2><p class="panel-caption">所选聊天记录，含媒体消息</p><dl class="stats-grid"><div class="stat" data-stat="total"><dt>总消息数</dt><dd><strong>10 条</strong></dd><dd class="stat-detail">我发 5 条 / 对方 4 条</dd></div><div class="stat" data-stat="daily-average"><dt>日均消息数</dt><dd><strong>10 条</strong></dd><dd class="stat-detail">覆盖 1 个自然日</dd></div><div class="stat" data-stat="longest-conversation"><dt>最长连续对话</dt><dd><strong>8 分钟</strong></dd><dd class="stat-detail">9 条 · 间隔不超过 30 分钟</dd></div><div class="stat" data-stat="reply-median"><dt>回复间隔（中位数）</dt><dd><strong>1 分钟</strong></dd><dd class="stat-detail">8 个相邻交替发言样本</dd></div></dl><dl class="time-range"><div><dt>首条时间</dt><dd><time datetime="2026-12-01T08:00:00Z">2026-12-01 08:00</time></dd></div><div><dt>末条时间</dt><dd><time datetime="2026-12-01T08:09:00Z">2026-12-01 08:09</time></dd></div></dl><details class="stat-method"><summary>统计口径</summary><p>统计范围为所选聊天记录，含媒体消息。日均以有有效时间的 10 条消息，除以首末日期之间的自然日数（含空白日）。连续对话须双方均有发言，任意相邻消息间隔不超过 30 分钟。回复间隔只计相邻双方交替发言且间隔不超过 24 小时的记录，取中位数；不代表已读耗时。</p>
+            <p>时间按 UTC 统计；0 条缺少有效时间，不进入时间统计。趋势截至末条有效记录所在日期，只展示所选范围内的数据。</p></details></section><section id="trend-charts" aria-labelledby="trends-title"><h2 id="trends-title">趋势图表</h2><figure class="chart" id="daily-chart"><h3>最近 14 天每日消息量</h3><div class="chart-canvas" hidden><canvas id="daily-canvas" role="img" aria-label="最近十四天每日消息量，我与对方 的双线趋势" aria-describedby="daily-canvas-summary">最近十四天每日消息量，我与对方 的双线趋势</canvas></div><div class="chart-fallback" id="daily-canvas-summary"><p>最近 14 天日均 0.7 条，峰值 10 条，共 10 条。</p></div><p class="chart-caption">截至 2026-12-01 · 所选范围内，空白日计 0</p><details class="chart-details" open><summary>每日消息明细</summary><div class="table-scroll"><table><thead><tr><th scope="col">日期</th><th scope="col">我发</th><th scope="col">对方</th><th scope="col">未区分</th><th scope="col">合计</th></tr></thead><tbody><tr><th scope="row">2026-11-18</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-19</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-20</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-21</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-22</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-23</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-24</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-25</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-26</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-27</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-28</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-29</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-11-30</th><td>0</td><td>0</td><td>0</td><td>0 条</td></tr><tr><th scope="row">2026-12-01</th><td>5</td><td>4</td><td>1</td><td>10 条</td></tr></tbody></table></div></details></figure><figure class="chart" id="sender-chart"><h3>双方消息占比</h3><div class="chart-canvas" hidden><canvas id="sender-canvas" role="img" aria-label="我与对方 的消息占比环形图" aria-describedby="sender-canvas-summary">我与对方 的消息占比环形图</canvas></div><div class="chart-fallback" id="sender-canvas-summary"><p>我发 5 条（50%），对方 4 条（40%），未区分 1 条（10%）。</p></div><details class="chart-details" open><summary>发送方消息明细</summary><div class="table-scroll"><table><thead><tr><th scope="col">发送方</th><th scope="col">消息数</th><th scope="col">占比</th></tr></thead><tbody><tr><th scope="row">我</th><td>5 条</td><td>50%</td></tr><tr><th scope="row">对方</th><td>4 条</td><td>40%</td></tr><tr><th scope="row">未区分</th><td>1 条</td><td>10%</td></tr></tbody></table></div></details></figure><figure class="chart" id="hourly-chart"><h3>24 小时活跃时段</h3><div class="chart-canvas" hidden><canvas id="hourly-canvas" role="img" aria-label="零至二十三点的消息量柱状图" aria-describedby="hourly-canvas-summary">零至二十三点的消息量柱状图</canvas></div><div class="chart-fallback" id="hourly-canvas-summary"><p>最活跃：8 时，各 10 条；有有效时间的消息共 10 条。</p></div><p class="chart-caption">所选范围累计 · 时区 UTC</p><details class="chart-details" open><summary>每小时消息明细</summary><div class="table-scroll"><table><thead><tr><th scope="col">时段</th><th scope="col">消息数</th></tr></thead><tbody><tr><th scope="row">00:00–00:59</th><td>0 条</td></tr><tr><th scope="row">01:00–01:59</th><td>0 条</td></tr><tr><th scope="row">02:00–02:59</th><td>0 条</td></tr><tr><th scope="row">03:00–03:59</th><td>0 条</td></tr><tr><th scope="row">04:00–04:59</th><td>0 条</td></tr><tr><th scope="row">05:00–05:59</th><td>0 条</td></tr><tr><th scope="row">06:00–06:59</th><td>0 条</td></tr><tr><th scope="row">07:00–07:59</th><td>0 条</td></tr><tr><th scope="row">08:00–08:59</th><td>10 条</td></tr><tr><th scope="row">09:00–09:59</th><td>0 条</td></tr><tr><th scope="row">10:00–10:59</th><td>0 条</td></tr><tr><th scope="row">11:00–11:59</th><td>0 条</td></tr><tr><th scope="row">12:00–12:59</th><td>0 条</td></tr><tr><th scope="row">13:00–13:59</th><td>0 条</td></tr><tr><th scope="row">14:00–14:59</th><td>0 条</td></tr><tr><th scope="row">15:00–15:59</th><td>0 条</td></tr><tr><th scope="row">16:00–16:59</th><td>0 条</td></tr><tr><th scope="row">17:00–17:59</th><td>0 条</td></tr><tr><th scope="row">18:00–18:59</th><td>0 条</td></tr><tr><th scope="row">19:00–19:59</th><td>0 条</td></tr><tr><th scope="row">20:00–20:59</th><td>0 条</td></tr><tr><th scope="row">21:00–21:59</th><td>0 条</td></tr><tr><th scope="row">22:00–22:59</th><td>0 条</td></tr><tr><th scope="row">23:00–23:59</th><td>0 条</td></tr></tbody></table></div></details></figure></section><section id="composition" aria-labelledby="composition-title"><p class="eyebrow">读懂你们的互动</p><h2 id="composition-title">关系成分表</h2><div class="ingredients"><div class="ingredient" data-ingredient="initiative"><div class="ingredient-line"><span>主动投入</span><span class="ingredient-leader" aria-hidden="true"></span><strong>64/100</strong></div><span class="evidence-count">证据 2 条</span></div><div class="ingredient" data-ingredient="beloved"><div class="ingredient-line"><span>情感回馈</span><span class="ingredient-leader" aria-hidden="true"></span><strong>72/100</strong></div><span class="evidence-count">证据 2 条</span></div><div class="ingredient" data-ingredient="cold"><div class="ingredient-line"><span>冷淡程度</span><span class="ingredient-leader" aria-hidden="true"></span><strong>13/100</strong></div><span class="evidence-count">证据 2 条</span></div><div class="ingredient" data-ingredient="symmetry"><div class="ingredient-line"><span>互动对称性</span><span class="ingredient-leader" aria-hidden="true"></span><strong>7.4/10</strong></div><span class="evidence-count">证据 2 条</span></div><div class="ingredient" data-ingredient="attachment"><div class="ingredient-line"><span>依恋倾向</span><span class="ingredient-leader" aria-hidden="true"></span><strong>倾向寻求确认</strong></div><span class="evidence-count">证据 2 条</span><p class="ingredient-basis">依据：双方询问并确认彼此的时间。</p></div></div></section><section><h2>互动指数</h2><article><div class="reading"><h3>我方主动指数</h3><span class="number">64</span></div><div class="rail" aria-hidden="true"><i style="width:64%"></i></div><div class="ticks"><span>0</span><span>50</span><span>100</span></div><p>双方确认见面时间，也回应了彼此的安排。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article><article><div class="reading"><h3>被爱指数</h3><span class="number">72</span></div><div class="rail" aria-hidden="true"><i style="width:72%"></i></div><div class="ticks"><span>0</span><span>50</span><span>100</span></div><p>双方确认见面时间，也回应了彼此的安排。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article><article><div class="reading"><h3>对方冷淡指数</h3><span class="number">13</span></div><div class="rail" aria-hidden="true"><i style="width:13%"></i></div><div class="ticks"><span>0</span><span>50</span><span>100</span></div><p>双方确认见面时间，也回应了彼此的安排。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article></section><section><h2>互动对称性</h2><div class="reading"><span class="number">7.4 / 10</span>
+                    <span class="sample">有效样本 1&nbsp;轮</span></div><div class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div><p>双方确认见面时间，也回应了彼此的安排。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div><article class="divided"><h3>话语权</h3><p>双方轮流决定安排。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article></section><section><h2>依恋表现</h2><h3>倾向寻求确认</h3><p>双方询问并确认彼此的时间。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></section><section><h2>Sternberg 爱情三角</h2><article><div class="reading"><h3>激情</h3><span class="number">6 / 10</span></div><p>双方确认见面时间，也回应了彼此的安排。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article><article><div class="reading"><h3>亲密</h3><span class="number">8 / 10</span></div><p>双方确认见面时间，也回应了彼此的安排。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article><article><div class="reading"><h3>承诺</h3><span class="number">4 / 10</span></div><p>双方确认见面时间，也回应了彼此的安排。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article><article><h3>组合类型</h3><p>有亲密与激情的互动</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article></section><section><h2>危险信号</h2><article><div class="signal"><span class="badge medium">中风险</span>
+                            <h3>反复追问</h3></div><p>请求暂停后继续追问。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article></section><section id="verdict" class="verdict" aria-labelledby="verdict-title"><p class="eyebrow">本段互动的观察结论</p><h2 id="verdict-title">鉴定结果</h2><div class="verdict-summary"><p class="relationship-type">关系类型：暧昧推进期</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div><div class="verdict-takeaway"><p>愿意相互回应，继续尊重彼此节奏。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></div></div><h3 class="advice-title">军师建议</h3><h3>核心诊断</h3><p>双方愿意交流，也需要留出空间。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div><article class="action" data-advice="stop"><h3>停止做</h3><p>停止重复询问同一安排。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article><article class="action" data-advice="start"><h3>开始做</h3><p>约定一次具体时间。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article><article class="action" data-advice="red_line"><h3>止损红线</h3><p>对方明确拒绝后停止推进。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></article><aside class="red-line" aria-label="红线提醒"><h3>红线提醒</h3><p>对方明确拒绝后停止推进。</p><div class="refs" aria-label="证据消息 ID"><span>证据</span><span class="ref">#9007199254740993</span><span class="ref">#9007199254740994</span></div></aside></section><footer><p>本报告仅供参考。所选聊天片段无法代表完整关系，模型推断不能作为心理诊断。</p>
+            <p>生成模型 · offline-model</p></footer></main><script id="report-chart-data" type="application/json">{"splitAvailable":true,"selfDaily":[0,0,0,0,0,0,0,0,0,0,0,0,0,5],"hours":[0,0,0,0,0,0,0,0,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"total":10,"timestamped":10,"otherDaily":[0,0,0,0,0,0,0,0,0,0,0,0,0,4],"days":["2026-11-18","2026-11-19","2026-11-20","2026-11-21","2026-11-22","2026-11-23","2026-11-24","2026-11-25","2026-11-26","2026-11-27","2026-11-28","2026-11-29","2026-11-30","2026-12-01"],"otherLabel":"对方","share":[5,4,1]}</script>
+            <script src="file:///android_asset/report/chart.umd.min.js"></script><script>
+        (function () {
+            'use strict';
+            var notice = document.getElementById('chart-fallback-notice');
+            if (typeof window.Chart !== 'function') return;
+            var data;
+            try { data = JSON.parse(document.getElementById('report-chart-data').textContent); }
+            catch (error) { return; }
+            var charts = [];
+            var failed = false;
+            var attempted = 0;
+            function palette() {
+                var style = getComputedStyle(document.documentElement);
+                function color(name) { return style.getPropertyValue('--' + name).trim(); }
+                return { primary: color('primary'), accent: color('accent'), danger: color('danger'),
+                    neutral: color('neutral'), ink: color('ink'), line: color('line'), card: color('card') };
+            }
+            function draw(id, config) {
+                attempted++;
+                var canvas = document.getElementById(id);
+                var frame = canvas.parentElement;
+                var figure = frame.parentElement;
+                var chart;
+                try {
+                    frame.hidden = false;
+                    if (!canvas.getContext('2d')) throw new Error('Canvas unavailable');
+                    chart = new Chart(canvas, config);
+                    if (!chart.ctx) throw new Error('Chart unavailable');
+                    charts.push(chart);
+                    figure.classList.add('chart-ready');
+                    figure.querySelector('.chart-details').open = false;
+                } catch (error) {
+                    failed = true;
+                    var partial = chart || Chart.getChart(canvas);
+                    if (partial) partial.destroy();
+                    frame.hidden = true;
+                }
+            }
+            function options(cartesian) {
+                var result = { responsive: true, maintainAspectRatio: false, animation: false };
+                if (cartesian) result.scales = { y: { beginAtZero: true, ticks: { precision: 0 } } };
+                return result;
+            }
+            function applyTheme() {
+                var colors = palette();
+                Chart.defaults.color = colors.ink;
+                Chart.defaults.borderColor = colors.line;
+                charts.forEach(function (chart) {
+                    chart.data.datasets.forEach(function (dataset, index) {
+                        if (chart.config.type === 'doughnut') {
+                            dataset.backgroundColor = [colors.primary, colors.accent, colors.neutral];
+                            dataset.borderColor = colors.card;
+                        } else {
+                            dataset.backgroundColor = index === 0 ? colors.primary : colors.accent;
+                            dataset.borderColor = dataset.backgroundColor;
+                        }
+                    });
+                    chart.options.color = colors.ink;
+                    chart.options.plugins.legend.labels.color = colors.ink;
+                    Object.keys(chart.options.scales || {}).forEach(function (key) {
+                        var scale = chart.options.scales[key];
+                        scale.grid.color = colors.line;
+                        scale.border.color = colors.line;
+                        scale.ticks.color = colors.ink;
+                    });
+                    chart.update('none');
+                });
+            }
+            try {
+                applyTheme();
+                var colors = palette();
+                if (data.splitAvailable) draw('daily-canvas', { type: 'line',
+                    data: { labels: data.days.map(function (day) { return day.slice(5); }), datasets: [
+                        { label: '我', data: data.selfDaily, borderColor: colors.primary, backgroundColor: colors.primary },
+                        { label: data.otherLabel, data: data.otherDaily, borderColor: colors.accent, backgroundColor: colors.accent }
+                    ] }, options: options(true) });
+                if (data.total > 0) draw('sender-canvas', { type: 'doughnut',
+                    data: { labels: ['我', data.otherLabel, '未区分'], datasets: [
+                        { data: data.share, backgroundColor: [colors.primary, colors.accent, colors.neutral], borderColor: colors.card }
+                    ] }, options: options(false) });
+                if (data.timestamped > 0) draw('hourly-canvas', { type: 'bar',
+                    data: { labels: data.hours.map(function (_, hour) { return String(hour).padStart(2, '0') + '时'; }), datasets: [
+                        { label: '消息量', data: data.hours, backgroundColor: colors.primary, borderColor: colors.primary }
+                    ] }, options: options(true) });
+                if (!failed && (attempted > 0 || data.total === 0)) notice.hidden = true;
+                var scheme = window.matchMedia('(prefers-color-scheme: dark)');
+                if (scheme.addEventListener) scheme.addEventListener('change', applyTheme);
+                else if (scheme.addListener) scheme.addListener(applyTheme);
+            } catch (error) {
+                // Keep all not-yet-rendered summaries and their already-open tables visible.
+                notice.hidden = false;
+            }
+        }());
+    </script></body></html>

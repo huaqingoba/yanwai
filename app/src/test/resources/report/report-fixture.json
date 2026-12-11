@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "contact": "小林 & 同学",
+  "created_at": 1796112540000,
+  "range": "300",
+  "range_label": "最近 300 条",
+  "requested_count": 300,
+  "available_count": 20,
+  "actual_count": 10,
+  "model": "offline-model",
+  "insufficient": false,
+  "insufficient_reason": null,
+  "initiative": {
+    "score": 64,
+    "basis": "双方确认见面时间，也回应了彼此的安排。",
+    "evidence_ids": [
+      "9007199254740993",
+      "9007199254740994"
+    ]
+  },
+  "beloved": {
+    "score": 72,
+    "basis": "双方确认见面时间，也回应了彼此的安排。",
+    "evidence_ids": [
+      "9007199254740993",
+      "9007199254740994"
+    ]
+  },
+  "cold": {
+    "score": 13,
+    "basis": "双方确认见面时间，也回应了彼此的安排。",
+    "evidence_ids": [
+      "9007199254740993",
+      "9007199254740994"
+    ]
+  },
+  "symmetry": {
+    "score": 7.4,
+    "basis": "双方确认见面时间，也回应了彼此的安排。",
+    "evidence_ids": [
+      "9007199254740993",
+      "9007199254740994"
+    ],
+    "effective_samples": 1
+  },
+  "power": {
+    "text": "双方轮流决定安排。",
+    "evidence_ids": [
+      "9007199254740993",
+      "9007199254740994"
+    ]
+  },
+  "attachment": {
+    "type": "倾向寻求确认",
+    "basis": "双方询问并确认彼此的时间。",
+    "evidence_ids": [
+      "9007199254740993",
+      "9007199254740994"
+    ]
+  },
+  "sternberg": {
+    "passion": {
+      "score": 6,
+      "basis": "双方确认见面时间，也回应了彼此的安排。",
+      "evidence_ids": [
+        "9007199254740993",
+        "9007199254740994"
+      ]
+    },
+    "intimacy": {
+      "score": 8,
+      "basis": "双方确认见面时间，也回应了彼此的安排。",
+      "evidence_ids": [
+        "9007199254740993",
+        "9007199254740994"
+      ]
+    },
+    "commitment": {
+      "score": 4,
+      "basis": "双方确认见面时间，也回应了彼此的安排。",
+      "evidence_ids": [
+        "9007199254740993",
+        "9007199254740994"
+      ]
+    },
+    "type": {
+      "text": "有亲密与激情的互动",
+      "evidence_ids": [
+        "9007199254740993",
+        "9007199254740994"
+      ]
+    }
+  },
+  "danger": [
+    {
+      "type": "反复追问",
+      "basis": "请求暂停后继续追问。",
+      "severity": "medium",
+      "evidence_ids": [
+        "9007199254740993",
+        "9007199254740994"
+      ]
+    }
+  ],
+  "advice": {
+    "diagnosis": {
+      "text": "双方愿意交流，也需要留出空间。",
+      "evidence_ids": [
+        "9007199254740993",
+        "9007199254740994"
+      ]
+    },
+    "stop": {
+      "text": "停止重复询问同一安排。",
+      "evidence_ids": [
+        "9007199254740993",
+        "9007199254740994"
+      ]
+    },
+    "start": {
+      "text": "约定一次具体时间。",
+      "evidence_ids": [
+        "9007199254740993",
+        "9007199254740994"
+      ]
+    },
+    "red_line": {
+      "text": "对方明确拒绝后停止推进。",
+      "evidence_ids": [
+        "9007199254740993",
+        "9007199254740994"
+      ]
+    }
+  },
+  "summary": {
+    "text": "愿意相互回应，继续尊重彼此节奏。",
+    "evidence_ids": [
+      "9007199254740993",
+      "9007199254740994"
+    ]
+  },
+  "relationship_type": {
+    "text": "暧昧推进期",
+    "evidence_ids": [
+      "9007199254740993",
+      "9007199254740994"
+    ]
+  },
+  "insufficient_reasons": {},
+  "local_statistics": {
+    "source": "database",
+    "zone": "UTC",
+    "group_chat": false,
+    "total": 10,
+    "self": 5,
+    "other": 4,
+    "unknown_sender": 1,
+    "timestamped": 10,
+    "first_at": 1796112000000,
+    "last_at": 1796112540000,
+    "calendar_days": 1,
+    "daily_average": 10.0,
+    "longest_conversation_ms": 480000,
+    "longest_conversation_messages": 9,
+    "reply_median_ms": 60000.0,
+    "reply_samples": 8,
+    "hourly": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      10,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "daily": [
+      {
+        "date": "2026-11-18",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-19",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-20",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-21",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-22",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-23",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-24",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-25",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-26",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-27",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-28",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-29",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-11-30",
+        "count": 0,
+        "self": 0,
+        "other": 0,
+        "unknown_sender": 0
+      },
+      {
+        "date": "2026-12-01",
+        "count": 10,
+        "self": 5,
+        "other": 4,
+        "unknown_sender": 1
+      }
+    ]
+  }
+}

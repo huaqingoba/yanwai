@@ -32,15 +32,18 @@ internal object ReportHistoryBridge {
     const val READ = "report_history_read"
     const val DELETE = "report_history_delete"
     const val EXPORT = "report_history_export"
+    const val SKIN_GET = "report_skin_get"
+    const val SKIN_PUT = "report_skin_put"
 
     private fun call(ctx: Context, talker: String, method: String, id: ReportId? = null, dark: Boolean = false,
-        all: Boolean = false, offset: Int = 0): Bundle {
+        all: Boolean = false, offset: Int = 0, skin: ReportSkin? = null): Bundle {
         val reply = SettingsTransport.call(ctx, method, talker, Bundle().apply {
             if (id != null) { putString("hash", id.talkerHash); putString("stamp", id.stamp.toString()) }
             putBoolean("dark", dark)
             putBoolean("all", all)
             putBoolean("text_v2", true)
             putInt("offset", offset)
+            skin?.let { putString(ReportSkin.KEY, it.id) }
         }) ?: throw ReportReadException(ReportReadProblem.CONNECTION)
         reply.getString("read_error")?.let { code ->
             throw ReportReadException(ReportReadProblem.entries.firstOrNull { it.name == code } ?: ReportReadProblem.IO)
@@ -71,12 +74,20 @@ internal object ReportHistoryBridge {
 
     fun entry(ctx: Context, talker: String, id: ReportId): ReportHistoryEntry =
         ReportHistoryEntry.read(JSONObject(text { offset -> call(ctx, talker, ENTRY, id, offset = offset) }))
-    fun page(ctx: Context, talker: String, id: ReportId, dark: Boolean, all: Boolean = false) =
-        text { offset -> call(ctx, talker, PAGE, id, dark, all, offset) }
+    fun page(ctx: Context, talker: String, id: ReportId, dark: Boolean, all: Boolean = false,
+        skin: ReportSkin? = null): String {
+        // Every transfer chunk must render the same skin even if another viewer changes the preference.
+        val selected = skin ?: skin(ctx, talker)
+        return text { offset -> call(ctx, talker, PAGE, id, dark, all, offset, selected) }
+    }
+    fun skin(ctx: Context, talker: String) = ReportSkin.resolve(call(ctx, talker, SKIN_GET).getString(ReportSkin.KEY))
+    fun selectSkin(ctx: Context, talker: String, skin: ReportSkin) {
+        check(call(ctx, talker, SKIN_PUT, skin = skin).getString(ReportSkin.KEY) == skin.id) { "报告样式未能保存，请重试" }
+    }
     fun markRead(ctx: Context, talker: String, id: ReportId, all: Boolean = false) { call(ctx, talker, READ, id, all = all) }
     fun delete(ctx: Context, talker: String, id: ReportId, all: Boolean = false) { call(ctx, talker, DELETE, id, all = all) }
-    fun export(ctx: Context, talker: String, id: ReportId, all: Boolean = false): String =
-        checkNotNull(call(ctx, talker, EXPORT, id, all = all).getString("path"))
+    fun export(ctx: Context, talker: String, id: ReportId, all: Boolean = false, skin: ReportSkin? = null): String =
+        checkNotNull(call(ctx, talker, EXPORT, id, all = all, skin = skin).getString("path"))
 
     internal fun checkedId(talker: String, hash: String?, stamp: String?, all: Boolean = false): ReportId =
         requireNotNull(ReportId.parse(hash, stamp)?.takeIf { all || it.talkerHash == AnalysisCacheKey.digest(talker) }) { "报告不属于本对话" }
@@ -86,16 +97,25 @@ internal object ReportHistoryBridge {
         require(talker.isNotBlank())
         val identity = Binder.clearCallingIdentity()
         try {
+            if (method == SKIN_GET || method == SKIN_PUT) {
+                if (method == SKIN_PUT) {
+                    val selected = requireNotNull(ReportSkin.entries.firstOrNull { it.id == args.getString(ReportSkin.KEY) })
+                    ReportSkinSettings.save(ctx, selected)
+                }
+                return Bundle().apply { putString(ReportSkin.KEY, ReportSkinSettings.load(ctx).id) }
+            }
             val all = args.getBoolean("all")
             if (method == LIST) return textReply(ctx, JSONArray(ReportStore.list(ctx.filesDir, talker.takeUnless { all })
                 .map { ReportHistoryEntry.from(it).json() }).toString(), args)
             val id = checkedId(talker, args.getString("hash"), args.getString("stamp"), all)
             return when (method) {
                 ENTRY -> textReply(ctx, ReportHistoryEntry.from(ReportStore.open(ctx.filesDir, id)).json().toString(), args)
-                PAGE -> textReply(ctx, ReportStore.forDisplay(ctx.filesDir, id, args.getBoolean("dark")).second, args)
+                PAGE -> textReply(ctx, ReportStore.forDisplay(ctx.filesDir, id, args.getBoolean("dark"),
+                    args.getString(ReportSkin.KEY)?.let(ReportSkin::resolve) ?: ReportSkinSettings.load(ctx)).second, args)
                 READ -> Bundle().apply { ReportJobs.markRead(ctx, id) }
                 DELETE -> Bundle().apply { ReportStore.delete(ctx.filesDir, id); ReportJobs.markRead(ctx, id) }
-                EXPORT -> Bundle().apply { putString("path", ReportDownloads.save(ctx, ReportStore.open(ctx.filesDir, id))) }
+                EXPORT -> Bundle().apply { putString("path", ReportDownloads.save(ctx, ReportStore.open(ctx.filesDir, id),
+                    args.getString(ReportSkin.KEY)?.let(ReportSkin::resolve) ?: ReportSkinSettings.load(ctx))) }
                 else -> error("未知报告操作")
             }
         } catch (e: CancellationException) { throw e }
