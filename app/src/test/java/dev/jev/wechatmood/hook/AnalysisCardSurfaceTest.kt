@@ -36,27 +36,31 @@ class AnalysisCardSurfaceTest {
 
     @Test fun `renderer draws cached blur under the tested gradient and rounded border`() {
         // The surface is drawn in draw(), before onDraw() fades only the text and rings.
-        val draw = source("FrostedAnalysisView").substringAfter("override fun draw(canvas: Canvas)")
+        val view = source("FrostedAnalysisView")
+        val draw = view.substringAfter("override fun draw(canvas: Canvas)")
             .substringBefore("private fun acceptSnapshot(")
         assertTrue(draw.contains("canvas.drawRect(bounds, paint)"))
-        assertTrue(draw.contains("AnalysisCardBackdrop.colors(hasSnapshot = crop != null, opacity = surface.opacity, dark = dark)"))
-        assertTrue(draw.contains("top, bottom, Shader.TileMode.CLAMP"))
+        assertTrue(draw.contains("drawing.gradient(bounds.height(), crop != null, surface.opacity, dark)"))
+        assertTrue(view.contains("top, bottom, Shader.TileMode.CLAMP"))
         assertFalse(draw.contains("drawColor("))
         assertTrue(draw.indexOf("canvas.clipPath(clip)") < draw.indexOf("canvas.drawBitmap("))
-        assertTrue(draw.indexOf("canvas.drawBitmap(") < draw.indexOf("paint.shader = LinearGradient("))
+        assertTrue(draw.indexOf("canvas.drawBitmap(") < draw.indexOf("paint.shader = drawing.gradient("))
         assertEquals(1, Regex("canvas\\.drawRect\\(").findAll(draw).count())
-        assertTrue(draw.indexOf("canvas.drawRect(bounds, paint)") < draw.indexOf("bounds.inset("))
-        assertTrue(draw.indexOf("bounds.inset(") < draw.indexOf("canvas.drawRoundRect("))
-        assertTrue(draw.contains("bounds.set(0f, 0f, width.toFloat(), height.toFloat().coerceAtLeast(1f))"))
-        assertTrue(draw.contains("LinearGradient(0f, 0f, 0f, bounds.height(),"))
-        assertTrue(draw.contains("clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)"))
+        assertTrue(draw.indexOf("canvas.drawRect(bounds, paint)") < draw.indexOf("canvas.drawRoundRect(strokeBounds,"))
+        assertFalse(draw.contains("bounds.inset(")) // Filling must never progressively shrink the cached geometry.
+        val geometry = view.substringAfter("private fun updateGeometry()").substringBefore("/** Fade just the text/rings")
+        assertTrue(geometry.contains("bounds.set(0f, 0f, width.toFloat(), height.toFloat().coerceAtLeast(1f))"))
+        assertTrue(geometry.contains("strokeBounds.set(bounds)"))
+        assertTrue(geometry.contains("strokeBounds.inset(inset, inset)"))
+        assertTrue(geometry.contains("clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)"))
+        assertTrue(view.contains("LinearGradient(0f, 0f, 0f, height,"))
         assertTrue(draw.contains("paint.color = if (dark) 0x32E3E8F0 else 0x322B2D34"))
     }
 
     @Test fun `every gradient fill resets alpha left by the translucent border`() {
         val draw = source("FrostedAnalysisView").substringAfter("override fun draw(canvas: Canvas)")
         val reset = draw.indexOf("paint.alpha = 255")
-        val gradient = draw.indexOf("paint.shader = LinearGradient(")
+        val gradient = draw.indexOf("paint.shader = drawing.gradient(")
         val fill = draw.indexOf("canvas.drawRect(bounds, paint)")
         val border = draw.indexOf("paint.color = if (dark) 0x32E3E8F0")
         assertTrue("Each draw must reset the shared paint before the gradient fill",
@@ -70,7 +74,7 @@ class AnalysisCardSurfaceTest {
         assertTrue(draw.contains("canvas.drawBitmap(requireNotNull(image), snapshotMatrix, paint)"))
         assertTrue(draw.contains("snapshotMatrix.setScale(transform.scale, transform.scale)"))
         assertTrue(draw.contains("snapshotMatrix.postTranslate(transform.translateX, transform.translateY)"))
-        assertTrue(draw.contains("AnalysisCardBackdrop.centerCrop(it.width, it.height, bounds.width(), bounds.height())"))
+        assertTrue(draw.contains("drawing.crop(it.width, it.height, bounds.width(), bounds.height())"))
         listOf("getLocationOnScreen", "request(", "capture(", "root.draw(").forEach { assertFalse(draw.contains(it)) }
         val preDraw = view.substringAfter("override fun onPreDraw()").substringBefore("private fun capture()")
         assertTrue(preDraw.contains("it.snapshotState.needsCapture"))

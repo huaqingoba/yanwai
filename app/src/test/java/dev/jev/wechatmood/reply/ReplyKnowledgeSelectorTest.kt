@@ -21,6 +21,15 @@ class ReplyKnowledgeSelectorTest {
         append(section("道歉与复盘", "道歉只讲事实和自己的部分，不要求对方立刻原谅；复盘的下一步要具体到时间。" + filler))
     }
 
+    @Test fun cachedSectionIndexMatchesSelectionAcrossRepeatedSamples() {
+        val index = ReplyKnowledgeSelector.Index(knowledge)
+        repeat(5) {
+            for (sample in listOf("", "量子色动力学", "冷战 低压力 台阶", "节日礼物 价位", "道歉 复盘")) {
+                assertEquals(ReplyKnowledgeSelector.select(knowledge, sample), index.select(sample))
+            }
+        }
+    }
+
     @Test fun `short knowledge is never rewritten`() {
         val short = "## 只有一节\n太短了。"
         assertSame(short, ReplyKnowledgeSelector.select(short, "冷战怎么办"))

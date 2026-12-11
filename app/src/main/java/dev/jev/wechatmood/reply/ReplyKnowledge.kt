@@ -13,13 +13,14 @@ class ReplyKnowledge internal constructor(readText: (String) -> String) {
         private val full by lazy {
             paths.joinToString("\n\n") { path -> "## 来源：$path\n${readText(path)}" }
         }
+        private val index by lazy { ReplyKnowledgeSelector.Index(full) }
 
         fun load(): String = full
 
         fun loadFor(sample: String): String {
             val original = load()
             return try {
-                ReplyKnowledgeSelector.select(original, sample).ifBlank { original }
+                index.select(sample).ifBlank { original }
             } catch (e: RuntimeException) {
                 MoodLog.w("REPLY_KNOWLEDGE_SELECT_FAILED ${e.javaClass.simpleName}")
                 original

@@ -22,13 +22,15 @@ class AnalysisQueue(
     private data class Failure(val atNanos: Long, val message: String)
     private val lock = Any()
     private val entries = mutableMapOf<String, Entry>()
-    private val failures = mutableMapOf<String, Failure>()
+    private val failures = LinkedHashMap<String, Failure>(16, 0.75f, true)
     private val slots = Semaphore(2)
 
     fun submit(input: AnalysisInput, stillVisible: () -> Boolean = { true }) {
         val key = input.key
         val job = synchronized(lock) {
             if (!canAnalyze(input) || !stillVisible()) return
+            if (entries.size >= MoodStore.CAPACITY && key !in entries) return
+            pruneFailures()
             if (failures[key]?.let { System.nanoTime() - it.atNanos < 30_000_000_000L } == true) return
             val claim = MoodStore.acquire(key) ?: return
             val entry = Entry(input, claim, stillVisible)
@@ -67,6 +69,7 @@ class AnalysisQueue(
                     !canAnalyze(entry.input)) false
                 else {
                     failures[entry.claim.key] = Failure(System.nanoTime(), e.message ?: "分析失败，请稍后重试")
+                    pruneFailures()
                     true
                 }
             }
@@ -104,6 +107,13 @@ class AnalysisQueue(
         cancelAll()
         synchronized(lock) { failures.clear() }
     }
-    fun failure(key: String): String? = synchronized(lock) { failures[key]?.message }
+    private fun pruneFailures() {
+        val now = System.nanoTime()
+        failures.entries.removeAll { now - it.value.atNanos >= 30_000_000_000L }
+        while (failures.size > MoodStore.CAPACITY) failures.remove(failures.keys.first())
+    }
+    internal fun workingSize(): Int = synchronized(lock) { entries.size }
+    internal fun failureSize(): Int = synchronized(lock) { pruneFailures(); failures.size }
+    fun failure(key: String): String? = synchronized(lock) { pruneFailures(); failures[key]?.message }
     fun retryFailure(key: String) { synchronized(lock) { failures.remove(key) } }
 }

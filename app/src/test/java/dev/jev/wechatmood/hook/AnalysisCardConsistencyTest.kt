@@ -67,7 +67,7 @@ class AnalysisCardConsistencyTest {
         assertTrue(read >= 0)
         assertTrue(draw.indexOf("updateTextPalette()") > read)
         assertTrue(draw.indexOf("canvas.clipPath(clip)") > read)
-        assertTrue(draw.indexOf("AnalysisCardBackdrop.colors(") > read)
+        assertTrue(draw.indexOf("drawing.gradient(") > read)
         assertEquals(1, Regex("ModulePrefs\\.analysisSettings\\(\\)").findAll(draw).count())
     }
 }

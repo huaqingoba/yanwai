@@ -15,11 +15,16 @@ internal object AnalysisCardBackdrop {
     const val MAX_HEIGHT = 280
 
     fun colors(hasSnapshot: Boolean, opacity: Int = CardOpacity.DEFAULT, dark: Boolean = true): Pair<Int, Int> {
-        val alpha = CardOpacity.alpha(if (hasSnapshot) opacity else CardOpacity.MAX)
-        val top = if (dark) 0x2B2D34 else 0xEEF1F5
-        val bottom = if (dark) 0x202229 else 0xE3E7ED
-        return ((alpha shl 24) or top) to ((alpha shl 24) or bottom)
+        return topColor(hasSnapshot, opacity, dark) to bottomColor(hasSnapshot, opacity, dark)
     }
+
+    fun topColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
+        (CardOpacity.alpha(if (hasSnapshot) opacity else CardOpacity.MAX) shl 24) or
+            (if (dark) 0x2B2D34 else 0xEEF1F5)
+
+    fun bottomColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
+        (CardOpacity.alpha(if (hasSnapshot) opacity else CardOpacity.MAX) shl 24) or
+            (if (dark) 0x202229 else 0xE3E7ED)
 
     fun drawsBackdrop(hasSnapshot: Boolean, opacity: Int): Boolean =
         hasSnapshot && CardOpacity.normalize(opacity) < CardOpacity.MAX
@@ -57,6 +62,51 @@ internal object AnalysisCardBackdrop {
             }
         }
     }
+}
+
+/** Primitive cache keys avoid allocating keys or colors on the drawing path. */
+internal class AnalysisCardDrawingCache<T : Any>(private val createGradient: (Float, Int, Int) -> T) {
+    private var gradient: T? = null
+    private var gradientHeight = Float.NaN
+    private var gradientTop = 0
+    private var gradientBottom = 0
+    private var sourceWidth = -1
+    private var sourceHeight = -1
+    private var targetWidth = Float.NaN
+    private var targetHeight = Float.NaN
+    private var crop: AnalysisCardBackdrop.CenterCrop? = null
+
+    fun gradient(height: Float, hasSnapshot: Boolean, opacity: Int, dark: Boolean): T {
+        val top = AnalysisCardBackdrop.topColor(hasSnapshot, opacity, dark)
+        val bottom = AnalysisCardBackdrop.bottomColor(hasSnapshot, opacity, dark)
+        if (gradient == null || height != gradientHeight || top != gradientTop || bottom != gradientBottom) {
+            gradient = createGradient(height, top, bottom)
+            gradientHeight = height; gradientTop = top; gradientBottom = bottom
+        }
+        return requireNotNull(gradient)
+    }
+
+    fun crop(sourceWidth: Int, sourceHeight: Int, width: Float, height: Float): AnalysisCardBackdrop.CenterCrop? {
+        if (this.sourceWidth != sourceWidth || this.sourceHeight != sourceHeight ||
+            targetWidth != width || targetHeight != height) {
+            crop = AnalysisCardBackdrop.centerCrop(sourceWidth, sourceHeight, width, height)
+            this.sourceWidth = sourceWidth; this.sourceHeight = sourceHeight
+            targetWidth = width; targetHeight = height
+        }
+        return crop
+    }
+}
+
+/** A zero-size pending card sleeps until layout/attachment makes a capture possible. */
+internal class AnalysisCardCaptureSchedule {
+    private var scheduled = false
+    fun request(ready: Boolean): Boolean {
+        if (!ready || scheduled) return false
+        scheduled = true
+        return true
+    }
+    fun frame() { scheduled = false }
+    fun stop() { scheduled = false }
 }
 
 /** Opacity invalidates only the tint; the frozen snapshot has its own unchanged lifecycle. */

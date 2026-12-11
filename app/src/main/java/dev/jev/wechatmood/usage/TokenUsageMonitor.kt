@@ -66,6 +66,9 @@ internal object TokenUsageMonitor {
         budget: BudgetConfig = BudgetConfig(),
     ) = requireNotNull(db()) { "用量账本尚未初始化" }.snapshot(query, prices, budget)
 
+    fun pageSummary(prices: Map<String, ModelPrice>, budget: BudgetConfig, today: LocalDate, zone: ZoneId) =
+        requireNotNull(db()) { "用量账本尚未初始化" }.pageSummary(prices, budget, today, zone)
+
     fun budgetMeters(
         ctx: Context,
         prices: Map<String, ModelPrice>,

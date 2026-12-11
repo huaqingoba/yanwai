@@ -19,10 +19,10 @@ class AnalysisCardOpacityTest {
         }
         val draw = source("hook/FrostedAnalysisView").substringAfter("override fun draw(canvas: Canvas)")
             .substringBefore("private fun acceptSnapshot(")
-        val backdrop = draw.substringAfter("if (AnalysisCardBackdrop.drawsBackdrop(").substringBefore("val (top, bottom)")
+        val backdrop = draw.substringAfter("if (AnalysisCardBackdrop.drawsBackdrop(").substringBefore("paint.shader = drawing.gradient(")
         assertTrue(backdrop.contains("canvas.drawBitmap("))
         assertFalse(draw.contains("drawColor("))
-        assertTrue(draw.indexOf("canvas.drawRoundRect(") > draw.indexOf("val (top, bottom)"))
+        assertTrue(draw.indexOf("canvas.drawRoundRect(") > draw.indexOf("paint.shader = drawing.gradient("))
     }
 
     @Test fun `dragging updates tint while preserving the consumed snapshot request`() {
@@ -50,7 +50,10 @@ class AnalysisCardOpacityTest {
             .substringBefore("listOf(binding.showIntent")
         assertTrue(activity.contains("override fun onProgressChanged("))
         assertTrue(activity.contains("if (!fromUser) return"))
-        assertTrue(activity.contains("putInt(CardOpacity.KEY, CardOpacity.normalize(progress))"))
+        assertTrue(activity.contains("edit.change(progress)"))
+        assertTrue(activity.contains("override fun onStopTrackingTouch(seekBar: SeekBar) = edit.finish()"))
+        assertFalse(activity.substringBefore("override fun onStartTrackingTouch").contains("SettingsProvider.save("))
+        assertTrue(source("MainActivity").contains("putInt(CardOpacity.KEY, value)"))
         val provider = source("core/SettingsProvider")
         assertTrue(provider.contains("putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })"))
         assertTrue(provider.contains("ModulePrefs.applyLocalSettings(config)"))

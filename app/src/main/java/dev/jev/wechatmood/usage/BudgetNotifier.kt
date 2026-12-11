@@ -17,30 +17,62 @@ import java.util.concurrent.Executors
 internal object BudgetNotifier {
     const val EXTRA_OPEN_USAGE = "open_token_usage"
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "yanwai-budget-check") }
+    private val refresh = BudgetRefreshState()
+    private data class SummaryKey(val pricing: Long, val usage: Long, val day: LocalDate, val zone: ZoneId)
+    @Volatile private var lastSummary: SummaryKey? = null
 
     /** 最近一次判定命中的文案；UI 读它显示红色横幅，null 表示未超支。 */
     @Volatile var lastAlert: String? = null
         private set
 
     fun checkAsync(context: Context) {
-        val app = context.applicationContext
+        val app = context.applicationContext ?: context
+        if (!refresh.request()) return
         worker.execute {
-            runCatching { checkNow(app) }
-                .onFailure { MoodLog.w("BUDGET_CHECK_FAILED ${it.javaClass.simpleName}") }
+            do {
+                val ticket = refresh.ticket()
+                runCatching { checkNow(app, ticket) }
+                    .onFailure { MoodLog.w("BUDGET_CHECK_FAILED ${it.javaClass.simpleName}") }
+            } while (!refresh.finish(ticket))
         }
     }
 
-    private fun checkNow(context: Context) {
-        val storage = PricingStorage(context)
-        val budget = storage.budget()
-        if (!budget.notifyOnExceed || !budget.hasAnyLimit) { lastAlert = null; return }
-        val prices = storage.prices()
-        if (prices.isEmpty()) { lastAlert = null; return }
+    /** Reuse page costs without scheduling a second ledger read. */
+    fun acceptSummary(context: Context, budget: BudgetConfig, meters: List<BudgetMeter>, today: LocalDate,
+        zone: ZoneId, pricingRevision: Long, usageRevision: Long) {
+        refresh.accept {
+            if (pricingRevision == PricingStorage.changes.value && usageRevision == TokenUsageMonitor.changes.value) {
+                publish(PricingStorage(context), budget, meters, today)
+                lastSummary = SummaryKey(pricingRevision, usageRevision, today, zone)
+            }
+        }
+    }
 
+    private fun checkNow(context: Context, ticket: Long) {
+        val storage = PricingStorage(context)
+        val pricingRevision = PricingStorage.changes.value
+        val usageRevision = TokenUsageMonitor.changes.value
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
+        val key = SummaryKey(pricingRevision, usageRevision, today, zone)
+        if (lastSummary == key) return
+        val budget = storage.budget()
+        val prices = storage.prices()
+
         val month = YearMonth.from(today)
-        val meters = TokenUsageMonitor.budgetMeters(context, prices, budget, today, month, zone)
+        val meters = if (!budget.notifyOnExceed || !budget.hasAnyLimit || prices.isEmpty()) emptyList()
+            else TokenUsageMonitor.budgetMeters(context, prices, budget, today, month, zone)
+        refresh.publish(ticket) {
+            if (pricingRevision == PricingStorage.changes.value && usageRevision == TokenUsageMonitor.changes.value) {
+                publish(storage, budget, meters, today)
+                lastSummary = key
+            }
+        }
+    }
+
+    private fun publish(storage: PricingStorage, budget: BudgetConfig, meters: List<BudgetMeter>, today: LocalDate) {
+        if (!budget.notifyOnExceed) { lastAlert = null; return }
+        val month = YearMonth.from(today)
 
         val dayKey = today.toString()
         val daily = meters.firstOrNull { it.label == "今日预算" }

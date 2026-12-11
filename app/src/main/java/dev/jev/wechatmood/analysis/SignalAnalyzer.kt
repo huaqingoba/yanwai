@@ -71,27 +71,36 @@ object SignalAnalyzer {
     }
     fun progress(key: String): String? = stages[key]?.text
     fun partialMood(key: String): Mood? = stages[key]?.emotion
-    fun reconcile(visibleKeys: Set<String>, talker: String?) =
+    fun reconcile(visibleKeys: Set<String>, talker: String?) {
+        MoodStore.pinVisible(if (talker == null) emptySet() else visibleKeys)
         if (talker == null) queue.cancelAll() else queue.reconcile(visibleKeys, talker)
+        pruneForced()
+    }
     fun cancelConversation(talker: String) {
         queue.cancelConversation(talker)
+        pruneForced()
         sessions.invalidateConversation(talker)
     }
-    fun cancelMessage(key: String) = queue.cancelMessage(key)
-    fun cancelAll() { queue.cancelAll(); prefetchJob?.cancel(); prefetchedKey = null }
+    fun cancelMessage(key: String) { queue.cancelMessage(key); pruneForced() }
+    fun cancelAll() { queue.cancelAll(); MoodStore.pinVisible(emptySet()); prefetchJob?.cancel(); prefetchedKey = null; forced.clear() }
     fun resetSettings() {
         cancelAll(); queue.resetSettings(); stages.clear(); forced.clear(); AnalysisResultCache.clearMemory()
         sessions.clear()
     }
 
     fun submit(input: AnalysisInput, stillVisible: () -> Boolean = { true }): String? {
-        if (!ModulePrefs.canAnalyze(input)) return null
-        if (MessagePolicy.textOrNull(input.text) == null) return null
+        if (!ModulePrefs.canAnalyze(input) || MessagePolicy.textOrNull(input.text) == null) {
+            forced.remove(input.key)
+            return null
+        }
         val key = input.key
         if (cachedMood(input) != null) return key
         queue.submit(input, stillVisible)
+        if (!MoodStore.isPending(key)) forced.remove(key)
         return key
     }
+
+    private fun pruneForced() { forced.removeAll { !MoodStore.isPending(it) } }
 
     suspend fun requestMood(text: String, context: List<ContextMessage> = emptyList(),
         speaker: String = "对方"): Mood {

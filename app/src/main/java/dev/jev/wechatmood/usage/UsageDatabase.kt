@@ -123,6 +123,14 @@ internal class UsageDatabase(context: Context) : SQLiteOpenHelper(context, "yanw
         return buildBudgetMeters(db, prices, budget, today, month, zone)
     }
 
+    fun pageSummary(prices: Map<String, ModelPrice>, budget: BudgetConfig, today: LocalDate,
+        zone: ZoneId): UsagePageSummary = UsagePageReader { sql, args, row ->
+        readableDatabase.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) row(UsagePageRow(c.getInt(0) == 1, c.getLong(1), c.getString(2),
+                TokenUsage(c.number(3), c.number(4), c.number(5), c.number(6)), c.number(6)))
+        }
+    }.read(prices, budget, today, zone)
+
     fun snapshot(
         query: UsageQuery,
         prices: Map<String, ModelPrice> = emptyMap(),

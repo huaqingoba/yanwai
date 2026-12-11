@@ -2,7 +2,7 @@ package dev.jev.wechatmood.core
 
 /** Stable colors across routes and messages; labels remain available without color perception. */
 data class EmotionIndicator(val label: String, val value: Int, val color: Int) {
-    val percent: String get() = "$value%"
+    val percent: String = "$value%"
     val probability: Double get() = value / 100.0
 
     companion object {

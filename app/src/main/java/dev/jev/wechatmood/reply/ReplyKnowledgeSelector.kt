@@ -14,11 +14,19 @@ object ReplyKnowledgeSelector {
      * @param sample 本次对话样本，检索使用末尾 4000 字符
      * @return 命中时返回裁剪后的片段；未命中、样本无关键词、或原文本来就不长时，返回 [knowledge] 原文
      */
-    fun select(knowledge: String, sample: String): String {
+    fun select(knowledge: String, sample: String): String = Index(knowledge).select(sample)
+
+    /** One immutable index per bundled group; never retain the conversation sample. */
+    class Index(private val knowledge: String) {
+        private val sections by lazy { sections(knowledge) }
+        fun select(sample: String): String = selectIndexed(knowledge, sample) { sections }
+    }
+
+    private fun selectIndexed(knowledge: String, sample: String, sections: () -> List<String>): String {
         if (knowledge.length <= MAX_CHARS) return knowledge
         val keywords = keywords(sample)
         if (keywords.isEmpty()) return knowledge
-        val picked = sections(knowledge)
+        val picked = sections()
             .map { it to score(it, keywords) }
             .filter { it.second >= MIN_SCORE }
             .sortedByDescending { it.second }

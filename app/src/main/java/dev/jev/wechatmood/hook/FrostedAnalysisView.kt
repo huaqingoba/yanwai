@@ -24,8 +24,13 @@ import dev.jev.wechatmood.core.ModulePrefs
 class FrostedAnalysisView(context: Context) : TextView(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val bounds = RectF()
+    private val strokeBounds = RectF()
     private val clip = Path()
     private val snapshotMatrix = Matrix()
+    private var matrixCrop: AnalysisCardBackdrop.CenterCrop? = null
+    private val drawing = AnalysisCardDrawingCache { height, top, bottom ->
+        LinearGradient(0f, 0f, 0f, height, top, bottom, Shader.TileMode.CLAMP)
+    }
     private val surface = AnalysisCardSurfaceState()
     private val snapshotState = surface.snapshotState
     private val dark get() = surface.palette.isDark(
@@ -63,6 +68,7 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        updateGeometry()
         updateTextPalette()
         invalidate()
     }
@@ -174,11 +180,25 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
+        if (snapshotState.needsCapture) backdrop?.request(this)
         if (entrancePending && isAttachedToWindow) {
             entrancePending = false
             animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
                 .setDuration(AnalysisCardMotion.ENTER_MS).setInterpolator(curve()).start()
         }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        updateGeometry()
+    }
+
+    private fun updateGeometry() {
+        bounds.set(0f, 0f, width.toFloat(), height.toFloat().coerceAtLeast(1f))
+        clip.reset(); clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)
+        strokeBounds.set(bounds)
+        val inset = resources.displayMetrics.density / 2
+        strokeBounds.inset(inset, inset)
     }
 
     /** Fade just the text/rings: the frosted card surface remains fully drawn. */
@@ -245,31 +265,29 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
         if (capturing) return // Exclude all analysis surfaces AND their text from the host snapshot.
         if (surface.readSettings(ModulePrefs.analysisSettings())) updateTextPalette()
         val checkpoint = canvas.save()
-        bounds.set(0f, 0f, width.toFloat(), height.toFloat().coerceAtLeast(1f))
-        clip.reset(); clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)
         canvas.clipPath(clip)
         paint.style = Paint.Style.FILL
         paint.alpha = 255 // Reset the translucent stroke alpha left by the previous frame.
         paint.shader = null
         val image = snapshot?.image?.takeUnless { it.isRecycled }
-        val crop = image?.let { AnalysisCardBackdrop.centerCrop(it.width, it.height, bounds.width(), bounds.height()) }
+        val crop = image?.let { drawing.crop(it.width, it.height, bounds.width(), bounds.height()) }
         if (AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = crop != null, opacity = surface.opacity)) {
             val transform = requireNotNull(crop)
-            snapshotMatrix.setScale(transform.scale, transform.scale)
-            snapshotMatrix.postTranslate(transform.translateX, transform.translateY)
+            if (matrixCrop !== transform) {
+                snapshotMatrix.setScale(transform.scale, transform.scale)
+                snapshotMatrix.postTranslate(transform.translateX, transform.translateY)
+                matrixCrop = transform
+            }
             paint.color = Color.WHITE
             canvas.drawBitmap(requireNotNull(image), snapshotMatrix, paint)
         }
         // One full-card gradient: missing snapshots and 100% opacity use the opaque palette.
-        val (top, bottom) = AnalysisCardBackdrop.colors(hasSnapshot = crop != null, opacity = surface.opacity, dark = dark)
-        paint.shader = LinearGradient(0f, 0f, 0f, bounds.height(),
-            top, bottom, Shader.TileMode.CLAMP)
+        paint.shader = drawing.gradient(bounds.height(), crop != null, surface.opacity, dark)
         canvas.drawRect(bounds, paint)
         paint.shader = null
         paint.color = if (dark) 0x32E3E8F0 else 0x322B2D34; paint.style = Paint.Style.STROKE
         paint.strokeWidth = resources.displayMetrics.density
-        bounds.inset(paint.strokeWidth / 2, paint.strokeWidth / 2)
-        canvas.drawRoundRect(bounds, radius, radius, paint)
+        canvas.drawRoundRect(strokeBounds, radius, radius, paint)
         paint.style = Paint.Style.FILL
         canvas.restoreToCount(checkpoint)
         super.draw(canvas)
@@ -287,6 +305,7 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
         var users = 0
         private val pending = mutableSetOf<FrostedAnalysisView>()
         private val frames = AnalysisCardFrameCache<Snapshot>()
+        private val schedule = AnalysisCardCaptureSchedule()
         private var observer: ViewTreeObserver? = null
         private val choreographer = Choreographer.getInstance()
         private var frameTimeNanos: Long? = null
@@ -295,19 +314,27 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
             pending.add(card)
             if (observer?.isAlive != true) {
                 choreographer.removeFrameCallback(this)
+                schedule.stop()
                 frameTimeNanos = null
                 observer = root.viewTreeObserver.also { it.addOnPreDrawListener(this) }
-                choreographer.postFrameCallback(this)
             }
-            root.invalidate()
+            wake()
+        }
+
+        private fun ready() = root.width > 0 && root.height > 0 &&
+            pending.any { it.snapshotState.needsCapture && it.width > 0 && it.height > 0 }
+
+        private fun wake() {
+            if (schedule.request(ready())) {
+                choreographer.postFrameCallback(this)
+                root.invalidate()
+            }
         }
 
         override fun doFrame(frameTimeNanos: Long) {
             this.frameTimeNanos = frameTimeNanos
-            if (pending.isNotEmpty()) {
-                choreographer.postFrameCallback(this)
-                root.invalidate() // Keep a not-yet-measured first display pending until layout is ready.
-            }
+            schedule.frame()
+            if (ready()) root.invalidate() else this.frameTimeNanos = null
         }
 
         fun cancel(card: FrostedAnalysisView) {
@@ -319,10 +346,11 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
             if (capturing || root.width == 0 || root.height == 0) return true
             val ready = pending.filter { it.snapshotState.needsCapture && it.width > 0 && it.height > 0 }
             if (ready.isEmpty()) return true
-            val frame = frameTimeNanos ?: return true
+            val frame = frameTimeNanos ?: run { wake(); return true }
             val value = frames.capture(frame) { capture() }
             ready.forEach { it.acceptSnapshot(value); pending.remove(it) }
             if (pending.isEmpty()) stopListening() // No capture listener remains while chatting/scrolling.
+            else frameTimeNanos = null // A later layout must capture its own frame, not reuse a sleeping request's image.
             return true
         }
 
@@ -355,6 +383,7 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
 
         private fun stopListening() {
             choreographer.removeFrameCallback(this)
+            schedule.stop()
             observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
             observer = null
             frameTimeNanos = null

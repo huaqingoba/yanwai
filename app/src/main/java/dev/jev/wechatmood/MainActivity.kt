@@ -23,6 +23,7 @@ import dev.jev.wechatmood.analysis.JevHttpClient
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.ApiSettings
 import dev.jev.wechatmood.core.CardOpacity
+import dev.jev.wechatmood.core.CardOpacityEdit
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.ApiProfiles
 import dev.jev.wechatmood.core.ApiCredentials
@@ -58,6 +59,7 @@ class MainActivity : AppCompatActivity() {
     private var voiceProfileUi: dev.jev.wechatmood.ui.VoiceProfileUi? = null
     private var intentSettingsUi: dev.jev.wechatmood.ui.IntentSettingsUi? = null
     private var usageStatsUi: dev.jev.wechatmood.ui.UsageStatsUi? = null
+    private var opacityEdit: CardOpacityEdit? = null
     private val backToHome = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             when (currentPage) {
@@ -304,6 +306,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        opacityEdit?.finish()
         weatherJob?.cancel()
         binding.weatherStatus.removeCallbacks(updateWeatherAge)
         binding.root.removeCallbacks(refreshAfterSettings)
@@ -429,6 +432,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPage(id: Int) {
+        if (currentPage == R.id.tabAbout && id != currentPage) opacityEdit?.finish()
         pagePositions[currentPage] = binding.pageScroll.scrollY
         currentFocus?.clearFocus()
         (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
@@ -563,21 +567,26 @@ class MainActivity : AppCompatActivity() {
         binding.cardOpacity.max = CardOpacity.MAX
         binding.cardOpacity.progress = CardOpacity.load { prefs.all[it] }
         showOpacity(binding.cardOpacity.progress)
+        val edit = CardOpacityEdit(binding.cardOpacity.progress,
+            save = { value -> SettingsProvider.save(this) { putInt(CardOpacity.KEY, value) } },
+            preview = { value ->
+                binding.cardOpacity.progress = value
+                showOpacity(value)
+                binding.cardOpacity.invalidate()
+            }, result = { saved ->
+                SettingsStatus.show(binding.cardOpacityStatus,
+                    if (saved) "已保存，聊天卡片已更新。" else "保存失败，请重试。",
+                    if (saved) R.color.status_success else R.color.status_error)
+            })
+        opacityEdit = edit
         binding.cardOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
                 showOpacity(progress)
                 if (!fromUser) return
-                val saved = SettingsProvider.save(this@MainActivity) { putInt(CardOpacity.KEY, CardOpacity.normalize(progress)) }
-                if (!saved) {
-                    seekBar.progress = CardOpacity.load { prefs.all[it] }
-                    showOpacity(seekBar.progress)
-                }
-                SettingsStatus.show(binding.cardOpacityStatus,
-                    if (saved) "已保存，聊天卡片已更新。" else "保存失败，请重试。",
-                    if (saved) R.color.status_success else R.color.status_error)
+                edit.change(progress)
             }
-            override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+            override fun onStartTrackingTouch(seekBar: SeekBar) = edit.start()
+            override fun onStopTrackingTouch(seekBar: SeekBar) = edit.finish()
         })
         binding.cardPalette.setSimpleItems(CardPalette.entries.map { it.label }.toTypedArray())
         binding.cardPalette.setText(CardPalette.load { prefs.all[it] }.label, false)

@@ -18,6 +18,21 @@ class AnalysisQueueTest {
     @Before fun clear() = MoodStore.clear()
     @After fun cleanup() { scope.cancel(); MoodStore.clear() }
 
+    @Test fun queuedInputsAndFailureResultsStayWithinWorkingSetLimit() {
+        val queue = AnalysisQueue(scope, { true }, { awaitCancellation() })
+        repeat(500) { queue.submit(message.copy(messageId = it + 1L)) }
+        assertEquals(MoodStore.CAPACITY, queue.workingSize())
+        assertEquals(MoodStore.CAPACITY, MoodStore.workingSize())
+        queue.cancelAll()
+        assertEquals(0, queue.workingSize())
+        assertEquals(0, MoodStore.workingSize())
+        val failing = AnalysisQueue(scope, { true }, { error("model unavailable") })
+        repeat(500) { failing.submit(message.copy(messageId = it + 1L)) }
+        assertEquals(MoodStore.CAPACITY, failing.failureSize())
+        assertNull(failing.failure(message.key))
+        assertEquals("model unavailable", failing.failure(message.copy(messageId = 500).key))
+    }
+
     @Test fun `settings session change cancels occupied slots and clears previous errors`() {
         var canceled = 0
         var old = true
