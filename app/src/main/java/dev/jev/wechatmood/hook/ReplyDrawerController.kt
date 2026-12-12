@@ -127,9 +127,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun setReportFullscreen(fullscreen: Boolean) {
         val panelWindow = window.window ?: return
         val policy = fullscreenWindow ?: ReplyReportFullscreenWindow(panelWindow,
-            normalDecorFitsSystemWindows = false, dark = drawer.theme.dark).also { fullscreenWindow = it }
+            normalDecorFitsSystemWindows = false).also { fullscreenWindow = it }
+        drawer.setReportFullscreenContent(fullscreen)
         if (fullscreen) {
-            policy.enter()
+            policy.enter(dark = drawer.reportUsesDarkBackground)
             policy.bindBack { drawer.reportFullscreen.onBackPressed() }
         } else policy.restore()
         fitWindow()
@@ -156,14 +157,16 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         // Extend the surface behind the navigation bar, but keep widgets above it (or the IME).
         drawer.setWindowHeightLimit(surfaceHeight)
         // WRAP_CONTENT also remeasures asynchronous edits/list updates without keeping a stale viewport.
-        val windowHeight = if (page == ReplyPage.DETAIL) surfaceHeight
+        val windowHeight = if (fullscreen) ViewGroup.LayoutParams.MATCH_PARENT
+            else if (page == ReplyPage.DETAIL) surfaceHeight
             else ViewGroup.LayoutParams.WRAP_CONTENT
         val imeBottom = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
-        val statusTop = if (fullscreen) maxOf(bars.top,
-            insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0) else 0
+        val safe = ReplyReportFullscreenInsets.resolve(insets, bars)
+        val statusTop = if (fullscreen) safe.top else 0
         val gestureBottom = if (fullscreen) insets?.getInsets(WindowInsetsCompat.Type.navigationBars() or
             WindowInsetsCompat.Type.mandatorySystemGestures())?.bottom ?: 0 else 0
-        drawer.setSafeInsets(bars.left, bars.right, maxOf(bars.bottom, imeBottom, gestureBottom), statusTop)
+        if (fullscreen) drawer.setSafeInsets(safe.left, safe.right, safe.bottom, statusTop)
+        else drawer.setSafeInsets(bars.left, bars.right, maxOf(bars.bottom, imeBottom, gestureBottom), statusTop)
         if (windowHeight != 0 && (panelWindow.attributes.height != windowHeight ||
                 panelWindow.attributes.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
             panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)

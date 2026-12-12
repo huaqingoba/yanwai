@@ -10,6 +10,7 @@ import dev.jev.wechatmood.report.ReportHistoryDialog
 import dev.jev.wechatmood.report.ReportPanel
 import dev.jev.wechatmood.report.ReportRange
 import dev.jev.wechatmood.report.ReportRangeDialog
+import dev.jev.wechatmood.report.ReportSkin
 import kotlinx.coroutines.CoroutineScope
 
 internal enum class ReplyDrawerReportEvent { REPORT, HISTORY, LATEST }
@@ -23,6 +24,7 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
     private var detailWidth: (Boolean) -> Unit = {}
     private var bindFullscreen: (TextView) -> Unit = {}
     private var bindToolbar: (View) -> Unit = {}
+    private var detailPresentation: (ReportSkin, Int) -> Unit = { _, _ -> }
     private var releaseFullscreen: () -> Unit = {}
     private val reportPanel = ReportPanel(activity, owner.talker, owner.account, drawerScope, visible)
     private val reportHistory = ReportHistoryDialog(activity, owner.talker, drawerScope,
@@ -30,6 +32,7 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
         onRegenerate = ::regenerate, onBackToList = { showPage(ReplyPage.HISTORY) },
         onBackHome = { showPage(ReplyPage.HOME) }, onDetailWidth = { detailWidth(it) },
         onFullscreenAction = { bindFullscreen(it) }, onDetailToolbar = { bindToolbar(it) },
+        onDetailPresentation = { skin, background -> detailPresentation(skin, background) },
         onReleaseDetail = { releaseFullscreen() }, visible = visible)
     private fun regenerate(message: String) {
         reportPanel.readFailed(message)
@@ -43,6 +46,7 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
         detailWidth = ::setReportDetailWidth
         bindFullscreen = ::bindReportFullscreen
         bindToolbar = ::bindReportToolbar
+        detailPresentation = ::setReportPresentation
         releaseFullscreen = ::releaseReportFullscreen
         pageHost.addPage(ReplyPage.REPORT, secondaryPage("报告", reportPanel.content(
             ReportRangeDialog.savedRange(prefs), ::reportRange, { handle(ReplyDrawerReportEvent.LATEST) })))

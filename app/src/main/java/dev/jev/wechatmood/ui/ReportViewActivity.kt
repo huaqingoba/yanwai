@@ -32,6 +32,8 @@ import dev.jev.wechatmood.databinding.ReportPageBinding
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.hook.ReplyReportFullscreen
 import dev.jev.wechatmood.hook.ReplyReportFullscreenWindow
+import dev.jev.wechatmood.hook.ReplyReportFullscreenContent
+import dev.jev.wechatmood.hook.ReplyReportFullscreenInsets
 import dev.jev.wechatmood.report.ReportDownloads
 import dev.jev.wechatmood.report.ReportId
 import dev.jev.wechatmood.report.ReportImageCapture
@@ -73,6 +75,7 @@ class ReportViewActivity : AppCompatActivity() {
     private var displayedSkin: ReportSkin? = null
     private lateinit var reportFullscreen: ReplyReportFullscreen
     private lateinit var fullscreenWindow: ReplyReportFullscreenWindow
+    private lateinit var fullscreenContent: ReplyReportFullscreenContent
     private val exitFullscreen = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() { reportFullscreen.onBackPressed() }
     }
@@ -130,12 +133,21 @@ class ReportViewActivity : AppCompatActivity() {
     }
 
     private fun bindFullscreen() {
-        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        fullscreenWindow = ReplyReportFullscreenWindow(window, normalDecorFitsSystemWindows = false, dark = dark)
+        fullscreenWindow = ReplyReportFullscreenWindow(window, normalDecorFitsSystemWindows = false)
+        fullscreenContent = ReplyReportFullscreenContent(binding.root)
         reportFullscreen = ReplyReportFullscreen(emptyList(),
             { web?.visibility == View.VISIBLE && imageCapture?.isReady == true && !loadingReport && !readFailed },
             { fullscreen ->
-                if (fullscreen) fullscreenWindow.enter() else fullscreenWindow.restore()
+                if (fullscreen) {
+                    val dark = displayedSkin == ReportSkin.WRAPPED ||
+                        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                    fullscreenContent.enter(imageBackground)
+                    fullscreenWindow.enter(dark)
+                    fullscreenContent.applyInsets(ReplyReportFullscreenInsets.resolve(ViewCompat.getRootWindowInsets(binding.root)))
+                } else {
+                    fullscreenWindow.restore()
+                    fullscreenContent.restore()
+                }
                 exitFullscreen.isEnabled = fullscreen
                 ViewCompat.requestApplyInsets(binding.root)
             })
@@ -146,9 +158,7 @@ class ReportViewActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, exitFullscreen)
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
             if (reportFullscreen.isFullscreen) {
-                val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.mandatorySystemGestures())
-                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                fullscreenContent.applyInsets(ReplyReportFullscreenInsets.resolve(insets))
                 WindowInsetsCompat.CONSUMED
             } else ViewCompat.onApplyWindowInsets(view, insets)
         }

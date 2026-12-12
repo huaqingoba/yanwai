@@ -11,10 +11,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import androidx.core.graphics.Insets
 import dev.jev.wechatmood.BuildConfig
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.reply.*
+import dev.jev.wechatmood.report.ReportSkin
 import kotlinx.coroutines.CoroutineScope
 
 /** Native widget assembly only. The owner retains request state and registers business callbacks. */
@@ -63,6 +65,18 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private val contentPaddingTop = body.paddingTop
     private val contentPaddingRight = body.paddingRight
     private val contentPaddingBottom = body.paddingBottom
+    private val fullscreenContent = ReplyReportFullscreenContent(body)
+    var reportUsesDarkBackground = theme.dark
+        private set
+    private var reportBackground = theme.dialogSurface
+    fun setReportPresentation(skin: ReportSkin, background: Int) {
+        reportUsesDarkBackground = skin == ReportSkin.WRAPPED || theme.dark
+        reportBackground = background
+        if (reportFullscreen.isFullscreen) onReportFullscreen(true)
+    }
+    fun setReportFullscreenContent(fullscreen: Boolean) {
+        if (fullscreen) fullscreenContent.enter(reportBackground) else fullscreenContent.restore()
+    }
     fun setWindowHeightLimit(height: Int) {
         if (windowHeightLimit == height) return
         windowHeightLimit = height
@@ -74,7 +88,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         val safeRight = contentPaddingRight + right
         val safeBottom = contentPaddingBottom + bottom
         if (body.paddingLeft != safeLeft || body.paddingTop != safeTop || body.paddingRight != safeRight || body.paddingBottom != safeBottom) {
-            body.setPadding(safeLeft, safeTop, safeRight, safeBottom)
+            if (reportFullscreen.isFullscreen) fullscreenContent.applyInsets(Insets.of(left, top, right, bottom))
+            else body.setPadding(safeLeft, safeTop, safeRight, safeBottom)
             updatePageWidth()
         }
     }

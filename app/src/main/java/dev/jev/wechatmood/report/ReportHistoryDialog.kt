@@ -38,6 +38,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     private val onDetailWidth: (Boolean) -> Unit = {},
     private val onFullscreenAction: (TextView) -> Unit = {},
     private val onDetailToolbar: (View) -> Unit = {},
+    private val onDetailPresentation: (ReportSkin, Int) -> Unit = { _, _ -> },
     private val onReleaseDetail: () -> Unit = {},
     private val visible: () -> Boolean) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
@@ -331,6 +332,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                     imageBackground = background
                     area.setBackgroundColor(background)
                     currentWeb.setBackgroundColor(background)
+                    onDetailPresentation(selected, background)
                     loading.setTextColor(if (wrapped) 0xfff5f5fa.toInt() else theme.ink)
                     loading.visibility = View.GONE
                     regenerate.visibility = View.GONE

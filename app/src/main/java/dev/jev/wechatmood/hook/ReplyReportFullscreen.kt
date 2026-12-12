@@ -1,14 +1,18 @@
 package dev.jev.wechatmood.hook
 
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.widget.TextView
+import androidx.core.graphics.Insets
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
@@ -105,39 +109,102 @@ internal class ReplyReportFullscreen(
     }
 }
 
-/** Changes only the existing drawer window and restores its authored edge-to-edge policy. */
+/** Insets belong to the content, while its background continues beneath the visible bars. */
+internal object ReplyReportFullscreenInsets {
+    fun resolve(insets: WindowInsetsCompat?, fallback: Insets = Insets.NONE): Insets {
+        val bars = insets?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.statusBars() or
+            WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.captionBar() or
+            WindowInsetsCompat.Type.displayCutout()) ?: Insets.NONE
+        val transient = insets?.getInsets(WindowInsetsCompat.Type.ime() or
+            WindowInsetsCompat.Type.mandatorySystemGestures()) ?: Insets.NONE
+        return Insets.of(maxOf(bars.left, transient.left, fallback.left),
+            maxOf(bars.top, transient.top, fallback.top),
+            maxOf(bars.right, transient.right, fallback.right),
+            maxOf(bars.bottom, transient.bottom, fallback.bottom))
+    }
+}
+
+/** Preserve authored spacing separately from the normal reader's already-applied insets. */
+internal class ReplyReportFullscreenContent(private val view: View) {
+    private data class Snapshot(val background: Drawable?, val padding: Insets,
+        val fitsSystemWindows: Boolean, val clipToOutline: Boolean)
+    private fun padding() = Insets.of(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom)
+    private val authoredPadding = padding()
+    private var snapshot: Snapshot? = null
+
+    fun enter(background: Int) {
+        if (snapshot == null) snapshot = Snapshot(view.background, padding(), view.fitsSystemWindows, view.clipToOutline)
+        // Prevent the platform from replacing our safe padding or clipping the bar background.
+        view.fitsSystemWindows = false
+        view.clipToOutline = false
+        // setBackgroundColor can mutate the saved ColorDrawable in place.
+        view.background = ColorDrawable(background)
+    }
+
+    fun applyInsets(safe: Insets) {
+        if (snapshot == null) return
+        view.setPadding(authoredPadding.left + safe.left, authoredPadding.top + safe.top,
+            authoredPadding.right + safe.right, authoredPadding.bottom + safe.bottom)
+    }
+
+    fun restore() {
+        val saved = snapshot ?: return
+        snapshot = null
+        view.background = saved.background
+        view.fitsSystemWindows = saved.fitsSystemWindows
+        view.clipToOutline = saved.clipToOutline
+        view.setPadding(saved.padding.left, saved.padding.top, saved.padding.right, saved.padding.bottom)
+    }
+}
+
+/** Expand the existing window into the system bars, then restore its complete layout policy. */
 @Suppress("DEPRECATION")
 internal class ReplyReportFullscreenWindow(
     private val window: Window,
     private val normalDecorFitsSystemWindows: Boolean,
-    private val dark: Boolean,
 ) {
     private data class Snapshot(
         val statusColor: Int, val navigationColor: Int, val systemUi: Int, val flags: Int,
         val lightStatus: Boolean, val lightNavigation: Boolean,
         val statusContrast: Boolean, val navigationContrast: Boolean,
+        val width: Int, val height: Int, val dimAmount: Float, val cutoutMode: Int, val fitInsetsTypes: Int,
     )
     private val bars = WindowCompat.getInsetsController(window, window.decorView)
     private var snapshot: Snapshot? = null
     private var backCallback: OnBackInvokedCallback? = null
 
-    fun enter() {
-        if (snapshot != null) return
-        snapshot = Snapshot(window.statusBarColor, window.navigationBarColor,
-            window.decorView.systemUiVisibility, window.attributes.flags,
-            bars.isAppearanceLightStatusBars, bars.isAppearanceLightNavigationBars,
-            Build.VERSION.SDK_INT >= 29 && window.isStatusBarContrastEnforced,
-            Build.VERSION.SDK_INT >= 29 && window.isNavigationBarContrastEnforced)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
-            WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
-        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= 29) {
-            window.isStatusBarContrastEnforced = false
-            window.isNavigationBarContrastEnforced = false
+    fun enter(dark: Boolean) {
+        if (snapshot == null) {
+            val layout = window.attributes
+            snapshot = Snapshot(window.statusBarColor, window.navigationBarColor,
+                window.decorView.systemUiVisibility, layout.flags,
+                bars.isAppearanceLightStatusBars, bars.isAppearanceLightNavigationBars,
+                Build.VERSION.SDK_INT >= 29 && window.isStatusBarContrastEnforced,
+                Build.VERSION.SDK_INT >= 29 && window.isNavigationBarContrastEnforced,
+                layout.width, layout.height, layout.dimAmount, layout.layoutInDisplayCutoutMode,
+                if (Build.VERSION.SDK_INT >= 30) layout.fitInsetsTypes else 0)
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
+                WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION or WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR or WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+            }
+            window.setDimAmount(0f)
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            window.statusBarColor = Color.TRANSPARENT
+            window.navigationBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= 29) {
+                window.isStatusBarContrastEnforced = false
+                window.isNavigationBarContrastEnforced = false
+            }
         }
+        // A retained page may finish loading another skin without starting a new fullscreen session.
         bars.isAppearanceLightStatusBars = !dark
         bars.isAppearanceLightNavigationBars = !dark
         bars.show(WindowInsetsCompat.Type.systemBars())
@@ -160,8 +227,16 @@ internal class ReplyReportFullscreenWindow(
         snapshot = null
         WindowCompat.setDecorFitsSystemWindows(window, normalDecorFitsSystemWindows)
         val mask = WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
-            WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION or WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+            WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION or WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_DIM_BEHIND
         window.setFlags(saved.flags, mask)
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = saved.cutoutMode
+            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = saved.fitInsetsTypes
+        }
+        window.setDimAmount(saved.dimAmount)
+        window.setLayout(saved.width, saved.height)
         window.statusBarColor = saved.statusColor
         window.navigationBarColor = saved.navigationColor
         if (Build.VERSION.SDK_INT >= 29) {
