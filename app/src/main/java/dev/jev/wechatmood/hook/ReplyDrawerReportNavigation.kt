@@ -47,6 +47,7 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
         bindFullscreen = ::bindReportFullscreen
         bindToolbar = ::bindReportToolbar
         detailPresentation = ::setReportPresentation
+        bindReportSafeInsets(reportHistory::setSafeInsets)
         releaseFullscreen = ::releaseReportFullscreen
         pageHost.addPage(ReplyPage.REPORT, secondaryPage("报告", reportPanel.content(
             ReportRangeDialog.savedRange(prefs), ::reportRange, { handle(ReplyDrawerReportEvent.LATEST) })))

@@ -65,7 +65,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private val contentPaddingTop = body.paddingTop
     private val contentPaddingRight = body.paddingRight
     private val contentPaddingBottom = body.paddingBottom
-    private val fullscreenContent = ReplyReportFullscreenContent(body)
+    private var reportSafeInsets: (Insets) -> Unit = {}
+    private val fullscreenContent = ReplyReportFullscreenContent(body) { reportSafeInsets(it) }
+    fun bindReportSafeInsets(apply: (Insets) -> Unit) { reportSafeInsets = apply }
     var reportUsesDarkBackground = theme.dark
         private set
     private var reportBackground = theme.dialogSurface
@@ -87,9 +89,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         val safeTop = contentPaddingTop + top
         val safeRight = contentPaddingRight + right
         val safeBottom = contentPaddingBottom + bottom
-        if (body.paddingLeft != safeLeft || body.paddingTop != safeTop || body.paddingRight != safeRight || body.paddingBottom != safeBottom) {
-            if (reportFullscreen.isFullscreen) fullscreenContent.applyInsets(Insets.of(left, top, right, bottom))
-            else body.setPadding(safeLeft, safeTop, safeRight, safeBottom)
+        if (reportFullscreen.isFullscreen) {
+            fullscreenContent.applyInsets(Insets.of(left, top, right, bottom))
+            updatePageWidth()
+        } else if (body.paddingLeft != safeLeft || body.paddingTop != safeTop || body.paddingRight != safeRight || body.paddingBottom != safeBottom) {
+            body.setPadding(safeLeft, safeTop, safeRight, safeBottom)
             updatePageWidth()
         }
     }

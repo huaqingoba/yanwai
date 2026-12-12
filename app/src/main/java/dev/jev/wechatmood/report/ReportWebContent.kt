@@ -31,9 +31,9 @@ internal object ReportWebContent {
     fun intercept(url: String, mainFrame: Boolean): WebResourceResponse? =
         if (isAllowed(url, mainFrame)) null else rejected(403, "Forbidden")
 
-    fun load(view: WebView, html: String) {
+    fun load(view: WebView, html: String, safeArea: ReportWebSafeArea) {
         MoodLog.i("REPORT_WEB_LOAD chars=${html.length} base=about:blank")
-        view.loadDataWithBaseURL(BASE_URL, html, "text/html", "UTF-8", null)
+        view.loadDataWithBaseURL(BASE_URL, safeArea.prepare(html), "text/html", "UTF-8", null)
     }
 
     fun client(onFinished: (WebView) -> Unit, onFailure: (WebView) -> Unit): WebViewClient = object : WebViewClient() {

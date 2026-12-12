@@ -174,7 +174,7 @@ class ReplyReportFullscreenTest {
         }
     }
 
-    @Test fun safePaddingUsesStatusNavigationAndCutoutInsetsWithoutAccumulatingAcrossRotation() {
+    @Test fun htmlPaddingUsesStatusNavigationAndCutoutInsetsWithoutNativeVerticalPaddingOrAccumulation() {
         val h = ReportFullscreenHarness()
         val original = h.content.background
         val originalColor = original?.color
@@ -184,26 +184,31 @@ class ReplyReportFullscreenTest {
         assertEquals(h.background, h.content.background?.color)
         assertFalse(h.content.fitsSystemWindows)
         assertFalse(h.content.clipToOutline)
+        assertEquals(listOf(48, 0, 48, 0), with(h.reader) { listOf(paddingLeft, paddingTop, paddingRight, paddingBottom) })
         val portrait = FullscreenInsetsCompat(mapOf(
             1 to FullscreenInsets(0, 96, 0, 0), 2 to FullscreenInsets(0, 0, 0, 72),
             128 to FullscreenInsets(0, 120, 0, 0), 32 to FullscreenInsets(0, 0, 0, 80)))
         repeat(10) {
             assertEquals(FullscreenInsets(0, 120, 0, 80), h.applyInsets(portrait))
-            assertEquals(listOf(20, 136, 20, 96), padding(h))
+            assertEquals(listOf(20, 0, 20, 0), padding(h))
+            assertHtmlInsets(h, 120, 80)
         }
         val landscape = FullscreenInsetsCompat(mapOf(
             1 to FullscreenInsets(0, 48, 0, 0), 2 to FullscreenInsets(0, 0, 72, 0),
             128 to FullscreenInsets(120, 0, 0, 0)))
         h.applyInsets(landscape)
-        assertEquals(listOf(140, 64, 92, 16), padding(h))
+        assertEquals(listOf(140, 0, 92, 0), padding(h))
+        assertHtmlInsets(h, 48, 0)
         h.applyInsets(FullscreenInsetsCompat(emptyMap()))
-        assertEquals(listOf(20, 16, 20, 16), padding(h))
+        assertEquals(listOf(20, 0, 20, 0), padding(h))
+        assertHtmlInsets(h, 0, 0)
         h.restore()
         assertSame(original, h.content.background)
         assertEquals(originalColor, h.content.background?.color)
         assertTrue(h.content.fitsSystemWindows)
         assertTrue(h.content.clipToOutline)
         assertEquals(listOf(20, 112, 20, 88), padding(h))
+        assertEquals(listOf(48, 36, 48, 36), with(h.reader) { listOf(paddingLeft, paddingTop, paddingRight, paddingBottom) })
         h.applyInsets(portrait)
         assertEquals(listOf(20, 112, 20, 88), padding(h))
     }
@@ -216,7 +221,8 @@ class ReplyReportFullscreenTest {
             8 to FullscreenInsets(0, 0, 0, 800), 128 to FullscreenInsets(40, 120, 0, 0)), hiddenTypes = 3)
         assertEquals(FullscreenInsets(40, 140, 60, 800),
             h.applyInsets(insets, FullscreenInsets(0, 140, 60, 24)))
-        assertEquals(listOf(60, 156, 80, 816), padding(h))
+        assertEquals(listOf(60, 0, 80, 0), padding(h))
+        assertHtmlInsets(h, 140, 800)
         assertEquals(listOf(135), insets.ignoringVisibility)
         h.restore()
     }
@@ -390,9 +396,12 @@ class ReplyReportFullscreenTest {
         val view = source("ReplyDrawerView")
         assertTrue(view.contains("skin == ReportSkin.WRAPPED || theme.dark"))
         assertTrue(view.contains("if (fullscreen) fullscreenContent.enter(reportBackground) else fullscreenContent.restore()"))
+        assertTrue(view.contains("ReplyReportFullscreenContent(body) { reportSafeInsets(it) }"))
+        assertTrue(source("ReplyDrawerReportNavigation").contains("bindReportSafeInsets(reportHistory::setSafeInsets)"))
         assertTrue(source("ReplyDrawerReportNavigation").contains("detailPresentation = ::setReportPresentation"))
         val history = File("src/main/java/dev/jev/wechatmood/report/ReportHistoryDialog.kt").readText()
         assertTrue(history.contains("onDetailPresentation(selected, background)"))
+        assertTrue(history.contains("htmlSafeArea.applyInsets(safe.top, safe.bottom)"))
         val app = File("src/main/java/dev/jev/wechatmood/ui/ReportViewActivity.kt").readText()
         val binding = app.substringAfter("private fun bindFullscreen()").substringBefore("private fun updateSaveActions()")
         assertTrue(binding.contains("displayedSkin == ReportSkin.WRAPPED ||"))
@@ -401,6 +410,61 @@ class ReplyReportFullscreenTest {
         assertTrue(binding.contains("fullscreenWindow.restore()"))
         assertTrue(binding.contains("fullscreenContent.restore()"))
         assertTrue(binding.contains("ReplyReportFullscreenInsets.resolve(insets)"))
+        assertTrue(binding.contains("ReplyReportFullscreenContent(binding.root, binding.contentArea)"))
+        assertTrue(binding.contains("htmlSafeArea.applyInsets(safe.top, safe.bottom)"))
+    }
+
+    @Test fun exitingBeforePageFinishedClearsHtmlInsetsAndRepeatedSessionsRestoreEveryNativePadding() {
+        val h = ReportFullscreenHarness()
+        val insets = FullscreenInsetsCompat(mapOf(1 to FullscreenInsets(0, 130, 0, 0),
+            2 to FullscreenInsets(0, 0, 0, 72)))
+        repeat(20) {
+            h.click()
+            h.applyInsets(insets)
+            val html = h.prepareHtml("<html><head></head><body><header class=\"hero\"></header></body></html>")
+            assertTrue(html.contains("data-report-safe-area"))
+            assertTrue(html.contains("'wrapped'"))
+            h.pageFinished()
+            assertHtmlInsets(h, 130, 72)
+            h.back()
+            h.pageFinished()
+            assertHtmlInsets(h, 0, 0)
+            assertEquals(listOf(20, 16, 20, 16), padding(h))
+            assertEquals(36, h.reader.paddingTop)
+            assertEquals(36, h.reader.paddingBottom)
+            h.applyInsets(insets)
+            h.pageFinished()
+            assertHtmlInsets(h, 0, 0)
+        }
+    }
+
+    @Test fun skinReloadReusesLatestInsetsAndZeroInsetsDropTheFullscreenCssOverrides() {
+        val h = ReportFullscreenHarness()
+        h.click()
+        h.applyInsets(FullscreenInsetsCompat(mapOf(128 to FullscreenInsets(0, 140, 0, 0),
+            32 to FullscreenInsets(0, 0, 0, 96))))
+        val wrapped = h.prepareHtml("<html><head></head><body><header class=\"hero\"></header></body></html>")
+        assertTrue(wrapped.indexOf("<style>") < wrapped.indexOf("</head>"))
+        assertTrue(wrapped.indexOf("<script>") < wrapped.indexOf("</head>"))
+        h.pageFinished()
+        assertTrue(h.web.scripts.last().contains("'wrapped'"))
+        assertHtmlInsets(h, 140, 96)
+        h.prepareHtml("<html><head></head><body><main></main></body></html>")
+        h.pageFinished()
+        assertTrue(h.web.scripts.last().contains("'classic'"))
+        assertHtmlInsets(h, 140, 96)
+        h.restore()
+        h.pageFinished()
+        assertHtmlInsets(h, 0, 0)
+        assertTrue(h.web.scripts.last().contains("else root.removeAttribute('data-report-safe-area')"))
+    }
+
+    private fun assertHtmlInsets(h: ReportFullscreenHarness, top: Int, bottom: Int) {
+        assertEquals(0, h.web.paddingTop)
+        assertEquals(0, h.web.paddingBottom)
+        val script = h.web.scripts.last()
+        assertTrue(script, script.contains("'--report-safe-top', ($top / scale)"))
+        assertTrue(script, script.contains("'--report-safe-bottom', ($bottom / scale)"))
     }
 
     private fun padding(h: ReportFullscreenHarness) = with(h.content) { listOf(paddingLeft, paddingTop, paddingRight, paddingBottom) }

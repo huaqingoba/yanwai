@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.graphics.Insets
 import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.xposed.WebViewPackageIdHook
@@ -51,6 +52,8 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     private var refresh: Job? = null
     private var pageJob: Job? = null
     private var web: WebView? = null
+    private val htmlSafeArea = ReportWebSafeArea { web }
+    fun setSafeInsets(safe: Insets) { htmlSafeArea.applyInsets(safe.top, safe.bottom) }
     private var imageCapture: ReportImageCapture? = null
     private var pageId: ReportId? = null
     private var markLoadedPage: () -> Unit = {}
@@ -255,6 +258,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         currentWeb.webViewClient = ReportWebContent.client(
             onFinished = {
                 if (web === currentWeb) {
+                    htmlSafeArea.onPageFinished()
                     capture.onPageFinished()
                     readState.finish(success = true)
                     markLoadedPage()
@@ -338,7 +342,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                     regenerate.visibility = View.GONE
                     currentWeb.visibility = View.VISIBLE
                     capture.beginLoad()
-                    ReportWebContent.load(currentWeb, html)
+                    ReportWebContent.load(currentWeb, html, htmlSafeArea)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     MoodLog.e("REPORT_READ_FAILED stage=page id=${report.id.stamp}", e)

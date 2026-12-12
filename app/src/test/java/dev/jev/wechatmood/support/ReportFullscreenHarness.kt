@@ -14,7 +14,7 @@ internal class ReportFullscreenHarness(var dark: Boolean = false, sdk: Int = 35,
     val headers = List(5) { FullscreenView() }
     var toolbar = FullscreenView()
         private set
-    val web = FullscreenView()
+    val web = FullscreenWebView()
     val window = FullscreenWindow()
     var action = FullscreenText()
         private set
@@ -27,12 +27,15 @@ internal class ReportFullscreenHarness(var dark: Boolean = false, sdk: Int = 35,
         fitsSystemWindows = true
         clipToOutline = true
     }
+    val reader = FullscreenView().apply { setPadding(48, 36, 48, 36) }
     var background = 0xff0a0a0f.toInt()
     private val loader = object : ClassLoader(ReportFullscreenHarness::class.java.classLoader) {
         private val replacements = mapOf(
             "android/view/View" to FullscreenView::class.java,
             ("android/view/View" + '$' + "OnClickListener") to FullscreenClick::class.java,
             "android/widget/TextView" to FullscreenText::class.java,
+            "android/webkit/WebView" to FullscreenWebView::class.java,
+            "android/webkit/ValueCallback" to FullscreenValueCallback::class.java,
             "android/view/Window" to FullscreenWindow::class.java,
             "android/view/KeyEvent" to FullscreenKeyEvent::class.java,
             "android/graphics/drawable/Drawable" to FullscreenDrawable::class.java,
@@ -49,7 +52,8 @@ internal class ReportFullscreenHarness(var dark: Boolean = false, sdk: Int = 35,
         ).mapValues { it.value.name.replace('.', '/') }
 
         override fun loadClass(name: String, resolve: Boolean): Class<*> = synchronized(this) {
-            if (!name.startsWith("dev.jev.wechatmood.hook.ReplyReportFullscreen")) return super.loadClass(name, resolve)
+            if (!name.startsWith("dev.jev.wechatmood.hook.ReplyReportFullscreen") &&
+                !name.startsWith("dev.jev.wechatmood.report.ReportWebSafeArea")) return super.loadClass(name, resolve)
             val type = findLoadedClass(name) ?: run {
                 val bytes = requireNotNull(parent.getResourceAsStream(name.replace('.', '/') + ".class")).use { it.readBytes() }
                 val writer = ClassWriter(0)
@@ -65,8 +69,11 @@ internal class ReportFullscreenHarness(var dark: Boolean = false, sdk: Int = 35,
     }
     private val policy = loader.loadClass("dev.jev.wechatmood.hook.ReplyReportFullscreenWindow")
         .declaredConstructors.single().newInstance(window, normalDecorFits)
+    private val htmlPolicy = loader.loadClass("dev.jev.wechatmood.report.ReportWebSafeArea")
+        .declaredConstructors.single().newInstance({ web })
     private val contentPolicy = loader.loadClass("dev.jev.wechatmood.hook.ReplyReportFullscreenContent")
-        .declaredConstructors.single().newInstance(content)
+        .declaredConstructors.single { it.parameterCount == 3 }.newInstance(content, reader,
+            { safe: FullscreenInsets -> invoke(htmlPolicy, "applyInsets", safe.top, safe.bottom); Unit })
     private val type = loader.loadClass("dev.jev.wechatmood.hook.ReplyReportFullscreen")
     private val state: Any
 
@@ -103,6 +110,8 @@ internal class ReportFullscreenHarness(var dark: Boolean = false, sdk: Int = 35,
     fun release() { restore(); invoke(state, "unbindAction") }
     fun close() { invoke(state, "close") }
     fun refreshSkin() { invoke(contentPolicy, "enter", background); invoke(policy, "enter", dark) }
+    fun prepareHtml(html: String) = invoke(htmlPolicy, "prepare", html) as String
+    fun pageFinished() { invoke(htmlPolicy, "onPageFinished") }
     fun applyInsets(insets: FullscreenInsetsCompat, fallback: FullscreenInsets = FullscreenInsets.NONE): FullscreenInsets {
         val type = loader.loadClass("dev.jev.wechatmood.hook.ReplyReportFullscreenInsets")
         val safe = invoke(requireNotNull(type.getField("INSTANCE").get(null)), "resolve", insets, fallback) as FullscreenInsets
@@ -152,6 +161,11 @@ open class FullscreenView {
 open class FullscreenDrawable(var color: Int)
 class FullscreenColorDrawable(color: Int) : FullscreenDrawable(color)
 class FullscreenText : FullscreenView() { var text: CharSequence = "" }
+fun interface FullscreenValueCallback { fun onReceiveValue(value: String?) }
+class FullscreenWebView : FullscreenView() {
+    val scripts = mutableListOf<String>()
+    fun evaluateJavascript(script: String, callback: FullscreenValueCallback?) { scripts += script }
+}
 class FullscreenKeyEvent(val action: Int, val isCanceled: Boolean = false)
 fun interface FullscreenBackCallback { fun onBackInvoked() }
 interface FullscreenBackDispatcherApi {

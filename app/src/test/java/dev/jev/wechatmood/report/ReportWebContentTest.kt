@@ -75,7 +75,7 @@ class ReportWebContentTest {
             assertFalse(source.contains("addJavascriptInterface"))
         }
         val policy = File("src/main/java/dev/jev/wechatmood/report/ReportWebContent.kt").readText()
-        assertTrue(policy.contains("loadDataWithBaseURL(BASE_URL, html, \"text/html\", \"UTF-8\", null)"))
+        assertTrue(policy.contains("loadDataWithBaseURL(BASE_URL, safeArea.prepare(html), \"text/html\", \"UTF-8\", null)"))
         assertTrue(policy.contains("intercept(request.url.toString(), request.isForMainFrame)"))
         val interception = policy.substringAfter("fun intercept(").substringBefore("fun load(")
         assertFalse(interception.contains("Context") || interception.contains("assets") || interception.contains("404"))

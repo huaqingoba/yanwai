@@ -45,6 +45,7 @@ import dev.jev.wechatmood.report.ReportSaveFormat
 import dev.jev.wechatmood.report.ReportSkin
 import dev.jev.wechatmood.report.ReportSkinSettings
 import dev.jev.wechatmood.report.ReportWebContent
+import dev.jev.wechatmood.report.ReportWebSafeArea
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +64,7 @@ class ReportViewActivity : AppCompatActivity() {
     private val download by viewModels<ReportDownloadModel>()
     private var reportId: ReportId? = null
     private var web: WebView? = null
+    private val htmlSafeArea = ReportWebSafeArea { web }
     private var pageJob: Job? = null
     private var skinPicker: AlertDialog? = null
     private var savePicker: AlertDialog? = null
@@ -134,7 +136,9 @@ class ReportViewActivity : AppCompatActivity() {
 
     private fun bindFullscreen() {
         fullscreenWindow = ReplyReportFullscreenWindow(window, normalDecorFitsSystemWindows = false)
-        fullscreenContent = ReplyReportFullscreenContent(binding.root)
+        fullscreenContent = ReplyReportFullscreenContent(binding.root, binding.contentArea) { safe ->
+            htmlSafeArea.applyInsets(safe.top, safe.bottom)
+        }
         reportFullscreen = ReplyReportFullscreen(emptyList(),
             { web?.visibility == View.VISIBLE && imageCapture?.isReady == true && !loadingReport && !readFailed },
             { fullscreen ->
@@ -310,7 +314,7 @@ class ReportViewActivity : AppCompatActivity() {
             viewer.visibility = View.VISIBLE
             binding.status.visibility = View.GONE
             imageCapture?.beginLoad()
-            ReportWebContent.load(viewer, html)
+            ReportWebContent.load(viewer, html, htmlSafeArea)
             return
         }
         MoodLog.i("REPORT_WEBVIEW_CREATE stage=before host=app id=${id.stamp}")
@@ -342,6 +346,7 @@ class ReportViewActivity : AppCompatActivity() {
         viewer.webViewClient = ReportWebContent.client(
             onFinished = { view ->
                 if (view === web && view.visibility == View.VISIBLE && !isFinishing && !isDestroyed) {
+                    htmlSafeArea.onPageFinished()
                     imageCapture?.onPageFinished()
                     val app = applicationContext
                     CoroutineScope(Dispatchers.IO).launch { ReportJobs.markRead(app, id) }
@@ -358,7 +363,7 @@ class ReportViewActivity : AppCompatActivity() {
         binding.contentArea.addView(viewer, 0, FrameLayout.LayoutParams(-1, -1))
         binding.status.visibility = View.GONE
         imageCapture?.beginLoad()
-        ReportWebContent.load(viewer, html)
+        ReportWebContent.load(viewer, html, htmlSafeArea)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

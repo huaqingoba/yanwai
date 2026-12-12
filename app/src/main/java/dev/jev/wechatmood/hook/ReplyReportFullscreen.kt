@@ -124,36 +124,46 @@ internal object ReplyReportFullscreenInsets {
     }
 }
 
-/** Preserve authored spacing separately from the normal reader's already-applied insets. */
-internal class ReplyReportFullscreenContent(private val view: View) {
+/** Keep vertical safe space in HTML while preserving the reader's existing horizontal spacing. */
+internal class ReplyReportFullscreenContent(
+    private val view: View,
+    private val reader: View? = null,
+    private val applyHtmlInsets: (Insets) -> Unit,
+) {
     private data class Snapshot(val background: Drawable?, val padding: Insets,
-        val fitsSystemWindows: Boolean, val clipToOutline: Boolean)
-    private fun padding() = Insets.of(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom)
-    private val authoredPadding = padding()
+        val fitsSystemWindows: Boolean, val clipToOutline: Boolean, val readerPadding: Insets?)
+    private fun padding(target: View) = Insets.of(target.paddingLeft, target.paddingTop, target.paddingRight, target.paddingBottom)
+    private val authoredPadding = padding(view)
     private var snapshot: Snapshot? = null
 
     fun enter(background: Int) {
-        if (snapshot == null) snapshot = Snapshot(view.background, padding(), view.fitsSystemWindows, view.clipToOutline)
-        // Prevent the platform from replacing our safe padding or clipping the bar background.
+        if (snapshot == null) snapshot = Snapshot(view.background, padding(view), view.fitsSystemWindows, view.clipToOutline,
+            reader?.let(::padding))
+        // The document, including its gradient, must start at the top of the window.
         view.fitsSystemWindows = false
         view.clipToOutline = false
+        view.setPadding(view.paddingLeft, 0, view.paddingRight, 0)
+        reader?.setPadding(reader.paddingLeft, 0, reader.paddingRight, 0)
         // setBackgroundColor can mutate the saved ColorDrawable in place.
         view.background = ColorDrawable(background)
     }
 
     fun applyInsets(safe: Insets) {
         if (snapshot == null) return
-        view.setPadding(authoredPadding.left + safe.left, authoredPadding.top + safe.top,
-            authoredPadding.right + safe.right, authoredPadding.bottom + safe.bottom)
+        view.setPadding(authoredPadding.left + safe.left, 0, authoredPadding.right + safe.right, 0)
+        applyHtmlInsets(safe)
     }
 
     fun restore() {
         val saved = snapshot ?: return
-        snapshot = null
-        view.background = saved.background
-        view.fitsSystemWindows = saved.fitsSystemWindows
-        view.clipToOutline = saved.clipToOutline
-        view.setPadding(saved.padding.left, saved.padding.top, saved.padding.right, saved.padding.bottom)
+        try { applyHtmlInsets(Insets.NONE) } finally {
+            snapshot = null
+            view.background = saved.background
+            view.fitsSystemWindows = saved.fitsSystemWindows
+            view.clipToOutline = saved.clipToOutline
+            view.setPadding(saved.padding.left, saved.padding.top, saved.padding.right, saved.padding.bottom)
+            saved.readerPadding?.let { reader?.setPadding(it.left, it.top, it.right, it.bottom) }
+        }
     }
 }
 
