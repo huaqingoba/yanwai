@@ -23,11 +23,11 @@
             android:paddingEnd="8dp"
             android:background="@color/page_background">
 
-            <androidx.appcompat.widget.AppCompatButton
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/back"
-                style="@style/Yanwai.ReportAction"
+                style="@style/Yanwai.Button.Text"
+                android:layout_width="wrap_content"
                 android:minWidth="48dp"
-                android:minHeight="48dp"
                 android:maxWidth="96dp"
                 android:singleLine="true"
                 android:ellipsize="end"
@@ -48,33 +48,36 @@
                 android:text="关系报告"
                 android:textColor="@color/text_primary" />
 
-            <androidx.appcompat.widget.AppCompatButton
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/skin"
-                style="@style/Yanwai.ReportAction"
+                style="@style/Yanwai.Button.Text"
+                android:layout_width="wrap_content"
+                android:layout_marginStart="6dp"
                 android:minWidth="48dp"
-                android:minHeight="48dp"
                 android:maxWidth="72dp"
                 android:singleLine="true"
                 android:ellipsize="end"
                 android:text="样式"
                 android:visibility="gone" />
 
-            <androidx.appcompat.widget.AppCompatButton
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/fullscreen"
-                style="@style/Yanwai.ReportAction"
+                style="@style/Yanwai.Button.Text"
+                android:layout_width="wrap_content"
+                android:layout_marginStart="6dp"
                 android:minWidth="48dp"
-                android:minHeight="48dp"
                 android:maxWidth="112dp"
                 android:singleLine="true"
                 android:ellipsize="end"
                 android:text="全屏"
                 android:visibility="gone" />
 
-            <androidx.appcompat.widget.AppCompatButton
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/save"
-                style="@style/Yanwai.ReportAction"
+                style="@style/Yanwai.Button"
+                android:layout_width="wrap_content"
+                android:layout_marginStart="6dp"
                 android:minWidth="48dp"
-                android:minHeight="48dp"
                 android:maxWidth="144dp"
                 android:singleLine="true"
                 android:ellipsize="end"

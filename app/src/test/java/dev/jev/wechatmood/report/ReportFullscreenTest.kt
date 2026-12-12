@@ -135,16 +135,17 @@ class ReportFullscreenTest {
         val heading = dialog.substringAfter("val heading = LinearLayout(activity)").substringBefore("detailToolbar = heading")
         val actions = listOf("back", "title", "skin", "fullscreen", "save")
         assertEquals(actions, Regex("addView\\((\\w+),").findAll(heading).map { it.groupValues[1] }.toList())
-        for (action in actions - "title") assertTrue(heading.contains("addView($action, LinearLayout.LayoutParams(-2, theme.dp(48)))"))
-        val configure = dialog.substringAfter("private fun detailAction(").substringBefore("private fun enterFullscreen()")
-        assertTrue(configure.contains("minHeight = theme.dp(48)"))
+        for (action in actions - "title") assertTrue(heading.contains("addView($action, LinearLayout.LayoutParams(-2, -2)"))
+        val configure = dialog.substringAfter("private fun detailAction(").substringBefore("private fun addFailureHeading()")
+        assertTrue(configure.contains("theme.action(label, primary = primary, onClick = click)"))
         assertTrue(configure.contains("minimumWidth = theme.dp(48)"))
         assertTrue(configure.contains("setSingleLine(true)"))
-        assertTrue(configure.contains("quiet = true"))
-        assertTrue(dialog.contains("detailLabels = listOf(back, title, skin, fullscreen, save, loading, regenerate)"))
+        assertFalse(configure.contains("quiet = true"))
+        assertFalse(configure.contains("textSize =") || configure.contains("setPadding(") || configure.contains("minHeight ="))
+        assertTrue(dialog.contains("detailLabels = listOf(loading)"))
         assertTrue(dialog.contains("HorizontalScrollView(activity)"))
         assertTrue(dialog.contains("isFillViewport = true"))
-        assertTrue(dialog.contains("detailAction(\"保存到下载\")"))
+        assertTrue(dialog.contains("detailAction(\"保存到下载\", primary = true)"))
     }
 
     @Test fun readAndWebViewFailuresRetainTheirReturnActionWithNoFullscreenWindow() {
@@ -157,8 +158,8 @@ class ReportFullscreenTest {
             assertTrue(failure.contains("addFailureHeading()"))
         }
         val heading = dialog.substringAfter("private fun addFailureHeading()").substringBefore("private fun enterFullscreen()")
-        assertTrue(heading.contains("detailAction(\"‹ 返回\", onBack)"))
-        assertTrue(heading.contains("theme.dp(48)"))
+        assertTrue(heading.contains("detailAction(\"‹ 返回\", click = onBack)"))
+        assertTrue(heading.contains("LinearLayout.LayoutParams(-2, -2)"))
     }
 
     private fun source(path: String) = File("src/main/java/dev/jev/wechatmood/$path").readText()

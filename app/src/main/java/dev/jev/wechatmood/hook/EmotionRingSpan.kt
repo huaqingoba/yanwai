@@ -20,7 +20,6 @@ class EmotionRingSpan(private var emotion: EmotionIndicator, private val density
     private val labelMetrics = Paint.FontMetrics()
     private val numberMetrics = Paint.FontMetrics()
     private var diameter = 0f
-    private val stroke = 2f * density
     private var labelWidth = 0f
     private var stacked = false
     private var chipWidth = 0f
@@ -31,15 +30,16 @@ class EmotionRingSpan(private var emotion: EmotionIndicator, private val density
         emotion = value
     }
     private fun prepare(paint: Paint) {
-        // The card supplies its scaled 13sp body paint: inherit both its primary ink and fontScale.
-        // Keep an intrinsic minimum width rather than making narrow rows shrink their text.
-        val textSize = max(12f * density, paint.textSize)
         label.set(paint)
-        label.textSize = textSize
+        label.textSize *= 0.8f; label.color = emotion.color
         labelWidth = label.measureText(emotion.label)
+        if (labelWidth > maxWidth) {
+            label.textSize *= maxWidth / labelWidth
+            labelWidth = label.measureText(emotion.label)
+        }
         number.set(paint)
-        number.textSize = textSize
-        diameter = max(24f * density, number.measureText("100%") + 2 * stroke + 2f * density)
+        number.textSize *= 0.65f
+        diameter = max(24f * density, number.measureText("100%") + 6f * density).coerceAtMost(maxWidth)
         stacked = diameter + 3f * density + labelWidth > maxWidth
         chipWidth = if (stacked) max(diameter, labelWidth) else diameter + 3f * density + labelWidth
         paint.getFontMetrics(baseMetrics)
@@ -64,6 +64,7 @@ class EmotionRingSpan(private var emotion: EmotionIndicator, private val density
         prepare(paint)
         val centerY = y + (baseMetrics.ascent + baseMetrics.descent) / 2f - extraHeight / 2f
         val centerX = x + if (stacked) chipWidth / 2f else diameter / 2f
+        val stroke = (2f * density).coerceAtMost(diameter / 4)
         rect.set(centerX - diameter / 2 + stroke / 2, centerY - diameter / 2 + stroke / 2,
             centerX + diameter / 2 - stroke / 2, centerY + diameter / 2 - stroke / 2)
         ring.style = Paint.Style.STROKE; ring.strokeWidth = stroke; ring.color = 0x446E7B89
@@ -71,6 +72,8 @@ class EmotionRingSpan(private var emotion: EmotionIndicator, private val density
         ring.color = emotion.color
         // Display weight (including qualitative priors), never elapsed analysis progress.
         if (emotion.probability > 0) canvas.drawArc(rect, -90f, (emotion.probability * 360).toFloat(), false, ring)
+        val numberWidth = number.measureText("100%")
+        if (numberWidth > diameter - 2 * stroke) number.textSize *= (diameter - 2 * stroke) / numberWidth
         number.getFontMetrics(numberMetrics)
         canvas.drawText(emotion.percent, centerX - number.measureText(emotion.percent) / 2,
             centerY - (numberMetrics.ascent + numberMetrics.descent) / 2, number)

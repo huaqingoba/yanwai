@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.report
 
 import dev.jev.wechatmood.ui.reportReaderHtml
+import dev.jev.wechatmood.support.SettingsResources
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -32,10 +33,12 @@ class ReportNavigationTest {
     }
 
     @Test fun narrowBarsAndLargeFontsKeepAllActionsOnOneLineWithFortyEightDpTargets() {
+        val page = SettingsResources("report_page", includeHidden = true)
         for (id in listOf("back", "skin", "fullscreen", "save")) {
             val action = node(id)
             assertEquals("48dp", action.getAttribute("android:minWidth"))
-            assertEquals("48dp", action.getAttribute("android:minHeight"))
+            assertTrue("$id needs a usable touch target", page.node(id).minimumHeight >= 48)
+            assertEquals("wrap_content", page.node(id).attributes["android:layout_height"])
             assertEquals("true", action.getAttribute("android:singleLine"))
             assertEquals("end", action.getAttribute("android:ellipsize"))
             assertFalse(action.hasAttribute("android:layout_weight"))
