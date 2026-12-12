@@ -48,7 +48,7 @@ class ReplyPageNavigationTest {
         val host = replyDrawerSources()
         assertTrue(host.contains("mutableMapOf<LearningTrack, ManualTidyMenu>()"))
         assertTrue(host.contains("mutableMapOf<LearningTrack, ContactEditorUi>()"))
-        assertTrue(host.contains("editor.show(track, title, button, embedded = content)"))
+        assertTrue(host.contains("editor.show(track, title, embedded = content)"))
         assertFalse(host.contains("results.addView(learningSection"))
         val tidy = source("ui/ManualTidyMenu.kt")
         val watch = tidy.substringAfter("private fun watch(").substringBefore("private fun showNotice(")
@@ -57,6 +57,32 @@ class ReplyPageNavigationTest {
         assertFalse(watch.contains("isShown"))
         val editor = source("ui/ContactEditorUi.kt")
         assertTrue(editor.contains("embedded != null && dialog?.hasChanges() == true"))
+    }
+
+    @Test fun learningPagesShowEditorsDirectlyAndKeepOnlyCaptureTidyClearAndThresholdControls() {
+        val view = source("hook/ReplyDrawerView.kt")
+        val controller = source("hook/ReplyDrawerLearningController.kt")
+        for (track in listOf("style", "profile")) {
+            val label = if (track == "style") "口吻" else "档案"
+            assertFalse(view.contains("reply_${track}_view"))
+            assertFalse(view.contains("${track}Button"))
+            assertFalse(controller.contains("${track}Button"))
+            assertTrue(view.contains("val ${track}Tidy = action(\"整理\", chevron = true)"))
+            assertTrue(view.contains("val ${track}Clear = action(\"清空\")"))
+            assertTrue(view.contains("val ${track}Threshold = thresholdButton(\"$label\")"))
+            assertTrue(view.contains("${track}Capture, ${track}Tidy, ${track}Clear, ${track}Threshold"))
+        }
+        assertFalse(view.contains("action(\"查看\")"))
+        val section = view.substringAfter("private fun learningSection(").substringBefore("val learningBodies =")
+        assertTrue(section.contains("column.addView(buttonRow(capture, tidy, clear, weighted = false))"))
+        assertTrue(section.contains("column.addView(threshold,"))
+        assertFalse(section.contains("Space(") || section.contains("view: TextView"))
+        val row = view.substringAfter("private fun buttonRow(").substringBefore("fun roleLabel()")
+        assertTrue(row.contains("else LinearLayout.LayoutParams(-2, dp(height))"))
+        assertTrue(row.contains("if (index > 0) marginStart = gap"))
+        val open = controller.substringAfter("fun open(track:").substringBefore("private fun ReplyDrawerView.bindCapture(")
+        assertTrue(open.contains("refreshLearning(track)"))
+        assertTrue(view.contains("addView(learningBodies.getValue(track), spacedRow())"))
     }
 
     @Test fun knowledgeSelectorFollowsReplyCountAndUsesGlobalTransport() {

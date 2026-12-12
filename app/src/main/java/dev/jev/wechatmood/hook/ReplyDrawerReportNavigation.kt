@@ -21,7 +21,8 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
     private val reportPanel = ReportPanel(activity, owner.talker, owner.account, drawerScope, visible)
     private val reportHistory = ReportHistoryDialog(activity, owner.talker, drawerScope,
         onDetail = { showPage(ReplyPage.DETAIL) }, latestId = { reportPanel.latestId },
-        onRegenerate = ::regenerate, onBack = { showPage(ReplyPage.HOME) }, visible = visible)
+        onRegenerate = ::regenerate, onBackToList = { showPage(ReplyPage.HISTORY) },
+        onBackHome = { showPage(ReplyPage.HOME) }, visible = visible)
     private fun regenerate(message: String) {
         reportHistory.exitFullscreen()
         reportPanel.readFailed(message)
@@ -34,7 +35,7 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
     fun mountPages(drawer: ReplyDrawerView, prefs: SharedPreferences) = with(drawer) {
         pageHost.addPage(ReplyPage.REPORT, secondaryPage("报告", reportPanel.content(
             ReportRangeDialog.savedRange(prefs), ::reportRange, { handle(ReplyDrawerReportEvent.LATEST) })))
-        pageHost.addPage(ReplyPage.HISTORY, secondaryPage("历史", reportHistory.content, scrolling = false))
+        pageHost.addPage(ReplyPage.HISTORY, reportHistory.content)
         pageHost.addPage(ReplyPage.DETAIL, reportHistory.detail)
     }
     fun handle(event: ReplyDrawerReportEvent) {

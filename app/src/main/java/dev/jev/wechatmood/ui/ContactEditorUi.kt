@@ -36,7 +36,7 @@ internal class ContactEditorUi(
     private var readRevision = 0L
 
     /** The same editor can live inside a retained drawer page instead of a dialog. */
-    fun show(track: LearningTrack, title: String, button: TextView? = null, embedded: LinearLayout? = null) {
+    fun show(track: LearningTrack, title: String, embedded: LinearLayout? = null) {
         if (embedded != null && dialog?.hasChanges() == true) return
         reading?.cancel()
         val revision = ++readRevision
@@ -46,20 +46,23 @@ internal class ContactEditorUi(
                 ContactReadReply(data.getBoolean("enabled", true),
                     data.getString(if (track == LearningTrack.STYLE) "style" else "facts"), data.getString("unconfirmed") ?: "[]")
             }
-        }, ownsDrawer = { current() && revision == readRevision }, setEnabled = { enabled ->
-            button?.isEnabled = enabled
-            if (!enabled) {
-                button?.text = "查看"
-                button?.contentDescription = "查看${label}"
-            }
-        }) { result ->
+        }, ownsDrawer = { current() && revision == readRevision }) { result ->
             // A refresh must not replace text typed while its Binder read was in flight.
             if (embedded != null && dialog?.hasChanges() == true) return@readContactEditor
-            fun editor() = Editor(title, embedded, { show(track, title, button, embedded) }).also { dialog = it }
-            fun problem(message: String) {
+            fun editor() = Editor(title, embedded, { show(track, title, embedded) }).also { dialog = it }
+            fun problem(message: String, canRetry: Boolean = false) {
                 if (embedded != null && dialog == null) {
                     embedded.removeAllViews()
-                    embedded.addView(AppDialog(activity).theme.label(message, 13f))
+                    val theme = AppDialog(activity).theme
+                    embedded.addView(theme.label(message, 13f))
+                    if (canRetry) {
+                        val retry = theme.action("重试") {}
+                        retry.setOnClickListener {
+                            retry.isEnabled = false
+                            show(track, title, embedded)
+                        }
+                        embedded.addView(retry)
+                    }
                 }
                 toast(message)
             }
@@ -69,9 +72,7 @@ internal class ContactEditorUi(
                 ContactRead.Problem.DISABLED -> problem("请先打开「口吻与档案」总开关")
                 ContactRead.Problem.CONNECTION, ContactRead.Problem.FORMAT -> {
                     val message = if (result == ContactRead.Problem.FORMAT) "${label}数据格式错误" else "${label}暂时不可读，设置服务连接失败"
-                    button?.text = "重试"
-                    button?.contentDescription = "${message}，点按重试"
-                    problem("${message}，请点「${button?.text ?: "查看"}」重试")
+                    problem(message, canRetry = true)
                 }
             }
         }

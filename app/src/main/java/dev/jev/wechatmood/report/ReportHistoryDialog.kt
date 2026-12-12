@@ -30,11 +30,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** List and detail normally remain drawer children; fullscreen temporarily hosts the same detail. */
+/**
+ * List and detail normally remain drawer children; fullscreen temporarily hosts the same detail.
+ * @param onBackToList returns from normal or failed detail to the retained history list.
+ * @param onBackHome returns from the history list to the drawer home.
+ */
 internal class ReportHistoryDialog(private val activity: Activity, private val talker: String,
     parent: CoroutineScope, private val onDetail: () -> Unit,
     private val latestId: () -> ReportId? = { null }, private val onRegenerate: (String) -> Unit = {},
-    private val onBack: () -> Unit = {},
+    private val onBackToList: () -> Unit,
+    private val onBackHome: () -> Unit,
     private val visible: () -> Boolean) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
     private val style = AppDialog(activity)
@@ -66,7 +71,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         override fun onChange(selfChange: Boolean) { scope.launch { reload() } }
     }
 
-    val content = LinearLayout(activity).apply {
+    private val listContent = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         val filters = LinearLayout(activity)
         listOf(local, everyone, theme.action("刷新") { reload() }).forEachIndexed { index, button ->
@@ -94,6 +99,19 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         }
         list.emptyView = status
         addView(area, LinearLayout.LayoutParams(-1, theme.dp(320), 1f).apply { topMargin = theme.dp(6) })
+    }
+
+    val content = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(theme.action("‹ 返回", quiet = true, onClick = onBackHome).apply {
+                textSize = 13f; minHeight = theme.dp(38); contentDescription = "返回主页"
+            }, LinearLayout.LayoutParams(-2, theme.dp(38)))
+            addView(theme.label("历史", 14f, bold = true),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = theme.dp(6) })
+        })
+        addView(listContent, LinearLayout.LayoutParams(-1, -2, 1f).apply { topMargin = theme.dp(6) })
     }
 
     fun show() {
@@ -195,10 +213,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         MoodLog.i("REPORT_WEBVIEW_CREATE stage=after host=wechat result=ok id=${report.id.stamp}")
         val loading = theme.label("正在打开报告…", 14f)
         val regenerate = detailAction("重新生成") { onRegenerate(loading.text.toString()) }.apply { visibility = View.GONE }
-        val back = detailAction("‹ 返回") {
-            exitFullscreen()
-            onBack()
-        }
+        val back = detailAction("‹ 返回", click = ::backToList)
         val title = theme.label(report.title, 13f).apply {
             setSingleLine(true)
             ellipsize = TextUtils.TruncateAt.END
@@ -425,6 +440,11 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         fullscreenButton?.text = fullscreenState.label
     }
 
+    private fun backToList() {
+        exitFullscreen()
+        onBackToList()
+    }
+
     private fun detailAction(label: String, primary: Boolean = false, click: () -> Unit) =
         theme.action(label, primary = primary, onClick = click).apply {
             minimumWidth = theme.dp(48)
@@ -434,7 +454,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     private fun addFailureHeading() {
         detail.addView(LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(detailAction("‹ 返回", click = onBack), LinearLayout.LayoutParams(-2, -2))
+            addView(detailAction("‹ 返回", click = ::backToList), LinearLayout.LayoutParams(-2, -2))
             addView(theme.label("报告详情", 14f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
         })
     }

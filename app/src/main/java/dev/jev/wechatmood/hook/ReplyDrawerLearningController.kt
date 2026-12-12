@@ -54,11 +54,9 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
                         val running = status.getBoolean("busy")
                         if (running) learningBusy.add(track) else learningBusy.remove(track)
                         val capture = if (track == LearningTrack.STYLE) styleCapture else profileCapture
-                        val view = if (track == LearningTrack.STYLE) styleButton else profileButton
                         val clear = if (track == LearningTrack.STYLE) styleClear else profileClear
                         val threshold = if (track == LearningTrack.STYLE) styleThreshold else profileThreshold
                         capture.isEnabled = !running && track in captureReady
-                        view.isEnabled = !running
                         clear.isEnabled = !running
                         threshold.isEnabled = !running && track in thresholdReady
                         learningStatus.getValue(track).text = listOfNotNull(status.getString("status"), status.getString("notice"),
@@ -136,7 +134,7 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
         }
         request(null)
     }
-    private fun ReplyDrawerView.editContact(track: LearningTrack, title: String, button: TextView) {
+    private fun ReplyDrawerView.editContact(track: LearningTrack, title: String) {
         if (!ownsDrawer()) return
         if (owner.account.isNullOrBlank()) { toast("账号尚未确认，请重新打开面板"); return }
         val content = learningBodies.getValue(track)
@@ -148,11 +146,10 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
                 withContext(Dispatchers.IO) { memoryCall(method, args) }
             })
         }
-        editor.show(track, title, button, embedded = content)
+        editor.show(track, title, embedded = content)
     }
     private fun ReplyDrawerView.refreshLearning(track: LearningTrack) {
-        editContact(track, if (track == LearningTrack.STYLE) "我的口吻" else "用户档案",
-            if (track == LearningTrack.STYLE) styleButton else profileButton)
+        editContact(track, if (track == LearningTrack.STYLE) "我的口吻" else "用户档案")
     }
     fun isCapturing(track: LearningTrack) = captureEnabled[track] == true
     fun open(track: LearningTrack) = with(drawer) {
@@ -209,8 +206,6 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
         request(null)
     }
     fun bind() = with(drawer) {
-        styleButton.setOnClickListener { refreshLearning(LearningTrack.STYLE) }
-        profileButton.setOnClickListener { refreshLearning(LearningTrack.PROFILE) }
         styleTidy.setOnClickListener { chooseTidy(LearningTrack.STYLE, "口吻", styleTidy) }
         styleClear.setOnClickListener { wipe(LearningTrack.STYLE, "口吻") }
         profileTidy.setOnClickListener { chooseTidy(LearningTrack.PROFILE, "档案", profileTidy) }

@@ -24,10 +24,9 @@ internal fun CoroutineScope.readContactEditor(
     track: LearningTrack,
     transport: suspend () -> ContactReadReply?,
     ownsDrawer: () -> Boolean,
-    setEnabled: (Boolean) -> Unit,
     show: (ContactRead) -> Unit,
 ) = launch {
-    // A host view can disappear even while painting the error or releasing the button.
+    // A host view can disappear even while painting the error.
     fun updateCurrent(update: () -> Unit) {
         try {
             if (ownsDrawer()) update()
@@ -36,7 +35,6 @@ internal fun CoroutineScope.readContactEditor(
     }
     try {
         if (!ownsDrawer()) return@launch
-        setEnabled(false)
         val reply = transport()
         ensureActive()
         if (!ownsDrawer()) return@launch
@@ -51,5 +49,4 @@ internal fun CoroutineScope.readContactEditor(
     } catch (e: CancellationException) { throw e }
     catch (_: JSONException) { updateCurrent { show(ContactRead.Problem.FORMAT) } }
     catch (_: Exception) { updateCurrent { show(ContactRead.Problem.CONNECTION) } }
-    finally { updateCurrent { setEnabled(true) } }
 }

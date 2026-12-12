@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.Closeable
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -35,12 +36,10 @@ class ContactEditorReadTest {
         }.asCoroutineDispatcher()
         private val scope = CoroutineScope(SupervisorJob() + ui)
         @Volatile var current = true
-        val enabled = CopyOnWriteArrayList<Boolean>()
         val shown = CopyOnWriteArrayList<ContactRead>()
 
         fun click(transport: suspend () -> ContactReadReply?) = run {
-            check(enabled.lastOrNull() != false)
-            scope.readContactEditor(LearningTrack.PROFILE, transport, { current }, { enabled.add(it) }, { shown.add(it) })
+            scope.readContactEditor(LearningTrack.PROFILE, transport, { current }, { shown.add(it) })
         }
 
         override fun close() {
@@ -60,7 +59,6 @@ class ContactEditorReadTest {
             assertEquals(listOf(ContactRead.Problem.CONNECTION), drawer.shown.toList())
             drawer.click { success }.join()
             assertEquals(ContactRead.Profile(listOf(fact)), drawer.shown.last())
-            assertEquals(listOf(false, true, false, true), drawer.enabled.toList())
         }
     }
 
@@ -71,7 +69,6 @@ class ContactEditorReadTest {
                 failed.join()
                 assertFalse(failed.isCancelled)
                 assertEquals(ContactRead.Problem.FORMAT, drawer.shown.last())
-                assertEquals(true, drawer.enabled.last())
             }
             drawer.click { success }.join()
             assertEquals(ContactRead.Profile(listOf(fact)), drawer.shown.last())
@@ -85,7 +82,6 @@ class ContactEditorReadTest {
                 ContactReadReply(true, org.json.JSONArray(book.facts.values.map { it.json() }).toString())
             }.join()
             assertEquals(listOf(ContactRead.Problem.FORMAT), drawer.shown.toList())
-            assertEquals(listOf(false, true), drawer.enabled.toList())
         }
     }
 
@@ -105,7 +101,6 @@ class ContactEditorReadTest {
                 job.join()
                 assertFalse(job.isCancelled)
                 assertTrue(drawer.shown.isEmpty())
-                assertEquals(listOf(false), drawer.enabled.toList())
             }
         }
     }
@@ -117,7 +112,6 @@ class ContactEditorReadTest {
             drawer.click { null }.join()
             assertEquals(listOf(ContactRead.Profile(emptyList()), ContactRead.Problem.DISABLED,
                 ContactRead.Problem.CONNECTION), drawer.shown.toList())
-            assertEquals(true, drawer.enabled.last())
         }
     }
 
@@ -135,7 +129,20 @@ class ContactEditorReadTest {
             job.join()
             assertTrue(job.isCancelled)
             assertTrue(drawer.shown.isEmpty())
-            assertEquals(listOf(false, true), drawer.enabled.toList())
         }
+    }
+
+    @Test fun embeddedEditorNoLongerNeedsAViewButtonAndReadFailuresHaveTheirOwnRetry() {
+        val editor = File("src/main/java/dev/jev/wechatmood/ui/ContactEditorUi.kt").readText()
+        val show = editor.substringAfter("fun show(").substringBefore("fun dismiss()")
+        assertFalse(show.contains("button: TextView") || show.contains("button?.") || show.contains("\"查看\""))
+        assertTrue(show.contains("if (embedded != null && dialog?.hasChanges() == true) return"))
+        assertTrue(show.contains("if (embedded != null && dialog == null)"))
+        assertTrue(show.contains("val retry = theme.action(\"重试\")"))
+        val retry = show.substringAfter("retry.setOnClickListener {").substringBefore("embedded.addView(retry)")
+        assertTrue(retry.contains("retry.isEnabled = false"))
+        assertTrue(retry.contains("show(track, title, embedded)"))
+        assertTrue(show.contains("problem(message, canRetry = true)"))
+        assertFalse(show.contains("请点「"))
     }
 }

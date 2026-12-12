@@ -158,7 +158,7 @@ class ReportFullscreenTest {
             assertTrue(failure.contains("addFailureHeading()"))
         }
         val heading = dialog.substringAfter("private fun addFailureHeading()").substringBefore("private fun enterFullscreen()")
-        assertTrue(heading.contains("detailAction(\"‹ 返回\", click = onBack)"))
+        assertTrue(heading.contains("detailAction(\"‹ 返回\", click = ::backToList)"))
         assertTrue(heading.contains("LinearLayout.LayoutParams(-2, -2)"))
     }
 

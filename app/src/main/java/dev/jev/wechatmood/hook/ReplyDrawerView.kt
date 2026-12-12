@@ -100,14 +100,17 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
     val gap = dp(ReplyDrawerSizing.CONTROL_GAP_DP)
     private fun spacedRow(margin: Int = gap) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = margin }
-    private fun buttonRow(vararg buttons: TextView, height: Int = 38, padding: Int = 3) = LinearLayout(activity).apply {
+    private fun buttonRow(vararg buttons: TextView, height: Int = 38, padding: Int = 3,
+        weighted: Boolean = true) = LinearLayout(activity).apply {
         isBaselineAligned = false
         buttons.forEachIndexed { index, button ->
             button.textSize = 12.5f
             button.minHeight = dp(height)
             button.setSingleLine(true)
             button.setPadding(dp(padding), 0, dp(padding), 0)
-            addView(button, LinearLayout.LayoutParams(0, dp(height), 1f).apply {
+            val params = if (weighted) LinearLayout.LayoutParams(0, dp(height), 1f)
+                else LinearLayout.LayoutParams(-2, dp(height))
+            addView(button, params.apply {
                 if (index > 0) marginStart = gap
             })
         }
@@ -146,7 +149,6 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     init { results.addView(knowledgePicker, spacedRow()) }
     val styleCapture = action("读取中…").apply { isEnabled = false }
     val styleTidy = action("整理", chevron = true)
-    val styleButton = action("查看")
     val styleClear = action("清空")
     private fun thresholdButton(label: String) = action("读取中…", quiet = true).apply {
         isEnabled = false
@@ -160,22 +162,19 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val profileThreshold = thresholdButton("档案")
     val profileCapture = action("读取中…").apply { isEnabled = false }
     val profileTidy = action("整理", chevron = true)
-    val profileButton = action("查看")
     val profileClear = action("清空")
     init {
         styleCapture.tag = "reply_style_capture"
         styleTidy.tag = "reply_style_tidy"
-        styleButton.tag = "reply_style_view"
         styleClear.tag = "reply_style_clear"
         styleThreshold.tag = "reply_tidy_threshold"
         profileThreshold.tag = "reply_profile_tidy_threshold"
         profileCapture.tag = "reply_profile_capture"
         profileTidy.tag = "reply_profile_tidy"
-        profileButton.tag = "reply_profile_view"
         profileClear.tag = "reply_profile_clear"
     }
     private fun learningSection(label: String, accent: Int, fill: Int, capture: TextView, tidy: TextView,
-        view: TextView, clear: TextView, threshold: TextView) = LinearLayout(activity).apply {
+        clear: TextView, threshold: TextView) = LinearLayout(activity).apply {
         isBaselineAligned = false
         setPadding(dp(4), dp(4), dp(4), dp(4))
         background = theme.shape(fill, 12, theme.border)
@@ -183,11 +182,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(dp(30), dp(80)))
         val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(buttonRow(capture, tidy, view, clear))
+        column.addView(buttonRow(capture, tidy, clear, weighted = false))
         column.addView(threshold, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
         addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) })
         tidy.contentDescription = "整理${label}，选择对话条数"
-        view.contentDescription = "查看${label}"
         clear.contentDescription = "清空${label}"
     }
     val learningBodies = LearningTrack.entries.associateWith {
@@ -211,9 +209,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     init {
         pageHost.addPage(ReplyPage.STYLE, learningPage(LearningTrack.STYLE, "口吻",
-            learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleButton, styleClear, styleThreshold)))
+            learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleClear, styleThreshold)))
         pageHost.addPage(ReplyPage.PROFILE, learningPage(LearningTrack.PROFILE, "档案",
-            learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileButton, profileClear, profileThreshold)))
+            learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileClear, profileThreshold)))
     }
     val roleToggle = action("角色背景", quiet = true, chevron = true)
     val instructionToggle = action("本次补充", quiet = true, chevron = true)
