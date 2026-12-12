@@ -103,6 +103,7 @@ class ReportLifecycleTest {
         assertEquals(1, host.requests.size)
         assertEquals(1, host.logs.count { it.startsWith("REPORT_RUN stage=analyzing") })
         assertEquals(2, host.logs.count { it.startsWith("REPORT_RETRY") })
+        assertEquals(2, host.logs.count { it.startsWith("REPORT_FAILED stage=network_deferred") && it.contains("terminal=false") })
         assertEquals(1, host.logs.count { it.startsWith("REPORT_FAILED stage=retry_exhausted") })
         assertTrue(host.notices.isEmpty())
     }
@@ -203,5 +204,21 @@ class ReportLifecycleTest {
 
     @Test fun watchdogAllowsCompletedExecution() = runBlocking {
         assertEquals("saved", withReportProgressTimeout(remaining = { ReportLifecycle.TIMEOUT_MS }) { "saved" })
+    }
+
+    @Test fun watchdogDelayContinuesWhileExecutionIsSuspendedWaitingForCallback() = runBlocking {
+        var checks = 0
+        var cleanedUp = false
+        val error = try {
+            kotlinx.coroutines.withTimeout(5000) {
+                withReportProgressTimeout(remaining = { if (checks++ == 0) 20L else 0L }) {
+                    try { awaitCancellation() } finally { cleanedUp = true }
+                }
+            }
+            null
+        } catch (e: ReportProgressTimeout) { e }
+        assertNotNull(error)
+        assertEquals(2, checks)
+        assertTrue(cleanedUp)
     }
 }

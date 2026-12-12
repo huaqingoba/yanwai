@@ -6,12 +6,10 @@ import androidx.work.ForegroundInfo
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.memory.MemorySettings
-import dev.jev.wechatmood.reply.ReplyFailureKind
 import dev.jev.wechatmood.reply.ReplyHttpClient
 import dev.jev.wechatmood.reply.ReplyRequestFailure
 import dev.jev.wechatmood.reply.ReplySettings
 import dev.jev.wechatmood.usage.TokenUsageMonitor
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,7 +22,7 @@ import org.json.JSONObject
 import java.io.File
 
 internal enum class ReportPhase { ACTIVE, CANCELLED, FAILED }
-internal enum class ReportExecution { SUCCESS, FAILURE, RETRY }
+internal enum class ReportExecution { SUCCESS, FAILURE, RETRY, TIMEOUT }
 
 internal data class ReportRun(val id: Int, val draft: Int, val phase: ReportPhase, val talker: String,
     val contact: String, val count: Int, val destination: String, val reason: String = "", val rangeKey: String = "",
@@ -251,65 +249,62 @@ internal object ReportJobs {
     /** All I/O and HTTP calls stay in the module Worker; only a persisted checkpoint advances the deadline. */
     suspend fun execute(ctx: Context, owner: String, ticket: Int, updateForeground: suspend () -> Unit = {}): ReportExecution {
         val current = synchronized(this) { lifecycle(ctx).active(owner, ticket) }
-        val draft = work(ctx, current)
-        try {
-            withReportProgressTimeout(remaining = { synchronized(this) { lifecycle(ctx).remaining(owner, ticket) } }) {
-                if (!draft.result.isFile) {
-                    val input = draft.input.bufferedReader().use(ReportInput::readFrom)
-                    require(input.sample.talker == current.talker && input.sample.messages.size == current.count) { "报告快照与任务不一致" }
-                    MoodLog.i("REPORT_PICK_RANGE ticket=$ticket selected=${input.sample.messages.size}")
-                    val config = settings(ctx)
-                    if (current.count >= ReportAnalyzer.MIN_MESSAGES) {
-                        if (!config.isConfigured) throw ReportProblem(MISSING_SETTINGS)
-                        if (destination(config) != current.destination) throw ReportProblem("回复模型或地址已变化，请重新生成报告")
-                    }
-                    TokenUsageMonitor.init(ctx)
-                    synchronized(this) { lifecycle(ctx).analyzing(owner, ticket) }
-                    MoodLog.i("REPORT_LLM_CALL ticket=$ticket stage=generate batches=${ReportWork.batchCount(input.sample.messages.size)}")
-                    draft.generate(input, config, ReplyHttpClient(recordUsage = input.usage.recorder())) { file, json ->
-                        synchronized(this) {
-                            lifecycle(ctx).progress(owner, ticket) {
-                                ReportWork.write(file, json)
-                                MoodLog.i("REPORT_RENDER ticket=$ticket file=${file.name}")
-                            }
+        val calls = ReportLlmCalls(ticket, current.attempts, MoodLog::i)
+        return try {
+            executeReportAttempt(
+                fail = { reason, stage -> fail(ctx, owner, ticket, reason, stage) },
+                networkDeferred = { ReportJobService.networkDeferred(ctx) },
+                deferred = { synchronized(this) { lifecycle(ctx).deferred(owner, ticket) } },
+                failureReason = { error -> when (error) {
+                    is ReplyRequestFailure -> error.message ?: error.kind.guidance
+                    is ReportProblem -> requireNotNull(error.message)
+                    else -> "报告读取或写入失败，请重试"
+                } },
+                logError = { MoodLog.e("REPORT_EXECUTION_ERROR ticket=$ticket", it) }
+            ) {
+                val draft = work(ctx, current)
+                withReportProgressTimeout(remaining = { synchronized(this) { lifecycle(ctx).remaining(owner, ticket) } }) {
+                    if (!draft.result.isFile) {
+                        val input = draft.input.bufferedReader().use(ReportInput::readFrom)
+                        require(input.sample.talker == current.talker && input.sample.messages.size == current.count) { "报告快照与任务不一致" }
+                        MoodLog.i("REPORT_PICK_RANGE ticket=$ticket selected=${input.sample.messages.size}")
+                        val config = settings(ctx)
+                        if (current.count >= ReportAnalyzer.MIN_MESSAGES) {
+                            if (!config.isConfigured) throw ReportProblem(MISSING_SETTINGS)
+                            if (destination(config) != current.destination) throw ReportProblem("回复模型或地址已变化，请重新生成报告")
                         }
-                        updateForeground()
+                        TokenUsageMonitor.init(ctx)
+                        synchronized(this) { lifecycle(ctx).analyzing(owner, ticket) }
+                        MoodLog.i("REPORT_LLM_CALL ticket=$ticket stage=generate batches=${ReportWork.batchCount(input.sample.messages.size)}")
+                        draft.generate(input, config, ReplyHttpClient(recordUsage = input.usage.recorder(),
+                            observer = calls)) { file, json ->
+                            synchronized(this) {
+                                lifecycle(ctx).progress(owner, ticket) {
+                                    ReportWork.write(file, json)
+                                    MoodLog.i("REPORT_RENDER ticket=$ticket file=${file.name}")
+                                }
+                            }
+                            updateForeground()
+                        }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    synchronized(this) {
+                        lifecycle(ctx).active(owner, ticket)
+                        if (lifecycle(ctx).expire(owner, ticket)) throw ReportProgressTimeout()
+                        val id = ReportStore.receive(ctx.filesDir, AnalysisCacheKey.digest(current.talker), draft.result.readText())
+                        // Publish completion only after the closed, committed pair can actually be read.
+                        ReportStore.open(ctx.filesDir, id)
+                        MoodLog.i("REPORT_RENDER ticket=$ticket stage=store id=${id.stamp}")
+                        check(prefs(ctx).edit().putString(UNREAD + owner, marker(id)).remove(JOB + owner).commit())
+                        stopMonitor(ticket)
+                        ReportNotifications.clearProgress(ctx, ticket)
+                        ReportNotifications.completed(ctx, current, id)
+                        draft.dir.deleteRecursively()
+                        changed(ctx)
+                        MoodLog.i("REPORT_DONE ticket=$ticket id=${id.stamp}")
                     }
                 }
-                currentCoroutineContext().ensureActive()
-                synchronized(this) {
-                    lifecycle(ctx).active(owner, ticket)
-                    if (lifecycle(ctx).expire(owner, ticket)) throw ReportProgressTimeout()
-                    val id = ReportStore.receive(ctx.filesDir, AnalysisCacheKey.digest(current.talker), draft.result.readText())
-                    // Publish completion only after the closed, committed pair can actually be read.
-                    ReportStore.open(ctx.filesDir, id)
-                    MoodLog.i("REPORT_RENDER ticket=$ticket stage=store id=${id.stamp}")
-                    check(prefs(ctx).edit().putString(UNREAD + owner, marker(id)).remove(JOB + owner).commit())
-                    stopMonitor(ticket)
-                    ReportNotifications.clearProgress(ctx, ticket)
-                    ReportNotifications.completed(ctx, current, id)
-                    draft.dir.deleteRecursively()
-                    changed(ctx)
-                    MoodLog.i("REPORT_DONE ticket=$ticket id=${id.stamp}")
-                }
             }
-            return ReportExecution.SUCCESS
-        } catch (e: ReportProgressTimeout) {
-            fail(ctx, owner, ticket, ReportLifecycle.TIMEOUT_REASON, "timeout")
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            if (e is ReplyRequestFailure && e.kind == ReplyFailureKind.NETWORK && ReportJobService.networkDeferred(ctx)) {
-                return if (synchronized(this) { lifecycle(ctx).deferred(owner, ticket) }) ReportExecution.RETRY else ReportExecution.FAILURE
-            }
-            val reason = when (e) {
-                is ReplyRequestFailure -> e.message ?: e.kind.guidance
-                is ReportProblem -> requireNotNull(e.message)
-                else -> "报告读取或写入失败，请重试"
-            }
-            fail(ctx, owner, ticket, reason, "execute")
-            MoodLog.e("REPORT_EXECUTION_ERROR ticket=$ticket", e)
-        }
-        return ReportExecution.FAILURE
+        } finally { calls.close() }
     }
 }

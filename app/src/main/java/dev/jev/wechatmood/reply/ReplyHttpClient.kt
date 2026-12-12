@@ -19,7 +19,20 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
     .connectTimeout(15, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build(),
     private val recordUsage: (String, TokenUsage) -> Unit = UsageScope.app("模型检测").recorder(),
     private val sessionCache: ReplyConversationCache? = ReplyConversationCache.shared,
+    private val observer: Observer? = null,
     private val readAmbient: suspend () -> ReplyAmbient = ModulePrefs::replyAmbient) {
+    interface Observer {
+        fun begin(attempt: Int, dispatchState: () -> String): Trace
+        interface Trace : AutoCloseable {
+            fun event(stage: String)
+            fun error(error: Throwable)
+        }
+    }
+
+    private fun dispatchState(): String = (client as? OkHttpClient)?.dispatcher?.let {
+        "running=${it.runningCallsCount()} queued=${it.queuedCallsCount()} per_host=${it.maxRequestsPerHost}"
+    } ?: "dispatcher=custom"
+
     private suspend fun ReplyContext.withCurrentWeather(): ReplyContext {
         val current = readAmbient()
         return if (ambient == current) this else copy(ambient = current)
@@ -85,32 +98,42 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         request(settings, payload, singleAttempt = false, parse = parse)
 
     internal suspend fun <T> request(settings: ReplySettings, payload: JSONObject, singleAttempt: Boolean,
-        allowTruncated: Boolean = false, parse: (String) -> T): T {
+        allowTruncated: Boolean = false, attempt: Int = 1, parse: (String) -> T): T {
         currentCoroutineContext().ensureActive()
-        // A single-attempt caller hands off its fresh payload, which can contain the full loaded page.
-        // Reply callers retain their payload for cache continuations and compatibility retries.
-        val initial = AnalysisThinking.apply(settings, if (singleAttempt) payload else JSONObject(payload.toString()))
-        var response = exchange(settings, initial, singleAttempt)
-        currentCoroutineContext().ensureActive()
-        val fallback = AnalysisThinking.fallbackPayload(settings, initial, response.code, response.body, allowRetry = !singleAttempt)
-        if (fallback != null) {
+        val trace = observer?.begin(attempt, ::dispatchState)
+        try {
+            // A single-attempt caller hands off its fresh payload, which can contain the full loaded page.
+            // Reply callers retain their payload for cache continuations and compatibility retries.
+            val initial = AnalysisThinking.apply(settings, if (singleAttempt) payload else JSONObject(payload.toString()))
+            var response = exchange(settings, initial, singleAttempt, trace)
             currentCoroutineContext().ensureActive()
-            // Exactly one downgrade attempt; don't reapply controls or retry the second response.
-            response = exchange(settings, fallback)
-        }
-        currentCoroutineContext().ensureActive()
-        if (response.code !in 200..299) throw ReplyRequestFailure.ofBody(response.code, response.body)
-        // Profile learning owns recovery and splitting; other callers still reject truncated output.
-        if (!allowTruncated && finishReason(response.body) == "length") throw ReplyRequestFailure(ReplyFailureKind.TRUNCATED)
-        return try {
-            parse(response.body)
-        } catch (e: ReplyRequestFailure) {
-            throw e
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw ReplyRequestFailure(ReplyFailureKind.MODEL_OUTPUT)
-        }
+            val fallback = AnalysisThinking.fallbackPayload(settings, initial, response.code, response.body, allowRetry = !singleAttempt)
+            if (fallback != null) {
+                currentCoroutineContext().ensureActive()
+                // Exactly one downgrade attempt; don't reapply controls or retry the second response.
+                response = exchange(settings, fallback, trace = trace)
+            }
+            currentCoroutineContext().ensureActive()
+            // Body fully received. Keep this separate from parsing/validation and their retry.
+            trace?.event("done http=${response.code}")
+            if (response.code !in 200..299) throw ReplyRequestFailure.ofBody(response.code, response.body)
+            // Profile learning owns recovery and splitting; other callers still reject truncated output.
+            if (!allowTruncated && finishReason(response.body) == "length") throw ReplyRequestFailure(ReplyFailureKind.TRUNCATED)
+            val result = try {
+                parse(response.body)
+            } catch (e: ReplyRequestFailure) {
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw ReplyRequestFailure(ReplyFailureKind.MODEL_OUTPUT)
+            }
+            trace?.event("parsed")
+            return result
+        } catch (error: Throwable) {
+            trace?.error(error)
+            throw error
+        } finally { trace?.close() }
     }
 
     private data class HttpResult(val code: Int, val body: String)
@@ -120,7 +143,8 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         if (choice.isNull("finish_reason")) null else choice.optString("finish_reason")
     }.getOrNull()
 
-    private suspend fun exchange(settings: ReplySettings, payload: JSONObject, singleAttempt: Boolean = false): HttpResult =
+    private suspend fun exchange(settings: ReplySettings, payload: JSONObject, singleAttempt: Boolean = false,
+        trace: Observer.Trace? = null): HttpResult =
         suspendCancellableCoroutine { continuation ->
             dev.jev.wechatmood.core.CredentialEndpoint.requireAllowed(settings.endpoint)
             val json = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
@@ -134,12 +158,16 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
             val call = client.newCall(Request.Builder().url(settings.endpoint).header("Authorization", "Bearer ${settings.apiKey}")
                 .post(body).build())
             continuation.invokeOnCancellation { call.cancel() }
+            // enqueue() can wait in the shared Dispatcher before OkHttp starts callTimeout.
+            trace?.event("enqueue ${dispatchState()}")
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resumeWithException(ReplyRequestFailure(ReplyFailureKind.NETWORK))
+                    if (continuation.isActive) continuation.resumeWithException(
+                        ReplyRequestFailure(ReplyFailureKind.NETWORK).also { it.initCause(e) })
                 }
                 override fun onResponse(call: Call, response: Response) {
                     val result = runCatching { response.use {
+                        trace?.event("headers http=${it.code}")
                         // Keep bounded error details for classification (notably 403 quota), never for display.
                         if (!it.isSuccessful && it.code !in setOf(400, 415, 422)) {
                             val raw = runCatching { it.peekBody(8192).string() }.getOrDefault("")
@@ -160,7 +188,7 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
                     } }.recoverCatching { error ->
                         throw when (error) {
                             is ReplyRequestFailure -> error
-                            is IOException -> ReplyRequestFailure(ReplyFailureKind.NETWORK)
+                            is IOException -> ReplyRequestFailure(ReplyFailureKind.NETWORK).also { it.initCause(error) }
                             else -> ReplyRequestFailure(ReplyFailureKind.MODEL_OUTPUT)
                         }
                     }

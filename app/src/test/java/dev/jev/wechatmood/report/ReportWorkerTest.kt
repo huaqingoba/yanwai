@@ -38,6 +38,7 @@ class ReportWorkerTest {
     @Test fun workerResultKeepsFailureDistinctFromSuccessAndStopsAfterThreeAttempts() {
         assertEquals(ListenableWorker.Result.success(), ReportWorker.result(ReportExecution.SUCCESS))
         assertEquals(ListenableWorker.Result.failure(), ReportWorker.result(ReportExecution.FAILURE))
+        assertEquals(ListenableWorker.Result.failure(), ReportWorker.result(ReportExecution.TIMEOUT))
         assertEquals(ListenableWorker.Result.retry(), ReportWorker.result(ReportExecution.RETRY))
         assertEquals(listOf(true, true, false, false, false), (0..4).map(ReportLifecycle::shouldRetry))
     }
