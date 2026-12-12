@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 
@@ -34,7 +35,7 @@ internal class ReplyPageHost(context: Context) : FrameLayout(context) {
     fun addPage(page: ReplyPage, view: View) {
         check(page !in pages)
         pages[page] = view
-        addView(view, LayoutParams(-1, -2))
+        addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))
         view.visibility = if (page == navigation.current) View.VISIBLE else View.GONE
     }
 
@@ -60,7 +61,19 @@ internal class ReplyPageHost(context: Context) : FrameLayout(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val pageHeightSpec = if (navigation.current == ReplyPage.DETAIL &&
+            MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+            // The reader uses the same body height as home, within the drawer's existing cap.
+            // A zero-height weighted WebView cannot establish a wrap-content parent's height.
+            val home = pages.getValue(ReplyPage.HOME)
+            val margins = layoutParams as? ViewGroup.MarginLayoutParams
+            val homeWidth = MeasureSpec.getSize(widthMeasureSpec) + minOf(0, margins?.leftMargin ?: 0) +
+                minOf(0, margins?.rightMargin ?: 0)
+            measureChild(home, MeasureSpec.makeMeasureSpec(homeWidth.coerceAtLeast(0), MeasureSpec.EXACTLY), heightMeasureSpec)
+            MeasureSpec.makeMeasureSpec(home.measuredHeight.coerceAtMost(MeasureSpec.getSize(heightMeasureSpec)),
+                MeasureSpec.EXACTLY)
+        } else heightMeasureSpec
+        super.onMeasure(widthMeasureSpec, pageHeightSpec)
         val target = measuredHeight
         animateFrom?.let { from ->
             animateFrom = null

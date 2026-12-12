@@ -13,7 +13,7 @@ class ReportActionStyleTest {
 
     @Test fun reportActionsUseTheSameMaterialControlsAndDimensionsAsSettings() {
         val settings = SettingsResources("reply_settings")
-        for (id in listOf("back", "skin", "fullscreen", "save")) {
+        for (id in listOf("back", "skin", "save")) {
             val action = page.node(id)
             val reference = settings.node(if (id == "save") "testReply" else "saveReply")
             assertEquals("com.google.android.material.button.MaterialButton", action.type)
@@ -31,8 +31,8 @@ class ReportActionStyleTest {
 
     @Test fun saveIsTheOnlyFilledPrimaryActionAndSecondaryActionsShareSpacing() {
         val actions = page.nodes.filter { it.type.endsWith("MaterialButton") }
-        assertEquals(listOf("back", "skin", "fullscreen", "save"), actions.map { it.id })
-        assertEquals(listOf("‹ 返回", "样式", "全屏", "保存到下载"), actions.map { it.label })
+        assertEquals(listOf("back", "skin", "save"), actions.map { it.id })
+        assertEquals(listOf("‹ 返回", "样式", "保存到下载"), actions.map { it.label })
         assertEquals(listOf("save"), actions.filter { it.attributes["style"] == "@style/Yanwai.Button" }.map { it.id })
         for (action in actions) {
             assertEquals(if (action.id == "save") "@style/Yanwai.Button" else "@style/Yanwai.Button.Text",
@@ -55,8 +55,8 @@ class ReportActionStyleTest {
         }
         assertEquals(1, Regex("primary = true").findAll(dialog).count())
         assertTrue(dialog.contains("detailAction(\"保存到下载\", primary = true)"))
-        val heading = dialog.substringAfter("val heading = LinearLayout(activity)").substringBefore("detailToolbar = heading")
-        for (id in listOf("skin", "fullscreen", "save")) {
+        val heading = dialog.substringAfter("val heading = LinearLayout(activity)").substringBefore("detail.addView(heading,")
+        for (id in listOf("skin", "save")) {
             assertTrue(heading.contains("addView($id, LinearLayout.LayoutParams(-2, -2).apply { marginStart = theme.dp(6) })"))
         }
         val action = source("hook/ReplyTheme.kt").substringAfter("fun action(")
@@ -80,21 +80,6 @@ class ReportActionStyleTest {
         val theme = File("src/main/res/values/themes.xml").readText()
         assertTrue(theme.contains("<item name=\"colorPrimary\">@color/brand_primary</item>"))
         assertTrue(theme.contains("<item name=\"colorOnPrimary\">@color/brand_on_primary</item>"))
-    }
-
-    @Test fun fullscreenKeepsTheToolbarSurfaceAndActionColorStateListsForEitherSkin() {
-        val activity = source("ui/ReportViewActivity.kt")
-        assertTrue(activity.contains("toolbar = binding.toolbar, labels = listOf(binding.status)"))
-        val dialog = source("report/ReportHistoryDialog.kt")
-        assertTrue(dialog.contains("detailLabels = listOf(loading)"))
-        val heading = dialog.substringAfter("val heading = LinearLayout(activity)").substringBefore("detailToolbar = heading")
-        assertTrue(heading.contains("setBackgroundColor(theme.surface)"))
-        val fullscreen = source("report/ReportFullscreen.kt")
-        val enter = fullscreen.substringAfter("fun enter(skin:").substringBefore("fun updateSkin(")
-        val update = fullscreen.substringAfter("fun updateSkin(").substringBefore("fun restore()")
-        assertFalse(enter.contains("toolbar.background ="))
-        assertFalse(update.contains("toolbar.background ="))
-        assertFalse(update.contains("binding.save") || update.contains("detailAction"))
     }
 
     private fun source(path: String) = File("src/main/java/dev/jev/wechatmood/$path").readText()

@@ -6,85 +6,61 @@
     android:fitsSystemWindows="true"
     android:background="@color/page_background">
 
-    <HorizontalScrollView
+    <LinearLayout
+        android:id="@+id/toolbar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:fillViewport="true"
-        android:scrollbars="none">
+        android:minHeight="56dp"
+        android:orientation="horizontal"
+        android:baselineAligned="false"
+        android:gravity="center_vertical"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:background="@color/page_background">
 
-        <LinearLayout
-            android:id="@+id/toolbar"
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/back"
+            style="@style/Yanwai.Button.Text"
             android:layout_width="wrap_content"
+            android:minWidth="48dp"
+            android:singleLine="true"
+            android:text="‹ 返回" />
+
+        <TextView
+            android:id="@+id/heading"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:minHeight="56dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:background="@color/page_background">
+            android:layout_weight="1"
+            android:layout_marginHorizontal="8dp"
+            android:paddingVertical="8dp"
+            android:accessibilityHeading="true"
+            android:textStyle="bold"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textSize="16sp"
+            android:text="关系报告"
+            android:textColor="@color/text_primary" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/back"
-                style="@style/Yanwai.Button.Text"
-                android:layout_width="wrap_content"
-                android:minWidth="48dp"
-                android:maxWidth="96dp"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:text="‹ 返回" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/skin"
+            style="@style/Yanwai.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_marginStart="6dp"
+            android:minWidth="48dp"
+            android:singleLine="true"
+            android:text="样式"
+            android:visibility="gone" />
 
-            <TextView
-                android:id="@+id/heading"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginHorizontal="8dp"
-                android:paddingVertical="8dp"
-                android:accessibilityHeading="true"
-                android:textStyle="bold"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:textSize="16sp"
-                android:text="关系报告"
-                android:textColor="@color/text_primary" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/skin"
-                style="@style/Yanwai.Button.Text"
-                android:layout_width="wrap_content"
-                android:layout_marginStart="6dp"
-                android:minWidth="48dp"
-                android:maxWidth="72dp"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:text="样式"
-                android:visibility="gone" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/fullscreen"
-                style="@style/Yanwai.Button.Text"
-                android:layout_width="wrap_content"
-                android:layout_marginStart="6dp"
-                android:minWidth="48dp"
-                android:maxWidth="112dp"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:text="全屏"
-                android:visibility="gone" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/save"
-                style="@style/Yanwai.Button"
-                android:layout_width="wrap_content"
-                android:layout_marginStart="6dp"
-                android:minWidth="48dp"
-                android:maxWidth="144dp"
-                android:singleLine="true"
-                android:ellipsize="end"
-                android:text="保存到下载"
-                android:visibility="gone" />
-        </LinearLayout>
-    </HorizontalScrollView>
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/save"
+            style="@style/Yanwai.Button"
+            android:layout_width="wrap_content"
+            android:layout_marginStart="6dp"
+            android:minWidth="48dp"
+            android:singleLine="true"
+            android:text="保存到下载"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <FrameLayout
         android:id="@+id/contentArea"

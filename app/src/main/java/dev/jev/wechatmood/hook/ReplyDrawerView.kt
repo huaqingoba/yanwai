@@ -62,13 +62,30 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             LinearLayout.LayoutParams(dp(32), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
     }
     val pageHost = ReplyPageHost(activity)
+    private var reportDetailFullWidth = false
     val home = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    fun setReportDetailWidth(fullWidth: Boolean) {
+        reportDetailFullWidth = fullWidth
+        updatePageWidth()
+    }
+    private fun updatePageWidth() {
+        val params = pageHost.layoutParams as? LinearLayout.LayoutParams ?: return
+        val fullWidth = pageHost.navigation.current == ReplyPage.DETAIL && reportDetailFullWidth
+        body.clipToPadding = !fullWidth
+        val left = if (fullWidth) -body.paddingLeft else 0
+        val right = if (fullWidth) -body.paddingRight else 0
+        if (params.leftMargin == left && params.rightMargin == right) return
+        params.leftMargin = left
+        params.rightMargin = right
+        pageHost.layoutParams = params
+    }
     fun showPage(page: ReplyPage) {
         if (!ownsDrawer()) return
         body.requestFocus()
         (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
             ?.hideSoftInputFromWindow(body.windowToken, 0)
         if (page == ReplyPage.HOME) pageHost.back() else pageHost.show(page)
+        updatePageWidth()
     }
     fun secondaryPage(title: String, content: View, scrolling: Boolean = true) = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL

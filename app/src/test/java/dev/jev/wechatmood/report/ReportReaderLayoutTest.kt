@@ -1,0 +1,110 @@
+package dev.jev.wechatmood.report
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+/** Contracts for the drawer/app reader boundaries; device font rendering is checked separately. */
+class ReportReaderLayoutTest {
+    private fun source(path: String) = File("src/main/java/dev/jev/wechatmood/$path").readText()
+    private fun drawer() = source("report/ReportHistoryDialog.kt")
+
+    @Test fun readerHasOnlyEmbeddedNavigationAndNoExtraWindowMode() {
+        val mode = "Full" + "screen"
+        assertFalse(File("src/main/java/dev/jev/wechatmood/report/Report$mode.kt").exists())
+        val sources = File("src/main/java/dev/jev/wechatmood/report").walkTopDown()
+            .filter { it.extension == "kt" }.map { it.readText() }.toList() +
+            listOf(source("ui/ReportViewActivity.kt"), source("hook/ReplyDrawerReportNavigation.kt"),
+                File("src/main/res/layout/report_page.xml").readText())
+        for (text in sources) {
+            assertFalse(text.contains(mode, ignoreCase = true))
+            assertFalse(text.contains("decorFitsSystemWindows", ignoreCase = true))
+        }
+        assertFalse(drawer().contains("setContentView(") || drawer().contains("activity.window"))
+    }
+
+    @Test fun drawerBarKeepsBackTitleStyleAndDownloadInOrderWithinItsMeasuredWidth() {
+        val history = drawer()
+        val heading = history.substringAfter("val heading = LinearLayout(activity)").substringBefore("detail.addView(heading,")
+        assertEquals(listOf("back", "title", "skin", "save"),
+            Regex("addView\\((\\w+),").findAll(heading).map { it.groupValues[1] }.toList())
+        assertTrue(heading.contains("addView(title, LinearLayout.LayoutParams(0, -2, 1f)"))
+        assertTrue(history.contains("ellipsize = TextUtils.TruncateAt.END"))
+        assertTrue(history.contains("detail.addView(heading, LinearLayout.LayoutParams(-1, -2))"))
+        assertFalse(history.contains("HorizontalScrollView"))
+        assertTrue(history.contains("minimumWidth = theme.dp(48)"))
+        assertTrue(source("hook/ReplyTheme.kt").contains("minHeight = dp(48)"))
+    }
+
+    @Test fun commonHeadingVersionWeatherAndDividerStayAboveEveryReaderPage() {
+        val view = source("hook/ReplyDrawerView.kt")
+        val heading = view.substringAfter("fun mountHeading(").substringBefore("val progress =")
+        val markers = listOf("body.addView(reportHeading)", "BuildConfig.VERSION_NAME", "ReplyWeatherRow(",
+            "body.addView(line()", "body.addView(pageHost,")
+        assertTrue(markers.all(heading::contains))
+        assertEquals(markers, markers.sortedBy(heading::indexOf))
+        assertFalse(heading.contains("visibility") || heading.contains("ReplyPage.DETAIL"))
+        assertTrue(source("hook/ReplyDrawerReportNavigation.kt").contains("pageHost.addPage(ReplyPage.DETAIL, reportHistory.detail)"))
+    }
+
+    @Test fun readerHeightFollowsHomeWithinTheExistingDrawerCap() {
+        val host = source("hook/ReplyPageHost.kt")
+        assertTrue(host.contains("pages.getValue(ReplyPage.HOME)"))
+        assertTrue(host.contains("home.measuredHeight.coerceAtMost(MeasureSpec.getSize(heightMeasureSpec))"))
+        assertTrue(host.contains("measureChild(home,"))
+        assertTrue(host.contains("if (page == ReplyPage.DETAIL) -1 else -2"))
+        assertTrue(drawer().contains("detail.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))"))
+        assertFalse(drawer().contains("theme.dp(420)"))
+    }
+
+    @Test fun onlyWrappedDetailExtendsIntoTheDrawerSidePadding() {
+        val history = drawer()
+        assertTrue(history.contains("val wrapped = selected == ReportSkin.WRAPPED"))
+        assertTrue(history.contains("onDetailWidth(wrapped)"))
+        assertTrue(history.substringAfter("private fun releasePage()").contains("onDetailWidth(false)"))
+        val navigation = source("hook/ReplyDrawerReportNavigation.kt")
+        assertTrue(navigation.contains("onDetailWidth = { detailWidth(it) }"))
+        assertTrue(navigation.contains("detailWidth = ::setReportDetailWidth"))
+        val view = source("hook/ReplyDrawerView.kt")
+        val width = view.substringAfter("private fun updatePageWidth()").substringBefore("fun showPage(")
+        assertTrue(width.contains("pageHost.navigation.current == ReplyPage.DETAIL && reportDetailFullWidth"))
+        assertTrue(width.contains("-body.paddingLeft else 0"))
+        assertTrue(width.contains("-body.paddingRight else 0"))
+        assertTrue(width.contains("body.clipToPadding = !fullWidth"))
+        assertFalse(width.contains("body.setPadding(") || width.contains("height ="))
+        assertTrue(view.substringAfter("fun showPage(").substringBefore("fun secondaryPage(").contains("updatePageWidth()"))
+    }
+
+    @Test fun appReaderRemovesWrappedInsetsAndRestoresClassicInsetsOnEverySkinChange() {
+        val activity = source("ui/ReportViewActivity.kt")
+        val display = activity.substringAfter("private fun showHtml(").substringBefore("override fun onDestroy()")
+        assertTrue(display.contains("val horizontal = if (wrapped) 0 else (resources.displayMetrics.density * 16).toInt()"))
+        assertTrue(display.contains("val vertical = if (wrapped) 0 else (resources.displayMetrics.density * 12).toInt()"))
+        assertTrue(display.indexOf("binding.contentArea.setPadding(horizontal, vertical, horizontal, vertical)") <
+            display.indexOf("web?.let { viewer ->"))
+        assertFalse(display.contains("binding.toolbar") || display.contains("binding.root.setPadding"))
+    }
+
+    @Test fun bothWebViewsFillTheirParentWithNoPaddingOrScrollbarGutter() {
+        for (text in listOf(drawer(), source("ui/ReportViewActivity.kt"))) {
+            assertTrue(text.contains("setPadding(0, 0, 0, 0)"))
+            assertTrue(text.contains("scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY"))
+            assertTrue(text.contains("FrameLayout.LayoutParams(-1, -1)"))
+            assertFalse(text.contains("MarginLayoutParams"))
+        }
+    }
+
+    @Test fun readAndWebViewFailuresKeepTheReturnActionInTheDrawer() {
+        val history = drawer()
+        for (failure in listOf(
+            history.substringAfter("private fun showReadFailure(").substringBefore("private fun open("),
+            history.substringAfter("private fun showWebViewFailure(").substringBefore("private fun confirmDelete("),
+        )) {
+            assertTrue(failure.indexOf("releasePage()") in 0 until failure.indexOf("addFailureHeading()"))
+            assertTrue(failure.contains("onDetail()"))
+        }
+        val heading = history.substringAfter("private fun addFailureHeading()").substringBefore("private fun showError(")
+        assertTrue(heading.contains("detailAction(\"‹ 返回\", click = ::backToList)"))
+        assertTrue(heading.contains("LinearLayout.LayoutParams(-2, -2)"))
+    }
+}

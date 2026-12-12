@@ -21,45 +21,43 @@ class ReportNavigationTest {
         val nodes = elements()
         val heading = nodes.single { it.getAttribute("android:id") == "@+id/heading" }
         val controls = nodes.filter { it.parentNode === heading.parentNode }
-        assertEquals(listOf("@+id/back", "@+id/heading", "@+id/skin", "@+id/fullscreen", "@+id/save"), controls.map { it.getAttribute("android:id") })
+        assertEquals(listOf("@+id/back", "@+id/heading", "@+id/skin", "@+id/save"), controls.map { it.getAttribute("android:id") })
         assertEquals("‹ 返回", node("back").getAttribute("android:text"))
         assertEquals("关系报告", heading.getAttribute("android:text"))
         assertEquals("保存到下载", node("save").getAttribute("android:text"))
         assertEquals("样式", node("skin").getAttribute("android:text"))
         assertEquals("gone", node("skin").getAttribute("android:visibility"))
         assertEquals("gone", node("save").getAttribute("android:visibility"))
-        assertEquals("全屏", node("fullscreen").getAttribute("android:text"))
-        assertEquals("gone", node("fullscreen").getAttribute("android:visibility"))
     }
 
     @Test fun narrowBarsAndLargeFontsKeepAllActionsOnOneLineWithFortyEightDpTargets() {
         val page = SettingsResources("report_page", includeHidden = true)
-        for (id in listOf("back", "skin", "fullscreen", "save")) {
+        for (id in listOf("back", "skin", "save")) {
             val action = node(id)
             assertEquals("48dp", action.getAttribute("android:minWidth"))
             assertTrue("$id needs a usable touch target", page.node(id).minimumHeight >= 48)
             assertEquals("wrap_content", page.node(id).attributes["android:layout_height"])
             assertEquals("true", action.getAttribute("android:singleLine"))
-            assertEquals("end", action.getAttribute("android:ellipsize"))
+            assertFalse(action.hasAttribute("android:ellipsize"))
+            assertFalse(action.hasAttribute("android:maxWidth"))
             assertFalse(action.hasAttribute("android:layout_weight"))
         }
-        assertEquals("96dp", node("back").getAttribute("android:maxWidth"))
-        assertEquals("144dp", node("save").getAttribute("android:maxWidth"))
         val heading = node("heading")
         assertEquals("0dp", heading.getAttribute("android:layout_width"))
         assertEquals("1", heading.getAttribute("android:layout_weight"))
         assertEquals("true", heading.getAttribute("android:singleLine"))
         assertEquals("end", heading.getAttribute("android:ellipsize"))
         assertEquals("true", heading.getAttribute("android:accessibilityHeading"))
-        val scroller = heading.parentNode.parentNode as Element
-        assertEquals("HorizontalScrollView", scroller.tagName)
-        assertEquals("true", scroller.getAttribute("android:fillViewport"))
+        val toolbar = heading.parentNode as Element
+        assertEquals("LinearLayout", toolbar.tagName)
+        assertEquals("match_parent", toolbar.getAttribute("android:layout_width"))
+        assertFalse(elements().any { it.tagName == "HorizontalScrollView" })
     }
 
-    @Test fun readerKeepsTheSystemContactTitleWithoutReplacingTheShortVisibleHeading() {
+    @Test fun readerUsesTheContactTitleInTheWeightedVisibleHeading() {
         val reader = source("ReportViewActivity")
         assertTrue(reader.contains("title = contactTime"))
-        assertFalse(reader.contains("binding.heading.text ="))
+        assertTrue(reader.contains("binding.heading.text = contactTime"))
         for (activity in listOf("ReportViewActivity", "ReportListActivity")) {
             assertTrue(source(activity).contains("ReportPageBinding.inflate(layoutInflater)"))
             assertTrue(source(activity).contains("binding.back.setOnClickListener { finish() }"))

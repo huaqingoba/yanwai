@@ -69,6 +69,43 @@ class ReportSkinTest {
         assertFalse(html.contains(".container, .hero, .footer, canvas { max-width: 100%; }"))
     }
 
+    @Test fun wrappedDocumentAndMainBackgroundHaveNoOuterGutters() {
+        val html = ReportHtmlWrapped.render(data())
+        // Resolve the relevant selectors in stylesheet order, including the upstream reset.
+        fun styles(vararg selectors: String): Map<String, String> = buildMap {
+            Regex("<style>([\\s\\S]*?)</style>").findAll(html).forEach { sheet ->
+                Regex("([^{}]+)\\{([^{}]*)}").findAll(sheet.groupValues[1]).forEach { rule ->
+                    if (rule.groupValues[1].trim().split(',').any { it.trim() in selectors }) {
+                        rule.groupValues[2].split(';').filter { ':' in it }.forEach {
+                            put(it.substringBefore(':').trim(), it.substringAfter(':').trim())
+                        }
+                    }
+                }
+            }
+        }
+        for (selectors in listOf(arrayOf("*", "html"), arrayOf("*", "body"), arrayOf("*", ".container", "main.container"))) {
+            val style = styles(*selectors)
+            assertEquals(selectors.last(), "100%", style["width"])
+            assertEquals(selectors.last(), "none", style["max-width"])
+            assertEquals(selectors.last(), "0", style["margin"])
+            assertEquals(selectors.last(), "0", style["padding"])
+            assertEquals(selectors.last(), "var(--bg)", style["background"])
+        }
+        assertTrue(html.contains("--bg: #0a0a0f;"))
+        assertFalse(html.contains("env(safe-area-inset-left)") || html.contains("env(safe-area-inset-right)"))
+    }
+
+    @Test fun wrappedReadingInsetsLiveInsideTheFullWidthMain() {
+        val html = ReportHtmlWrapped.render(data())
+        assertTrue(html.contains("<main class=\"container\">\n<div class=\"report-content\">"))
+        assertTrue(html.contains("</div>\n</main>"))
+        val rule = Regex("\\.report-content \\{([^}]+)}").find(html)!!.groupValues[1]
+        assertTrue(rule.contains("padding: 48px 24px 80px"))
+        assertTrue(rule.contains("max-width: 960px"))
+        assertTrue(html.contains("calc(80px + env(safe-area-inset-top))"))
+        assertTrue(html.contains("calc(32px + env(safe-area-inset-bottom))"))
+    }
+
     @Test fun mappingPreservesIndependentScoresAndNormalizesOnlyTenPointDimensions() {
         val visible = body(ReportHtmlWrapped.render(data()))
         for (value in listOf("64", "72", "13")) assertTrue(visible.contains("class=\"score-value\">$value</div>"))

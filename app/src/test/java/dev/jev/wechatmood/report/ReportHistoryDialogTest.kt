@@ -80,10 +80,10 @@ class ReportHistoryDialogTest {
         assertTrue(navigationSource.contains("onRegenerate = ::regenerate"))
         val regenerate = navigationSource.substringAfter("private fun regenerate(").substringBefore("private fun reportRange(")
         assertTrue(regenerate.contains("showPage(ReplyPage.REPORT)"))
-        assertTrue(regenerate.indexOf("reportHistory.exitFullscreen()") < regenerate.indexOf("showPage(ReplyPage.REPORT)"))
+        assertTrue(regenerate.indexOf("reportPanel.readFailed(message)") < regenerate.indexOf("showPage(ReplyPage.REPORT)"))
     }
 
-    @Test fun normalAndFailedDetailExitFullscreenBeforeReturningToTheRetainedList() {
+    @Test fun normalAndFailedDetailReturnToTheRetainedList() {
         val history = source("report/ReportHistoryDialog.kt")
         val signature = history.substringAfter("internal class ReportHistoryDialog(").substringBefore("private val scope =")
         assertTrue(signature.contains("private val onBackToList: () -> Unit"))
@@ -91,8 +91,7 @@ class ReportHistoryDialogTest {
         assertFalse(Regex("\\bonBack\\b").containsMatchIn(history))
         assertEquals(2, Regex(Regex.escape("detailAction(\"‹ 返回\", click = ::backToList)")).findAll(history).count())
         val back = history.substringAfter("private fun backToList() {").substringBefore("private fun detailAction(")
-        assertTrue(back.contains("exitFullscreen()") && back.contains("onBackToList()"))
-        assertTrue(back.indexOf("exitFullscreen()") < back.indexOf("onBackToList()"))
+        assertEquals("onBackToList()", back.substringBeforeLast("}").trim())
         for (unwanted in listOf("onBackHome", "reload(", "selectScope(", "rows.replace(", "releasePage(", "show()")) {
             assertFalse(unwanted, back.contains(unwanted))
         }

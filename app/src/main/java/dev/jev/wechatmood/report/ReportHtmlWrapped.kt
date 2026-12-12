@@ -391,6 +391,7 @@ $css</style>
 </header>
 
 <main class="container">
+<div class="report-content">
 ${indices(data)}
 ${ingredients(data)}
 ${statistics(stats, data)}
@@ -402,6 +403,7 @@ ${strategist(data)}
 ${keyFindings(data)}
 ${verdict(data)}
 ${evidence(data)}
+</div>
 </main>
 
 <footer class="footer">
@@ -425,8 +427,12 @@ ${ReportEvidenceHtml.render(data)}
 
     // Only width/safe-area adaptations and the existing chart failure fallback are added to the port.
     private const val mobileSafety = """
-  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overflow-wrap: anywhere; }
-  .container { width: 100%; }
+  html, body { width: 100%; max-width: none; margin: 0; padding: 0; background: var(--bg); }
+  body { overflow-wrap: anywhere; }
+  main.container { width: 100%; max-width: none; margin: 0; padding: 0; background: var(--bg); }
+  .report-content { width: 100%; max-width: 960px; margin: 0 auto; padding: 48px 24px 80px; }
+  .hero { padding-top: calc(80px + env(safe-area-inset-top)); }
+  .footer { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
   .hero, .footer, canvas { max-width: 100%; }
   .container > *, .score-grid > *, .stat-grid > *, .charts-row > *, .analysis-row > *, .finding-body { min-width: 0; }
   .chart-wrap canvas { max-width: 100%; }
