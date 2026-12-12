@@ -102,6 +102,9 @@ class ReportBackgroundTest {
             assertEquals(setOf(first.toString(), (first + 150).toString()), synthesis.getJSONObject("speakers").keys().asSequence().toSet())
             assertFalse(synthesis.toString().contains("聊天原文"))
             assertEquals(301, JSONObject(restored.result.readText()).getInt("actual_count"))
+            val savedEvidence = JSONObject(restored.result.readText()).getJSONObject("evidence_messages")
+            assertEquals(setOf(first.toString()), savedEvidence.keys().asSequence().toSet())
+            assertEquals("聊天原文0", savedEvidence.getJSONObject(first.toString()).getString("text"))
             val statistics = JSONObject(restored.result.readText()).getJSONObject("local_statistics")
             assertEquals(301, statistics.getInt("total"))
             assertEquals(151, statistics.getInt("self"))
@@ -134,6 +137,9 @@ class ReportBackgroundTest {
             assertEquals(5, server.requestCount)
             assertEquals((first + 150).toString(), JSONObject(work.result.readText())
                 .getJSONObject("summary").getJSONArray("evidence_ids").getString(0))
+            val savedEvidence = JSONObject(work.result.readText()).getJSONObject("evidence_messages")
+            assertEquals(setOf((first + 150).toString()), savedEvidence.keys().asSequence().toSet())
+            assertEquals("聊天原文150", savedEvidence.getJSONObject((first + 150).toString()).getString("text"))
         }
     }
 

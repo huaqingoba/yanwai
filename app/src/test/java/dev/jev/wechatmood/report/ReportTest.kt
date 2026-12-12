@@ -139,6 +139,11 @@ class ReportTest {
             assertEquals("chat-model", result.model)
             assertEquals(10, result.count)
             assertEquals(300, result.range.requested)
+            val saved = result.toJson().getJSONObject("evidence_messages")
+            assertEquals(setOf(first.toString(), (first + 1).toString()), saved.keys().asSequence().toSet())
+            assertEquals("[语音未转写]", saved.getJSONObject(first.toString()).getString("text"))
+            assertEquals("原文 1", saved.getJSONObject((first + 1).toString()).getString("text"))
+            assertFalse(saved.toString().contains("private"))
         }
     }
 
@@ -447,7 +452,9 @@ class ReportTest {
         for (label in listOf("0</span><span>50</span><span>100", "数据不足", "双方未谈到长期安排", "高风险", "中风险", "低风险",
             "停止做", "开始做", "止损红线", "小林 &lt;&amp;&gt;", "&lt;script&gt;", "test&lt;&amp;&gt;", "#$first",
             "width=device-width", "prefers-color-scheme:dark")) assertTrue(label, html.contains(label))
-        for (unsafe in listOf("<script", "http://", "https://", "<link", "@import", "url(")) assertFalse(unsafe, html.contains(unsafe))
+        assertTrue(html.contains("<script type=\"application/json\" id=\"evidence-data\">"))
+        assertFalse(html.contains("<script>alert"))
+        for (unsafe in listOf("http://", "https://", "<link", "@import", "url(")) assertFalse(unsafe, html.contains(unsafe))
         val json = JSONObject(File(dir, "12345.json").readText())
         assertEquals(42, json.getInt("actual_count"))
         assertEquals(first.toString(), json.getJSONObject("summary").getJSONArray("evidence_ids").get(0))

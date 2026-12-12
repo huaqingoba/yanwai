@@ -24,7 +24,7 @@ import java.util.Locale
  * | 鉴定发现                       | power / attachment / summary      | 原文及 evidence_ids        | 删该项 |
  * | 军师建议                       | advice.{diagnosis,stop,start,red_line} | 原文，不编造路线图      | 删该项 |
  * | 最终鉴定结果                   | relationship_type + summary       | 关系类型 + 总结原文        | 删该项 |
- * | 证据回查（render_evidence 位置）| 各 finding.evidence_ids           | 展示 ID 与关联结论；不造原文 | 无引用删块 |
+ * | 证据回查（render_evidence 位置）| finding.evidence_ids / evidence_messages | 展示 ID，长按查看保存原文 | 无引用删块 |
  * Gottman、双方人格表、关系阶段、语言模式、人格画像、祖师爷寄语：当前 schema 无对应数据，整块删除。
  * CSS is copied verbatim except the system font stack. Mobile safety overrides follow it separately.
  * Chart configuration is copied verbatim; ReportCharts supplies the shared local data and asset tag.
@@ -66,7 +66,7 @@ internal object ReportHtmlWrapped {
     }
 
     private fun references(node: JSONObject): String = ids(node).takeIf { it.isNotEmpty() }?.joinToString(" · ",
-        prefix = "<div class=\"stat-sub\">证据消息：", postfix = "</div>") { "#${escaped(it)}" }.orEmpty()
+        prefix = "<div class=\"stat-sub\">证据消息：", postfix = "</div>", transform = ReportEvidenceHtml::id).orEmpty()
 
     private fun section(label: String, body: String): String = if (body.isBlank()) "" else """
   <section class="section">
@@ -338,14 +338,14 @@ internal object ReportHtmlWrapped {
 """)
     }
 
-    /** Saved reports retain citation IDs, not raw chat bodies; never claim to have validated missing text. */
+    /** Full context remains in the chat; the popup shows only the cited snapshots saved with this report. */
     private fun evidence(data: JSONObject): String {
         val cited = findings(data).filter { ids(it.node).isNotEmpty() }
         if (cited.isEmpty()) return ""
         val cards = cited.joinToString("\n") { finding -> """
     <div class="stat-card"><h3>${escaped(finding.title)}</h3><p>${escaped(finding.value)}</p>${references(finding.node)}</div>
 """ }
-        return """<section><h2>证据回查</h2><p>以下为各结论引用的原始消息 ID；请回到聊天记录核对原文与完整语境。</p>$cards</section>"""
+        return """<section><h2>证据回查</h2><p>长按消息 ID 查看报告中保存的原文；完整语境请回到聊天记录核对。</p>$cards</section>"""
     }
 
     fun render(report: ReportResult): String = render(report.toJson())
@@ -377,6 +377,7 @@ $license
 <style>
 $css</style>
 <style>$mobileSafety</style>
+<style>:root{--evidence-bg:#181322;--evidence-ink:var(--text);--evidence-muted:var(--text-muted);--evidence-line:var(--border)}${ReportEvidenceHtml.css}</style>
 </head>
 <body>
 
@@ -417,6 +418,7 @@ ${evidence(data)}
 </footer>
 
 ${ReportCharts.scripts(stats, chartScript)}
+${ReportEvidenceHtml.render(data)}
 </body>
 </html>"""
     }

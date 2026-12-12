@@ -18,7 +18,7 @@ internal object ReportHtml {
     private fun evidence(finding: JSONObject) = buildString {
         val ids = finding.getJSONArray("evidence_ids")
         append("""<div class="refs" aria-label="证据消息 ID"><span>证据</span>""")
-        for (i in 0 until ids.length()) append("""<span class="ref">#${escape(ids.getString(i))}</span>""")
+        for (i in 0 until ids.length()) append("""<span class="ref">${ReportEvidenceHtml.id(ids.getString(i))}</span>""")
         append("</div>")
     }
 
@@ -115,7 +115,7 @@ internal object ReportHtml {
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' file:; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <meta name="color-scheme" content="$scheme"><title>$contact · 关系分析报告</title>
-            <style>:root{color-scheme:$scheme;--page-padding:$pagePadding}$palette$css</style></head><body><main>""")
+            <style>:root{color-scheme:$scheme;--page-padding:$pagePadding}$palette$css${ReportEvidenceHtml.css}</style></head><body><main>""")
         append("""<header><h1>关系分析报告</h1><p class="contact">$contact</p>
             <div class="meta"><time datetime="$instant">生成于 ${date.format(instant.atZone(ZoneId.systemDefault()))}</time>
             <span>${escape(data.getString("range_label"))}</span><span>分析可用 ${data.getInt("actual_count")}&nbsp;条</span></div></header>""")
@@ -210,6 +210,7 @@ internal object ReportHtml {
         append("""<footer><p>本报告仅供参考。所选聊天片段无法代表完整关系，模型推断不能作为心理诊断。</p>
             <p>生成模型 · ${escape(model)}</p></footer></main>""")
         append(ReportCharts.scripts(stats))
+        append(ReportEvidenceHtml.render(data))
         append("</body></html>")
     }
 

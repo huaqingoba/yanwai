@@ -43,6 +43,7 @@ internal data class ReportResult(
     val talker: String, val contact: String, val createdAt: Long, val range: ReportRange,
     val available: Int, val count: Int, val model: String?, val findings: JSONObject, val insufficientReason: String? = null,
     val statistics: ReportStatistics? = null,
+    val evidenceMessages: JSONObject = JSONObject(),
 ) {
     val insufficient get() = insufficientReason != null
 
@@ -60,5 +61,6 @@ internal data class ReportResult(
         put("insufficient_reason", insufficientReason ?: JSONObject.NULL)
         findings.keys().forEach { put(it, findings.get(it)) }
         put("local_statistics", statistics?.toJson() ?: JSONObject.NULL)
+        put("evidence_messages", evidenceMessages)
     }
 }

@@ -26,14 +26,19 @@ class ReportSkinTest {
             assertFalse(forbidden, html.contains(forbidden, ignoreCase = true))
     }
 
-    @Test fun classicOutputMatchesPreChangeGoldenInAllThreeThemes() {
+    @Test fun classicKeepsPreChangeLayoutAndThemesOutsideEvidenceInteraction() {
         val previous = TimeZone.getDefault()
         try {
             TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
             for ((name, dark) in listOf("standalone" to null, "light" to false, "dark" to true)) {
                 val golden = resource("classic-$name.html")
-                assertEquals(name, golden, ReportHtml.render(data(), dark))
-                assertEquals(name, golden, ReportRenderer.render(data(), dark, ReportSkin.CLASSIC))
+                val report = data()
+                val html = ReportHtml.render(report, dark)
+                val withoutInteraction = html.replace(ReportEvidenceHtml.css, "")
+                    .replace(ReportEvidenceHtml.render(report), "")
+                    .replace(Regex("""<span class="evidence-id"[^>]*>([^<]*)</span>""")) { it.groupValues[1] }
+                assertEquals(name, golden, withoutInteraction)
+                assertEquals(name, html, ReportRenderer.render(report, dark, ReportSkin.CLASSIC))
             }
         } finally { TimeZone.setDefault(previous) }
     }
