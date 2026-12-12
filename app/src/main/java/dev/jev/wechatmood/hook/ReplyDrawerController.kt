@@ -128,7 +128,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val panelWindow = window.window ?: return
         val policy = fullscreenWindow ?: ReplyReportFullscreenWindow(panelWindow,
             normalDecorFitsSystemWindows = false, dark = drawer.theme.dark).also { fullscreenWindow = it }
-        if (fullscreen) policy.enter() else policy.restore()
+        if (fullscreen) {
+            policy.enter()
+            policy.bindBack { drawer.reportFullscreen.onBackPressed() }
+        } else policy.restore()
         fitWindow()
         ViewCompat.requestApplyInsets(drawer.body)
     }
@@ -158,7 +161,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val imeBottom = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
         val statusTop = if (fullscreen) maxOf(bars.top,
             insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0) else 0
-        drawer.setSafeInsets(bars.left, bars.right, maxOf(bars.bottom, imeBottom), statusTop)
+        val gestureBottom = if (fullscreen) insets?.getInsets(WindowInsetsCompat.Type.navigationBars() or
+            WindowInsetsCompat.Type.mandatorySystemGestures())?.bottom ?: 0 else 0
+        drawer.setSafeInsets(bars.left, bars.right, maxOf(bars.bottom, imeBottom, gestureBottom), statusTop)
         if (windowHeight != 0 && (panelWindow.attributes.height != windowHeight ||
                 panelWindow.attributes.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
             panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
@@ -582,9 +587,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         snapshot = reference.context
         with(drawer) {
             pageBack = {
-                if (pageHost.navigation.current == ReplyPage.HOME) false
+                if (reportFullscreen.onBackPressed()) true
+                else if (pageHost.navigation.current == ReplyPage.HOME) false
+                else if (pageHost.navigation.current == ReplyPage.DETAIL) { showPage(ReplyPage.HISTORY); true }
                 else { showPage(ReplyPage.HOME); true }
             }
+            window.setOnKeyListener { _, keyCode, event -> reportFullscreen.onBackKey(keyCode, event) }
             drawerScope.launch { ModulePrefs.settingsSnapshots.collect { if (ownsDrawer()) showEffort() } }
             pageHost.addPage(ReplyPage.HOME, home)
             reports.mountPages(drawer, prefs)

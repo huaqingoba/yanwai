@@ -21,18 +21,20 @@ class ReportNavigationTest {
         val nodes = elements()
         val heading = nodes.single { it.getAttribute("android:id") == "@+id/heading" }
         val controls = nodes.filter { it.parentNode === heading.parentNode }
-        assertEquals(listOf("@+id/back", "@+id/heading", "@+id/skin", "@+id/save"), controls.map { it.getAttribute("android:id") })
+        assertEquals(listOf("@+id/back", "@+id/heading", "@+id/skin", "@+id/save", "@+id/fullscreen"), controls.map { it.getAttribute("android:id") })
         assertEquals("‹ 返回", node("back").getAttribute("android:text"))
         assertEquals("关系报告", heading.getAttribute("android:text"))
         assertEquals("保存", node("save").getAttribute("android:text"))
         assertEquals("样式", node("skin").getAttribute("android:text"))
         assertEquals("gone", node("skin").getAttribute("android:visibility"))
         assertEquals("gone", node("save").getAttribute("android:visibility"))
+        assertEquals("全屏", node("fullscreen").getAttribute("android:text"))
+        assertEquals("gone", node("fullscreen").getAttribute("android:visibility"))
     }
 
     @Test fun narrowBarsAndLargeFontsKeepAllActionsOnOneLineWithFortyEightDpTargets() {
         val page = SettingsResources("report_page", includeHidden = true)
-        for (id in listOf("back", "skin", "save")) {
+        for (id in listOf("back", "skin", "save", "fullscreen")) {
             val action = node(id)
             assertEquals("48dp", action.getAttribute("android:minWidth"))
             assertTrue("$id needs a usable touch target", page.node(id).minimumHeight >= 48)

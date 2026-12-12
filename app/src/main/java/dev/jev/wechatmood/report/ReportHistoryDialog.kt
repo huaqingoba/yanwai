@@ -37,6 +37,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     private val onBackHome: () -> Unit,
     private val onDetailWidth: (Boolean) -> Unit = {},
     private val onFullscreenAction: (TextView) -> Unit = {},
+    private val onDetailToolbar: (View) -> Unit = {},
     private val onReleaseDetail: () -> Unit = {},
     private val visible: () -> Boolean) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
@@ -231,6 +232,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         val capture = ReportImageCapture(currentWeb, ::updateSaveActions)
         imageCapture = capture
         val heading = ReportDetailToolbar(activity, theme, back, title, skin, save, fullscreen)
+        onDetailToolbar(heading)
         detail.addView(heading, LinearLayout.LayoutParams(-1, -2))
         val area = FrameLayout(activity).apply {
             addView(currentWeb, FrameLayout.LayoutParams(-1, -1))

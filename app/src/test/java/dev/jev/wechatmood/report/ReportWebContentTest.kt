@@ -7,6 +7,16 @@ import java.io.File
 import java.security.MessageDigest
 
 class ReportWebContentTest {
+    @Test fun reportDocumentsHaveNoHistoryOrPageNavigationThatCouldConsumeFullscreenBack() {
+        val forbidden = Regex("""(?i)\b(?:history\s*\.\s*(?:pushState|replaceState|back|forward|go)\s*\(|(?:window|document)\s*\.\s*location\b|window\s*\.\s*open\s*\(|href\s*=)""")
+        for (name in listOf("ReportHtml", "ReportHtmlWrapped", "ReportCharts", "ReportEvidenceHtml")) {
+            val source = File("src/main/java/dev/jev/wechatmood/report/$name.kt").readText()
+            assertFalse(name, forbidden.containsMatchIn(source))
+        }
+        val client = File("src/main/java/dev/jev/wechatmood/report/ReportWebContent.kt").readText()
+        assertTrue(client.contains("override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true"))
+    }
+
     @Test fun bundledUmdAssetMatchesVerifiedOfficialPackageAndHtmlReference() {
         val asset = File("src/main/assets/report/chart.umd.min.js")
         assertTrue(asset.isFile)

@@ -63,7 +63,8 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".ui.ReportViewActivity" android:exported="false" android:label="关系分析报告" />
+        <activity android:name=".ui.ReportViewActivity" android:exported="false" android:label="关系分析报告"
+            android:enableOnBackInvokedCallback="true" />
         <activity android:name=".ui.ReportListActivity" android:exported="false" android:label="关系报告" />
 
     </application>

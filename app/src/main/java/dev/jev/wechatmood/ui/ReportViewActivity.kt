@@ -16,17 +16,22 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.lifecycleScope
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.databinding.ReportPageBinding
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.hook.ReplyReportFullscreen
+import dev.jev.wechatmood.hook.ReplyReportFullscreenWindow
 import dev.jev.wechatmood.report.ReportDownloads
 import dev.jev.wechatmood.report.ReportId
 import dev.jev.wechatmood.report.ReportImageCapture
@@ -66,6 +71,11 @@ class ReportViewActivity : AppCompatActivity() {
     private var readFailed = false
     private var pendingSaveFormat: ReportSaveFormat? = null
     private var displayedSkin: ReportSkin? = null
+    private lateinit var reportFullscreen: ReplyReportFullscreen
+    private lateinit var fullscreenWindow: ReplyReportFullscreenWindow
+    private val exitFullscreen = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() { reportFullscreen.onBackPressed() }
+    }
     private val writePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val format = pendingSaveFormat
         pendingSaveFormat = null
@@ -87,6 +97,7 @@ class ReportViewActivity : AppCompatActivity() {
         binding.skin.visibility = View.VISIBLE
         binding.skin.isEnabled = false
         binding.back.setOnClickListener { finish() }
+        bindFullscreen()
         val uri = intent.data?.takeIf { it.scheme == SCHEME }
         val id = ReportId.parse(uri?.authority, uri?.pathSegments?.singleOrNull())
         if (id == null) {
@@ -118,10 +129,37 @@ class ReportViewActivity : AppCompatActivity() {
         loadReport(id)
     }
 
+    private fun bindFullscreen() {
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        fullscreenWindow = ReplyReportFullscreenWindow(window, normalDecorFitsSystemWindows = false, dark = dark)
+        reportFullscreen = ReplyReportFullscreen(emptyList(),
+            { web?.visibility == View.VISIBLE && imageCapture?.isReady == true && !loadingReport && !readFailed },
+            { fullscreen ->
+                if (fullscreen) fullscreenWindow.enter() else fullscreenWindow.restore()
+                exitFullscreen.isEnabled = fullscreen
+                ViewCompat.requestApplyInsets(binding.root)
+            })
+        reportFullscreen.bindAction(binding.fullscreen)
+        reportFullscreen.bindToolbar(binding.toolbar)
+        binding.fullscreen.visibility = View.VISIBLE
+        binding.fullscreen.isEnabled = false
+        onBackPressedDispatcher.addCallback(this, exitFullscreen)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
+            if (reportFullscreen.isFullscreen) {
+                val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.mandatorySystemGestures())
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                WindowInsetsCompat.CONSUMED
+            } else ViewCompat.onApplyWindowInsets(view, insets)
+        }
+        ViewCompat.requestApplyInsets(binding.root)
+    }
+
     private fun updateSaveActions() {
         val saving = download.saving.value == true
         binding.save.isEnabled = readFailed || (!loadingReport && imageCapture?.isReady == true && !saving)
         binding.skin.isEnabled = !loadingReport && displayedSkin != null && !saving
+        binding.fullscreen.isEnabled = !loadingReport && !readFailed && imageCapture?.isReady == true
         if (binding.save.isEnabled && !readFailed && pendingSaveFormat != null &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
             val format = requireNotNull(pendingSaveFormat)
@@ -172,12 +210,14 @@ class ReportViewActivity : AppCompatActivity() {
 
     /** Reload the saved JSON through the renderer; this path never starts an analysis job. */
     private fun loadReport(id: ReportId) {
+        reportFullscreen.restore()
         val revision = ++pageRevision
         pageJob?.cancel()
         loadingReport = true
         readFailed = false
         binding.skin.isEnabled = false
         binding.save.isEnabled = false
+        binding.fullscreen.isEnabled = false
         binding.status.text = "正在打开报告…"
         pageJob = lifecycleScope.launch {
             try {
@@ -223,6 +263,11 @@ class ReportViewActivity : AppCompatActivity() {
         super.onResume()
         if (displayedSkin != null && pageJob?.isActive != true && ReportSkinSettings.load(this) != displayedSkin)
             reportId?.let(::loadReport)
+    }
+
+    override fun onStop() {
+        reportFullscreen.restore()
+        super.onStop()
     }
 
     @Suppress("DEPRECATION")
@@ -293,6 +338,7 @@ class ReportViewActivity : AppCompatActivity() {
                 }
             },
             onFailure = { view ->
+                reportFullscreen.restore()
                 imageCapture?.invalidate()
                 view.visibility = View.GONE
                 binding.status.text = "报告显示失败，请重新打开。"
@@ -311,6 +357,8 @@ class ReportViewActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        reportFullscreen.close()
+        fullscreenWindow.restore()
         skinPicker?.dismiss()
         savePicker?.dismiss()
         imageCapture?.invalidate()

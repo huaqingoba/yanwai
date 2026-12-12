@@ -38,7 +38,7 @@ class ReportReaderLayoutTest {
         assertFalse(File("src/main/java/dev/jev/wechatmood/report/Report$mode.kt").exists())
         val sources = File("src/main/java/dev/jev/wechatmood/report").walkTopDown()
             .filter { it.extension == "kt" }.map { it.readText() }.toList() +
-            listOf(source("ui/ReportViewActivity.kt"), source("hook/ReplyDrawerReportNavigation.kt"),
+            listOf(source("hook/ReplyDrawerReportNavigation.kt"),
                 File("src/main/res/layout/report_page.xml").readText())
         for (text in sources) {
             assertFalse(text.contains("decorFitsSystemWindows", ignoreCase = true))
@@ -49,6 +49,10 @@ class ReportReaderLayoutTest {
         val fullscreen = source("hook/ReplyReportFullscreen.kt")
         assertFalse(fullscreen.contains("Dialog(") || fullscreen.contains("Activity"))
         assertTrue(source("hook/ReplyDrawerController.kt").contains("ReplyReportFullscreenWindow(panelWindow,"))
+        val app = source("ui/ReportViewActivity.kt")
+        assertTrue(app.contains("ReplyReportFullscreenWindow(window,"))
+        assertTrue(app.contains("reportFullscreen.bindToolbar(binding.toolbar)"))
+        assertFalse(app.contains("Dialog(this") || app.contains("WindowManager.LayoutParams"))
     }
 
     @Test fun drawerBarKeepsBackTitleStyleAndDownloadInOrderWithinItsMeasuredWidth() {

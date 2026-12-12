@@ -96,7 +96,7 @@ class ReplyDrawerSizingTest {
         assertTrue(fit.contains("val windowHeight = if (page == ReplyPage.DETAIL) surfaceHeight"))
         assertTrue(fit.contains("else ViewGroup.LayoutParams.WRAP_CONTENT"))
         assertTrue(fit.contains("panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)"))
-        assertTrue(fit.contains("maxOf(bars.bottom, imeBottom)"))
+        assertTrue(fit.contains("maxOf(bars.bottom, imeBottom, gestureBottom)"))
         assertTrue(controller.contains("drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen)"))
         val opening = controller.substringAfter("fun open(): Boolean")
         assertTrue(opening.indexOf("fitWindow()") in 0 until opening.indexOf("window.show()"))

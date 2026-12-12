@@ -86,6 +86,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val reportFullscreen = ReplyReportFullscreen(reportHeaderViews,
         { ownsDrawer() && pageHost.navigation.current == ReplyPage.DETAIL }, onReportFullscreen)
     fun bindReportFullscreen(action: TextView) = reportFullscreen.bindAction(action)
+    fun bindReportToolbar(toolbar: View) = reportFullscreen.bindToolbar(toolbar)
     fun releaseReportFullscreen() { reportFullscreen.restore(); reportFullscreen.unbindAction() }
     private var reportDetailFullWidth = false
     val home = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }

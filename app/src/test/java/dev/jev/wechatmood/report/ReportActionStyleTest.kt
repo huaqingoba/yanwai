@@ -13,7 +13,7 @@ class ReportActionStyleTest {
 
     @Test fun reportActionsUseTheSameMaterialControlsAndDimensionsAsSettings() {
         val settings = SettingsResources("reply_settings")
-        for (id in listOf("back", "skin", "save")) {
+        for (id in listOf("back", "skin", "save", "fullscreen")) {
             val action = page.node(id)
             val reference = settings.node(if (id == "save") "testReply" else "saveReply")
             assertEquals("com.google.android.material.button.MaterialButton", action.type)
@@ -31,8 +31,8 @@ class ReportActionStyleTest {
 
     @Test fun saveIsTheOnlyFilledPrimaryActionAndSecondaryActionsShareSpacing() {
         val actions = page.nodes.filter { it.type.endsWith("MaterialButton") }
-        assertEquals(listOf("back", "skin", "save"), actions.map { it.id })
-        assertEquals(listOf("‹ 返回", "样式", "保存"), actions.map { it.label })
+        assertEquals(listOf("back", "skin", "save", "fullscreen"), actions.map { it.id })
+        assertEquals(listOf("‹ 返回", "样式", "保存", "全屏"), actions.map { it.label })
         assertEquals(listOf("save"), actions.filter { it.attributes["style"] == "@style/Yanwai.Button" }.map { it.id })
         for (action in actions) {
             assertEquals(if (action.id == "save") "@style/Yanwai.Button" else "@style/Yanwai.Button.Text",
