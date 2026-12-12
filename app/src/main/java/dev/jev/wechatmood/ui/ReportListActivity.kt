@@ -71,6 +71,9 @@ class ReportListActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ReportPageBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        // The shared reader layout has no side gutters; keep the history list's existing spacing.
+        val horizontal = (resources.displayMetrics.density * 16).toInt()
+        binding.contentArea.setPadding(horizontal, binding.contentArea.paddingTop, horizontal, binding.contentArea.paddingBottom)
         if (talker != null) title = "本对话历史报告"
         binding.heading.text = title
         binding.save.text = "开启通知"

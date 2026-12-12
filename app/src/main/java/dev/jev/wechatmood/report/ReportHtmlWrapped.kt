@@ -26,7 +26,7 @@ import java.util.Locale
  * | 最终鉴定结果                   | relationship_type + summary       | 关系类型 + 总结原文        | 删该项 |
  * | 证据回查（render_evidence 位置）| finding.evidence_ids / evidence_messages | 展示 ID，长按查看保存原文 | 无引用删块 |
  * Gottman、双方人格表、关系阶段、语言模式、人格画像、祖师爷寄语：当前 schema 无对应数据，整块删除。
- * CSS is copied verbatim except the system font stack. Mobile safety overrides follow it separately.
+ * CSS is copied verbatim except the system font stack and full-width page shell. Mobile safety overrides follow separately.
  * Chart configuration is copied verbatim; ReportCharts supplies the shared local data and asset tag.
  */
 internal object ReportHtmlWrapped {
@@ -427,10 +427,7 @@ ${ReportEvidenceHtml.render(data)}
 
     // Only width/safe-area adaptations and the existing chart failure fallback are added to the port.
     private const val mobileSafety = """
-  html, body { width: 100%; max-width: none; margin: 0; padding: 0; background: var(--bg); }
   body { overflow-wrap: anywhere; }
-  main.container { width: 100%; max-width: none; margin: 0; padding: 0; background: var(--bg); }
-  .report-content { width: 100%; max-width: 960px; margin: 0 auto; padding: 48px 24px 80px; }
   .hero { padding-top: calc(80px + env(safe-area-inset-top)); }
   .footer { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
   .hero, .footer, canvas { max-width: 100%; }
@@ -583,7 +580,7 @@ draw('pieChart', {
 }());
 """
 
-    // Original <style> from lines 791–1784; keep numerical values, gradients, radii and transitions.
+    // Original <style> from lines 791–1784, with the page shell separated from its reading insets.
     private const val css = """
   :root {
     --bg: #0a0a0f;
@@ -661,7 +658,8 @@ draw('pieChart', {
   .hero-date { font-size: 15px; color: var(--text-muted); }
 
   /* ── Layout ── */
-  .container { max-width: 960px; margin: 0 auto; padding: 48px 24px 80px; }
+  html, body, main.container { width: 100%; max-width: none; margin: 0; padding: 0; background: var(--bg); }
+  .report-content { width: 100%; max-width: 960px; margin: 0 auto; padding: 48px 24px 80px; }
   .section { margin-bottom: 64px; }
   .section-label {
     font-size: 13px;

@@ -2,12 +2,36 @@ package dev.jev.wechatmood.report
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.w3c.dom.Element
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 /** Contracts for the drawer/app reader boundaries; device font rendering is checked separately. */
 class ReportReaderLayoutTest {
     private fun source(path: String) = File("src/main/java/dev/jev/wechatmood/$path").readText()
     private fun drawer() = source("report/ReportHistoryDialog.kt")
+
+    @Test fun readerContentAndItsAncestorsHaveNoHorizontalInsetsInXml() {
+        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File("src/main/res/layout/report_page.xml"))
+        val elements = document.getElementsByTagName("*")
+        val content = (0 until elements.length).map { elements.item(it) as Element }
+            .single { it.getAttribute("android:id") == "@+id/contentArea" }
+        assertEquals("0dp", content.getAttribute("android:paddingHorizontal"))
+        var element: Element? = content
+        while (element != null) {
+            assertEquals("match_parent", element.getAttribute("android:layout_width"))
+            for (attribute in listOf("padding", "paddingHorizontal", "paddingStart", "paddingEnd", "paddingLeft", "paddingRight",
+                "layout_margin", "layout_marginHorizontal", "layout_marginStart", "layout_marginEnd", "layout_marginLeft", "layout_marginRight")) {
+                val value = element.getAttribute("android:$attribute")
+                assertTrue("$attribute=$value", value.isEmpty() || value == "0dp")
+            }
+            element = element.parentNode as? Element
+        }
+        val list = source("ui/ReportListActivity.kt")
+        assertTrue(list.contains("val horizontal = (resources.displayMetrics.density * 16).toInt()"))
+        assertTrue(list.contains("binding.contentArea.setPadding(horizontal, binding.contentArea.paddingTop, horizontal, binding.contentArea.paddingBottom)"))
+    }
 
     @Test fun readerHasOnlyEmbeddedNavigationAndNoExtraWindowMode() {
         val mode = "Full" + "screen"

@@ -54,7 +54,7 @@ class ReportEvidenceTest {
         assertFalse(saved.getJSONObject(second).has("truncated"))
         for (skin in ReportSkin.entries) {
             val html = ReportRenderer.render(data().put("evidence_messages", saved), skin = skin)
-            assertTrue(inline(html).getJSONObject(first).getBoolean("truncated"))
+            assertTrue(inline(html).getJSONObject("items").getJSONObject(first).getBoolean("truncated"))
             assertTrue(html.contains("已截断（仅保存前 300 字）"))
             assertFalse(html.contains("最后不保存"))
         }
@@ -82,8 +82,10 @@ class ReportEvidenceTest {
             for (id in ids) assertEquals(id.groupValues[1], id.groupValues[2])
             assertFalse(Regex("""#[0-9]{10,}""").containsMatchIn(body.replace(Regex("""<span class="evidence-id"[^>]*>[^<]*</span>"""), "")))
             val restored = inline(html)
-            assertEquals(mapping.toString(), restored.toString())
-            assertEquals(attack, restored.getJSONObject(first).getString("text"))
+            assertEquals(setOf("supported", "items"), keys(restored))
+            assertTrue(restored.getBoolean("supported"))
+            assertEquals(mapping.toString(), restored.getJSONObject("items").toString())
+            assertEquals(attack, restored.getJSONObject("items").getJSONObject(first).getString("text"))
             assertFalse(html.contains(attack) || html.contains("<ScRiPt>") || html.contains("<!-- &"))
             assertTrue(html.contains("\\u003c") && html.contains("\\u2028") && html.contains("\\u2029"))
             assertTrue(html.contains("body.textContent = message.text"))
@@ -99,15 +101,28 @@ class ReportEvidenceTest {
     }
 
     @Test fun oldReportsAndAbsentIdsRenderDistinctNonemptyFallbacksInBothSkins() {
-        for (skin in ReportSkin.entries) {
-            val legacy = ReportRenderer.render(data(), skin = skin)
-            assertEquals(0, inline(legacy).length())
-            assertTrue(legacy.contains("data-legacy=\"true\""))
-            assertTrue(legacy.contains("这条消息的原文未保存在报告中"))
-            val current = ReportRenderer.render(data().put("evidence_messages", JSONObject()), skin = skin)
-            assertEquals(0, inline(current).length())
-            assertTrue(current.contains("data-legacy=\"false\""))
-            assertTrue(current.contains("未找到这条消息的原文"))
+        for (skin in ReportSkin.entries) for (dark in listOf(null, false, true)) {
+            val old = data().apply { remove("evidence_messages") }
+            val original = old.toString()
+            val legacy = ReportRenderer.render(old, dark, skin)
+            assertEquals(original, old.toString())
+            assertEquals(setOf("supported", "items"), keys(inline(legacy)))
+            assertFalse(inline(legacy).getBoolean("supported"))
+            assertEquals(0, inline(legacy).getJSONObject("items").length())
+            assertTrue(legacy.contains("这份报告生成较早，重新生成后才能查看消息原文"))
+            val current = ReportRenderer.render(data().put("evidence_messages", JSONObject()), dark, skin)
+            assertTrue(inline(current).getBoolean("supported"))
+            assertEquals(0, inline(current).getJSONObject("items").length())
+            assertTrue(current.contains("这条消息的原文未保存在报告中"))
+            assertFalse(current.contains("未找到这条消息的原文") || current.contains("data-legacy="))
+        }
+    }
+
+    @Test fun presentButUnavailableSnapshotMapsAreNotMisidentifiedAsOldReports() {
+        for (skin in ReportSkin.entries) for (value in listOf(JSONObject.NULL, "unavailable")) {
+            val html = ReportRenderer.render(data().put("evidence_messages", value), skin = skin)
+            assertTrue(inline(html).getBoolean("supported"))
+            assertEquals(0, inline(html).getJSONObject("items").length())
         }
     }
 
@@ -122,7 +137,8 @@ class ReportEvidenceTest {
             val embedded = ReportWebContent.embedChart(rendered) { File("src/main/assets/$it").readText() }
             val saved = ReportDownloads.copyToDirectory(embedded, downloads, "${skin.id}-$dark.html").readText()
             assertEquals(embedded, saved)
-            assertEquals(mapping.toString(), inline(saved).toString())
+            assertTrue(inline(saved).getBoolean("supported"))
+            assertEquals(mapping.toString(), inline(saved).getJSONObject("items").toString())
             for (forbidden in listOf("http://", "https://", "file:///android_asset/", "<script src="))
                 assertFalse(forbidden, saved.contains(forbidden, ignoreCase = true))
             assertTrue(saved.contains("Chart.js v4.5.1"))

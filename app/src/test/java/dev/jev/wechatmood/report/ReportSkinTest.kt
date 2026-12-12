@@ -58,14 +58,19 @@ class ReportSkinTest {
         assertTrue(html.contains("Copyright (c) 2026 她不一样"))
     }
 
-    @Test fun fullUpstreamCssIsUnchangedExceptTheRequiredSystemFont() {
+    @Test fun upstreamCssChangesOnlyTheSystemFontAndFullWidthPageShell() {
         val upstream = resource("wrapped-reference.css")
             .replace("'Inter', -apple-system, BlinkMacSystemFont, sans-serif", "-apple-system, \"Noto Sans CJK SC\", sans-serif")
+            .replace("  .container { max-width: 960px; margin: 0 auto; padding: 48px 24px 80px; }",
+                "  html, body, main.container { width: 100%; max-width: none; margin: 0; padding: 0; background: var(--bg); }\n" +
+                    "  .report-content { width: 100%; max-width: 960px; margin: 0 auto; padding: 48px 24px 80px; }")
         val html = ReportHtmlWrapped.render(data())
         assertEquals(upstream.trim(), html.substringAfter("<style>").substringBefore("</style>").trim())
         assertTrue(html.contains("viewport-fit=cover"))
         assertTrue(html.contains("env(safe-area-inset-bottom)"))
-        assertTrue(html.contains(".container { max-width: 960px;"))
+        assertFalse(html.contains(".container { max-width: 960px;"))
+        assertEquals(1, Regex("main\\.container \\{").findAll(html).count())
+        assertEquals(1, Regex("\\.report-content \\{").findAll(html).count())
         assertFalse(html.contains(".container, .hero, .footer, canvas { max-width: 100%; }"))
     }
 
@@ -74,7 +79,8 @@ class ReportSkinTest {
         // Resolve the relevant selectors in stylesheet order, including the upstream reset.
         fun styles(vararg selectors: String): Map<String, String> = buildMap {
             Regex("<style>([\\s\\S]*?)</style>").findAll(html).forEach { sheet ->
-                Regex("([^{}]+)\\{([^{}]*)}").findAll(sheet.groupValues[1]).forEach { rule ->
+                val css = sheet.groupValues[1].replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+                Regex("([^{}]+)\\{([^{}]*)}").findAll(css).forEach { rule ->
                     if (rule.groupValues[1].trim().split(',').any { it.trim() in selectors }) {
                         rule.groupValues[2].split(';').filter { ':' in it }.forEach {
                             put(it.substringBefore(':').trim(), it.substringAfter(':').trim())

@@ -45,7 +45,6 @@ function page(skin, state = 'current', { corrupt = false } = {}) {
         'evidence-text', 'evidence-truncated', 'evidence-data'].map(id => [id, new Element(id)]));
     elements['evidence-data'].textContent = corrupt ? 'invalid JSON' : json;
     elements['evidence-overlay'].hidden = true;
-    elements['evidence-overlay'].attributes['data-legacy'] = html.match(/data-legacy="([^"]+)"/)[1];
     const document = new Element('document');
     document.getElementById = id => elements[id];
     const outside = new Element('ordinary-button');
@@ -56,7 +55,7 @@ function page(skin, state = 'current', { corrupt = false } = {}) {
         element.focus = options => { element.focusOptions = options; document.activeElement = element; };
     }
     const refs = {};
-    for (const id of [first, second, 'toString', '__proto__']) {
+    for (const id of [first, second, 'supported', 'items', 'toString', '__proto__']) {
         const node = new Element(id, true);
         node.attributes['data-msg-id'] = id;
         refs[id] = node;
@@ -86,7 +85,9 @@ function page(skin, state = 'current', { corrupt = false } = {}) {
 for (const skin of ['classic', 'wrapped']) {
     test(`${skin}: exported HTML includes escaped, parseable evidence and an offline responsive popup`, () => {
         const p = page(skin);
-        const message = JSON.parse(p.json)[first];
+        const payload = JSON.parse(p.json);
+        assert.equal(payload.supported, true);
+        const message = payload.items[first];
         assert.ok(message.text.startsWith('</script> "原文"\n'));
         assert.equal(Array.from(message.text).length, 300);
         assert.equal(message.truncated, true);
@@ -104,7 +105,7 @@ for (const skin of ['classic', 'wrapped']) {
         p.hold();
         assert.equal(p.open, true);
         assert.equal(p.elements['evidence-title'].textContent, `消息原文 #${first}`);
-        assert.equal(p.text, JSON.parse(p.json)[first].text);
+        assert.equal(p.text, JSON.parse(p.json).items[first].text);
         assert.match(p.meta, /^小林 · \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
         assert.equal(p.elements['evidence-truncated'].hidden, false);
         assert.equal(p.document.activeElement, p.elements['evidence-close']);
@@ -177,21 +178,45 @@ for (const skin of ['classic', 'wrapped']) {
     });
 
     test(`${skin}: old reports, missing IDs, corrupt data and prototype names produce readable fallbacks`, () => {
-        for (const [state, expected] of [['legacy', '这条消息的原文未保存在报告中'], ['missing', '未找到这条消息的原文']]) {
-            const p = page(skin, state);
-            p.hold();
-            assert.equal(p.open, true);
-            assert.equal(p.text, expected);
-            assert.equal(p.meta, '');
-            assert.equal(p.elements['evidence-truncated'].hidden, true);
+        for (const kind of ['mouse', 'touch']) {
+            for (const [state, supported, expected] of [
+                ['legacy', false, '这份报告生成较早，重新生成后才能查看消息原文'],
+                ['missing', true, '这条消息的原文未保存在报告中']
+            ]) {
+                const p = page(skin, state);
+                assert.deepEqual(JSON.parse(p.json), { supported, items: {} });
+                p.hold(kind);
+                assert.equal(p.open, true);
+                assert.equal(p.elements['evidence-title'].textContent, `消息原文 #${first}`);
+                assert.equal(p.text, expected);
+                assert.equal(p.meta, '');
+                assert.equal(p.elements['evidence-truncated'].hidden, true);
+            }
         }
-        for (const id of [second, 'toString', '__proto__']) {
+        for (const id of [second, 'supported', 'items', 'toString', '__proto__']) {
             const p = page(skin);
             p.hold('mouse', p.refs[id]);
-            assert.equal(p.text, '未找到这条消息的原文');
+            assert.equal(p.text, '这条消息的原文未保存在报告中');
         }
         const p = page(skin, 'current', { corrupt: true });
-        p.hold(); assert.equal(p.text, '未找到这条消息的原文');
+        p.hold(); assert.equal(p.text, '这条消息的原文未保存在报告中');
+    });
+
+    test(`${skin}: opening a missing ID clears the previous snapshot and keeps later valid lookups working`, () => {
+        const p = page(skin);
+        p.hold();
+        assert.equal(p.text, JSON.parse(p.json).items[first].text);
+        assert.notEqual(p.meta, '');
+        assert.equal(p.elements['evidence-truncated'].hidden, false);
+        p.elements['evidence-close'].dispatch('click');
+        p.hold('mouse', p.refs[second]);
+        assert.equal(p.text, '这条消息的原文未保存在报告中');
+        assert.equal(p.meta, '');
+        assert.equal(p.elements['evidence-truncated'].hidden, true);
+        p.elements['evidence-close'].dispatch('click');
+        p.hold();
+        assert.equal(p.text, JSON.parse(p.json).items[first].text);
+        assert.equal(p.elements['evidence-truncated'].hidden, false);
     });
 
     test(`${skin}: keyboard access opens the same popup, traps focus and dismisses with Escape`, () => {

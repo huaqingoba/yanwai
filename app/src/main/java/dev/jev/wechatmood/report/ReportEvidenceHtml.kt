@@ -11,11 +11,13 @@ internal object ReportEvidenceHtml {
 
     fun render(data: JSONObject): String {
         val messages = data.optJSONObject("evidence_messages")
+        // Field presence distinguishes old reports from reports with an empty or incomplete snapshot map.
+        val payload = JSONObject().put("supported", data.has("evidence_messages")).put("items", messages ?: JSONObject())
         // JSON strings handle quotes/newlines; escaping '<' also prevents mixed-case closing tags and HTML comments.
-        val json = (messages ?: JSONObject()).toString().replace("<", "\\u003c").replace(">", "\\u003e")
+        val json = payload.toString().replace("<", "\\u003c").replace(">", "\\u003e")
             .replace("&", "\\u0026").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
         return """<script type="application/json" id="evidence-data">$json</script>
-<div class="evidence-overlay" id="evidence-overlay" data-legacy="${messages == null}" hidden>
+<div class="evidence-overlay" id="evidence-overlay" hidden>
   <div class="evidence-dialog" role="dialog" aria-modal="true" aria-labelledby="evidence-title" aria-describedby="evidence-text">
     <div class="evidence-heading"><h2 id="evidence-title">消息原文</h2><button type="button" id="evidence-close" aria-label="关闭">×</button></div>
     <p id="evidence-meta"></p><p id="evidence-text"></p><p id="evidence-truncated" hidden>已截断（仅保存前 300 字）</p>
@@ -51,9 +53,10 @@ var title = document.getElementById('evidence-title');
 var meta = document.getElementById('evidence-meta');
 var body = document.getElementById('evidence-text');
 var truncated = document.getElementById('evidence-truncated');
-var messages = {};
-try { messages = JSON.parse(document.getElementById('evidence-data').textContent) || {}; } catch (error) {}
-var legacy = overlay.getAttribute('data-legacy') === 'true';
+var evidence = {};
+try { evidence = JSON.parse(document.getElementById('evidence-data').textContent) || {}; } catch (error) {}
+var messages = evidence.items || {};
+var unavailableText = evidence.supported === false ? '这份报告生成较早，重新生成后才能查看消息原文' : '这条消息的原文未保存在报告中';
 var press = null;
 var ignoreMouseUntil = 0;
 var previousFocus = null;
@@ -81,7 +84,7 @@ function show(node) {
     body.textContent = message.text || '这条消息没有可用文字。';
     truncated.hidden = message.truncated !== true;
   } else {
-    body.textContent = legacy ? '这条消息的原文未保存在报告中' : '未找到这条消息的原文';
+    body.textContent = unavailableText;
   }
   previousFocus = document.activeElement;
   overlay.hidden = false;
