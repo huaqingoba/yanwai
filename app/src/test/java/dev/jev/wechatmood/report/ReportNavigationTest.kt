@@ -24,7 +24,7 @@ class ReportNavigationTest {
         assertEquals(listOf("@+id/back", "@+id/heading", "@+id/skin", "@+id/save"), controls.map { it.getAttribute("android:id") })
         assertEquals("‹ 返回", node("back").getAttribute("android:text"))
         assertEquals("关系报告", heading.getAttribute("android:text"))
-        assertEquals("保存到下载", node("save").getAttribute("android:text"))
+        assertEquals("保存", node("save").getAttribute("android:text"))
         assertEquals("样式", node("skin").getAttribute("android:text"))
         assertEquals("gone", node("skin").getAttribute("android:visibility"))
         assertEquals("gone", node("save").getAttribute("android:visibility"))
@@ -99,7 +99,8 @@ class ReportNavigationTest {
         assertTrue(reader.contains("binding.status.text = \"正在打开报告…\""))
         assertTrue(reader.contains("binding.status.text = ReportReading.message(e)"))
         assertTrue(reader.contains("binding.save.text = \"重新生成\""))
-        assertTrue(reader.contains("download.saving.observe(this@ReportViewActivity) { binding.save.isEnabled = !it }"))
+        assertTrue(reader.contains("download.saving.observe(this) { updateSaveActions() }"))
+        assertTrue(reader.contains("imageCapture?.isReady == true && !saving"))
     }
 
     @Test fun listRetainsNotificationActionWithoutOfferingReportDownloads() {

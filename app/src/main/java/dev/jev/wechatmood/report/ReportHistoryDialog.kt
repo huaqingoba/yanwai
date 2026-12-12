@@ -43,9 +43,11 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     private val rows = Rows()
     private var confirmation: AlertDialog? = null
     private var skinPicker: AlertDialog? = null
+    private var savePicker: AlertDialog? = null
     private var refresh: Job? = null
     private var pageJob: Job? = null
     private var web: WebView? = null
+    private var imageCapture: ReportImageCapture? = null
     private var pageId: ReportId? = null
     private var markLoadedPage: () -> Unit = {}
     private var refreshPage: () -> Unit = {}
@@ -179,6 +181,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         MoodLog.i("REPORT_WEBVIEW_CREATE stage=before host=wechat id=${report.id.stamp}")
         val currentWeb = runCatching {
             WebViewPackageIdHook.creatingReportWebView {
+                ReportImageCapture.prepareWebView()
                 WebView(activity).also { web = it }.apply {
                     setBackgroundColor(theme.dialogSurface)
                     setPadding(0, 0, 0, 0)
@@ -209,11 +212,20 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
             ellipsize = TextUtils.TruncateAt.END
             isAccessibilityHeading = true
         }
-        val save = detailAction("保存到下载", primary = true) {}.apply { isEnabled = false }
+        val save = detailAction("保存", primary = true) {}.apply { isEnabled = false }
         val skin = detailAction("样式") {}.apply { isEnabled = false }
         var selectedSkin: ReportSkin? = null
         var pageRevision = 0
         var saving = false
+        var loadingPage = false
+        var imageBackground = theme.dialogSurface
+        fun updateSaveActions() {
+            if (web !== currentWeb) return
+            save.isEnabled = selectedSkin != null && imageCapture?.isReady == true && !loadingPage && !saving
+            skin.isEnabled = selectedSkin != null && !loadingPage && !saving
+        }
+        val capture = ReportImageCapture(currentWeb, ::updateSaveActions)
+        imageCapture = capture
         val heading = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
@@ -247,12 +259,14 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         currentWeb.webViewClient = ReportWebContent.client(
             onFinished = {
                 if (web === currentWeb) {
+                    capture.onPageFinished()
                     readState.finish(success = true)
                     markLoadedPage()
                 }
             },
             onFailure = {
                 if (web === currentWeb) {
+                    capture.invalidate()
                     readState.finish(success = false)
                     pageId = null
                     currentWeb.visibility = View.GONE
@@ -263,25 +277,47 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
             }
         )
         save.setOnClickListener {
-            val exportedSkin = selectedSkin ?: return@setOnClickListener
-            saving = true
-            save.isEnabled = false
-            scope.launch {
-                try {
-                    val path = withContext(Dispatchers.IO) { ReportHistoryBridge.export(activity, talker, report.id, fromAll, exportedSkin) }
-                    if (visible()) Toast.makeText(activity, "已保存到 $path", Toast.LENGTH_LONG).show()
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { if (visible()) showError("保存失败，请重试") }
-                finally {
-                    saving = false
-                    if (web === currentWeb) save.isEnabled = pageJob?.isActive != true
-                }
-            }
+            if (savePicker?.isShowing == true || saving) return@setOnClickListener
+            savePicker = style.builder().setTitle("保存报告")
+                .setItems(ReportSaveFormat.entries.map { it.label }.toTypedArray()) { dialog, index ->
+                    dialog.dismiss()
+                    val exportedSkin = selectedSkin ?: return@setItems
+                    if (web !== currentWeb || !capture.isReady || loadingPage || saving) return@setItems
+                    val format = ReportSaveFormat.entries[index]
+                    saving = true
+                    updateSaveActions()
+                    scope.launch {
+                        try {
+                            val path = when (format) {
+                                ReportSaveFormat.HTML -> withContext(Dispatchers.IO) {
+                                    ReportHistoryBridge.export(activity, talker, report.id, fromAll, exportedSkin)
+                                }
+                                ReportSaveFormat.IMAGE -> {
+                                    ReportImages.requirePermission(activity)
+                                    check(web === currentWeb && capture.isReady && visible()) { "报告页面已关闭，请重新打开后保存" }
+                                    val bitmap = capture.capture(imageBackground)
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            ReportImages.save(activity, bitmap, report.contact, report.id.stamp)
+                                        }
+                                    } finally { bitmap.recycle() }
+                                }
+                            }
+                            if (visible()) showSavedPath(path)
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { if (visible()) showError("保存失败：${e.localizedMessage ?: e.javaClass.simpleName}") }
+                        finally {
+                            saving = false
+                            updateSaveActions()
+                        }
+                    }
+                }.show()
         }
         // Only fetch/render the committed report. Switching does not submit a generation request.
         fun loadPage(requested: ReportSkin? = null, onlyIfChanged: Boolean = false) {
             val revision = ++pageRevision
             pageJob?.cancel()
+            loadingPage = true
             skin.isEnabled = false
             save.isEnabled = false
             pageJob = scope.launch {
@@ -297,17 +333,20 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                     val wrapped = selected == ReportSkin.WRAPPED
                     onDetailWidth(wrapped)
                     val background = if (wrapped) 0xff0a0a0f.toInt() else theme.dialogSurface
+                    imageBackground = background
                     area.setBackgroundColor(background)
                     currentWeb.setBackgroundColor(background)
                     loading.setTextColor(if (wrapped) 0xfff5f5fa.toInt() else theme.ink)
                     loading.visibility = View.GONE
                     regenerate.visibility = View.GONE
                     currentWeb.visibility = View.VISIBLE
+                    capture.beginLoad()
                     ReportWebContent.load(currentWeb, html)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     MoodLog.e("REPORT_READ_FAILED stage=page id=${report.id.stamp}", e)
                     if (web === currentWeb && revision == pageRevision) {
+                        capture.invalidate()
                         pageId = null
                         loading.text = ReportReading.message(e)
                         loading.visibility = View.VISIBLE
@@ -316,8 +355,8 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                     }
                 } finally {
                     if (web === currentWeb && revision == pageRevision) {
-                        skin.isEnabled = selectedSkin != null
-                        save.isEnabled = selectedSkin != null && !saving
+                        loadingPage = false
+                        updateSaveActions()
                     }
                 }
             }
@@ -391,6 +430,10 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         pageJob?.cancel()
         skinPicker?.dismiss()
         skinPicker = null
+        savePicker?.dismiss()
+        savePicker = null
+        imageCapture?.invalidate()
+        imageCapture = null
         web?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() }
         web = null
         pageId = null
@@ -426,6 +469,16 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     }
 
     private fun showError(message: String) { Toast.makeText(activity, message, Toast.LENGTH_LONG).show() }
+
+    @Suppress("DEPRECATION")
+    private fun showSavedPath(path: String) {
+        val label = theme.label("已保存到 $path", 14f).apply {
+            maxWidth = activity.resources.displayMetrics.widthPixels - theme.dp(24)
+            setPadding(theme.dp(12), theme.dp(12), theme.dp(12), theme.dp(12))
+            background = theme.shape(theme.dialogSurface, 12, theme.border)
+        }
+        Toast(activity).apply { duration = Toast.LENGTH_LONG; view = label }.show()
+    }
 
     private inner class Rows : BaseAdapter() {
         private var reports = emptyList<ReportHistoryEntry>()

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -28,9 +29,12 @@ import dev.jev.wechatmood.databinding.ReportPageBinding
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.report.ReportDownloads
 import dev.jev.wechatmood.report.ReportId
+import dev.jev.wechatmood.report.ReportImageCapture
+import dev.jev.wechatmood.report.ReportImages
 import dev.jev.wechatmood.report.ReportJobs
 import dev.jev.wechatmood.report.ReportStore
 import dev.jev.wechatmood.report.ReportReading
+import dev.jev.wechatmood.report.ReportSaveFormat
 import dev.jev.wechatmood.report.ReportSkin
 import dev.jev.wechatmood.report.ReportSkinSettings
 import dev.jev.wechatmood.report.ReportWebContent
@@ -54,11 +58,22 @@ class ReportViewActivity : AppCompatActivity() {
     private var web: WebView? = null
     private var pageJob: Job? = null
     private var skinPicker: AlertDialog? = null
-    private var downloadObserved = false
+    private var savePicker: AlertDialog? = null
+    private var imageCapture: ReportImageCapture? = null
+    private var imageBackground = 0xffffffff.toInt()
+    private var pageRevision = 0
+    private var loadingReport = false
+    private var readFailed = false
+    private var pendingSaveFormat: ReportSaveFormat? = null
     private var displayedSkin: ReportSkin? = null
     private val writePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) reportId?.let { download.save(it, displayedSkin ?: ReportSkin.CLASSIC) }
-        else Toast.makeText(this, "保存失败：未获得写入下载目录的权限", Toast.LENGTH_LONG).show()
+        val format = pendingSaveFormat
+        pendingSaveFormat = null
+        if (granted && format != null) {
+            pendingSaveFormat = format
+            updateSaveActions()
+        }
+        else if (!granted) showDownloadMessage("保存失败：未获得写入公共存储目录的权限")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,19 +94,57 @@ class ReportViewActivity : AppCompatActivity() {
             return
         }
         reportId = id
+        pendingSaveFormat = ReportSaveFormat.entries.firstOrNull { it.name == savedInstanceState?.getString("pending_save_format") }
         download.message.observe(this) { message ->
             if (message != null) {
                 showDownloadMessage(message)
                 download.message.value = null
             }
         }
+        download.saving.observe(this) { updateSaveActions() }
         binding.save.setOnClickListener {
-            if (Build.VERSION.SDK_INT == 28 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
-                writePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            else download.save(id, displayedSkin ?: ReportSkin.CLASSIC)
+            if (savePicker?.isShowing == true) return@setOnClickListener
+            savePicker = AlertDialog.Builder(this).setTitle("保存报告")
+                .setItems(ReportSaveFormat.entries.map { it.label }.toTypedArray()) { dialog, index ->
+                    dialog.dismiss()
+                    val format = ReportSaveFormat.entries[index]
+                    if (Build.VERSION.SDK_INT == 28 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                        pendingSaveFormat = format
+                        writePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else saveReport(format)
+                }.show()
         }
         binding.skin.setOnClickListener { selectSkin(id) }
         loadReport(id)
+    }
+
+    private fun updateSaveActions() {
+        val saving = download.saving.value == true
+        binding.save.isEnabled = readFailed || (!loadingReport && imageCapture?.isReady == true && !saving)
+        binding.skin.isEnabled = !loadingReport && displayedSkin != null && !saving
+        if (binding.save.isEnabled && !readFailed && pendingSaveFormat != null &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+            val format = requireNotNull(pendingSaveFormat)
+            pendingSaveFormat = null
+            saveReport(format)
+        }
+    }
+
+    private fun saveReport(format: ReportSaveFormat) {
+        val id = reportId ?: return
+        val capture = imageCapture
+        if (download.saving.value == true) return
+        if (loadingReport || capture?.isReady != true) {
+            showDownloadMessage("报告尚未完成渲染，请稍后再试")
+            return
+        }
+        when (format) {
+            ReportSaveFormat.HTML -> download.save(id, displayedSkin ?: ReportSkin.CLASSIC)
+            ReportSaveFormat.IMAGE -> {
+                val background = imageBackground
+                download.saveImage(id) { capture.capture(background) }
+            }
+        }
     }
 
     private fun selectSkin(id: ReportId) {
@@ -119,7 +172,10 @@ class ReportViewActivity : AppCompatActivity() {
 
     /** Reload the saved JSON through the renderer; this path never starts an analysis job. */
     private fun loadReport(id: ReportId) {
+        val revision = ++pageRevision
         pageJob?.cancel()
+        loadingReport = true
+        readFailed = false
         binding.skin.isEnabled = false
         binding.save.isEnabled = false
         binding.status.text = "正在打开报告…"
@@ -136,22 +192,15 @@ class ReportViewActivity : AppCompatActivity() {
                 binding.heading.text = contactTime
                 displayedSkin = skin
                 showHtml(id, reportReaderHtml(html, id.stamp))
-                binding.skin.isEnabled = true
-                binding.save.isEnabled = download.saving.value != true
-                if (!downloadObserved) {
-                    download.saving.observe(this@ReportViewActivity) { binding.save.isEnabled = !it }
-                    downloadObserved = true
-                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 binding.status.text = ReportReading.message(e)
                 if (web != null) {
-                    binding.skin.isEnabled = true
-                    binding.save.isEnabled = download.saving.value != true
                     Toast.makeText(this@ReportViewActivity, ReportReading.message(e), Toast.LENGTH_LONG).show()
                     return@launch
                 }
                 binding.status.visibility = View.VISIBLE
+                readFailed = true
                 binding.save.text = "重新生成"
                 binding.save.isEnabled = true
                 binding.save.setOnClickListener {
@@ -160,6 +209,11 @@ class ReportViewActivity : AppCompatActivity() {
                         Toast.makeText(this@ReportViewActivity, "在当前微信对话的「报告」页重新生成", Toast.LENGTH_LONG).show()
                         runCatching { startActivity(host) }
                     }
+                }
+            } finally {
+                if (revision == pageRevision) {
+                    loadingReport = false
+                    updateSaveActions()
                 }
             }
         }
@@ -190,6 +244,7 @@ class ReportViewActivity : AppCompatActivity() {
     private fun showHtml(id: ReportId, html: String) {
         val wrapped = displayedSkin == ReportSkin.WRAPPED
         val background = if (wrapped) 0xff0a0a0f.toInt() else getColor(R.color.report_background)
+        imageBackground = background
         val horizontal = if (wrapped) 0 else (resources.displayMetrics.density * 16).toInt()
         val vertical = if (wrapped) 0 else (resources.displayMetrics.density * 12).toInt()
         binding.contentArea.setPadding(horizontal, vertical, horizontal, vertical)
@@ -199,17 +254,20 @@ class ReportViewActivity : AppCompatActivity() {
             viewer.setBackgroundColor(background)
             viewer.visibility = View.VISIBLE
             binding.status.visibility = View.GONE
+            imageCapture?.beginLoad()
             ReportWebContent.load(viewer, html)
             return
         }
         MoodLog.i("REPORT_WEBVIEW_CREATE stage=before host=app id=${id.stamp}")
         val viewer = try {
+            ReportImageCapture.prepareWebView()
             WebView(this).also { MoodLog.i("REPORT_WEBVIEW_CREATE stage=after host=app result=ok id=${id.stamp}") }
         } catch (e: Throwable) {
             MoodLog.i("REPORT_WEBVIEW_CREATE stage=after host=app result=failed id=${id.stamp}")
             throw e
         }
         web = viewer
+        imageCapture = ReportImageCapture(viewer, ::updateSaveActions)
         viewer.setPadding(0, 0, 0, 0)
         viewer.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
         viewer.setBackgroundColor(background)
@@ -229,11 +287,13 @@ class ReportViewActivity : AppCompatActivity() {
         viewer.webViewClient = ReportWebContent.client(
             onFinished = { view ->
                 if (view === web && view.visibility == View.VISIBLE && !isFinishing && !isDestroyed) {
+                    imageCapture?.onPageFinished()
                     val app = applicationContext
                     CoroutineScope(Dispatchers.IO).launch { ReportJobs.markRead(app, id) }
                 }
             },
             onFailure = { view ->
+                imageCapture?.invalidate()
                 view.visibility = View.GONE
                 binding.status.text = "报告显示失败，请重新打开。"
                 binding.status.visibility = View.VISIBLE
@@ -241,11 +301,19 @@ class ReportViewActivity : AppCompatActivity() {
         )
         binding.contentArea.addView(viewer, 0, FrameLayout.LayoutParams(-1, -1))
         binding.status.visibility = View.GONE
+        imageCapture?.beginLoad()
         ReportWebContent.load(viewer, html)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        pendingSaveFormat?.let { outState.putString("pending_save_format", it.name) }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
         skinPicker?.dismiss()
+        savePicker?.dismiss()
+        imageCapture?.invalidate()
         web?.let { binding.contentArea.removeView(it); it.destroy() }
         super.onDestroy()
     }
@@ -273,13 +341,28 @@ internal class ReportDownloadModel(app: Application) : AndroidViewModel(app) {
     val message = MutableLiveData<String?>()
     private val scope = MainScope()
 
-    fun save(id: ReportId, skin: ReportSkin) {
+    fun save(id: ReportId, skin: ReportSkin) = save {
+        withContext(Dispatchers.IO) { ReportDownloads.save(it, ReportStore.open(it.filesDir, id), skin) }
+    }
+
+    fun saveImage(id: ReportId, capture: () -> Bitmap) = save { app ->
+        ReportImages.requirePermission(app)
+        val bitmap = capture()
+        try {
+            withContext(Dispatchers.IO) {
+                val report = ReportStore.open(app.filesDir, id)
+                ReportImages.save(app, bitmap, report.contact, id.stamp)
+            }
+        } finally { bitmap.recycle() }
+    }
+
+    private fun save(copy: suspend (Application) -> String) {
         if (saving.value == true) return
         saving.value = true
         scope.launch {
             val app = getApplication<Application>()
             message.value = try {
-                val path = withContext(Dispatchers.IO) { ReportDownloads.save(app, ReportStore.open(app.filesDir, id), skin) }
+                val path = copy(app)
                 "已保存到 $path"
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { "保存失败：${e.localizedMessage ?: e.javaClass.simpleName}" }

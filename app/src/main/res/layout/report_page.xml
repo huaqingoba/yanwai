@@ -58,7 +58,7 @@
             android:layout_marginStart="6dp"
             android:minWidth="48dp"
             android:singleLine="true"
-            android:text="保存到下载"
+            android:text="保存"
             android:visibility="gone" />
     </LinearLayout>
 

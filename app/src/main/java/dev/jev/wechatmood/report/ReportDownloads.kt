@@ -19,9 +19,11 @@ internal object ReportDownloads {
     private val date = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.ROOT)
     private val unsafe = Regex("""[\\/:*?"<>|\p{Cntrl}\u202a-\u202e\u2066-\u2069]""")
 
+    internal fun safeContact(contact: String): String = contact.replace(unsafe, "_").trim(' ', '.').take(56)
+        .trimEnd { it.isHighSurrogate() }.ifBlank { "联系人" }
+
     fun filename(report: StoredReport): String {
-        val contact = report.contact.replace(unsafe, "_").trim(' ', '.').take(56)
-            .trimEnd { it.isHighSurrogate() }.ifBlank { "联系人" }
+        val contact = safeContact(report.contact)
         val time = date.format(Instant.ofEpochMilli(report.id.stamp).atZone(ZoneId.systemDefault()))
         return "yanwai-report-$contact-$time.html"
     }

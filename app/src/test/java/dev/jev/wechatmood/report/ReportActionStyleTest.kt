@@ -32,7 +32,7 @@ class ReportActionStyleTest {
     @Test fun saveIsTheOnlyFilledPrimaryActionAndSecondaryActionsShareSpacing() {
         val actions = page.nodes.filter { it.type.endsWith("MaterialButton") }
         assertEquals(listOf("back", "skin", "save"), actions.map { it.id })
-        assertEquals(listOf("‹ 返回", "样式", "保存到下载"), actions.map { it.label })
+        assertEquals(listOf("‹ 返回", "样式", "保存"), actions.map { it.label })
         assertEquals(listOf("save"), actions.filter { it.attributes["style"] == "@style/Yanwai.Button" }.map { it.id })
         for (action in actions) {
             assertEquals(if (action.id == "save") "@style/Yanwai.Button" else "@style/Yanwai.Button.Text",
@@ -54,7 +54,7 @@ class ReportActionStyleTest {
             assertFalse("Detail actions must inherit $assignment from theme.action", helper.contains(assignment))
         }
         assertEquals(1, Regex("primary = true").findAll(dialog).count())
-        assertTrue(dialog.contains("detailAction(\"保存到下载\", primary = true)"))
+        assertTrue(dialog.contains("detailAction(\"保存\", primary = true)"))
         val heading = dialog.substringAfter("val heading = LinearLayout(activity)").substringBefore("detail.addView(heading,")
         for (id in listOf("skin", "save")) {
             assertTrue(heading.contains("addView($id, LinearLayout.LayoutParams(-2, -2).apply { marginStart = theme.dp(6) })"))

@@ -13,14 +13,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-internal data class ReportHistoryEntry(val id: ReportId, val title: String, val range: String, val count: Int, val summary: String) {
+internal data class ReportHistoryEntry(val id: ReportId, val title: String, val range: String, val count: Int, val summary: String,
+    val contact: String = title.substringBeforeLast(" · ")) {
     fun json() = JSONObject().put("hash", id.talkerHash).put("stamp", id.stamp).put("title", title)
-        .put("range", range).put("count", count).put("summary", summary)
+        .put("range", range).put("count", count).put("summary", summary).put("contact", contact)
 
     companion object {
-        fun from(report: StoredReport) = ReportHistoryEntry(report.id, report.title, report.range, report.count, report.summary)
+        fun from(report: StoredReport) = ReportHistoryEntry(report.id, report.title, report.range, report.count, report.summary, report.contact)
         fun read(json: JSONObject) = ReportHistoryEntry(ReportId(json.getString("hash"), json.getLong("stamp")),
-            json.getString("title"), json.getString("range"), json.getInt("count"), json.getString("summary"))
+            json.getString("title"), json.getString("range"), json.getInt("count"), json.getString("summary"),
+            json.optString("contact", json.getString("title").substringBeforeLast(" · ")))
     }
 }
 
