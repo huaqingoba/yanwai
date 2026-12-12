@@ -25,7 +25,8 @@ internal object ReportAnalyzer {
         check(settings.isConfigured) { "请先在言外的「回复」设置中保存地址、API Key 和模型名" }
         val findings = requestFindings(sample, settings, http) { payload(sample, settings) }
         return ReportResult(sample.talker, contact, System.currentTimeMillis(), sample.range, sample.available, count,
-            settings.model, findings, statistics = statistics)
+            settings.model, findings, statistics = statistics,
+            evidenceMessages = ReportEvidence.capture(findings, sample.messages))
     }
 
     private fun prompt(count: Int) = """
@@ -81,19 +82,7 @@ internal object ReportAnalyzer {
 
     suspend fun summarize(sample: ReportSample, contact: String, settings: ReplySettings, http: ReplyHttpClient,
         batches: List<JSONObject>): ReportResult {
-        val cited = mutableSetOf<String>()
-        fun collect(node: Any) {
-            when (node) {
-                is JSONObject -> node.keys().forEach { key ->
-                    if (key == "evidence_ids") {
-                        val ids = node.getJSONArray(key)
-                        for (i in 0 until ids.length()) cited += ids.getString(i)
-                    } else collect(node.get(key))
-                }
-                is JSONArray -> for (i in 0 until node.length()) collect(node.get(i))
-            }
-        }
-        batches.forEach(::collect)
+        val cited = batches.flatMap(ReportEvidence::citedIds).toSet()
         val supported = sample.copy(messages = sample.messages.filter { it.id.toString() in cited })
         val speakers = JSONObject().apply { supported.messages.forEach { put(it.id.toString(), it.speaker) } }
         val data = JSONObject().put("group_chat", sample.talker.endsWith("@chatroom"))
@@ -106,7 +95,8 @@ internal object ReportAnalyzer {
         val findings = requestFindings(supported, settings, http) { JSONObject(payload.toString()) }
         return ReportResult(sample.talker, contact, System.currentTimeMillis(), sample.range, sample.available,
             sample.messages.size, settings.model, findings, statistics = sample.statistics
-                ?: ReportStatistics.fromMessages(sample.messages, sample.talker.endsWith("@chatroom")))
+                ?: ReportStatistics.fromMessages(sample.messages, sample.talker.endsWith("@chatroom")),
+            evidenceMessages = ReportEvidence.capture(findings, supported.messages))
     }
 
     private suspend fun requestFindings(sample: ReportSample, settings: ReplySettings, http: ReplyHttpClient,
