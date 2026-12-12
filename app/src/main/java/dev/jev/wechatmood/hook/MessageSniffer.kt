@@ -107,7 +107,6 @@ object MessageSniffer {
 
     fun install(context: Context) {
         if (installed) return
-        installed = true
         val loader = context.classLoader
         val paths = listOf(context.applicationInfo.sourceDir) + context.applicationInfo.splitSourceDirs.orEmpty()
         Thread({
@@ -194,6 +193,8 @@ object MessageSniffer {
                 MoodLog.e("CHAT_BIND_FAILED 新版聊天连接失败", it)
             }
         }, "Jev-chat-hook").start()
+        // A failed context lookup or Thread.start must remain retryable by HookEntry.
+        installed = true
     }
 
     private val fieldCache = java.util.concurrent.ConcurrentHashMap<Class<*>, List<Field>>()

@@ -10,6 +10,16 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 class ReportViewerFallbackTest {
+    @Test fun unavailableOrPendingHookOffersTheAppBeforeConstructingAWebView() {
+        val history = source("report/ReportHistoryDialog")
+        val open = history.substringAfter("private fun open(report:").substringBefore("val currentWeb = runCatching")
+        val fallback = open.substringAfter("if (!WebViewPackageIdHook.webViewHookReady) {").substringBefore("\n        }")
+        assertTrue(fallback.contains("showWebViewFailure(report, fromAll,"))
+        assertTrue(fallback.contains("return"))
+        assertTrue(fallback.contains("REPORT_WEBVIEW_CREATE stage=deferred host=wechat ready=false"))
+        assertFalse(fallback.contains("onRegenerate") || fallback.contains("WebView(activity)"))
+    }
+
     @Test fun initializationFailureOffersTheAppInsteadOfRegeneratingTheReport() {
         assertEquals("微信内无法初始化网页视图，请在言外 App 内查看报告", ReportViewerFallback.MESSAGE)
         assertEquals("在言外 App 内查看报告", ReportViewerFallback.ACTION)

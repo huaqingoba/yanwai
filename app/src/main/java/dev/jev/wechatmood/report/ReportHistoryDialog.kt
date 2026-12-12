@@ -165,6 +165,11 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         }
         releasePage()
         pageId = report.id
+        if (!WebViewPackageIdHook.webViewHookReady) {
+            MoodLog.i("REPORT_WEBVIEW_CREATE stage=deferred host=wechat ready=false id=${report.id.stamp}")
+            showWebViewFailure(report, fromAll, IllegalStateException("Report WebView hook is not ready"))
+            return
+        }
         MoodLog.i("REPORT_WEBVIEW_CREATE stage=before host=wechat id=${report.id.stamp}")
         val currentWeb = runCatching {
             WebViewPackageIdHook.creatingReportWebView {

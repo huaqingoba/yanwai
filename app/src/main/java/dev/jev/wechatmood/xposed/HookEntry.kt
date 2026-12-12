@@ -22,6 +22,10 @@ import dev.jev.wechatmood.report.ReportBridge
 class HookEntry : IXposedHookLoadPackage {
     private var installed = false
     private var announced = false
+    private val initialization = HookInitializationSteps { step, error ->
+        runCatching { XposedBridge.log("WeChatMood initialization failed: step=$step ${error.javaClass.name}") }
+        runCatching { MoodLog.e("HOOK_INIT_FAILED step=$step", error) }
+    }
 
     override fun handleLoadPackage(param: XC_LoadPackage.LoadPackageParam) {
         if (param.packageName != "com.tencent.mm" || param.processName != "com.tencent.mm") return
@@ -60,19 +64,21 @@ class HookEntry : IXposedHookLoadPackage {
 
     @Synchronized private fun initialize(context: Context) {
         if (installed) return
-        runCatching {
-            MoodLog.init(context)
-            WebViewPackageIdHook.install(context)
+        initialization.run("MoodLog.init") { MoodLog.init(context) }
+        initialization.run("ENVIRONMENT") {
             MoodLog.i("ENVIRONMENT\n${Diagnostics.environment(context)}")
-            ModulePrefs.init(context)
-            MoodLog.i("微信主进程已加载模块 ${BuildConfig.VERSION_NAME}")
-            ModulePrefs.report("模块 ${BuildConfig.VERSION_NAME} 已加载，等待打开聊天")
-            ReplyDatabaseHistory.install(context.classLoader)
-            MessageSniffer.install(context)
-            installed = true
-        }.onFailure {
-            XposedBridge.log("WeChatMood initialization failed: ${it.javaClass.name}")
-            MoodLog.e("HOOK_INIT_FAILED", it)
         }
+        val prefsReady = initialization.run("ModulePrefs.init") { ModulePrefs.init(context) }
+        initialization.run("MODULE_LOADED") {
+            MoodLog.i("微信主进程已加载模块 ${BuildConfig.VERSION_NAME}")
+        }
+        initialization.run("ModulePrefs.report") {
+            ModulePrefs.report("模块 ${BuildConfig.VERSION_NAME} 已加载，等待打开聊天")
+        }
+        initialization.run("ReplyDatabaseHistory.install") { ReplyDatabaseHistory.install(context.classLoader) }
+        val snifferReady = initialization.run("MessageSniffer.install") { MessageSniffer.install(context) }
+        initialization.run("WebViewPackageIdHook.install") { WebViewPackageIdHook.install(context) }
+        // Optional hooks/diagnostics never disable the rest of the module.
+        installed = prefsReady && snifferReady
     }
 }
