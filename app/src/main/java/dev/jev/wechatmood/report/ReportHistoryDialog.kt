@@ -88,7 +88,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
             addView(status, FrameLayout.LayoutParams(-1, -2))
         }
         list.emptyView = status
-        addView(area, LinearLayout.LayoutParams(-1, theme.dp(320), 1f).apply { topMargin = theme.dp(6) })
+        addView(area, LinearLayout.LayoutParams(-1, -2, 1f).apply { topMargin = theme.dp(6) })
     }
 
     val content = LinearLayout(activity).apply {

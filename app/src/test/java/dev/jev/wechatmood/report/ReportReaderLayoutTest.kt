@@ -49,11 +49,19 @@ class ReportReaderLayoutTest {
 
     @Test fun readerFillsTheRemainingDrawerHeightWithoutMeasuringHomeContent() {
         val host = source("hook/ReplyPageHost.kt")
-        assertTrue(host.contains("addView(view, LayoutParams(-1, -1))"))
+        assertTrue(host.contains("addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))"))
         assertFalse(host.contains("measureChild(home,") || host.contains("home.measuredHeight"))
-        assertTrue(source("hook/ReplyDrawerView.kt").contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, 0, 1f))"))
+        assertTrue(source("hook/ReplyDrawerView.kt").contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(drawer().contains("detail.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))"))
         assertFalse(drawer().contains("theme.dp(420)"))
+    }
+
+    @Test fun historyListMeasuresItsRowsWithoutAFixedEmptyViewport() {
+        val history = drawer().substringAfter("private val listContent =").substringBefore("val content =")
+        assertTrue(history.contains("addView(area, LinearLayout.LayoutParams(-1, -2, 1f)"))
+        assertFalse(history.contains("theme.dp(320)"))
+        assertTrue(history.contains("addView(list, FrameLayout.LayoutParams(-1, -1))"))
+        assertTrue(history.contains("list.emptyView = status"))
     }
 
     @Test fun onlyWrappedDetailExtendsIntoTheDrawerSidePadding() {

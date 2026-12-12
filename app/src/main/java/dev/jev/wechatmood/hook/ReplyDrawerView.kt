@@ -22,7 +22,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private val composition: ReplyComposition, private val instructionDraft: ReplyInstructionDraft,
     initialEffortLabel: String, initialVariantsLabel: String, private val drawerScope: CoroutineScope,
     private val ownsDrawer: () -> Boolean, private val openSettings: () -> Unit,
-    private val onEvidence: (ReplyContext) -> Unit) {
+    private val onEvidence: (ReplyContext) -> Unit, private val fitWindow: () -> Unit) {
     val theme = style.theme
     fun onCopy(click: () -> Unit) { copy.setOnClickListener { attempt(click) } }
     private fun attempt(click: () -> Unit) =
@@ -39,11 +39,15 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             if (primary) setTypeface(typeface, Typeface.BOLD)
         }
     private fun line() = View(activity).apply { setBackgroundColor(theme.border) }
+    private var windowHeightLimit = Int.MAX_VALUE
     val body = object : LinearLayout(activity) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            // The window owns the height; only the page/scroll viewport takes the remaining space.
-            val height = View.MeasureSpec.getSize(heightMeasureSpec)
-            super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+            val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED)
+                windowHeightLimit else minOf(windowHeightLimit, View.MeasureSpec.getSize(heightMeasureSpec))
+            val mode = if (pageHost.navigation.current == ReplyPage.DETAIL) View.MeasureSpec.EXACTLY
+                else View.MeasureSpec.AT_MOST
+            // Compact pages shrink naturally; weighted scroll regions absorb only overflow.
+            super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, mode))
         }
     }.apply {
         orientation = LinearLayout.VERTICAL
@@ -56,6 +60,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private val contentPaddingLeft = body.paddingLeft
     private val contentPaddingRight = body.paddingRight
     private val contentPaddingBottom = body.paddingBottom
+    fun setWindowHeightLimit(height: Int) {
+        if (windowHeightLimit == height) return
+        windowHeightLimit = height
+        body.requestLayout()
+    }
     fun setSafeInsets(left: Int, right: Int, bottom: Int) {
         val safeLeft = contentPaddingLeft + left
         val safeRight = contentPaddingRight + right
@@ -93,8 +102,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         body.requestFocus()
         (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
             ?.hideSoftInputFromWindow(body.windowToken, 0)
-        if (page == ReplyPage.HOME) pageHost.back() else pageHost.show(page)
-        updatePageWidth()
+        pageHost.show(page) {
+            updatePageWidth()
+            // Update window attributes for the target page before changing any visible content.
+            fitWindow()
+        }
     }
     fun secondaryPage(title: String, content: View, scrolling: Boolean = true) = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
@@ -107,7 +119,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
         addView(heading)
         val region = if (scrolling) ScrollView(activity).apply { addView(content); isFillViewport = false } else content
-        addView(region, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(6) })
+        addView(region, LinearLayout.LayoutParams(-1, -2, 1f).apply { topMargin = dp(6) })
     }
     fun mountHeading(reportHeading: ReplyReportHeading) {
         body.addView(reportHeading)
@@ -117,7 +129,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
         body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(44)))
         body.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { topMargin = dp(12); bottomMargin = dp(12) })
-        body.addView(pageHost, LinearLayout.LayoutParams(-1, 0, 1f))
+        body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))
     }
     val progress = ReplyLoadingView(activity, theme)
     init {
@@ -369,7 +381,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         resultActions.addView(reasonToggle, LinearLayout.LayoutParams(0, -2, 1f))
         resultActions.addView(shorter, LinearLayout.LayoutParams(0, -2, 1f))
         results.addView(resultActions); results.addView(reason)
-        scroll.addView(results); home.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        scroll.addView(results); home.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))
         home.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
     }
     val copy = action("复制这条", primary = true)
