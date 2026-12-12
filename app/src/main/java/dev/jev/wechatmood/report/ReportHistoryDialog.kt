@@ -204,7 +204,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
             ellipsize = TextUtils.TruncateAt.END
             isAccessibilityHeading = true
         }
-        val save = detailAction("保存到下载") {}.apply { isEnabled = false }
+        val save = detailAction("保存到下载", primary = true) {}.apply { isEnabled = false }
         val skin = detailAction("样式") {}.apply { isEnabled = false }
         val fullscreen = detailAction("全屏") {
             runCatching { fullscreenState.toggle() }.onFailure {
@@ -220,14 +220,18 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         val heading = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
-            addView(back, LinearLayout.LayoutParams(-2, theme.dp(48)))
-            addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(skin, LinearLayout.LayoutParams(-2, theme.dp(48)))
-            addView(fullscreen, LinearLayout.LayoutParams(-2, theme.dp(48)))
-            addView(save, LinearLayout.LayoutParams(-2, theme.dp(48)))
+            minimumHeight = theme.dp(56)
+            setBackgroundColor(theme.surface)
+            addView(back, LinearLayout.LayoutParams(-2, -2))
+            addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginStart = theme.dp(8); marginEnd = theme.dp(8)
+            })
+            addView(skin, LinearLayout.LayoutParams(-2, -2).apply { marginStart = theme.dp(6) })
+            addView(fullscreen, LinearLayout.LayoutParams(-2, -2).apply { marginStart = theme.dp(6) })
+            addView(save, LinearLayout.LayoutParams(-2, -2).apply { marginStart = theme.dp(6) })
         }
         detailToolbar = heading
-        detailLabels = listOf(back, title, skin, fullscreen, save, loading, regenerate)
+        detailLabels = listOf(loading)
         detail.addView(HorizontalScrollView(activity).apply {
             isFillViewport = true
             isHorizontalScrollBarEnabled = false
@@ -421,18 +425,16 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         fullscreenButton?.text = fullscreenState.label
     }
 
-    private fun detailAction(label: String, click: () -> Unit) = theme.action(label, quiet = true, onClick = click).apply {
-        textSize = 13f
-        minHeight = theme.dp(48)
-        minimumWidth = theme.dp(48)
-        setSingleLine(true)
-        setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6))
-    }
+    private fun detailAction(label: String, primary: Boolean = false, click: () -> Unit) =
+        theme.action(label, primary = primary, onClick = click).apply {
+            minimumWidth = theme.dp(48)
+            setSingleLine(true)
+        }
 
     private fun addFailureHeading() {
         detail.addView(LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(detailAction("‹ 返回", onBack), LinearLayout.LayoutParams(-2, theme.dp(48)))
+            addView(detailAction("‹ 返回", click = onBack), LinearLayout.LayoutParams(-2, -2))
             addView(theme.label("报告详情", 14f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
         })
     }

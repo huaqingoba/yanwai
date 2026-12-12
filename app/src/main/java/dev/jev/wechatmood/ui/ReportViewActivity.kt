@@ -72,7 +72,7 @@ class ReportViewActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ReportPageBinding.inflate(layoutInflater)
         fullscreenWindow = ReportFullscreenWindow(window, binding.root, normalDecorFitsSystemWindows = false,
-            toolbar = binding.toolbar, labels = listOf(binding.back, binding.heading, binding.skin, binding.fullscreen, binding.save, binding.status),
+            toolbar = binding.toolbar, labels = listOf(binding.status),
             body = binding.contentArea)
         setContentView(binding.root)
         binding.contentArea.setBackgroundColor(getColor(R.color.report_background))

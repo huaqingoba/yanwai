@@ -82,7 +82,7 @@ internal class ReportFullscreenWindow(
             Build.VERSION.SDK_INT >= 29 && window.isNavigationBarContrastEnforced,
             content.fitsSystemWindows, content.background, toolbar.background, labels.map { it.textColors }, body?.let(::Padding))
         content.fitsSystemWindows = false
-        toolbar.background = ColorDrawable(Color.TRANSPARENT)
+        // Keep the themed toolbar surface and action colors in both report skins.
         body?.setPadding(0, 0, 0, 0)
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
             // The root background paints behind the bars; only its children avoid their icons.
