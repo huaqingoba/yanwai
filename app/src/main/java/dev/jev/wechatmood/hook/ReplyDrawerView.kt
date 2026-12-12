@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.text.InputFilter
 import android.text.InputType
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -153,7 +154,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private fun thresholdButton(label: String) = action("读取中…", quiet = true).apply {
         isEnabled = false
         textSize = 13f
-        minHeight = dp(38)
+        minHeight = dp(48)
         setSingleLine(true)
         setPadding(dp(3), 0, dp(3), 0)
         contentDescription = "设置${label}的自动整理条数"
@@ -180,11 +181,17 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         background = theme.shape(fill, 12, theme.border)
         addView(theme.label(label, 12f, accent, bold = true).apply {
             gravity = Gravity.CENTER
-        }, LinearLayout.LayoutParams(dp(30), dp(80)))
+        }, LinearLayout.LayoutParams(dp(30), -1))
         val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(buttonRow(capture, tidy, clear, weighted = false))
-        column.addView(threshold, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(4) })
+        column.addView(buttonRow(capture, tidy, clear, height = 48, weighted = true),
+            LinearLayout.LayoutParams(-1, dp(48)))
+        column.addView(threshold, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = gap })
         addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) })
+        listOf(capture, tidy, clear, threshold).forEach { button ->
+            // Fit the full label inside its cell even with large system fonts.
+            button.setHorizontallyScrolling(false)
+            button.setAutoSizeTextTypeUniformWithConfiguration(11, 13, 1, TypedValue.COMPLEX_UNIT_SP)
+        }
         tidy.contentDescription = "整理${label}，选择对话条数"
         clear.contentDescription = "清空${label}"
     }
