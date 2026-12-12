@@ -110,7 +110,7 @@ class ReportWorker(appContext: Context, params: WorkerParameters) : CoroutineWor
         internal fun isRunning(ticket: Int) = running.contains(ticket)
         internal fun result(outcome: ReportExecution): Result = when (outcome) {
             ReportExecution.SUCCESS -> Result.success()
-            ReportExecution.FAILURE -> Result.failure()
+            ReportExecution.FAILURE, ReportExecution.TIMEOUT -> Result.failure()
             ReportExecution.RETRY -> Result.retry()
         }
 

@@ -76,6 +76,8 @@ internal class ReportLifecycle(private val host: Host, private val now: () -> Lo
             fail(owner, ticket, RETRY_EXHAUSTED, "retry_exhausted")
             return false
         }
+        // This attempt failed, but the persisted task remains ACTIVE for the existing retry policy.
+        host.log("REPORT_FAILED stage=network_deferred ticket=$ticket attempt=${run.attempts} reason=NETWORK terminal=false")
         host.log("REPORT_RETRY stage=network_deferred ticket=$ticket attempt=${run.attempts} backoff_seconds=${BACKOFF_SECONDS shl (run.attempts - 1)}")
         return true
     }

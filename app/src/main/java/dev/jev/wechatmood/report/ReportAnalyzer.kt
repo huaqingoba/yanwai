@@ -111,7 +111,7 @@ internal object ReportAnalyzer {
                     "分数用范围内的整数，证据用非空数组。上次校验问题字段：${previous?.reportField ?: "JSON 语法或输出截断"}")
             }
             try {
-                return http.request(settings, request, singleAttempt = true) { parse(it, sample, relaxed = attempt > 0) }
+                return http.request(settings, request, singleAttempt = true, attempt = attempt + 1) { parse(it, sample, relaxed = attempt > 0) }
             } catch (error: ReplyRequestFailure) {
                 if (error.kind !in setOf(ReplyFailureKind.REPORT_JSON, ReplyFailureKind.REPORT_FIELDS,
                     ReplyFailureKind.REPORT_VALIDATION, ReplyFailureKind.TRUNCATED)) throw error
