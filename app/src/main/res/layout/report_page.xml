@@ -6,63 +6,82 @@
     android:fitsSystemWindows="true"
     android:background="@color/page_background">
 
-    <LinearLayout
+    <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="56dp"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:background="@color/page_background">
+        android:fillViewport="true"
+        android:scrollbars="none">
 
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/back"
-            style="@style/Yanwai.ReportAction"
-            android:minWidth="48dp"
-            android:minHeight="48dp"
-            android:maxWidth="96dp"
-            android:singleLine="true"
-            android:ellipsize="end"
-            android:text="‹ 返回" />
-
-        <TextView
-            android:id="@+id/heading"
-            android:layout_width="0dp"
+        <LinearLayout
+            android:id="@+id/toolbar"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginHorizontal="8dp"
-            android:paddingVertical="8dp"
-            android:accessibilityHeading="true"
-            android:textStyle="bold"
-            android:singleLine="true"
-            android:ellipsize="end"
-            android:textSize="16sp"
-            android:text="关系报告"
-            android:textColor="@color/text_primary" />
+            android:minHeight="56dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:background="@color/page_background">
 
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/skin"
-            style="@style/Yanwai.ReportAction"
-            android:minWidth="48dp"
-            android:minHeight="48dp"
-            android:maxWidth="72dp"
-            android:singleLine="true"
-            android:ellipsize="end"
-            android:text="样式"
-            android:visibility="gone" />
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/back"
+                style="@style/Yanwai.ReportAction"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:maxWidth="96dp"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="‹ 返回" />
 
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/save"
-            style="@style/Yanwai.ReportAction"
-            android:minWidth="48dp"
-            android:minHeight="48dp"
-            android:maxWidth="144dp"
-            android:singleLine="true"
-            android:ellipsize="end"
-            android:text="保存到下载"
-            android:visibility="gone" />
-    </LinearLayout>
+            <TextView
+                android:id="@+id/heading"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginHorizontal="8dp"
+                android:paddingVertical="8dp"
+                android:accessibilityHeading="true"
+                android:textStyle="bold"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:textSize="16sp"
+                android:text="关系报告"
+                android:textColor="@color/text_primary" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/skin"
+                style="@style/Yanwai.ReportAction"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:maxWidth="72dp"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="样式"
+                android:visibility="gone" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/fullscreen"
+                style="@style/Yanwai.ReportAction"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:maxWidth="112dp"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="全屏"
+                android:visibility="gone" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/save"
+                style="@style/Yanwai.ReportAction"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:maxWidth="144dp"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:text="保存到下载"
+                android:visibility="gone" />
+        </LinearLayout>
+    </HorizontalScrollView>
 
     <FrameLayout
         android:id="@+id/contentArea"

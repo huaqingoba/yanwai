@@ -26,6 +26,8 @@ import dev.jev.wechatmood.R
 import dev.jev.wechatmood.databinding.ReportPageBinding
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.report.ReportDownloads
+import dev.jev.wechatmood.report.ReportFullscreenState
+import dev.jev.wechatmood.report.ReportFullscreenWindow
 import dev.jev.wechatmood.report.ReportId
 import dev.jev.wechatmood.report.ReportJobs
 import dev.jev.wechatmood.report.ReportStore
@@ -55,6 +57,11 @@ class ReportViewActivity : AppCompatActivity() {
     private var skinPicker: AlertDialog? = null
     private var downloadObserved = false
     private var displayedSkin: ReportSkin? = null
+    private lateinit var fullscreenWindow: ReportFullscreenWindow
+    private val fullscreenState = ReportFullscreenState(
+        enter = { fullscreenWindow.enter(displayedSkin ?: ReportSkin.CLASSIC) },
+        leave = { fullscreenWindow.restore() },
+    )
     private val writePermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) reportId?.let { download.save(it, displayedSkin ?: ReportSkin.CLASSIC) }
         else Toast.makeText(this, "保存失败：未获得写入下载目录的权限", Toast.LENGTH_LONG).show()
@@ -64,12 +71,20 @@ class ReportViewActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         binding = ReportPageBinding.inflate(layoutInflater)
+        fullscreenWindow = ReportFullscreenWindow(window, binding.root, normalDecorFitsSystemWindows = false,
+            toolbar = binding.toolbar, labels = listOf(binding.back, binding.heading, binding.skin, binding.fullscreen, binding.save, binding.status),
+            body = binding.contentArea)
         setContentView(binding.root)
         binding.contentArea.setBackgroundColor(getColor(R.color.report_background))
         binding.save.visibility = View.VISIBLE
         binding.save.isEnabled = false
         binding.skin.visibility = View.VISIBLE
         binding.skin.isEnabled = false
+        binding.fullscreen.visibility = View.VISIBLE
+        binding.fullscreen.setOnClickListener {
+            fullscreenState.toggle()
+            binding.fullscreen.text = fullscreenState.label
+        }
         binding.back.setOnClickListener { finish() }
         val uri = intent.data?.takeIf { it.scheme == SCHEME }
         val id = ReportId.parse(uri?.authority, uri?.pathSegments?.singleOrNull())
@@ -134,6 +149,7 @@ class ReportViewActivity : AppCompatActivity() {
                 title = contactTime
                 displayedSkin = skin
                 showHtml(id, reportReaderHtml(html, id.stamp))
+                fullscreenWindow.updateSkin(skin)
                 binding.skin.isEnabled = true
                 binding.save.isEnabled = download.saving.value != true
                 if (!downloadObserved) {
@@ -239,6 +255,7 @@ class ReportViewActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         skinPicker?.dismiss()
+        fullscreenState.close()
         web?.let { binding.contentArea.removeView(it); it.destroy() }
         super.onDestroy()
     }

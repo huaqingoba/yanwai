@@ -61,7 +61,6 @@ internal class ReplyReportHeading(
     fun showStatus(value: String?, hasUnread: Boolean, detail: String?, isBusy: Boolean = false) {
         generating = isBusy || value == ReportPhase.ACTIVE.name
         unread = hasUnread
-        report.setPadding(theme.dp(4), if (generating) theme.dp(8) else 0, theme.dp(4), 0)
         report.contentDescription = listOfNotNull("关系报告", "生成中".takeIf { generating }, detail,
             "有未读报告".takeIf { unread }).joinToString("，")
         // Keep the report entry enabled: it opens the progress page during submission too.
@@ -71,10 +70,12 @@ internal class ReplyReportHeading(
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
         if (generating) {
-            val center = (report.left + report.right) / 2f
             val half = badgeText.measureText("生成中") / 2f + theme.dp(3)
-            val top = report.top.toFloat()
-            val bottom = top + maxOf(theme.dp(11).toFloat(), badgeText.fontSpacing)
+            val center = report.right - half
+            // Overlay the lower right edge. Neither indicator takes part in measure/layout,
+            // so all five labels keep their shared padding, height and centered baseline.
+            val bottom = report.bottom.toFloat()
+            val top = bottom - maxOf(theme.dp(11).toFloat(), badgeText.fontSpacing)
             canvas.drawRoundRect(center - half, top, center + half, bottom, theme.dp(3).toFloat(), theme.dp(3).toFloat(), badge)
             val baseline = (top + bottom - badgeText.fontMetrics.ascent - badgeText.fontMetrics.descent) / 2f
             canvas.drawText("生成中", center, baseline, badgeText)

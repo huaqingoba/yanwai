@@ -21,7 +21,12 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
     private val reportPanel = ReportPanel(activity, owner.talker, owner.account, drawerScope, visible)
     private val reportHistory = ReportHistoryDialog(activity, owner.talker, drawerScope,
         onDetail = { showPage(ReplyPage.DETAIL) }, latestId = { reportPanel.latestId },
-        onRegenerate = { message -> reportPanel.readFailed(message); showPage(ReplyPage.REPORT) }, visible = visible)
+        onRegenerate = ::regenerate, onBack = { showPage(ReplyPage.HOME) }, visible = visible)
+    private fun regenerate(message: String) {
+        reportHistory.exitFullscreen()
+        reportPanel.readFailed(message)
+        showPage(ReplyPage.REPORT)
+    }
     private fun reportRange(range: ReportRange, onSelected: (ReportRange) -> Unit) {
         if (!ownsDrawer() || reportDialog?.isShowing == true) return
         reportDialog = ReportRangeDialog(activity, owner.talker, drawerScope).show(range, onSelected)
@@ -30,7 +35,7 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
         pageHost.addPage(ReplyPage.REPORT, secondaryPage("报告", reportPanel.content(
             ReportRangeDialog.savedRange(prefs), ::reportRange, { handle(ReplyDrawerReportEvent.LATEST) })))
         pageHost.addPage(ReplyPage.HISTORY, secondaryPage("历史", reportHistory.content, scrolling = false))
-        pageHost.addPage(ReplyPage.DETAIL, secondaryPage("详情", reportHistory.detail, scrolling = false))
+        pageHost.addPage(ReplyPage.DETAIL, reportHistory.detail)
     }
     fun handle(event: ReplyDrawerReportEvent) {
         when (event) {

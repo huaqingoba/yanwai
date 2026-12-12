@@ -2,14 +2,22 @@ package dev.jev.wechatmood.report
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.database.ContentObserver
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.webkit.WebView
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.TextView
 import android.widget.Toast
 import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.core.MoodLog
@@ -22,10 +30,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Historical name retained; both list and detail are drawer children, with no child window. */
+/** List and detail normally remain drawer children; fullscreen temporarily hosts the same detail. */
 internal class ReportHistoryDialog(private val activity: Activity, private val talker: String,
     parent: CoroutineScope, private val onDetail: () -> Unit,
     private val latestId: () -> ReportId? = { null }, private val onRegenerate: (String) -> Unit = {},
+    private val onBack: () -> Unit = {},
     private val visible: () -> Boolean) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
     private val style = AppDialog(activity)
@@ -41,6 +50,14 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     private var refreshPage: () -> Unit = {}
     private var all = false
     private var registered = false
+    private var displayedSkin = ReportSkin.CLASSIC
+    private var fullscreenDialog: Dialog? = null
+    private var fullscreenWindow: ReportFullscreenWindow? = null
+    private var restoreDetail: () -> Unit = {}
+    private var fullscreenButton: TextView? = null
+    private var detailToolbar: View? = null
+    private var detailLabels = emptyList<TextView>()
+    private val fullscreenState = ReportFullscreenState(::enterFullscreen, ::leaveFullscreen)
     private val status = theme.label("正在读取报告…", 14f)
     val detail = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val local = theme.action("本对话") { selectScope(false) }
@@ -130,6 +147,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         MoodLog.e("REPORT_READ_FAILED stage=viewer", error)
         if (!visible()) return
         releasePage()
+        addFailureHeading()
         val message = ReportReading.message(error)
         detail.addView(theme.label(message, 14f))
         detail.addView(theme.action("重新生成") { onRegenerate(message) })
@@ -171,18 +189,45 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         }
         MoodLog.i("REPORT_WEBVIEW_CREATE stage=after host=wechat result=ok id=${report.id.stamp}")
         val loading = theme.label("正在打开报告…", 14f)
-        val regenerate = theme.action("重新生成") { onRegenerate(loading.text.toString()) }.apply { visibility = View.GONE }
-        val save = theme.action("保存 HTML") {}.apply { textSize = 13f; minHeight = theme.dp(38); isEnabled = false }
-        val skin = theme.action("样式") {}.apply { textSize = 13f; minHeight = theme.dp(38); isEnabled = false }
+        val regenerate = detailAction("重新生成") { onRegenerate(loading.text.toString()) }.apply { visibility = View.GONE }
+        val back = detailAction("‹ 返回") {
+            exitFullscreen()
+            onBack()
+        }
+        val title = theme.label(report.title, 13f).apply {
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            isAccessibilityHeading = true
+        }
+        val save = detailAction("保存到下载") {}.apply { isEnabled = false }
+        val skin = detailAction("样式") {}.apply { isEnabled = false }
+        val fullscreen = detailAction("全屏") {
+            runCatching { fullscreenState.toggle() }.onFailure {
+                MoodLog.e("REPORT_FULLSCREEN_FAILED", it)
+                showError("全屏暂时不可用，请重试")
+            }
+            fullscreenButton?.text = fullscreenState.label
+        }
+        fullscreenButton = fullscreen
         var selectedSkin: ReportSkin? = null
         var pageRevision = 0
         var saving = false
         val heading = LinearLayout(activity).apply {
-            addView(theme.label(report.title, 13f), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(skin, LinearLayout.LayoutParams(-2, theme.dp(38)))
-            addView(save, LinearLayout.LayoutParams(-2, theme.dp(38)))
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            addView(back, LinearLayout.LayoutParams(-2, theme.dp(48)))
+            addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(skin, LinearLayout.LayoutParams(-2, theme.dp(48)))
+            addView(fullscreen, LinearLayout.LayoutParams(-2, theme.dp(48)))
+            addView(save, LinearLayout.LayoutParams(-2, theme.dp(48)))
         }
-        detail.addView(heading)
+        detailToolbar = heading
+        detailLabels = listOf(back, title, skin, fullscreen, save, loading, regenerate)
+        detail.addView(HorizontalScrollView(activity).apply {
+            isFillViewport = true
+            isHorizontalScrollBarEnabled = false
+            addView(heading, ViewGroup.LayoutParams(-2, -2))
+        })
         val area = FrameLayout(activity).apply {
             addView(currentWeb, FrameLayout.LayoutParams(-1, -1))
             addView(loading, FrameLayout.LayoutParams(-1, -2))
@@ -250,6 +295,8 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                     }
                     if (!visible() || web !== currentWeb) return@launch
                     selectedSkin = selected
+                    displayedSkin = selected
+                    fullscreenWindow?.updateSkin(selected)
                     currentWeb.setBackgroundColor(if (selected == ReportSkin.WRAPPED) 0xff0a0a0f.toInt() else theme.dialogSurface)
                     loading.visibility = View.GONE
                     regenerate.visibility = View.GONE
@@ -304,6 +351,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         MoodLog.e("REPORT_READ_FAILED stage=viewer", error)
         releasePage()
         if (!visible()) return
+        addFailureHeading()
         detail.addView(theme.label(ReportViewerFallback.MESSAGE, 14f))
         val openInApp = theme.action(ReportViewerFallback.ACTION) {}
         openInApp.setOnClickListener {
@@ -337,6 +385,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     }
 
     private fun releasePage() {
+        exitFullscreen()
         pageJob?.cancel()
         skinPicker?.dismiss()
         skinPicker = null
@@ -345,15 +394,89 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         pageId = null
         markLoadedPage = {}
         refreshPage = {}
+        fullscreenButton = null
+        detailToolbar = null
+        detailLabels = emptyList()
+        displayedSkin = ReportSkin.CLASSIC
         detail.removeAllViews()
     }
 
     fun dismiss() {
+        fullscreenState.close()
         scope.cancel()
         confirmation?.dismiss()
         releasePage()
         if (registered) activity.contentResolver.unregisterContentObserver(observer)
         registered = false
+    }
+
+    /** The drawer page is restored before navigating away, even when a host event closes it. */
+    fun exitFullscreen() {
+        fullscreenState.restore()
+        fullscreenButton?.text = fullscreenState.label
+    }
+
+    private fun detailAction(label: String, click: () -> Unit) = theme.action(label, quiet = true, onClick = click).apply {
+        textSize = 13f
+        minHeight = theme.dp(48)
+        minimumWidth = theme.dp(48)
+        setSingleLine(true)
+        setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6))
+    }
+
+    private fun addFailureHeading() {
+        detail.addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(detailAction("‹ 返回", onBack), LinearLayout.LayoutParams(-2, theme.dp(48)))
+            addView(theme.label("报告详情", 14f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        })
+    }
+
+    private fun enterFullscreen() {
+        val parent = detail.parent as? ViewGroup ?: error("报告详情尚未挂载")
+        val toolbar = detailToolbar ?: error("报告详情尚未加载")
+        val index = parent.indexOfChild(detail)
+        val params = detail.layoutParams
+        restoreDetail = {
+            (detail.parent as? ViewGroup)?.removeView(detail)
+            parent.addView(detail, index, params)
+        }
+        // A floating alert theme is constrained to the host's content frame on some Android
+        // versions; a non-floating platform theme lets this window reach the visible status bar.
+        val dialog = Dialog(activity, if (theme.dark) android.R.style.Theme_Material_NoActionBar
+            else android.R.style.Theme_Material_Light_NoActionBar)
+        fullscreenDialog = dialog
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setCanceledOnTouchOutside(false)
+        // Back dismisses only this fullscreen window, returning to the retained drawer detail.
+        dialog.setOnDismissListener { exitFullscreen() }
+        val window = requireNotNull(dialog.window)
+        fullscreenWindow = ReportFullscreenWindow(window, detail, normalDecorFitsSystemWindows = true,
+            toolbar = toolbar, labels = detailLabels)
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window.decorView.setPadding(0, 0, 0, 0)
+        window.decorView.clipToOutline = false
+        parent.removeView(detail)
+        dialog.setContentView(detail, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        fullscreenWindow?.enter(displayedSkin)
+        dialog.show()
+        window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+
+    private fun leaveFullscreen() {
+        val dialog = fullscreenDialog
+        fullscreenDialog = null
+        try { fullscreenWindow?.restore() }
+        finally {
+            fullscreenWindow = null
+            val restore = restoreDetail
+            restoreDetail = {}
+            try { restore() } finally {
+                dialog?.setOnDismissListener(null)
+                dialog?.dismiss()
+            }
+        }
+        fullscreenButton?.text = fullscreenState.label
     }
 
     private fun showError(message: String) { Toast.makeText(activity, message, Toast.LENGTH_LONG).show() }
