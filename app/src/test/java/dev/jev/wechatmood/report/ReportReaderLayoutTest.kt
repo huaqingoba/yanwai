@@ -33,7 +33,7 @@ class ReportReaderLayoutTest {
         assertTrue(list.contains("binding.contentArea.setPadding(horizontal, binding.contentArea.paddingTop, horizontal, binding.contentArea.paddingBottom)"))
     }
 
-    @Test fun readerHasOnlyEmbeddedNavigationAndNoExtraWindowMode() {
+    @Test fun readerFullscreenUsesTheExistingDrawerAndNeverCreatesAnotherWindow() {
         val mode = "Full" + "screen"
         assertFalse(File("src/main/java/dev/jev/wechatmood/report/Report$mode.kt").exists())
         val sources = File("src/main/java/dev/jev/wechatmood/report").walkTopDown()
@@ -41,18 +41,25 @@ class ReportReaderLayoutTest {
             listOf(source("ui/ReportViewActivity.kt"), source("hook/ReplyDrawerReportNavigation.kt"),
                 File("src/main/res/layout/report_page.xml").readText())
         for (text in sources) {
-            assertFalse(text.contains(mode, ignoreCase = true))
             assertFalse(text.contains("decorFitsSystemWindows", ignoreCase = true))
+            assertFalse(text.contains("ReportFullscreenWindow"))
         }
         assertFalse(drawer().contains("setContentView(") || drawer().contains("activity.window"))
+        assertTrue(drawer().contains("onFullscreenAction(fullscreen)"))
+        val fullscreen = source("hook/ReplyReportFullscreen.kt")
+        assertFalse(fullscreen.contains("Dialog(") || fullscreen.contains("Activity"))
+        assertTrue(source("hook/ReplyDrawerController.kt").contains("ReplyReportFullscreenWindow(panelWindow,"))
     }
 
     @Test fun drawerBarKeepsBackTitleStyleAndDownloadInOrderWithinItsMeasuredWidth() {
         val history = drawer()
-        val heading = history.substringAfter("val heading = LinearLayout(activity)").substringBefore("detail.addView(heading,")
-        assertEquals(listOf("back", "title", "skin", "save"),
-            Regex("addView\\((\\w+),").findAll(heading).map { it.groupValues[1] }.toList())
-        assertTrue(heading.contains("addView(title, LinearLayout.LayoutParams(0, -2, 1f)"))
+        assertTrue(history.contains("ReportDetailToolbar(activity, theme, back, title, skin, save, fullscreen)"))
+        val heading = source("report/ReportDetailToolbar.kt")
+        assertTrue(heading.contains("listOf(skin, more, save, fullscreen)"))
+        assertTrue(heading.contains("addView(title, LayoutParams(0, -2, 1f)"))
+        assertTrue(heading.contains("skin.visibility = if (overflow) View.GONE else View.VISIBLE"))
+        assertTrue(heading.contains("menu.add(\"样式\").isEnabled = skin.isEnabled"))
+        assertFalse(heading.contains("save.visibility") || heading.contains("fullscreen.visibility"))
         assertTrue(history.contains("ellipsize = TextUtils.TruncateAt.END"))
         assertTrue(history.contains("detail.addView(heading, LinearLayout.LayoutParams(-1, -2))"))
         assertFalse(history.contains("HorizontalScrollView"))
@@ -60,14 +67,16 @@ class ReportReaderLayoutTest {
         assertTrue(source("hook/ReplyTheme.kt").contains("minHeight = dp(48)"))
     }
 
-    @Test fun commonHeadingVersionWeatherAndDividerStayAboveEveryReaderPage() {
+    @Test fun commonHeadingVersionWeatherAndDividerAreMountedAboveTheCollapsibleReader() {
         val view = source("hook/ReplyDrawerView.kt")
         val heading = view.substringAfter("fun mountHeading(").substringBefore("val progress =")
         val markers = listOf("body.addView(reportHeading)", "BuildConfig.VERSION_NAME", "ReplyWeatherRow(",
-            "body.addView(line()", "body.addView(pageHost,")
+            "body.addView(line().also { reportHeaderViews += it }", "body.addView(pageHost,")
         assertTrue(markers.all(heading::contains))
         assertEquals(markers, markers.sortedBy(heading::indexOf))
         assertFalse(heading.contains("visibility") || heading.contains("ReplyPage.DETAIL"))
+        assertTrue(heading.contains("reportHeaderViews += reportHeading"))
+        assertEquals(3, Regex(Regex.escape(".also { reportHeaderViews += it }")).findAll(heading).count())
         assertTrue(source("hook/ReplyDrawerReportNavigation.kt").contains("pageHost.addPage(ReplyPage.DETAIL, reportHistory.detail)"))
     }
 

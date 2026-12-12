@@ -22,7 +22,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private val composition: ReplyComposition, private val instructionDraft: ReplyInstructionDraft,
     initialEffortLabel: String, initialVariantsLabel: String, private val drawerScope: CoroutineScope,
     private val ownsDrawer: () -> Boolean, private val openSettings: () -> Unit,
-    private val onEvidence: (ReplyContext) -> Unit, private val fitWindow: () -> Unit) {
+    private val onEvidence: (ReplyContext) -> Unit, private val fitWindow: () -> Unit,
+    private val onReportFullscreen: (Boolean) -> Unit = {}) {
     val theme = style.theme
     fun onCopy(click: () -> Unit) { copy.setOnClickListener { attempt(click) } }
     private fun attempt(click: () -> Unit) =
@@ -39,6 +40,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             if (primary) setTypeface(typeface, Typeface.BOLD)
         }
     private fun line() = View(activity).apply { setBackgroundColor(theme.border) }
+    private val reportHeaderViews = mutableListOf<View>()
     private var windowHeightLimit = Int.MAX_VALUE
     val body = object : LinearLayout(activity) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -58,6 +60,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         isFocusableInTouchMode = true
     }
     private val contentPaddingLeft = body.paddingLeft
+    private val contentPaddingTop = body.paddingTop
     private val contentPaddingRight = body.paddingRight
     private val contentPaddingBottom = body.paddingBottom
     fun setWindowHeightLimit(height: Int) {
@@ -65,20 +68,25 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         windowHeightLimit = height
         body.requestLayout()
     }
-    fun setSafeInsets(left: Int, right: Int, bottom: Int) {
+    fun setSafeInsets(left: Int, right: Int, bottom: Int, top: Int = 0) {
         val safeLeft = contentPaddingLeft + left
+        val safeTop = contentPaddingTop + top
         val safeRight = contentPaddingRight + right
         val safeBottom = contentPaddingBottom + bottom
-        if (body.paddingLeft != safeLeft || body.paddingRight != safeRight || body.paddingBottom != safeBottom) {
-            body.setPadding(safeLeft, body.paddingTop, safeRight, safeBottom)
+        if (body.paddingLeft != safeLeft || body.paddingTop != safeTop || body.paddingRight != safeRight || body.paddingBottom != safeBottom) {
+            body.setPadding(safeLeft, safeTop, safeRight, safeBottom)
             updatePageWidth()
         }
     }
     init {
-        body.addView(View(activity).apply { background = theme.shape(theme.border, 2) },
+        body.addView(View(activity).apply { background = theme.shape(theme.border, 2) }.also { reportHeaderViews += it },
             LinearLayout.LayoutParams(dp(32), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
     }
     val pageHost = ReplyPageHost(activity)
+    val reportFullscreen = ReplyReportFullscreen(reportHeaderViews,
+        { ownsDrawer() && pageHost.navigation.current == ReplyPage.DETAIL }, onReportFullscreen)
+    fun bindReportFullscreen(action: TextView) = reportFullscreen.bindAction(action)
+    fun releaseReportFullscreen() { reportFullscreen.restore(); reportFullscreen.unbindAction() }
     private var reportDetailFullWidth = false
     val home = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     fun setReportDetailWidth(fullWidth: Boolean) {
@@ -103,6 +111,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
             ?.hideSoftInputFromWindow(body.windowToken, 0)
         pageHost.show(page) {
+            reportFullscreen.onPageChanged(page)
             updatePageWidth()
             // Update window attributes for the target page before changing any visible content.
             fitWindow()
@@ -122,13 +131,15 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         addView(region, LinearLayout.LayoutParams(-1, -2, 1f).apply { topMargin = dp(6) })
     }
     fun mountHeading(reportHeading: ReplyReportHeading) {
+        reportHeaderViews += reportHeading
         body.addView(reportHeading)
         body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 12f, theme.muted).apply {
             setSingleLine(true)
             includeFontPadding = false
-        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
-        body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }, LinearLayout.LayoutParams(-1, dp(44)))
-        body.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { topMargin = dp(12); bottomMargin = dp(12) })
+        }.also { reportHeaderViews += it }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }.also { reportHeaderViews += it },
+            LinearLayout.LayoutParams(-1, dp(44)))
+        body.addView(line().also { reportHeaderViews += it }, LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { topMargin = dp(12); bottomMargin = dp(12) })
         body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))
     }
     val progress = ReplyLoadingView(activity, theme)

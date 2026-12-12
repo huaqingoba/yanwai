@@ -55,10 +55,9 @@ class ReportActionStyleTest {
         }
         assertEquals(1, Regex("primary = true").findAll(dialog).count())
         assertTrue(dialog.contains("detailAction(\"保存\", primary = true)"))
-        val heading = dialog.substringAfter("val heading = LinearLayout(activity)").substringBefore("detail.addView(heading,")
-        for (id in listOf("skin", "save")) {
-            assertTrue(heading.contains("addView($id, LinearLayout.LayoutParams(-2, -2).apply { marginStart = theme.dp(6) })"))
-        }
+        val heading = source("report/ReportDetailToolbar.kt")
+        assertTrue(heading.contains("listOf(skin, more, save, fullscreen)"))
+        assertTrue(heading.contains("addView(action, LayoutParams(-2, -2).apply { marginStart = theme.dp(6) })"))
         val action = source("hook/ReplyTheme.kt").substringAfter("fun action(")
         assertTrue(action.contains("textSize = 14f"))
         assertTrue(action.contains("minHeight = dp(48)"))

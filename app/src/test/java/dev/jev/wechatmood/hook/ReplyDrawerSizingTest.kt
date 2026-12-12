@@ -91,14 +91,13 @@ class ReplyDrawerSizingTest {
         assertTrue(fit.contains("getWindowVisibleDisplayFrame"))
         assertTrue(fit.contains("getInsetsIgnoringVisibility"))
         assertTrue(fit.contains("val page = drawer.pageHost.navigation.current"))
-        assertTrue(fit.contains("ReplyDrawerSizing.availableHeight(screenHeight, bars.top, bars.bottom)"))
-        assertTrue(fit.contains("ReplyDrawerSizing.height(page, available, available)"))
-        assertTrue(fit.contains("drawer.setWindowHeightLimit(contentHeight + bars.bottom)"))
-        assertTrue(fit.contains("val windowHeight = if (page == ReplyPage.DETAIL) contentHeight + bars.bottom"))
+        assertTrue(fit.contains("ReplyDrawerSizing.windowHeight(page, screenHeight, bars.top, bars.bottom, fullscreen)"))
+        assertTrue(fit.contains("drawer.setWindowHeightLimit(surfaceHeight)"))
+        assertTrue(fit.contains("val windowHeight = if (page == ReplyPage.DETAIL) surfaceHeight"))
         assertTrue(fit.contains("else ViewGroup.LayoutParams.WRAP_CONTENT"))
         assertTrue(fit.contains("panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)"))
         assertTrue(fit.contains("maxOf(bars.bottom, imeBottom)"))
-        assertTrue(controller.contains("drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() })"))
+        assertTrue(controller.contains("drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen)"))
         val opening = controller.substringAfter("fun open(): Boolean")
         assertTrue(opening.indexOf("fitWindow()") in 0 until opening.indexOf("window.show()"))
         assertTrue(opening.contains("WindowCompat.setDecorFitsSystemWindows(this, false)"))
@@ -106,6 +105,19 @@ class ReplyDrawerSizingTest {
         assertTrue(opening.contains("setOnApplyWindowInsetsListener(body)"))
         assertTrue(opening.contains("addOnLayoutChangeListener(hostLayoutListener)"))
         assertTrue(controller.substringAfter("private fun close()").contains("removeOnLayoutChangeListener(hostLayoutListener)"))
+    }
+
+    @Test fun fullscreenUsesCurrentScreenBoundsAndNormalDetailsKeepTheExistingStatusOffset() {
+        for ((screen, status, navigation) in listOf(Triple(3168, 96, 72), Triple(1920, 72, 144),
+            Triple(800, 0, 0), Triple(800, 48, 24), Triple(0, 0, 0))) {
+            assertEquals(screen, ReplyDrawerSizing.windowHeight(ReplyPage.DETAIL, screen, status, navigation, true))
+            assertEquals(screen - status, ReplyDrawerSizing.windowHeight(ReplyPage.DETAIL, screen, status, navigation, false))
+            for (page in ReplyPage.entries.filter { it != ReplyPage.DETAIL }) {
+                val normal = ReplyDrawerSizing.height(page, screen - status - navigation, screen) + navigation
+                assertEquals(normal, ReplyDrawerSizing.windowHeight(page, screen, status, navigation, true))
+                assertEquals(normal, ReplyDrawerSizing.windowHeight(page, screen, status, navigation, false))
+            }
+        }
     }
 
     @Test fun `body caps compact pages and only detail fills its viewport`() {

@@ -305,7 +305,9 @@ class ReportSkinTest {
         }
         assertTrue(activity.contains("binding.skin.setOnClickListener"))
         assertTrue(activity.contains("web?.let { viewer ->"))
-        assertTrue(drawer.indexOf("addView(skin,") < drawer.indexOf("addView(save,"))
+        assertTrue(drawer.contains("ReportDetailToolbar(activity, theme, back, title, skin, save, fullscreen)"))
+        val toolbar = File("src/main/java/dev/jev/wechatmood/report/ReportDetailToolbar.kt").readText()
+        assertTrue(toolbar.contains("listOf(skin, more, save, fullscreen)"))
         assertTrue(drawer.contains("ReportWebContent.load(currentWeb, html)"))
         val provider = File("src/main/java/dev/jev/wechatmood/core/SettingsProvider.kt").readText()
         assertTrue(provider.contains("ReportHistoryBridge.SKIN_GET, ReportHistoryBridge.SKIN_PUT"))

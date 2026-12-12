@@ -86,8 +86,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             if (value == null) edit.remove(key) else edit.putString(key, value)
             edit.commit()
         })
+    private var fullscreenWindow: ReplyReportFullscreenWindow? = null
     private val drawer = ReplyDrawerView(activity, style, composition, instructionDraft, effortControl.label, variantsLabel(),
-        drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() })
+        drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen)
     private var limitDialog: AlertDialog? = null
     private var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
     private var instructionExpanded = false
@@ -123,6 +124,14 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val account = withContext(Dispatchers.IO) { ReplyDatabaseHistory.replyAccount(currentPage) }
         return ownsDrawer() && owner.acceptsAccount(account)
     }
+    private fun setReportFullscreen(fullscreen: Boolean) {
+        val panelWindow = window.window ?: return
+        val policy = fullscreenWindow ?: ReplyReportFullscreenWindow(panelWindow,
+            normalDecorFitsSystemWindows = false, dark = drawer.theme.dark).also { fullscreenWindow = it }
+        if (fullscreen) policy.enter() else policy.restore()
+        fitWindow()
+        ViewCompat.requestApplyInsets(drawer.body)
+    }
     private fun fitWindow(insets: WindowInsetsCompat? = ViewCompat.getRootWindowInsets(drawer.body)) {
         val panelWindow = window.window ?: return
         val host = activity.window.decorView
@@ -139,15 +148,17 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             visible.height() + bars.top + maxOf(bars.bottom, ime)
         }
         val page = drawer.pageHost.navigation.current
-        val available = ReplyDrawerSizing.availableHeight(screenHeight, bars.top, bars.bottom)
-        val contentHeight = ReplyDrawerSizing.height(page, available, available)
+        val fullscreen = page == ReplyPage.DETAIL && drawer.reportFullscreen.isFullscreen
+        val surfaceHeight = ReplyDrawerSizing.windowHeight(page, screenHeight, bars.top, bars.bottom, fullscreen)
         // Extend the surface behind the navigation bar, but keep widgets above it (or the IME).
-        drawer.setWindowHeightLimit(contentHeight + bars.bottom)
+        drawer.setWindowHeightLimit(surfaceHeight)
         // WRAP_CONTENT also remeasures asynchronous edits/list updates without keeping a stale viewport.
-        val windowHeight = if (page == ReplyPage.DETAIL) contentHeight + bars.bottom
+        val windowHeight = if (page == ReplyPage.DETAIL) surfaceHeight
             else ViewGroup.LayoutParams.WRAP_CONTENT
         val imeBottom = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
-        drawer.setSafeInsets(bars.left, bars.right, maxOf(bars.bottom, imeBottom))
+        val statusTop = if (fullscreen) maxOf(bars.top,
+            insets?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0) else 0
+        drawer.setSafeInsets(bars.left, bars.right, maxOf(bars.bottom, imeBottom), statusTop)
         if (windowHeight != 0 && (panelWindow.attributes.height != windowHeight ||
                 panelWindow.attributes.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
             panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
@@ -811,6 +822,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
     private fun close() = with(drawer) {
         if (tasks.closed) return
+        reportFullscreen.close()
+        fullscreenWindow?.restore()
         activity.window.decorView.removeOnLayoutChangeListener(hostLayoutListener)
         ViewCompat.setOnApplyWindowInsetsListener(body, null)
         remember()

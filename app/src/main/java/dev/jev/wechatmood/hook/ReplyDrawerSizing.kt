@@ -23,4 +23,12 @@ internal object ReplyDrawerSizing {
     fun height(page: ReplyPage, available: Int, contentHeight: Int): Int =
         if (page == ReplyPage.DETAIL) available.coerceAtLeast(0)
         else minOf(contentHeight.coerceAtLeast(0), (available.coerceAtLeast(0) * 0.95f).toInt())
+
+    /** Fullscreen paints behind the visible status bar; its widgets use a separate top inset. */
+    fun windowHeight(page: ReplyPage, screenHeight: Int, statusBarHeight: Int, navigationBarHeight: Int,
+        fullscreen: Boolean): Int {
+        if (page == ReplyPage.DETAIL && fullscreen) return screenHeight.coerceAtLeast(0)
+        val available = availableHeight(screenHeight, statusBarHeight, navigationBarHeight)
+        return height(page, available, available) + navigationBarHeight
+    }
 }

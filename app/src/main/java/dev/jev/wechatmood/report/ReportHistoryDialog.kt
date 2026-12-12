@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * List and detail remain drawer children under the shared heading and weather row.
+ * List and detail remain drawer children; the drawer owns its collapsible shared heading.
  * @param onBackToList returns from normal or failed detail to the retained history list.
  * @param onBackHome returns from the history list to the drawer home.
  */
@@ -36,6 +36,8 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     private val onBackToList: () -> Unit,
     private val onBackHome: () -> Unit,
     private val onDetailWidth: (Boolean) -> Unit = {},
+    private val onFullscreenAction: (TextView) -> Unit = {},
+    private val onReleaseDetail: () -> Unit = {},
     private val visible: () -> Boolean) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
     private val style = AppDialog(activity)
@@ -214,6 +216,8 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         }
         val save = detailAction("保存", primary = true) {}.apply { isEnabled = false }
         val skin = detailAction("样式") {}.apply { isEnabled = false }
+        val fullscreen = detailAction("全屏") {}
+        onFullscreenAction(fullscreen)
         var selectedSkin: ReportSkin? = null
         var pageRevision = 0
         var saving = false
@@ -226,18 +230,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         }
         val capture = ReportImageCapture(currentWeb, ::updateSaveActions)
         imageCapture = capture
-        val heading = LinearLayout(activity).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            isBaselineAligned = false
-            minimumHeight = theme.dp(56)
-            setBackgroundColor(theme.surface)
-            addView(back, LinearLayout.LayoutParams(-2, -2))
-            addView(title, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                marginStart = theme.dp(8); marginEnd = theme.dp(8)
-            })
-            addView(skin, LinearLayout.LayoutParams(-2, -2).apply { marginStart = theme.dp(6) })
-            addView(save, LinearLayout.LayoutParams(-2, -2).apply { marginStart = theme.dp(6) })
-        }
+        val heading = ReportDetailToolbar(activity, theme, back, title, skin, save, fullscreen)
         detail.addView(heading, LinearLayout.LayoutParams(-1, -2))
         val area = FrameLayout(activity).apply {
             addView(currentWeb, FrameLayout.LayoutParams(-1, -1))
@@ -426,6 +419,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     }
 
     private fun releasePage() {
+        onReleaseDetail()
         onDetailWidth(false)
         pageJob?.cancel()
         skinPicker?.dismiss()
