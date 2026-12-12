@@ -27,14 +27,14 @@ internal class ReplyPageHost(context: Context) : FrameLayout(context) {
     fun addPage(page: ReplyPage, view: View) {
         check(page !in pages)
         pages[page] = view
-        addView(view, LayoutParams(-1, -1))
+        addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))
         view.visibility = if (page == navigation.current) View.VISIBLE else View.GONE
     }
 
-    fun show(page: ReplyPage) {
+    fun show(page: ReplyPage, beforeDisplay: () -> Unit = {}) {
         check(page in pages)
-        if (navigation.current == page) return
         navigation.open(page)
+        beforeDisplay()
         display(page)
     }
 

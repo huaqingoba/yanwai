@@ -15,7 +15,12 @@ internal object ReplyDrawerSizing {
     fun selectorRows(availableWidthDp: Float, fontScale: Float): List<List<Selector>> =
         Selector.entries.chunked(if (columns(availableWidthDp, fontScale) == 2) 2 else 4)
 
-    /** Content fills the current window bounds between the status and navigation bars. */
-    fun height(screenHeight: Int, statusBarHeight: Int, navigationBarHeight: Int): Int =
+    /** Current window bounds between the status and navigation bars, including runtime cutouts. */
+    fun availableHeight(screenHeight: Int, statusBarHeight: Int, navigationBarHeight: Int): Int =
         (screenHeight - statusBarHeight - navigationBarHeight).coerceAtLeast(0)
+
+    /** Only the report reader fills the bounds; other pages keep their natural height up to 95%. */
+    fun height(page: ReplyPage, available: Int, contentHeight: Int): Int =
+        if (page == ReplyPage.DETAIL) available.coerceAtLeast(0)
+        else minOf(contentHeight.coerceAtLeast(0), (available.coerceAtLeast(0) * 0.95f).toInt())
 }

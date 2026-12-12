@@ -33,23 +33,72 @@ class ReplyDrawerSizingTest {
     }
 
     @Test fun `content height excludes runtime status and navigation insets`() {
-        assertEquals(3000, ReplyDrawerSizing.height(3168, 96, 72))
-        assertEquals(1704, ReplyDrawerSizing.height(1920, 72, 144))
-        assertEquals(800, ReplyDrawerSizing.height(800, 0, 0))
-        assertEquals(0, ReplyDrawerSizing.height(100, 60, 60))
+        assertEquals(3000, ReplyDrawerSizing.availableHeight(3168, 96, 72))
+        assertEquals(1704, ReplyDrawerSizing.availableHeight(1920, 72, 144))
+        assertEquals(800, ReplyDrawerSizing.availableHeight(800, 0, 0))
+        assertEquals(0, ReplyDrawerSizing.availableHeight(100, 60, 60))
+    }
+
+    @Test fun `only detail fills all available height regardless of content length`() {
+        for (available in listOf(0, 300, 800, 1704, 3000)) {
+            for (content in listOf(0, 360, 560, 4000)) {
+                assertEquals(available, ReplyDrawerSizing.height(ReplyPage.DETAIL, available, content))
+            }
+        }
+    }
+
+    @Test fun `every other page keeps short content at its natural height`() {
+        for (page in ReplyPage.entries.filter { it != ReplyPage.DETAIL }) {
+            for (content in listOf(0, 1, 360, 560, 720, 950)) {
+                assertEquals("$page content=$content", content, ReplyDrawerSizing.height(page, 1000, content))
+            }
+        }
+    }
+
+    @Test fun `every other page caps overflowing content at ninety five percent`() {
+        for (page in ReplyPage.entries.filter { it != ReplyPage.DETAIL }) {
+            for ((available, cap) in listOf(0 to 0, 1 to 0, 101 to 95, 200 to 190, 300 to 285,
+                500 to 475, 1000 to 950, 3000 to 2850)) {
+                assertEquals("$page available=$available", cap, ReplyDrawerSizing.height(page, available, 4000))
+            }
+        }
+    }
+
+    @Test fun `detail return and reopening restore the destination page height`() {
+        val available = ReplyDrawerSizing.availableHeight(3168, 96, 72)
+        val navigation = ReplyPageNavigation()
+        fun height(content: Int) = ReplyDrawerSizing.height(navigation.current, available, content)
+        repeat(20) {
+            assertEquals(560, height(560))
+            navigation.open(ReplyPage.DETAIL)
+            assertEquals(3000, height(560))
+            navigation.open(ReplyPage.HISTORY)
+            assertEquals(360, height(360))
+            navigation.open(ReplyPage.DETAIL)
+            assertTrue(navigation.back())
+            assertEquals(560, height(560))
+        }
+        navigation.open(ReplyPage.DETAIL)
+        val reopened = ReplyPageNavigation()
+        assertEquals(ReplyPage.HOME, reopened.current)
+        assertEquals(560, ReplyDrawerSizing.height(reopened.current, available, 560))
     }
 
     @Test fun `window is sized before first show and follows current bounds and insets`() {
         val controller = source("ReplyDrawerController")
         val fit = controller.substringAfter("private fun fitWindow(").substringBefore("private fun variantCount(")
-        assertFalse(fit.contains("WRAP_CONTENT"))
         assertTrue(fit.contains("currentWindowMetrics"))
         assertTrue(fit.contains("getWindowVisibleDisplayFrame"))
         assertTrue(fit.contains("getInsetsIgnoringVisibility"))
-        assertTrue(fit.contains("ReplyDrawerSizing.height(screenHeight, bars.top, bars.bottom)"))
-        assertTrue(fit.contains("val windowHeight = contentHeight + bars.bottom"))
+        assertTrue(fit.contains("val page = drawer.pageHost.navigation.current"))
+        assertTrue(fit.contains("ReplyDrawerSizing.availableHeight(screenHeight, bars.top, bars.bottom)"))
+        assertTrue(fit.contains("ReplyDrawerSizing.height(page, available, available)"))
+        assertTrue(fit.contains("drawer.setWindowHeightLimit(contentHeight + bars.bottom)"))
+        assertTrue(fit.contains("val windowHeight = if (page == ReplyPage.DETAIL) contentHeight + bars.bottom"))
+        assertTrue(fit.contains("else ViewGroup.LayoutParams.WRAP_CONTENT"))
         assertTrue(fit.contains("panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)"))
         assertTrue(fit.contains("maxOf(bars.bottom, imeBottom)"))
+        assertTrue(controller.contains("drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() })"))
         val opening = controller.substringAfter("fun open(): Boolean")
         assertTrue(opening.indexOf("fitWindow()") in 0 until opening.indexOf("window.show()"))
         assertTrue(opening.contains("WindowCompat.setDecorFitsSystemWindows(this, false)"))
@@ -59,17 +108,31 @@ class ReplyDrawerSizingTest {
         assertTrue(controller.substringAfter("private fun close()").contains("removeOnLayoutChangeListener(hostLayoutListener)"))
     }
 
-    @Test fun `body and page viewports fill the window while widgets keep natural heights`() {
+    @Test fun `body caps compact pages and only detail fills its viewport`() {
         val view = source("ReplyDrawerView")
         val body = view.substringAfter("val body =").substringBefore("private val contentPaddingLeft")
-        assertTrue(body.contains("View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)"))
-        assertFalse(body.contains("AT_MOST") || body.contains("ReplyDrawerSizing.height"))
-        assertTrue(view.contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, 0, 1f))"))
-        assertTrue(view.contains("home.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))"))
-        assertTrue(view.contains("addView(region, LinearLayout.LayoutParams(-1, 0, 1f)"))
+        assertTrue(body.contains("minOf(windowHeightLimit, View.MeasureSpec.getSize(heightMeasureSpec))"))
+        assertTrue(body.contains("if (pageHost.navigation.current == ReplyPage.DETAIL) View.MeasureSpec.EXACTLY"))
+        assertTrue(body.contains("else View.MeasureSpec.AT_MOST"))
+        assertTrue(body.contains("View.MeasureSpec.makeMeasureSpec(limit, mode)"))
+        assertTrue(view.contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))"))
+        assertTrue(view.contains("home.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
+        assertTrue(view.contains("addView(region, LinearLayout.LayoutParams(-1, -2, 1f)"))
         assertEquals(2, Regex("isFillViewport = false").findAll(view).count())
         assertTrue(view.contains("val safeBottom = contentPaddingBottom + bottom"))
-        assertTrue(source("ReplyPageHost").contains("addView(view, LayoutParams(-1, -1))"))
+        assertTrue(source("ReplyPageHost").contains("addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))"))
+    }
+
+    @Test fun `page switches resize synchronously before revealing retained content`() {
+        val show = source("ReplyDrawerView").substringAfter("fun showPage(").substringBefore("fun secondaryPage(")
+        assertTrue(show.contains("pageHost.show(page) {"))
+        assertTrue(show.contains("fitWindow()"))
+        assertTrue(show.indexOf("updatePageWidth()") < show.indexOf("fitWindow()"))
+        assertFalse(show.contains("post") || show.contains("delay(") || show.contains("dismiss("))
+        val hostShow = source("ReplyPageHost").substringAfter("fun show(").substringBefore("private fun display(")
+        assertTrue(hostShow.indexOf("navigation.open(page)") in 0 until hostShow.indexOf("beforeDisplay()"))
+        assertTrue(hostShow.indexOf("beforeDisplay()") in 0 until hostShow.indexOf("display(page)"))
+        assertFalse(hostShow.contains("post") || hostShow.contains("removeView"))
     }
 
     @Test fun `heading shrinks all entry labels before replacing close with an icon`() {

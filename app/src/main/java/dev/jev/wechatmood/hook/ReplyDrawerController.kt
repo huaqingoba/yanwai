@@ -87,7 +87,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             edit.commit()
         })
     private val drawer = ReplyDrawerView(activity, style, composition, instructionDraft, effortControl.label, variantsLabel(),
-        drawerScope, ::ownsDrawer, openSettings, showEvidence)
+        drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() })
     private var limitDialog: AlertDialog? = null
     private var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
     private var instructionExpanded = false
@@ -138,12 +138,17 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             val ime = hostInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
             visible.height() + bars.top + maxOf(bars.bottom, ime)
         }
-        val contentHeight = ReplyDrawerSizing.height(screenHeight, bars.top, bars.bottom)
+        val page = drawer.pageHost.navigation.current
+        val available = ReplyDrawerSizing.availableHeight(screenHeight, bars.top, bars.bottom)
+        val contentHeight = ReplyDrawerSizing.height(page, available, available)
         // Extend the surface behind the navigation bar, but keep widgets above it (or the IME).
-        val windowHeight = contentHeight + bars.bottom
+        drawer.setWindowHeightLimit(contentHeight + bars.bottom)
+        // WRAP_CONTENT also remeasures asynchronous edits/list updates without keeping a stale viewport.
+        val windowHeight = if (page == ReplyPage.DETAIL) contentHeight + bars.bottom
+            else ViewGroup.LayoutParams.WRAP_CONTENT
         val imeBottom = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
         drawer.setSafeInsets(bars.left, bars.right, maxOf(bars.bottom, imeBottom))
-        if (windowHeight > 0 && (panelWindow.attributes.height != windowHeight ||
+        if (windowHeight != 0 && (panelWindow.attributes.height != windowHeight ||
                 panelWindow.attributes.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
             panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
         }
