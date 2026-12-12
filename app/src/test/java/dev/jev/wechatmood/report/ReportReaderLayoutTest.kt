@@ -47,12 +47,11 @@ class ReportReaderLayoutTest {
         assertTrue(source("hook/ReplyDrawerReportNavigation.kt").contains("pageHost.addPage(ReplyPage.DETAIL, reportHistory.detail)"))
     }
 
-    @Test fun readerHeightFollowsHomeWithinTheExistingDrawerCap() {
+    @Test fun readerFillsTheRemainingDrawerHeightWithoutMeasuringHomeContent() {
         val host = source("hook/ReplyPageHost.kt")
-        assertTrue(host.contains("pages.getValue(ReplyPage.HOME)"))
-        assertTrue(host.contains("home.measuredHeight.coerceAtMost(MeasureSpec.getSize(heightMeasureSpec))"))
-        assertTrue(host.contains("measureChild(home,"))
-        assertTrue(host.contains("if (page == ReplyPage.DETAIL) -1 else -2"))
+        assertTrue(host.contains("addView(view, LayoutParams(-1, -1))"))
+        assertFalse(host.contains("measureChild(home,") || host.contains("home.measuredHeight"))
+        assertTrue(source("hook/ReplyDrawerView.kt").contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, 0, 1f))"))
         assertTrue(drawer().contains("detail.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))"))
         assertFalse(drawer().contains("theme.dp(420)"))
     }
@@ -68,8 +67,10 @@ class ReportReaderLayoutTest {
         val view = source("hook/ReplyDrawerView.kt")
         val width = view.substringAfter("private fun updatePageWidth()").substringBefore("fun showPage(")
         assertTrue(width.contains("pageHost.navigation.current == ReplyPage.DETAIL && reportDetailFullWidth"))
-        assertTrue(width.contains("-body.paddingLeft else 0"))
-        assertTrue(width.contains("-body.paddingRight else 0"))
+        assertTrue(width.contains("-contentPaddingLeft else 0"))
+        assertTrue(width.contains("-contentPaddingRight else 0"))
+        assertTrue(view.contains("val safeLeft = contentPaddingLeft + left"))
+        assertTrue(view.contains("val safeRight = contentPaddingRight + right"))
         assertTrue(width.contains("body.clipToPadding = !fullWidth"))
         assertFalse(width.contains("body.setPadding(") || width.contains("height ="))
         assertTrue(view.substringAfter("fun showPage(").substringBefore("fun secondaryPage(").contains("updatePageWidth()"))

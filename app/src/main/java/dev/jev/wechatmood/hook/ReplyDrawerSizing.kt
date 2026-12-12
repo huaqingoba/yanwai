@@ -15,7 +15,7 @@ internal object ReplyDrawerSizing {
     fun selectorRows(availableWidthDp: Float, fontScale: Float): List<List<Selector>> =
         Selector.entries.chunked(if (columns(availableWidthDp, fontScale) == 2) 2 else 4)
 
-    /** Follow content height; only cap overflow, never add a screen-sized empty spacer. */
-    fun height(available: Int, contentHeight: Int): Int =
-        minOf(contentHeight, (available * 0.95f).toInt())
+    /** Content fills the current window bounds between the status and navigation bars. */
+    fun height(screenHeight: Int, statusBarHeight: Int, navigationBarHeight: Int): Int =
+        (screenHeight - statusBarHeight - navigationBarHeight).coerceAtLeast(0)
 }

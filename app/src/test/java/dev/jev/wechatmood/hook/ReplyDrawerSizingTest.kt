@@ -1,7 +1,10 @@
 package dev.jev.wechatmood.hook
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class ReplyDrawerSizingTest {
     @Test fun `four readable selectors require 504dp before using a single row`() {
@@ -29,20 +32,44 @@ class ReplyDrawerSizingTest {
         assertEquals(listOf(selectors), ReplyDrawerSizing.selectorRows(600f, 1f))
     }
 
-    @Test fun `compact content keeps its natural height without adding empty space`() {
-        assertEquals(360, ReplyDrawerSizing.height(1000, 360))
-        assertEquals(560, ReplyDrawerSizing.height(1000, 560))
+    @Test fun `content height excludes runtime status and navigation insets`() {
+        assertEquals(3000, ReplyDrawerSizing.height(3168, 96, 72))
+        assertEquals(1704, ReplyDrawerSizing.height(1920, 72, 144))
+        assertEquals(800, ReplyDrawerSizing.height(800, 0, 0))
+        assertEquals(0, ReplyDrawerSizing.height(100, 60, 60))
     }
 
-    @Test fun `short window retains room above drawer`() {
-        assertEquals(475, ReplyDrawerSizing.height(500, 560))
-        assertEquals(285, ReplyDrawerSizing.height(300, 360))
-        assertEquals(190, ReplyDrawerSizing.height(200, 560))
+    @Test fun `window is sized before first show and follows current bounds and insets`() {
+        val controller = source("ReplyDrawerController")
+        val fit = controller.substringAfter("private fun fitWindow(").substringBefore("private fun variantCount(")
+        assertFalse(fit.contains("WRAP_CONTENT"))
+        assertTrue(fit.contains("currentWindowMetrics"))
+        assertTrue(fit.contains("getWindowVisibleDisplayFrame"))
+        assertTrue(fit.contains("getInsetsIgnoringVisibility"))
+        assertTrue(fit.contains("ReplyDrawerSizing.height(screenHeight, bars.top, bars.bottom)"))
+        assertTrue(fit.contains("val windowHeight = contentHeight + bars.bottom"))
+        assertTrue(fit.contains("panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)"))
+        assertTrue(fit.contains("maxOf(bars.bottom, imeBottom)"))
+        val opening = controller.substringAfter("fun open(): Boolean")
+        assertTrue(opening.indexOf("fitWindow()") in 0 until opening.indexOf("window.show()"))
+        assertTrue(opening.contains("WindowCompat.setDecorFitsSystemWindows(this, false)"))
+        assertTrue(opening.contains("show(WindowInsetsCompat.Type.systemBars())"))
+        assertTrue(opening.contains("setOnApplyWindowInsetsListener(body)"))
+        assertTrue(opening.contains("addOnLayoutChangeListener(hostLayoutListener)"))
+        assertTrue(controller.substringAfter("private fun close()").contains("removeOnLayoutChangeListener(hostLayoutListener)"))
     }
 
-    @Test fun `folding content shrinks a tall drawer while overflow remains capped`() {
-        assertEquals(1900, ReplyDrawerSizing.height(2000, 2400))
-        assertEquals(720, ReplyDrawerSizing.height(2000, 720))
+    @Test fun `body and page viewports fill the window while widgets keep natural heights`() {
+        val view = source("ReplyDrawerView")
+        val body = view.substringAfter("val body =").substringBefore("private val contentPaddingLeft")
+        assertTrue(body.contains("View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)"))
+        assertFalse(body.contains("AT_MOST") || body.contains("ReplyDrawerSizing.height"))
+        assertTrue(view.contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, 0, 1f))"))
+        assertTrue(view.contains("home.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))"))
+        assertTrue(view.contains("addView(region, LinearLayout.LayoutParams(-1, 0, 1f)"))
+        assertEquals(2, Regex("isFillViewport = false").findAll(view).count())
+        assertTrue(view.contains("val safeBottom = contentPaddingBottom + bottom"))
+        assertTrue(source("ReplyPageHost").contains("addView(view, LayoutParams(-1, -1))"))
     }
 
     @Test fun `heading shrinks all entry labels before replacing close with an icon`() {
@@ -59,4 +86,6 @@ class ReplyDrawerSizingTest {
             org.junit.Assert.assertTrue(format.actionSp in 11f..13f)
         }
     }
+
+    private fun source(name: String) = File("src/main/java/dev/jev/wechatmood/hook/$name.kt").readText()
 }

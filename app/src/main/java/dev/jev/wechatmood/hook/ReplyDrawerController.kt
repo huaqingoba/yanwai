@@ -9,6 +9,9 @@ import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Color
+import android.graphics.Rect
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -16,6 +19,10 @@ import android.view.Window
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
 import dev.jev.wechatmood.core.KnowledgeModeProvider
 import dev.jev.wechatmood.core.ModulePrefs
@@ -104,6 +111,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var instructionClearDialog: AlertDialog? = null
     private var roleMenuLoading = false
     private var limitSaveRevision = 0L
+    private val hostLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        if (window.isShowing) fitWindow()
+    }
     private fun ownsDrawer() = tasks.active { current() === this@ReplyDrawerController } && generation == ModulePrefs.analysisSettings()?.generation &&
         rolesRevision == ModulePrefs.analysisSettings()?.rolesRevision &&
         owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker())
@@ -113,7 +123,31 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val account = withContext(Dispatchers.IO) { ReplyDatabaseHistory.replyAccount(currentPage) }
         return ownsDrawer() && owner.acceptsAccount(account)
     }
-    private fun fitWindow() = window.window?.setLayout(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
+    private fun fitWindow(insets: WindowInsetsCompat? = ViewCompat.getRootWindowInsets(drawer.body)) {
+        val panelWindow = window.window ?: return
+        val host = activity.window.decorView
+        // Current Activity bounds also cover rotation and split-screen; maximum display metrics do not.
+        val metrics = if (Build.VERSION.SDK_INT >= 30) activity.windowManager.currentWindowMetrics else null
+        val hostInsets = metrics?.let { WindowInsetsCompat.toWindowInsetsCompat(it.windowInsets) }
+            ?: ViewCompat.getRootWindowInsets(host)
+        val bars = hostInsets?.getInsetsIgnoringVisibility(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()) ?: Insets.NONE
+        val screenHeight = metrics?.bounds?.height() ?: run {
+            // On Android 9/10 the visible frame excludes bars and, while editing, the IME.
+            val visible = Rect().also { host.getWindowVisibleDisplayFrame(it) }
+            val ime = hostInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+            visible.height() + bars.top + maxOf(bars.bottom, ime)
+        }
+        val contentHeight = ReplyDrawerSizing.height(screenHeight, bars.top, bars.bottom)
+        // Extend the surface behind the navigation bar, but keep widgets above it (or the IME).
+        val windowHeight = contentHeight + bars.bottom
+        val imeBottom = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
+        drawer.setSafeInsets(bars.left, bars.right, maxOf(bars.bottom, imeBottom))
+        if (windowHeight > 0 && (panelWindow.attributes.height != windowHeight ||
+                panelWindow.attributes.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
+            panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
+        }
+    }
     private fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
     private fun variantsLabel() = "回复 ${variantCount()} 条"
     private fun ReplyDrawerView.effortLabel() = effortControl.label
@@ -729,14 +763,35 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             shorter.setOnClickListener { generate(instruction.text.toString() + "\n保持原意，更简短一点") }
             stale.setOnClickListener { prepareHistory(composition.historyLimit) }
             renderParts(); controls(false)
-            window.setContentView(body)
+            window.setContentView(body, ViewGroup.LayoutParams(-1, -1))
             window.setOnDismissListener { close() }
             window.window?.apply {
                 setBackgroundDrawableResource(android.R.color.transparent); setGravity(Gravity.BOTTOM)
+                decorView.setPadding(0, 0, 0, 0)
+                WindowCompat.setDecorFitsSystemWindows(this, false)
+                clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                attributes = attributes.apply {
+                    layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30)
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
+                }
+                @Suppress("DEPRECATION")
+                navigationBarColor = Color.TRANSPARENT
+                if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
+                WindowCompat.getInsetsController(this, decorView).show(WindowInsetsCompat.Type.systemBars())
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); setDimAmount(0.32f)
             }
+            ViewCompat.setOnApplyWindowInsetsListener(body) { _, insets ->
+                fitWindow(insets)
+                WindowInsetsCompat.CONSUMED
+            }
+            activity.window.decorView.addOnLayoutChangeListener(hostLayoutListener)
+            fitWindow()
             window.show()
+            ViewCompat.requestApplyInsets(body)
             reports.watch(reportHeading)
             fitWindow()
             loadKnowledge()
@@ -751,6 +806,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
     private fun close() = with(drawer) {
         if (tasks.closed) return
+        activity.window.decorView.removeOnLayoutChangeListener(hostLayoutListener)
+        ViewCompat.setOnApplyWindowInsetsListener(body, null)
         remember()
         tasks.close()
         job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()

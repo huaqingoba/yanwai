@@ -40,7 +40,8 @@ class ReplyPageNavigationTest {
         val pages = source("hook/ReplyPageHost.kt")
         assertTrue(pages.contains("view.visibility = if (key == page)"))
         assertFalse(pages.substringAfter("fun show(").substringBefore("override fun onMeasure(").contains("removeView"))
-        assertTrue(pages.contains("ValueAnimator.ofInt(from, target)"))
+        assertTrue(pages.contains("addView(view, LayoutParams(-1, -1))"))
+        assertFalse(pages.contains("ValueAnimator") || pages.contains("setMeasuredDimension"))
         assertFalse(pages.contains("layoutParams.width"))
     }
 
