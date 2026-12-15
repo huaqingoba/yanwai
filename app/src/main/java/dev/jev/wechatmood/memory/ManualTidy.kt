@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.memory
 
+import dev.jev.wechatmood.core.AnalysisCacheKey
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -54,7 +55,10 @@ internal data class ManualTidy(val queue: ConversationQueue, val history: List<C
         // A source may already have a valid fact and still owe another operation. Save the fact
         // now; only whole sources receive a receipt. A later retry can add a second topic from the same ID.
         val before = MemoryStorage.book(row).facts.toMap()
-        val applied = MemoryStorage.applyProfileBatch(row, insights.changes, checked, now, isGroup, fromStart = plan?.fromStart == true)
+        val reviews = insights.factReviews.filter { decision -> decision.sources.all { it.id in doneIds } }
+        val applied = MemoryStorage.applyProfileBatch(row, insights.changes, checked, now, isGroup,
+            fromStart = plan?.fromStart == true, reviews = reviews,
+            batchId = AnalysisCacheKey.digest("fact-source-batch", checked.sorted().joinToString(",")))
         val skipped = ProfileEvidenceReview.record(row, insights.skipped.filter { candidate ->
             candidate.sourceIds.isNotEmpty() && doneIds.containsAll(candidate.sourceIds)
         })

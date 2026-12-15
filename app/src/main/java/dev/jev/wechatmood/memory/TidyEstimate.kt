@@ -17,7 +17,8 @@ import kotlin.math.roundToLong
 internal data class TidySizePage(val rows: List<TidySize>, val available: Boolean, val chatCount: Long? = null, val failure: String? = null)
 
 internal class TidyChoices(queued: List<TidySize>, history: Collection<TidySize>, val track: LearningTrack,
-    private val reserved: Set<Long> = emptySet(), databaseAvailable: Boolean = true) {
+    private val reserved: Set<Long> = emptySet(), databaseAvailable: Boolean = true,
+    private val reviewableFacts: Int = 0) {
     private val pending = queued.filterNot { it.id in reserved }.sortedByDescending { it.id }
     private val all = run {
         val local = queued.associateBy { it.id }
@@ -39,40 +40,42 @@ internal class TidyChoices(queued: List<TidySize>, history: Collection<TidySize>
 
     fun full(exclude: Set<Long> = emptySet()): TidyEstimate {
         val rows = all.filterNot { it.id in exclude }
-        return TidyEstimate.of(rows, track).copy(skipped = all.size - rows.size)
+        return TidyEstimate.of(rows, track, reviewableFacts).copy(skipped = all.size - rows.size)
     }
 
     fun recentIds(limit: Int) = all.asSequence().map { it.id }.filterNot { it in reserved }.take(limit).toList()
 
     fun estimate(limit: Int): TidyEstimate {
         val rows = if (limit == 0) pending else all.asSequence().filterNot { it.id in reserved }.take(limit).toList()
-        return TidyEstimate.of(rows, track)
+        return TidyEstimate.of(rows, track, reviewableFacts)
     }
 
     companion object {
         /** Publish local prices before the first host read, then price history-backed choices in pages. */
         suspend fun load(queued: List<TidySize>, track: LearningTrack, reserved: Set<Long> = emptySet(), readPage: suspend (Long) -> TidySizePage,
-            publish: (TidyChoices, Boolean) -> Unit): TidyChoices {
-            val local = TidyChoices(queued, emptyList(), track, reserved)
+            reviewableFacts: Int = 0, publish: (TidyChoices, Boolean) -> Unit): TidyChoices {
+            val local = TidyChoices(queued, emptyList(), track, reserved, reviewableFacts = reviewableFacts)
             publish(local, false)
             val history = mutableListOf<TidySize>()
             var through = Long.MAX_VALUE
             do {
                 val page = readPage(through)
                 if (!page.available && through == Long.MAX_VALUE) {
-                    return TidyChoices(queued, page.rows, track, reserved, databaseAvailable = false).also { publish(it, false) }
+                    return TidyChoices(queued, page.rows, track, reserved, databaseAvailable = false,
+                        reviewableFacts = reviewableFacts).also { publish(it, false) }
                 }
                 check(page.available) { page.failure ?: "历史暂不可用" }
                 history.addAll(page.rows)
                 if (through == Long.MAX_VALUE) {
-                    val first = TidyChoices(queued, history, track, reserved)
+                    val first = TidyChoices(queued, history, track, reserved, reviewableFacts = reviewableFacts)
                     publish(first, true)
                     if (page.rows.size < TidySize.PAGE) return first
                 }
                 if (page.rows.size < TidySize.PAGE) break
                 through = page.rows.minOf { it.id } - 1
             } while (through > 0)
-            return withContext(Dispatchers.Default) { TidyChoices(queued, history, track, reserved) }
+            return withContext(Dispatchers.Default) { TidyChoices(queued, history, track, reserved,
+                reviewableFacts = reviewableFacts) }
         }
     }
 }
@@ -149,12 +152,13 @@ internal data class TidyWindow(val upTo: Long, val count: Int, val signature: Lo
     }
 }
 
-internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long, val skipped: Int = 0) {
+internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long, val skipped: Int = 0,
+    val outputTokens: Long = 0) {
     val count get() = windows.sumOf { it.count }
 
     fun label(price: ModelPrice?, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault(),
         costFirst: Boolean = false): String {
-        val cost = price?.calculate(now, TokenUsage(input = tokens), zone)
+        val cost = price?.calculate(now, TokenUsage(input = tokens, output = outputTokens), zone)
         val amount = when {
             cost == null -> "未设单价"
             cost.cost > 0 && cost.cost < 0.01 -> PriceFormatter.format(cost.currency, cost.cost)
@@ -174,7 +178,7 @@ internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long
         const val PROFILE_BATCH_CHARS = 16_000
         private const val CONTEXT_AND_HEADERS = 3_200
 
-        fun of(rows: List<TidySize>, track: LearningTrack): TidyEstimate {
+        fun of(rows: List<TidySize>, track: LearningTrack, reviewableFacts: Int = 0): TidyEstimate {
             val maxMessages = if (track == LearningTrack.PROFILE) PROFILE_BATCH_MESSAGES else BATCH_MESSAGES
             val maxChars = if (track == LearningTrack.PROFILE) PROFILE_BATCH_CHARS else BATCH_CHARS
             val windows = mutableListOf<TidyWindow>()
@@ -211,7 +215,13 @@ internal data class TidyEstimate(val windows: List<TidyWindow>, val tokens: Long
                 ids += row.id
             }
             finish()
-            return TidyEstimate(windows, (chars * 1.2 + metadata * 0.4).roundToLong())
+            val candidates = if (track == LearningTrack.PROFILE) reviewableFacts.coerceIn(0, 5) else 0
+            val reviewInput = if (candidates == 0) 0L else 180L + candidates * 100L
+            // Conservative output ceiling for the bounded review JSON; real usage is usually lower.
+            val reviewOutput = if (candidates == 0) 0L else 100L + candidates * 120L
+            return TidyEstimate(windows,
+                (chars * 1.2 + metadata * 0.4).roundToLong() + reviewInput * windows.size,
+                outputTokens = reviewOutput * windows.size)
         }
     }
 }

@@ -1,6 +1,10 @@
 package dev.jev.wechatmood.ui
 
 import dev.jev.wechatmood.memory.MemoryFact
+import dev.jev.wechatmood.memory.FactReview
+import dev.jev.wechatmood.memory.FactReviewOrigin
+import dev.jev.wechatmood.memory.FactReviewState
+import dev.jev.wechatmood.memory.MemoryMessage
 import dev.jev.wechatmood.memory.TidyDiffEntry
 import dev.jev.wechatmood.memory.TidyResultPreview
 import org.json.JSONObject
@@ -19,5 +23,16 @@ class TidyPreviewDialogTest {
         assertEquals("不吃辣 → （删除）", restored.entries[2].description())
         assertEquals("不吃辣（3 条消息支持） → 可以吃辣（1 条消息支持）", restored.entries[3].description())
         assertTrue(restored.entries[3].pending)
+    }
+
+    @Test fun automaticReviewChangeShowsItsEvidenceAndBatchInThePreview() {
+        val old = MemoryFact("近期打算", "准备搬家", "我准备搬家", "对方", 1, 1000)
+        val reviewed = old.copy(reviews = listOf(FactReview(FactReviewState.ARCHIVED, FactReviewOrigin.MODEL,
+            3000, 2500, "batch-1", "搬家事项已结束", listOf(MemoryMessage(2, 2500, "对方", "搬家已经办完")))))
+        val description = TidyDiffEntry(old.key, old, reviewed).description()
+        assertTrue(description.contains("自动复核：已结束"))
+        assertTrue(description.contains("搬家事项已结束"))
+        assertTrue(description.contains("依据消息：2"))
+        assertTrue(description.contains("batch-1"))
     }
 }

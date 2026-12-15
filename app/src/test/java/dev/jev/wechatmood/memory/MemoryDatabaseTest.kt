@@ -171,6 +171,21 @@ class MemoryDatabaseTest {
         store.close()
     }
 
+    @Test fun importsLegacyRowsAndRoundTripsReviewTraceInsideFactPayload() {
+        val original = fact(13, "近期打算").copy(reviews = listOf(FactReview(
+            FactReviewState.STALE, FactReviewOrigin.MODEL, 80_000, 70_000, "batch-review",
+            "本轮原话表明计划有变化", listOf(MemoryMessage(70, 70_000, "对方", "后来计划改了")))))
+        val row = JSONObject().put("talker", "wxid_a").put("name", "联系人甲").put("account", "account-a")
+        MemoryStorage.storeBook(row, MemoryBook(mutableMapOf(original.key to original)))
+        val prefs = Prefs(mapOf(key to row.toString()))
+        val store = backend(prefs, Jdbc(folder.newFile()))
+        store.migrateIfNeeded()
+        val restored = MemoryStorage.book(requireNotNull(store.row(key))).facts.getValue(original.key)
+        assertEquals(original.reviews, restored.reviews)
+        assertEquals(FactFreshness.STALE, MemoryFreshness.info(restored, 90_000).state)
+        store.close()
+    }
+
     @Test fun repeatedMigrationAndReopenNeverImportBackupTwice() {
         val file = folder.newFile()
         val prefs = Prefs(mapOf(key to legacyRow().toString()))

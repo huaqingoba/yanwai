@@ -177,20 +177,24 @@ internal class ManualTidyMenu(
         var preview: Preview? = null
         fun select(limit: Int, full: TidyEstimate? = null, resume: Boolean = false) {
             val p = preview
-            val planned = full ?: if (!historyReady || limit <= 0) null else p?.choices?.estimate(limit)?.takeIf {
+            val estimate = full ?: if (limit == 0 || (historyReady && limit > 0)) p?.choices?.estimate(limit) else null
+            val planned = full ?: estimate?.takeIf {
                 it.count > 0 && (limit > TidySize.PAGE || it.windows.size > 1)
             }
             val args = Bundle().apply {
                 putInt("limit", limit)
                 putBoolean("recent", limit != 0)
                 p?.let { putString("menuEpoch", it.epoch) }
+                if (limit > 0 && estimate != null) {
+                    putLong("estimatedTokens", estimate.tokens)
+                    putLong("estimatedOutputTokens", estimate.outputTokens)
+                }
                 if (planned != null && p != null) {
                     putBoolean("allHistory", full != null)
                     if (full != null) putLong("chatCount", requireNotNull(p.chatCount))
                     putInt("expectedCount", planned.count)
                     if (full == null) {
                         putLongArray("selectionIds", p.choices.recentIds(limit).sorted().toLongArray())
-                        putLong("estimatedTokens", planned.tokens)
                     }
                     putBoolean("resume", resume)
                     putLong("shownUpTo", p.checkpoint?.lastBatchUpTo ?: 0)
@@ -244,6 +248,7 @@ internal class ManualTidyMenu(
                 val reserved = info.getLongArray("reserved")?.toSet().orEmpty()
                 val price = info.getString("price")?.let { ModelPrice.fromJson(JSONObject(it)) }
                 val checkpoint = info.getString("checkpoint")?.let { BatchCheckpoint.read(JSONObject(it)) }
+                val reviewableFacts = info.getInt("reviewableFacts")
                 val seen = mutableSetOf<Long>()
                 var ids = info.getLongArray("checkpointSeen")
                 while (ids != null) {
@@ -272,7 +277,7 @@ internal class ManualTidyMenu(
                     queued += page
                     count = page.size
                 }
-                val choices = TidyChoices.load(queued, track, reserved, readPage = { through ->
+                val choices = TidyChoices.load(queued, track, reserved, reviewableFacts = reviewableFacts, readPage = { through ->
                     if (!current()) throw CancellationException()
                     val sizes = try { historySizes(emptySet(), through) }
                         catch (e: CancellationException) { throw e }

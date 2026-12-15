@@ -8,6 +8,7 @@ import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import dev.jev.wechatmood.hook.AppDialog
+import dev.jev.wechatmood.memory.FactReviewState
 import dev.jev.wechatmood.memory.TidyDiffEntry
 import dev.jev.wechatmood.memory.TidyResultPreview
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -19,7 +20,15 @@ internal fun TidyDiffEntry.description(): String {
     fun summary(fact: dev.jev.wechatmood.memory.MemoryFact?, empty: String): String = fact?.let {
         it.text + if (pending || (before != null && after != null && before.support != after.support)) "（${it.support} 条消息支持）" else ""
     } ?: empty
-    return "${summary(before, "（无）")} → ${summary(after, "（删除）")}"
+    val change = "${summary(before, "（无）")} → ${summary(after, "（删除）")}"
+    val review = after?.lastReview?.takeIf { it != before?.lastReview } ?: return change
+    val state = when (review.state) {
+        FactReviewState.CONFIRMED -> "仍有效"
+        FactReviewState.STALE -> "已变化"
+        FactReviewState.ARCHIVED -> "已结束"
+    }
+    val sources = review.sources.joinToString("、") { it.id.toString() }.ifBlank { "无" }
+    return "$change\n自动复核：$state · ${review.reason}\n依据消息：$sources · 批次 ${review.batchId}"
 }
 
 /** The same rounded native dialog is used in the settings app and in the existing tidy menu. */

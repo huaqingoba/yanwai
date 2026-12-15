@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /** Text and encoded thumbnails have separate budgets; a queued sample always stays together. */
 internal data class ContactModelRequest(val batch: ContactBatch, val messages: List<MemoryMessage>,
-    val known: List<MemoryFact>, val payload: JSONObject) {
+    val known: List<MemoryFact>, val payload: JSONObject, val expiredFacts: List<MemoryFact> = emptyList()) {
     val textChars: Int get() = payload.getJSONArray("messages").let { parts ->
         (0 until parts.length()).sumOf { index ->
             val content = parts.getJSONObject(index).get("content")
@@ -30,8 +30,8 @@ internal data class ContactModelRequest(val batch: ContactBatch, val messages: L
             val contextIds = messages.filter { it.id in submittedIds }.map { it.previousId }.filter { it > 0 }.toSet()
             val text = messages.filter { it.id in submittedIds || it.id in contextIds }
             val request = ConversationBatchProtocol.request(config, text, part.authoredOwn, known, "",
-                LearningTrack.PROFILE, compact = batch.compact) { requireNotNull(images[it]) }
-            ContactModelRequest(part, text, known, request)
+                LearningTrack.PROFILE, compact = batch.compact, expiredFacts = expiredFacts) { requireNotNull(images[it]) }
+            ContactModelRequest(part, text, known, request, expiredFacts)
         }
     }
 
@@ -45,6 +45,7 @@ internal data class ContactModelRequest(val batch: ContactBatch, val messages: L
         fun prepare(config: ReplySettings, candidates: ContactBatch, facts: List<MemoryFact>,
             own: String, includeImages: Boolean = true,
             track: LearningTrack? = null,
+            expiredFacts: List<MemoryFact> = emptyList(),
             imageLoader: (String) -> String? = { null }): ContactModelRequest {
             val manual = candidates.compact && track != null
             val known = if (track == LearningTrack.STYLE) emptyList() else {
@@ -72,7 +73,9 @@ internal data class ContactModelRequest(val batch: ContactBatch, val messages: L
                 return images[token]
             }
             fun payload(batch: ContactBatch, messages: List<MemoryMessage>, imageData: (String) -> String) =
-                ConversationBatchProtocol.request(config, messages, batch.authoredOwn, known, own, track, compact = manual, imageData = imageData)
+                ConversationBatchProtocol.request(config, messages, batch.authoredOwn, known, own, track,
+                    compact = manual, expiredFacts = if (manual && track == LearningTrack.PROFILE) expiredFacts.take(5) else emptyList(),
+                    imageData = imageData)
             fun submitted(batch: ContactBatch): List<MemoryMessage> {
                 val messages = batch.messages()
                 if (includeImages) return messages
@@ -90,7 +93,8 @@ internal data class ContactModelRequest(val batch: ContactBatch, val messages: L
                 val text = user.optJSONArray("content")?.getJSONObject(0)?.getString("text") ?: user.getString("content")
                 if (text.length + parts.getJSONObject(0).getString("content").length > TidyEstimate.BATCH_CHARS)
                     throw MemoryRequestFailure("本批文本超过 ${TidyEstimate.BATCH_CHARS} 字符，无法完整提交")
-                return ContactModelRequest(candidates, messages, known, request)
+                return ContactModelRequest(candidates, messages, known, request,
+                    if (manual && track == LearningTrack.PROFILE) expiredFacts.take(5) else emptyList())
             }
             // Empty image_url values measure the actual escaped JSON overhead without charging pixels as text.
             val batch = candidates.fitting { candidate ->

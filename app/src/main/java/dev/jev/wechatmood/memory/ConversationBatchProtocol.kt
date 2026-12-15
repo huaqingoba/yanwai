@@ -14,7 +14,8 @@ internal data class BatchInsights(val changes: List<MemoryChange>, val ownStyle:
     val styleEvidence: Set<Long> = emptySet(), val unfinished: UnfinishedProfile? = null,
     val completedIds: Set<Long>? = null, val outputTruncated: Boolean = false,
     val requestFailure: ReplyRequestFailure? = null,
-    val skipped: List<UnconfirmedProfileFact> = emptyList()) {
+    val skipped: List<UnconfirmedProfileFact> = emptyList(),
+    val factReviews: List<FactReviewDecision> = emptyList()) {
     fun completed(messages: List<MemoryMessage>): Set<Long> = completedIds ?: messages
         .filter { unfinished == null || it.id < unfinished.firstId }.mapTo(hashSetOf()) { it.id }
 }
@@ -91,6 +92,14 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
 - 若对方是在简短回答我上一条提问（如“还没呢”“是的”），contact 可附 question_id 指向我上一条提问的 id。
 - subject="shared" 时另附 proposal_id 和 proposal_quote（指向提议消息），id 和 quote 指向另一方确认的消息；取消约定时 op="forget"，沿用原 topic。"""
 
+    private const val REVIEW_PROMPT = """
+
+4. 旧档案复核（只处理 expired_facts 中列出的项目）
+- 输出 fact_reviews 数组。每项为 {"fact_id":"...","decision":"confirmed|stale|archived","evidence_ids":[...],"reason":"简短原因"}。
+- 只有本批消息中明确支持“该事实仍成立”的独立原话，才判 confirmed；必须给出 evidence_ids。没有证据就不要判仍有效。
+- 明确表达现状已变化/与旧事实冲突时判 stale；明确事项已完成、计划取消或约定结束时判 archived。给出支持该结论的本批消息 id。
+- 没有相关信息时不输出该 fact_id。不得为了让过期档案看起来新鲜而重复已有结论。不得输出新的事实内容、不得删除档案。"""
+
     private fun currentMinuteTime(): String = java.time.OffsetDateTime.now()
         .truncatedTo(java.time.temporal.ChronoUnit.MINUTES).toString()
 
@@ -112,6 +121,7 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         known: List<MemoryFact>, ownStyle: String,
         track: LearningTrack? = null,
         compact: Boolean = false,
+        expiredFacts: List<MemoryFact> = emptyList(),
         imageData: (String) -> String = { error("缺少待整理图片") }): JSONObject {
         val pictures = if (track == LearningTrack.STYLE) emptyList() else messages.filter { it.image != null }
         val group = isGroup(messages)
@@ -142,6 +152,10 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
                 }
         })
         if (pictures.isNotEmpty()) evidence.put("image_message_ids", pictures.map { it.id })
+        if (track != LearningTrack.STYLE && expiredFacts.isNotEmpty()) evidence.put("expired_facts", expiredFacts.map { fact ->
+            JSONObject().put("fact_id", fact.key).put("topic", fact.topic).put("text", fact.text)
+                .put("as_of", MemoryTurn.formatMemoryDate(fact.time)).put("speaker", fact.speaker)
+        })
         if (track != LearningTrack.STYLE) evidence.put("current_time", currentMinuteTime())
         val content: Any = if (pictures.isEmpty()) evidence.toString() else {
             JSONArray().put(JSONObject().put("type", "text").put("text", evidence.toString())).apply {
@@ -149,7 +163,8 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
                     .put("image_url", JSONObject().put("url", imageData(checkNotNull(pic.image)))))
             }
         }
-        val prompt = systemPrompt(track, group, messages.any { it.voice }, pictures.isNotEmpty(), hasEdits)
+        val prompt = systemPrompt(track, group, messages.any { it.voice }, pictures.isNotEmpty(), hasEdits) +
+            if (expiredFacts.isNotEmpty() && track != LearningTrack.STYLE) REVIEW_PROMPT else ""
         return dev.jev.wechatmood.analysis.AnalysisThinking.apply(
             config,
             JSONObject().put("model", config.model).put("temperature", 0.2)
@@ -185,7 +200,8 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         TidyBatchExtractor.extract(client, config, request, known, track, onRetry, wait)
 
     fun parse(body: String, messages: List<MemoryMessage>, authoredOwn: Set<Long>, known: List<MemoryFact>,
-        track: LearningTrack? = null, wholeWindow: Boolean = false): BatchInsights {
+        track: LearningTrack? = null, wholeWindow: Boolean = false,
+        expiredFacts: List<MemoryFact> = emptyList()): BatchInsights {
         val output = if (track == LearningTrack.PROFILE) try { ProfileModelOutput.read(body) }
             catch (e: MemoryRequestFailure) {
                 return BatchInsights(emptyList(), "", unfinished = messages.minOfOrNull { it.id }?.let {
@@ -249,8 +265,43 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         }
         // A malformed declared count must not silently acknowledge an otherwise valid-looking array.
         if (track == LearningTrack.PROFILE && reason.startsWith("档案数量不符")) retryFrom = messages.minOfOrNull { it.id }
+        val reviews = parseFactReviews(result.optJSONArray("fact_reviews"), expiredFacts, messages)
         return BatchInsights(changes, ownStyle, styleEvidence, retryFrom?.let { UnfinishedProfile(it, reason) },
-            outputTruncated = output?.incomplete == "模型输出被截断", skipped = skipped.distinctBy { it.key })
+            outputTruncated = output?.incomplete == "模型输出被截断", skipped = skipped.distinctBy { it.key },
+            factReviews = reviews)
+    }
+
+    private fun parseFactReviews(operations: JSONArray?, expiredFacts: List<MemoryFact>,
+        messages: List<MemoryMessage>): List<FactReviewDecision> {
+        if (operations == null || expiredFacts.isEmpty()) return emptyList()
+        val byKey = expiredFacts.distinctBy { it.key }.associateBy { it.key }
+        val byId = messages.associateBy { it.id }
+        val batchId = dev.jev.wechatmood.core.AnalysisCacheKey.digest("fact-review-batch",
+            messages.map { it.id }.sorted().joinToString(","))
+        return operations.objects().take(5).mapNotNull review@ { row ->
+            val fact = byKey[row.optString("fact_id")] ?: return@review null
+            val state = when (row.optString("decision")) {
+                "confirmed" -> FactReviewState.CONFIRMED
+                "stale" -> FactReviewState.STALE
+                "archived" -> FactReviewState.ARCHIVED
+                else -> return@review null
+            }
+            val reason = row.optString("reason").trim()
+            if (reason.isEmpty() || reason.length > 240 || reason.any(Char::isISOControl)) return@review null
+            val ids = row.optJSONArray("evidence_ids") ?: return@review null
+            val sources = mutableListOf<MemoryMessage>()
+            for (index in 0 until ids.length()) {
+                val number = ids.opt(index) as? Number ?: return@review null
+                val id = number.toLong().takeIf { it > 0 && it.toDouble() == number.toDouble() } ?: return@review null
+                val source = byId[id] ?: return@review null
+                if (!source.complete || source.image != null || MemoryTurn.sensitiveText(source.text) ||
+                    source.time <= fact.time || id in fact.sources || fact.reviews.any { prior -> prior.sources.any { it.id == id } } ||
+                    (state == FactReviewState.CONFIRMED && source.speaker != fact.speaker)) return@review null
+                if (sources.none { it.id == id }) sources += source.copy(text = source.text.take(160))
+            }
+            if (sources.isEmpty()) return@review null
+            FactReviewDecision(fact, state, sources.maxOf { it.time }, batchId, reason, sources)
+        }.distinctBy { it.expected.key }
     }
 
     private fun isGroup(messages: List<MemoryMessage>) = messages.any { it.speaker != "我" && it.speaker != "对方" }

@@ -490,6 +490,8 @@ object ContactLearning {
             putBoolean("processedLowerBound", processed.lowerBound || (processed.count == 0 && row.optLong(track.lastOrganizedField) > 0))
         }
         if (args.getBoolean("preview")) return@synchronized requestHistory().apply {
+            if (track == LearningTrack.PROFILE) putInt("reviewableFacts",
+                MemoryFreshness.reviewableCount(MemoryStorage.book(row).facts.values))
             if (!args.getBoolean("estimate")) {
                 putLongArray("queued", queue.flush(0, reserved).manualIds.toLongArray())
                 return@apply
@@ -549,7 +551,8 @@ object ContactLearning {
                     require(TidyWindow.of(selected.subList(i, i + window.count)) == window)
                     i += window.count
                 }
-                repeatWarning(selected) { TidyEstimate(windows, args.getLong("estimatedTokens")) }?.let { return@synchronized it }
+                repeatWarning(selected) { TidyEstimate(windows, args.getLong("estimatedTokens"),
+                    outputTokens = args.getLong("estimatedOutputTokens")) }?.let { return@synchronized it }
             }
             val shownSeen = args.getString("checkpointSelection")?.let { TidyWindow.read(JSONArray(it)) }
                 ?: args.getLongArray("shownSeen")?.let { TidyWindow.membership(it.toList()) }
@@ -583,7 +586,8 @@ object ContactLearning {
             val ids = work.queue.manualIds + work.history.map { it.sent.id }
             repeatWarning(ids.toList()) {
                 val rows = work.batch(threshold(ctx, track)).samples.map { TidySize.of(it.sent, track, it.authored) }
-                TidyEstimate.of(rows, track)
+                TidyEstimate.of(rows, track, if (track == LearningTrack.PROFILE)
+                    MemoryFreshness.reviewableCount(MemoryStorage.book(row).facts.values) else 0)
             }?.let { return@synchronized it }
         }
         row.remove(track.planField)
@@ -831,7 +835,11 @@ object ContactLearning {
                 val capabilityKey = "image_unsupported." + AnalysisCacheKey.digest(config.endpoint, config.model, config.apiKey)
                 val skipImages = track == LearningTrack.STYLE || MemoryStorage.prefs(ctx).getBoolean(capabilityKey, false)
                 val request = ContactModelRequest.prepare(config, task.batch, task.known, task.own,
-                    includeImages = !skipImages, track = track) { token -> MemoryImages.dataUri(ctx, key, token) }
+                    includeImages = !skipImages, track = track,
+                    expiredFacts = if (track == LearningTrack.PROFILE && task.batch.manualSelection)
+                        task.known.filter { MemoryFreshness.needsReview(it) }.take(5) else emptyList()) {
+                    token -> MemoryImages.dataUri(ctx, key, token)
+                }
                 if (task.window != null) {
                     if (TidyWindow.membership(request.batch.samples.map { it.sent.id }) != task.window)
                         throw MemoryRequestFailure("本批记录已变化，请重新选择")
