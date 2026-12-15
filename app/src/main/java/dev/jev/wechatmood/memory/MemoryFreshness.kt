@@ -4,9 +4,34 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.max
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class FactReviewState { CONFIRMED, STALE, ARCHIVED }
+enum class FactReviewOrigin { RULE, MODEL, USER }
+
+/** Append-only decisions retain the actual source excerpt even after the tidy queue is drained. */
+data class FactReview(val state: FactReviewState, val origin: FactReviewOrigin, val reviewedAt: Long,
+    val evidenceAt: Long, val batchId: String, val reason: String, val sources: List<MemoryMessage>) {
+    fun json() = JSONObject().put("state", state.name).put("origin", origin.name).put("reviewedAt", reviewedAt)
+        .put("evidenceAt", evidenceAt).put("batchId", batchId).put("reason", reason)
+        .put("sources", JSONArray(sources.map { JSONObject().put("id", it.id).put("time", it.time)
+            .put("speaker", it.speaker).put("quote", it.text) }))
+
+    companion object {
+        fun read(row: JSONObject) = FactReview(FactReviewState.valueOf(row.getString("state")),
+            FactReviewOrigin.valueOf(row.getString("origin")), row.getLong("reviewedAt"), row.getLong("evidenceAt"),
+            row.optString("batchId"), row.getString("reason"), row.getJSONArray("sources").objects().map {
+                MemoryMessage(it.getLong("id"), it.getLong("time"), it.getString("speaker"), it.getString("quote"))
+            })
+    }
+}
+
+internal data class FactReviewDecision(val expected: MemoryFact, val state: FactReviewState,
+    val evidenceAt: Long, val batchId: String, val reason: String, val sources: List<MemoryMessage>)
 
 /** The display and reply policy for a verified profile fact. */
-internal enum class FactFreshness { FRESH, EXPIRED, CONFIRMED }
+internal enum class FactFreshness { FRESH, EXPIRED, CONFIRMED, STALE, ARCHIVED }
 
 internal data class FactFreshnessInfo(
     val state: FactFreshness,
@@ -15,6 +40,7 @@ internal data class FactFreshnessInfo(
     val label: String,
 ) {
     val expired get() = state == FactFreshness.EXPIRED
+    val requiresConfirmation get() = state in setOf(FactFreshness.EXPIRED, FactFreshness.STALE, FactFreshness.ARCHIVED)
 }
 
 /**
@@ -49,19 +75,49 @@ internal object MemoryFreshness {
     }
 
     fun info(fact: MemoryFact, now: Long = System.currentTimeMillis()): FactFreshnessInfo {
-        val ageDays = if (fact.time <= 0 || now <= fact.time) 0 else (now - fact.time) / DAY_MS
+        val review = fact.lastReview
+        val evidenceAt = maxOf(fact.time, review?.evidenceAt ?: 0)
+        val ageDays = if (evidenceAt <= 0 || now <= evidenceAt) 0 else (now - evidenceAt) / DAY_MS
+        fun detail(label: String) = listOf(label, reviewLabel(fact)).filter { it.isNotBlank() }.joinToString("\n")
         if (fact.manual || fact.validUntil == Long.MAX_VALUE) {
-            return FactFreshnessInfo(FactFreshness.CONFIRMED, null, ageDays, "仍有效 · ${ageLabel(fact.time, now)}")
+            return FactFreshnessInfo(FactFreshness.CONFIRMED, null, ageDays, detail("仍有效 · 用户确认"))
         }
         val ttl = ttlDays(fact)
-        val expired = ttl != null && fact.time > 0 && now >= fact.time + ttl * DAY_MS
-        val state = if (expired) FactFreshness.EXPIRED else FactFreshness.FRESH
-        val label = if (expired) "已过期 · ${ageLabel(fact.time, now)} · 建议复核"
-        else "${ageLabel(fact.time, now)} · ${ttl?.let { "${it}天复核" } ?: "长期"}"
-        return FactFreshnessInfo(state, ttl, ageDays, label)
+        if (review?.state == FactReviewState.STALE || review?.state == FactReviewState.ARCHIVED) {
+            val state = if (review.state == FactReviewState.STALE) FactFreshness.STALE else FactFreshness.ARCHIVED
+            val label = if (state == FactFreshness.STALE) "已变化 · 待核对" else "已结束 · 保留原文"
+            return FactFreshnessInfo(state, ttl, ageDays, detail("$label · 暂不用于回复"))
+        }
+        val expired = ttl != null && evidenceAt > 0 && now >= evidenceAt && (now - evidenceAt) / DAY_MS >= ttl
+        val state = when {
+            expired -> FactFreshness.EXPIRED
+            review?.state == FactReviewState.CONFIRMED -> FactFreshness.CONFIRMED
+            else -> FactFreshness.FRESH
+        }
+        val label = if (expired) "已过期 · ${ageLabel(evidenceAt, now)} · 建议复核"
+        else "${if (state == FactFreshness.CONFIRMED) "仍有效 · " else ""}${ageLabel(evidenceAt, now)} · ${ttl?.let { "${it}天复核" } ?: "长期"}"
+        return FactFreshnessInfo(state, ttl, ageDays, detail(label))
     }
 
     fun isExpired(fact: MemoryFact, now: Long = System.currentTimeMillis()) = info(fact, now).expired
+    fun usable(fact: MemoryFact, now: Long = System.currentTimeMillis()) = !info(fact, now).requiresConfirmation
+    fun needsReview(fact: MemoryFact, now: Long = System.currentTimeMillis()) =
+        info(fact, now).requiresConfirmation && fact.lastReview?.origin != FactReviewOrigin.USER
+
+    fun reviewableCount(facts: Collection<MemoryFact>, now: Long = System.currentTimeMillis()) =
+        facts.count { needsReview(it, now) }.coerceAtMost(5)
+
+    fun reviewLabel(fact: MemoryFact): String = fact.lastReview?.let { review ->
+        val origin = when (review.origin) {
+            FactReviewOrigin.RULE -> "规则续期"
+            FactReviewOrigin.MODEL -> "整理时自动复核"
+            FactReviewOrigin.USER -> "人工确认"
+        }
+        val source = review.sources.joinToString("、") { "${it.id}（${dateLabel(it.time)}）" }
+        listOf("$origin · ${dateLabel(review.reviewedAt)}：${review.reason}",
+            source.takeIf { it.isNotBlank() }?.let { "依据消息 $it" }.orEmpty(),
+            review.batchId.takeIf { it.isNotBlank() }?.let { "批次 $it" }.orEmpty()).filter { it.isNotBlank() }.joinToString("\n")
+    }.orEmpty()
 
     fun ageLabel(time: Long, now: Long = System.currentTimeMillis()): String {
         if (time <= 0 || now <= time) return "刚刚"

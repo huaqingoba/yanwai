@@ -95,7 +95,12 @@ class ConversationMemoryTest {
         turn.capture(response(operation(later)))
         val book = MemoryBook(mutableMapOf(fact.key to fact))
         book.apply(turn.changes, turn.checked)
-        assertEquals(fact.copy(support = 2, supportIds = setOf(fact.messageId, later.id)), book.facts[fact.key])
+        val reinforced = requireNotNull(book.facts[fact.key])
+        assertEquals(later.time, reinforced.time)
+        assertEquals(fact.messageId, reinforced.messageId)
+        assertEquals(fact.quote, reinforced.quote)
+        assertEquals(setOf(fact.messageId, later.id), reinforced.supportIds)
+        assertEquals(FactReviewOrigin.RULE, reinforced.lastReview?.origin)
     }
 
     @Test fun sourceMustBeFromThisTurnAndCannotStealQuoteFromAnotherMessage() {

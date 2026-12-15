@@ -31,6 +31,8 @@ class MemoryFreshnessTest {
         val kept = requireNotNull(book.keepValid(original))
         assertEquals(original.time, kept.time)
         assertEquals(Long.MAX_VALUE, kept.validUntil)
+        assertEquals(FactReviewOrigin.USER, kept.lastReview?.origin)
+        assertTrue(requireNotNull(kept.lastReview).reviewedAt > 0)
         assertFalse(MemoryFreshness.isExpired(kept, now))
         assertEquals(kept, MemoryBook.read(book.json()).facts[original.key])
     }

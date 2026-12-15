@@ -21,7 +21,7 @@ internal object TidyBatchExtractor {
             }
             return try {
                 ConversationBatchProtocol.parse(body, part.messages, part.batch.authoredOwn, known, track,
-                    wholeWindow = part.batch.compact)
+                    wholeWindow = part.batch.compact, expiredFacts = part.expiredFacts)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (track != LearningTrack.PROFILE) throw ReplyRequestFailure(ReplyFailureKind.MODEL_OUTPUT)
@@ -84,6 +84,6 @@ internal object TidyBatchExtractor {
                 // A previous question may be context for this half, but only its owned rows are acknowledged.
                 val owned = part.batch.messages().mapTo(hashSetOf()) { it.id }
                 result.skipped.map { candidate -> candidate.copy(sourceIds = candidate.sourceIds.intersect(owned).ifEmpty { owned }) }
-            }.distinctBy { it.key })
+            }.distinctBy { it.key }, factReviews = all.flatMap { it.second.factReviews }.distinctBy { it.expected.key })
     }
 }

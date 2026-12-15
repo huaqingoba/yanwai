@@ -46,6 +46,27 @@ class MemorySupportTest {
         assertEquals(setOf(1L, 2L, 3L, 4L), MemoryBook.read(book.json()).facts[old.key]?.supportIds)
     }
 
+    @Test fun onlyANewerIndependentSameConclusionRenewsTheSourceTime() {
+        val book = MemoryBook(mutableMapOf(old.key to old))
+        val newerSource = old.copy(messageId = 4, time = 4_000, quote = "我還是住杭州")
+        book.apply(listOf(MemoryChange(newerSource)), listOf(4), now = 5_000, batchId = "batch-4")
+        val renewed = requireNotNull(book.facts[old.key])
+        assertEquals(4_000L, renewed.time)
+        assertEquals(FactReviewOrigin.RULE, renewed.lastReview?.origin)
+        assertEquals(old.messageId, renewed.messageId)
+        assertEquals(old.quote, renewed.quote)
+        assertEquals("batch-4", renewed.lastReview?.batchId)
+        assertEquals(listOf(4L), renewed.lastReview?.sources?.map { it.id })
+
+        // Reprocessing the same source never renews its own evidence a second time.
+        val replayAt = 9_000L
+        book.apply(listOf(MemoryChange(newerSource)), listOf(4), fromStart = true, now = replayAt, batchId = "replay")
+        val replayed = requireNotNull(book.facts[old.key])
+        assertEquals(4_000L, replayed.time)
+        assertEquals(1, replayed.reviews.size)
+        assertEquals("batch-4", replayed.lastReview?.batchId)
+    }
+
     @Test fun legacyFactsDefaultToOneSupportAndRoundTripNewSupport() {
         val legacy = newer.json().apply { remove("support"); remove("supportIds") }
         assertEquals(1, MemoryFact.read(legacy).support)

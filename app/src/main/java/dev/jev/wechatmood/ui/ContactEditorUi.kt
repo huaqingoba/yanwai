@@ -331,8 +331,8 @@ internal class ContactEditorUi(
             val freshness = MemoryFreshness.info(fact)
             view.addView(TextView(editor.context).apply {
                 text = "$topic\n${freshness.label} · 来源 ${MemoryFreshness.dateLabel(fact.time)}"
-                editor.style?.bodyText(this, secondary = freshness.expired)
-                if (freshness.expired) setTextColor(0xffb26a00.toInt())
+                editor.style?.bodyText(this, secondary = freshness.requiresConfirmation)
+                if (freshness.requiresConfirmation) setTextColor(0xffb26a00.toInt())
             })
             val input = editor.input(fact.text, FactEdit.MAX_CHARS, topic)
             view.addView(input)
@@ -342,7 +342,7 @@ internal class ContactEditorUi(
             actions.addView(editor.button("查看依据") {
                 editor.showEvidence("查看依据") { evidence(fact = row.fact) }
             })
-            if (freshness.expired) actions.addView(editor.button("仍有效") {
+            if (freshness.requiresConfirmation) actions.addView(editor.button("仍有效") {
                 editor.confirm("确认这条档案仍有效？", "$topic：${row.fact.text}", "仍有效") {
                     editor.write({
                         val result = request("memory_fact_keep", Bundle().apply {

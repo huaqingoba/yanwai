@@ -169,10 +169,12 @@ object MemoryStorage {
     }
 
     internal fun applyProfileBatch(row: JSONObject, changes: List<MemoryChange>, consumed: List<Long>,
-        now: Long, isGroup: Boolean, fromStart: Boolean = false): List<MemoryChange> {
+        now: Long, isGroup: Boolean, fromStart: Boolean = false,
+        reviews: List<FactReviewDecision> = emptyList(), batchId: String = ""): List<MemoryChange> {
         val book = book(row)
         val replay = !fromStart && consumed.isNotEmpty() && consumed.all { it in book.processed }
-        val applied = book.apply(changes, consumed, fromStart)
+        val applied = book.apply(changes, consumed, fromStart, now, batchId)
+        book.applyReviews(reviews, now)
         if (!replay || applied.isNotEmpty()) book.compact(now, isGroup)
         storeBook(row, book)
         return applied
@@ -432,7 +434,7 @@ object MemoryStorage {
         val includeStyle = args.getBoolean("includeStyle", true)
         // Expired automatic facts remain available in the editor and for the next tidy run, but
         // must not be presented as current background to a reply until the user confirms them.
-        val allEligible = book(row).facts.values.filter { it.time <= at && !MemoryFreshness.isExpired(it, at) }
+        val allEligible = book(row).facts.values.filter { it.time <= at && MemoryFreshness.usable(it, at) }
         val selected = if (allEligible.size <= MemoryTurn.STABLE_FACT_LIMIT) {
             allEligible.sortedWith(compareBy({ it.speaker }, { it.topic.trim().lowercase() }, { it.messageId }))
         } else {
