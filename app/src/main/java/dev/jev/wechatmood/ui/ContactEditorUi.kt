@@ -15,6 +15,7 @@ import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.memory.FactEdit
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.MemoryFact
+import dev.jev.wechatmood.memory.MemoryFreshness
 import dev.jev.wechatmood.memory.MemoryStorage
 import dev.jev.wechatmood.memory.UnconfirmedProfileFact
 import kotlinx.coroutines.CancellationException
@@ -22,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import org.json.JSONObject
 
 /** Platform widgets work with both the settings activity's theme and the host's resources. */
 internal class ContactEditorUi(
@@ -173,12 +175,31 @@ internal class ContactEditorUi(
         for (fact in facts.sortedWith(compareByDescending<MemoryFact> { it.time }.thenByDescending { it.messageId })) {
             val view = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
             val topic = if (fact.speaker.startsWith("群成员 · ")) "${fact.topic}（${fact.speaker}）" else fact.topic
-            view.addView(TextView(editor.context).apply { text = topic; editor.style?.bodyText(this) })
+            val freshness = MemoryFreshness.info(fact)
+            view.addView(TextView(editor.context).apply {
+                text = "$topic\n${freshness.label} · 来源 ${MemoryFreshness.dateLabel(fact.time)}"
+                editor.style?.bodyText(this, secondary = freshness.expired)
+                if (freshness.expired) setTextColor(0xffb26a00.toInt())
+            })
             val input = editor.input(fact.text, FactEdit.MAX_CHARS, topic)
             view.addView(input)
             val row = FactRow(fact, input, view)
             rows.add(row)
             val actions = LinearLayout(editor.context).apply { gravity = Gravity.END }
+            if (freshness.expired) actions.addView(editor.button("仍有效") {
+                editor.confirm("确认这条档案仍有效？", "$topic：${row.fact.text}", "仍有效") {
+                    editor.write({
+                        val result = request("memory_fact_keep", Bundle().apply {
+                            putString("expected", row.fact.json().toString())
+                        })
+                        MemoryFact.read(JSONObject(requireNotNull(result.getString("fact"))))
+                    }) { kept ->
+                        row.fact = kept
+                        toast("已确认仍有效")
+                        editor.dismiss()
+                    }
+                }
+            })
             actions.addView(editor.button("删除", destructive = true) {
                 editor.confirm("删除这条档案？", "$topic：${row.fact.text}", "删除", destructive = true) {
                     commit(listOf(FactEdit(row.fact, null)))

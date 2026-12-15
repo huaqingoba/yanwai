@@ -15,13 +15,16 @@ data class MemoryMessage(val id: Long, val time: Long, val speaker: String, val 
 
 data class MemoryFact(val topic: String, val text: String, val quote: String, val speaker: String,
     val messageId: Long, val time: Long, val manual: Boolean = false, val proposal: MemoryMessage? = null,
-    val question: MemoryMessage? = null, val support: Int = 1, val supportIds: Set<Long> = emptySet()) {
+    val question: MemoryMessage? = null, val support: Int = 1, val supportIds: Set<Long> = emptySet(),
+    /** An explicit user confirmation keeps a time-sensitive fact valid until new evidence replaces it. */
+    val validUntil: Long = 0) {
     internal val sources get() = supportIds + messageId
     val key: String get() = if (speaker.startsWith("群成员 · ")) AnalysisCacheKey.digest(speaker, topic.trim().lowercase())
         else AnalysisCacheKey.digest(topic.trim().lowercase())
     fun json(): JSONObject = JSONObject().put("topic", topic).put("text", text).put("quote", quote)
         .put("speaker", speaker).put("id", messageId).put("time", time).put("manual", manual)
         .put("support", support).put("supportIds", JSONArray(supportIds.sorted())).apply {
+            if (validUntil > 0) put("validUntil", validUntil)
             fun attach(key: String, source: MemoryMessage?) {
                 source?.let { put(key, JSONObject().put("id", it.id).put("time", it.time)
                     .put("speaker", it.speaker).put("quote", it.text)) }
@@ -33,7 +36,7 @@ data class MemoryFact(val topic: String, val text: String, val quote: String, va
         fun read(j: JSONObject) = MemoryFact(j.getString("topic"), j.getString("text"), j.getString("quote"),
             j.getString("speaker"), j.getLong("id"), j.getLong("time"), j.optBoolean("manual"),
             source(j, "proposal"), source(j, "question"), j.optInt("support", 1).coerceAtLeast(1),
-            j.optJSONArray("supportIds")?.ids()?.filter { it > 0 }?.toSet().orEmpty())
+            j.optJSONArray("supportIds")?.ids()?.filter { it > 0 }?.toSet().orEmpty(), j.optLong("validUntil"))
 
         private fun source(j: JSONObject, key: String) = j.optJSONObject(key)?.let {
             MemoryMessage(it.getLong("id"), it.getLong("time"), it.getString("speaker"), it.getString("quote"))
@@ -81,6 +84,16 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
         retired[evidenceKey(fact)] = fact.time
     }
 
+    /** Keep the source timestamp intact while recording an explicit user validity decision. */
+    internal fun keepValid(expected: MemoryFact): MemoryFact? {
+        val current = facts[expected.key] ?: return null
+        if (current != expected) return null
+        val kept = current.copy(validUntil = Long.MAX_VALUE)
+        facts[current.key] = kept
+        pending.remove(current.key)
+        return kept
+    }
+
     private fun evidenceKey(fact: MemoryFact) = AnalysisCacheKey.digest("forgotten-source", fact.messageId.toString())
 
     internal fun correct(edits: List<FactEdit>): Boolean {
@@ -101,6 +114,8 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
 
     fun apply(changes: List<MemoryChange>, checked: List<Long>, fromStart: Boolean = false): List<MemoryChange> {
         // Multiple facts may come from the same message. Mark it processed only after the entire batch.
+        // MemoryFact.time is always the source message time; tidy completion time is only used for
+        // contact bookkeeping and must never make an old statement look newly observed.
         val applied = mutableListOf<MemoryChange>()
         for (incoming in changes.sortedWith(compareBy({ it.fact.time }, { it.fact.messageId }))) {
             val waiting = pending[incoming.fact.key]
