@@ -12,6 +12,7 @@ import android.view.ViewGroup
 import android.widget.*
 import androidx.core.widget.doAfterTextChanged
 import dev.jev.wechatmood.hook.AppDialog
+import dev.jev.wechatmood.memory.FactFreshness
 import dev.jev.wechatmood.memory.FactEdit
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.MemoryFact
@@ -145,6 +146,10 @@ internal class ContactEditorUi(
 
     private fun profile(editor: Editor, facts: List<MemoryFact>, unconfirmed: List<UnconfirmedProfileFact>) {
         val rows = mutableListOf<FactRow>()
+        var selectedTopic: String? = null
+        var selectedFreshness: FactFreshness? = null
+        val filterBar = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
+        editor.body.addView(filterBar)
         var remainingCandidates = unconfirmed.size
         val review = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
         val reviewTitle = TextView(editor.context).apply { editor.style?.bodyText(this, secondary = true) }
@@ -213,9 +218,80 @@ internal class ContactEditorUi(
             editor.style?.bodyText(this, secondary = true)
         }
         editor.body.addView(empty)
+        val filteredEmpty = TextView(editor.context).apply {
+            text = "当前筛选没有档案。"
+            editor.style?.bodyText(this, secondary = true)
+        }
+        editor.body.addView(filteredEmpty)
         fun updateCount() {
+            val visibleCount = rows.count { it.view.visibility == View.VISIBLE }
             empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
-            editor.setTitle("${editor.heading}（${rows.size} 条）")
+            filteredEmpty.visibility = if (rows.isEmpty() || visibleCount > 0) View.GONE else View.VISIBLE
+            filterBar.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
+            val filtered = selectedTopic != null || selectedFreshness != null
+            editor.setTitle("${editor.heading}（${if (filtered) visibleCount else rows.size} 条）")
+        }
+        var refreshRows: () -> Unit = {}
+        fun filterChip(label: String, selected: Boolean, onClick: () -> Unit) =
+            TextView(editor.context).apply {
+                text = label
+                gravity = Gravity.CENTER
+                val theme = editor.style?.theme
+                val density = resources.displayMetrics.density
+                val horizontal = theme?.dp(10) ?: (10 * density).toInt()
+                val vertical = theme?.dp(7) ?: (7 * density).toInt()
+                minHeight = theme?.dp(40) ?: (40 * density).toInt()
+                isSelected = selected
+                setTypeface(typeface, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                setPadding(horizontal, vertical, horizontal, vertical)
+                if (theme != null) {
+                    editor.style?.bodyText(this, secondary = !selected)
+                    background = theme.shape(if (selected) theme.soft else theme.card, 12, theme.border)
+                }
+                setOnClickListener { onClick() }
+            }
+        fun addFilterRow(title: String, options: List<Pair<String, Boolean>>, select: (Int) -> Unit) {
+            filterBar.addView(TextView(editor.context).apply {
+                text = title
+                editor.style?.bodyText(this, secondary = true)
+            })
+            val row = LinearLayout(editor.context).apply { orientation = LinearLayout.HORIZONTAL }
+            options.forEachIndexed { index, (label, selected) ->
+                row.addView(filterChip(label, selected) { select(index) })
+            }
+            filterBar.addView(HorizontalScrollView(editor.context).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
+        }
+        fun rebuildFilters() {
+            val currentFacts = rows.map { it.fact }
+            filterBar.removeAllViews()
+            if (currentFacts.isEmpty()) return
+            val groups = profileFactGroups(currentFacts)
+            val topics = listOf(null to "全部 ${currentFacts.size}") + groups.map { it.topic to "${it.topic} ${it.facts.size}" }
+            addFilterRow("按分组", topics.map { (topic, label) -> label to (selectedTopic == topic) }) { index ->
+                selectedTopic = topics[index].first
+                refreshRows()
+            }
+            val freshnessOptions = listOf<Pair<FactFreshness?, String>>(
+                null to "全部 ${currentFacts.size}",
+                FactFreshness.EXPIRED to "已过期 ${currentFacts.count { MemoryFreshness.info(it).state == FactFreshness.EXPIRED }}",
+                FactFreshness.CONFIRMED to "已确认 ${currentFacts.count { MemoryFreshness.info(it).state == FactFreshness.CONFIRMED }}",
+                FactFreshness.FRESH to "新鲜 ${currentFacts.count { MemoryFreshness.info(it).state == FactFreshness.FRESH }}",
+            )
+            addFilterRow("按新鲜度", freshnessOptions.map { (freshness, label) ->
+                label to (selectedFreshness == freshness)
+            }) { index ->
+                selectedFreshness = freshnessOptions[index].first
+                refreshRows()
+            }
+        }
+        refreshRows = {
+            val visibleFacts = filterProfileFacts(rows.map { it.fact }, selectedTopic, selectedFreshness).toSet()
+            rows.forEach { row -> row.view.visibility = if (row.fact in visibleFacts) View.VISIBLE else View.GONE }
+            updateCount()
+            rebuildFilters()
         }
         fun commit(edits: List<FactEdit>) {
             editor.write({
@@ -233,7 +309,7 @@ internal class ContactEditorUi(
                         row.input.setText(value.text)
                     }
                 }
-                updateCount()
+                refreshRows()
                 toast(if (edits.singleOrNull()?.text == null && edits.size == 1) "已删除这条档案" else "已保存 ${edits.size} 条档案")
             }
         }
@@ -247,9 +323,11 @@ internal class ContactEditorUi(
             val edits = changed.map { FactEdit(it.fact, it.input.text.toString()) }
             editor.confirm("保存 ${edits.size} 条档案", SAVE_MESSAGE, "保存") { commit(edits) }
         }
-        for (fact in facts.sortedWith(compareByDescending<MemoryFact> { it.time }.thenByDescending { it.messageId })) {
+        for (fact in sortProfileFacts(facts)) {
             val view = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
-            val topic = if (fact.speaker.startsWith("群成员 · ")) "${fact.topic}（${fact.speaker}）" else fact.topic
+            val topic = if (fact.speaker.startsWith("群成员 · ")) {
+                "${profileFactTopic(fact)}（${fact.speaker}）"
+            } else profileFactTopic(fact)
             val freshness = MemoryFreshness.info(fact)
             view.addView(TextView(editor.context).apply {
                 text = "$topic\n${freshness.label} · 来源 ${MemoryFreshness.dateLabel(fact.time)}"
@@ -287,7 +365,7 @@ internal class ContactEditorUi(
             view.addView(actions)
             editor.body.addView(view)
         }
-        updateCount()
+        refreshRows()
         editor.open("保存全部", { rows.any { it.changed() } }) {
             val changed = rows.filter { it.changed() }
             if (changed.isEmpty()) editor.dismiss() else save(changed)
