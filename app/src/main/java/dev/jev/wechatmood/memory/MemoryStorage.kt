@@ -407,6 +407,16 @@ object MemoryStorage {
                     val candidate = args.getString("candidate")?.let { UnconfirmedProfileFact.read(JSONObject(it)) }
                     putString("evidence", ProfileFactReview.evidence(row, fact, candidate).json().toString())
                 }
+                "memory_fact_keep" -> {
+                    val expected = MemoryFact.read(JSONObject(requireNotNull(args.getString("expected"))))
+                    val book = book(row)
+                    val kept = checkNotNull(book.keepValid(expected)) {
+                        "这条档案已更新或删除，请重新查看后再保存"
+                    }
+                    save(ctx, key, storeBook(row, book))
+                    putString("fact", kept.json().toString())
+                    putBoolean("saved", true)
+                }
                 else -> error("未知的编辑操作")
             }
         }
@@ -420,7 +430,9 @@ object MemoryStorage {
         val row = row(ctx, key(uid, account, talker)) ?: return Bundle()
         val at = args.getLong("at")
         val includeStyle = args.getBoolean("includeStyle", true)
-        val allEligible = book(row).facts.values.filter { it.time <= at }
+        // Expired automatic facts remain available in the editor and for the next tidy run, but
+        // must not be presented as current background to a reply until the user confirms them.
+        val allEligible = book(row).facts.values.filter { it.time <= at && !MemoryFreshness.isExpired(it, at) }
         val selected = if (allEligible.size <= MemoryTurn.STABLE_FACT_LIMIT) {
             allEligible.sortedWith(compareBy({ it.speaker }, { it.topic.trim().lowercase() }, { it.messageId }))
         } else {
