@@ -306,6 +306,7 @@ object MemoryStorage {
             ProcessedMessages.clear(row)
             row.remove("book")
             row.remove(ProfileEvidenceReview.FIELD)
+            row.remove(ProfileFactReview.DECISIONS)
         } else {
             row.remove("styleProcessed")
             row.remove("ownStyle")
@@ -374,8 +375,7 @@ object MemoryStorage {
                     LearningTrack.STYLE -> putString("style", row.optString("ownStyle"))
                     LearningTrack.PROFILE -> {
                         putString("facts", JSONArray(book(row).facts.values.map { it.json() }).toString())
-                        val effective = if (ProfileTidyPreview.ready(row)) ProfileTidyPreview.working(row) else row
-                        putString("unconfirmed", JSONArray(ProfileEvidenceReview.read(effective).map { it.json() }).toString())
+                        putString("unconfirmed", JSONArray(ProfileFactReview.candidates(row).map { it.json() }).toString())
                     }
                 }
                 "memory_style_save" -> {
@@ -391,6 +391,21 @@ object MemoryStorage {
                     }
                     save(ctx, key, storeBook(row, book))
                     putBoolean("saved", true)
+                }
+                "memory_profile_review" -> {
+                    val candidate = UnconfirmedProfileFact.read(JSONObject(requireNotNull(args.getString("candidate"))))
+                    val decision = requireNotNull(args.getString("decision"))
+                    require(decision == "confirm" || decision == "ignore")
+                    val sources = JSONArray(args.getString("sources") ?: "[]").objects().map(ProfileSource::read)
+                    val fact = ProfileFactReview.resolve(row, candidate, decision == "confirm", sources)
+                    save(ctx, key, row)
+                    fact?.let { putString("fact", it.json().toString()) }
+                    putBoolean("saved", true)
+                }
+                "memory_profile_evidence" -> {
+                    val fact = args.getString("fact")?.let { MemoryFact.read(JSONObject(it)) }
+                    val candidate = args.getString("candidate")?.let { UnconfirmedProfileFact.read(JSONObject(it)) }
+                    putString("evidence", ProfileFactReview.evidence(row, fact, candidate).json().toString())
                 }
                 else -> error("未知的编辑操作")
             }

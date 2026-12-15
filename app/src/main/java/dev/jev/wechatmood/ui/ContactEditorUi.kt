@@ -15,7 +15,9 @@ import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.memory.FactEdit
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.MemoryFact
+import dev.jev.wechatmood.memory.MemoryMessage
 import dev.jev.wechatmood.memory.MemoryStorage
+import dev.jev.wechatmood.memory.ProfileFactEvidence
 import dev.jev.wechatmood.memory.UnconfirmedProfileFact
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +32,7 @@ internal class ContactEditorUi(
     private val current: () -> Boolean,
     private val store: suspend (String, Bundle) -> Bundle?,
     private val onSaved: () -> Unit = {},
+    private val readSources: suspend (Set<Long>) -> List<MemoryMessage> = { emptyList() },
 ) {
     private var dialog: Editor? = null
     private var reading: Job? = null
@@ -82,6 +85,25 @@ internal class ContactEditorUi(
 
     private suspend fun request(method: String, args: Bundle) = store(method, args) ?: error("设置服务暂时不可用")
 
+    private suspend fun evidence(fact: MemoryFact? = null, candidate: UnconfirmedProfileFact? = null): ProfileFactEvidence {
+        require((fact == null) != (candidate == null))
+        val args = Bundle().apply {
+            fact?.let { putString("fact", it.json().toString()) }
+            candidate?.let { putString("candidate", it.json().toString()) }
+        }
+        val raw = request("memory_profile_evidence", args).getString("evidence")
+            ?: error("未收到依据")
+        return ProfileFactEvidence.read(org.json.JSONObject(raw))
+    }
+
+    private suspend fun evidenceSources(candidate: UnconfirmedProfileFact): String {
+        val saved = evidence(candidate = candidate)
+        val originals = readSources(saved.sources.map { it.id }.filter { it > 0 }.toSet()).associateBy { it.id }
+        return JSONArray(saved.sources.map { source ->
+            originals[source.id]?.let(source::withOriginal) ?: source
+        }.map { it.json() }).toString()
+    }
+
     private fun style(editor: Editor, original: String) {
         val input = editor.input(original, MemoryStorage.STYLE_MAX_CHARS, "我的口吻").apply {
             minLines = 4
@@ -121,16 +143,69 @@ internal class ContactEditorUi(
 
     private fun profile(editor: Editor, facts: List<MemoryFact>, unconfirmed: List<UnconfirmedProfileFact>) {
         val rows = mutableListOf<FactRow>()
-        if (unconfirmed.isNotEmpty()) {
-            editor.body.addView(TextView(editor.context).apply {
-                text = "待确认 · ${unconfirmed.size} 条\n以下候选未写入档案，请核对聊天原文。"
-                editor.style?.bodyText(this, secondary = true)
-            })
-            for (candidate in unconfirmed) editor.body.addView(TextView(editor.context).apply {
-                text = "待确认 · ${candidate.topic}\n${candidate.text}\n${candidate.reason} · 待核对消息 ${candidate.sourceIds.sorted().joinToString("、")}"
-                editor.style?.bodyText(this, secondary = true)
-            })
+        var remainingCandidates = unconfirmed.size
+        val review = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
+        val reviewTitle = TextView(editor.context).apply { editor.style?.bodyText(this, secondary = true) }
+        review.addView(reviewTitle)
+        editor.body.addView(review)
+        fun updateReview() {
+            reviewTitle.text = "待确认 · $remainingCandidates 条\n以下候选未写入档案，请核对聊天原文。"
+            review.visibility = if (remainingCandidates == 0) View.GONE else View.VISIBLE
         }
+        if (unconfirmed.isNotEmpty()) {
+            for (candidate in unconfirmed) {
+                val card = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
+                card.addView(TextView(editor.context).apply {
+                    text = "待确认 · ${candidate.topic}\n${candidate.text}\n${candidate.reason} · 待核对消息 ${candidate.sourceIds.sorted().joinToString("、")}"
+                    editor.style?.bodyText(this, secondary = true)
+                })
+                val actions = LinearLayout(editor.context).apply { gravity = Gravity.END }
+                actions.addView(editor.button("查看依据") {
+                    editor.showEvidence("查看依据") { evidence(candidate = candidate) }
+                })
+                actions.addView(editor.button("确认写入") {
+                    editor.confirm("确认写入这条档案？", "${candidate.topic}：${candidate.text}", "确认写入") {
+                        editor.write({
+                            val result = request("memory_profile_review", Bundle().apply {
+                                putString("candidate", candidate.json().toString())
+                                putString("decision", "confirm")
+                                putString("sources", evidenceSources(candidate))
+                            })
+                            check(result.getBoolean("saved")) { "未收到确认结果" }
+                            result
+                        }) {
+                            remainingCandidates--
+                            card.visibility = View.GONE
+                            updateReview()
+                            toast("已确认写入档案")
+                            editor.dismiss()
+                        }
+                    }
+                })
+                actions.addView(editor.button("忽略", destructive = true) {
+                    editor.confirm("忽略这条候选？", "忽略后不会写入档案。", "忽略", destructive = true) {
+                        editor.write({
+                            val result = request("memory_profile_review", Bundle().apply {
+                                putString("candidate", candidate.json().toString())
+                                putString("decision", "ignore")
+                                putString("sources", "[]")
+                            })
+                            check(result.getBoolean("saved")) { "未收到忽略结果" }
+                            result
+                        }) {
+                            remainingCandidates--
+                            card.visibility = View.GONE
+                            updateReview()
+                            toast("已忽略这条候选")
+                            editor.dismiss()
+                        }
+                    }
+                })
+                card.addView(actions)
+                review.addView(card)
+            }
+        }
+        updateReview()
         val empty = TextView(editor.context).apply {
             text = "还没有整理出档案。"
             editor.style?.bodyText(this, secondary = true)
@@ -179,6 +254,9 @@ internal class ContactEditorUi(
             val row = FactRow(fact, input, view)
             rows.add(row)
             val actions = LinearLayout(editor.context).apply { gravity = Gravity.END }
+            actions.addView(editor.button("查看依据") {
+                editor.showEvidence("查看依据") { evidence(fact = row.fact) }
+            })
             actions.addView(editor.button("删除", destructive = true) {
                 editor.confirm("删除这条档案？", "$topic：${row.fact.text}", "删除", destructive = true) {
                     commit(listOf(FactEdit(row.fact, null)))
@@ -212,6 +290,8 @@ internal class ContactEditorUi(
         }
         private var dirty: () -> Boolean = { false }
         private var confirmation: AlertDialog? = null
+        private var evidenceDialog: AlertDialog? = null
+        private var evidenceJob: Job? = null
         private var writing = false
         private var closed = false
         private var saveButton: TextView? = null
@@ -224,7 +304,7 @@ internal class ContactEditorUi(
                 header?.let(window::setCustomTitle)
                 val scroll = ScrollView(context).apply { addView(body) }
                 window.setView(style?.content(scroll) ?: scroll)
-                window.setOnDismissListener { confirmation?.dismiss() }
+                window.setOnDismissListener { confirmation?.dismiss(); evidenceDialog?.dismiss() }
             } else {
                 embedded?.removeAllViews()
                 header?.let { embedded?.addView(it) }
@@ -234,10 +314,42 @@ internal class ContactEditorUi(
 
         fun setTitle(title: CharSequence?) { window?.setTitle(title); header?.text = title }
         fun dismiss() {
+            evidenceJob?.cancel()
+            evidenceDialog?.dismiss()
             if (embedded == null) close()
             else { dirty = { false }; body.post { refresh() } }
         }
-        fun close() { closed = true; confirmation?.dismiss(); window?.dismiss() }
+        fun close() { closed = true; evidenceJob?.cancel(); evidenceDialog?.dismiss(); confirmation?.dismiss(); window?.dismiss() }
+
+        /** Evidence is a separate window, so opening it never rebuilds or replaces editor inputs. */
+        fun showEvidence(title: String, load: suspend () -> ProfileFactEvidence) {
+            if (writing || !current()) return
+            evidenceJob?.cancel()
+            evidenceDialog?.dismiss()
+            evidenceJob = scope.launch {
+                try {
+                    var value = load()
+                    val originals = readSources(value.sources.map { it.id }.filter { it > 0 }.toSet())
+                        .associateBy { it.id }
+                    if (originals.isNotEmpty()) value = value.copy(sources = value.sources.map { source ->
+                        originals[source.id]?.let(source::withOriginal) ?: source
+                    })
+                    if (!isShowing || !current()) return@launch
+                    val text = TextView(context).apply {
+                        text = value.description()
+                        setTextIsSelectable(true)
+                        style?.bodyText(this)
+                    }
+                    val scroll = ScrollView(context).apply {
+                        addView(text)
+                        style?.content(this)
+                    }
+                    evidenceDialog = AppDialog.builder(context).setTitle(title).setView(scroll)
+                        .setPositiveButton("关闭", null).show()
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { if (isShowing) toast("依据读取失败：${e.message ?: "原文未保存"}") }
+            }
+        }
 
         fun input(original: String, max: Int, label: String) = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE

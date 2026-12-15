@@ -8,6 +8,7 @@ import android.widget.*
 import dev.jev.wechatmood.core.SettingsTransport
 import dev.jev.wechatmood.memory.ConversationQueue
 import dev.jev.wechatmood.memory.LearningTrack
+import dev.jev.wechatmood.memory.ManualTidy
 import dev.jev.wechatmood.memory.TidySize
 import dev.jev.wechatmood.memory.TidyHistoryReader
 import dev.jev.wechatmood.memory.TidyHistoryTransfer
@@ -144,6 +145,15 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
                 check(verifyAccount()) { "聊天账号已变化，请重新打开面板" }
                 args.putAll(memoryArgs(track))
                 withContext(Dispatchers.IO) { memoryCall(method, args) }
+            }, readSources = { ids ->
+                val account = owner.account
+                if (account.isNullOrBlank() || ids.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+                    val page = MessageSniffer.replyPage(requireBottom = false)
+                    if (page.context.talker != owner.talker) emptyList()
+                    else ReplyDatabaseHistory.loadForTidy(activity, page, account, LearningTrack.PROFILE,
+                        ManualTidy.MAX_MESSAGES, emptySet(), Long.MAX_VALUE).rows.asSequence()
+                        .map { it.sent }.filter { it.id in ids }.toList()
+                }
             })
         }
         editor.show(track, title, embedded = content)

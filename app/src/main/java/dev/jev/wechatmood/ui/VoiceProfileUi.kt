@@ -386,7 +386,13 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         contactEditor?.dismiss()
         contactEditor = ContactEditorUi(activity, scope, { mode == track && !activity.isDestroyed }, store = { method, args ->
             withContext(Dispatchers.IO) { MemoryStorage.edit(activity, contact.key, method, args) }
-        }, onSaved = ::onShown).also { it.show(track, title) }
+        }, onSaved = ::onShown, readSources = { ids ->
+            if (ids.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
+                SettingsTidyHistory.read(activity, contact.key, contact.talker, LearningTrack.PROFILE,
+                    dev.jev.wechatmood.memory.ManualTidy.MAX_MESSAGES, emptySet(), 0, Long.MAX_VALUE)
+                    .rows.asSequence().map { it.sent }.filter { it.id in ids }.toList()
+            }
+        }).also { it.show(track, title) }
     }
 
     private fun confirmClearAll() {
