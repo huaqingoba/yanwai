@@ -30,7 +30,9 @@ class ContactEditTest {
         val restored = MemoryBook.read(book.json())
         restored.apply(listOf(MemoryChange(a.copy(text = "自动改写", messageId = 3, time = 300)),
             MemoryChange(a.copy(messageId = 4, time = 400), remove = true)), listOf(3, 4))
-        assertEquals(a.copy(text = "少放糖", manual = true), restored.facts[a.key])
+        assertEquals("少放糖", restored.facts[a.key]?.text)
+        assertTrue(restored.facts[a.key]?.manual == true)
+        assertEquals("原记录1", restored.facts[a.key]?.versions?.first()?.text)
         assertEquals(b, restored.facts[b.key])
     }
 
@@ -50,7 +52,8 @@ class ContactEditTest {
         }
         val edits = listOf(FactEdit(a, "改动一"), FactEdit(latest, "改动二"))
         assertTrue(book.correct(edits.map { FactEdit.read(JSONObject(it.json().toString())) }))
-        assertEquals(edits.map { it.replacement }, listOf(book.facts[a.key], book.facts[b.key]))
+        assertEquals(listOf("改动一", "改动二"), listOf(book.facts[a.key]?.text, book.facts[b.key]?.text))
+        assertTrue(book.facts.values.all { it.manual && it.versions.size == 2 })
     }
 
     @Test fun deleteRetiresOnlyTheConfirmedFactAndPreservesOtherTopics() {

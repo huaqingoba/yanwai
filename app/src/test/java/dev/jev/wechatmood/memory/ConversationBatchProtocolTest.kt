@@ -175,6 +175,8 @@ class ConversationBatchProtocolTest {
         val breakup = MemoryMessage(9, 2000, "对方", "我们分手了")
         val nextOp = JSONObject().put("op", "keep").put("subject", "contact").put("topic", "感情状态")
             .put("text", "刚分手，目前单身").put("quote", breakup.text).put("id", breakup.id)
+            .put("relation", "状态更新").put("validity", "current")
+            .put("fact_id", book.facts.values.single().identity)
         val second = ConversationBatchProtocol.parse(answer(style(""), nextOp), listOf(breakup), emptySet(), book.facts.values.toList())
         book.apply(second.changes, listOf(breakup.id))
         assertEquals("刚分手，目前单身", book.facts.values.single().text)

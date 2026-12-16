@@ -26,7 +26,8 @@ class TidyProgressTest {
     private fun sample(id: Long) = ContactSample(MemoryMessage(id, id * 1000, "对方", "我计划去杭州看展$id"),
         false, null, null, "text", 100_000)
     private fun change(id: Long, topic: String, remove: Boolean = false) =
-        MemoryChange(MemoryFact(topic, "记录$id", sample(id).sent.text, "对方", id, id * 1000), remove)
+        MemoryChange(MemoryFact(topic, "记录$id", sample(id).sent.text, "对方", id, id * 1000,
+            relation = if (remove) FactRelation.ENDED else FactRelation.STATE_UPDATE), remove)
     private fun request(work: ManualTidy) = ContactModelRequest.prepare(config, work.batch(20, track),
         emptyList(), "", track = track)
 
@@ -95,10 +96,11 @@ class TidyProgressTest {
             change(10, "兴趣"), change(11, "城市"), change(12, "工作", remove = true)), ""), 100_000, false)
         assertEquals(0, rest.count)
         val progress = requireNotNull(TidyProgress.read(row, track))
-        assertEquals(TidyChanges(1, 1, 1), TidyChanges(progress.added, progress.updated, progress.deleted))
+        assertEquals(TidyChanges(1, 2, 0), TidyChanges(progress.added, progress.updated, progress.deleted))
         assertEquals(3, progress.processedMessages)
         assertEquals(TidyPhase.SUCCEEDED, progress.phase)
-        assertEquals(setOf("兴趣", "城市"), MemoryStorage.book(row).facts.values.map { it.topic }.toSet())
+        assertEquals(setOf("兴趣", "城市", "工作"), MemoryStorage.book(row).facts.values.map { it.topic }.toSet())
+        assertEquals(FactFreshness.ARCHIVED, MemoryFreshness.info(MemoryStorage.book(row).facts.values.single { it.topic == "工作" }, 200_000).state)
     }
 
     @Test fun replayReportsProcessedMessagesWithZeroNewChanges() {

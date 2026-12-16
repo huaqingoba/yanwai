@@ -9,22 +9,24 @@ class MemorySupportTest {
     private val old = MemoryFact("居住地", "现居杭州", "我住杭州", "对方", 3, 3000, support = 3, supportIds = setOf(1, 2, 3))
     private val newer = MemoryFact("居住地", "现居成都", "我搬到成都了", "对方", 4, 4000)
 
-    @Test fun multipleSourcesAreNotOverwrittenByOneNewMessageAndConflictSurvivesReopen() {
+    @Test fun unclassifiedChangeKeepsTheExistingConclusionWithoutCreatingAConflict() {
         val book = MemoryBook(mutableMapOf(old.key to old))
         assertTrue(book.apply(listOf(MemoryChange(newer)), listOf(4)).isEmpty())
         val reopened = MemoryBook.read(book.json())
         assertEquals(old, reopened.facts[old.key])
-        assertEquals(MemoryChange(newer), reopened.pending[old.key])
+        assertTrue(reopened.pending.isEmpty())
     }
 
     @Test fun newerConclusionWithMultipleSourcesReplacesTheEstablishedConclusion() {
         val book = MemoryBook(mutableMapOf(old.key to old))
-        val supported = newer.copy(support = 3, supportIds = setOf(4, 5, 6))
+        val supported = newer.copy(support = 3, supportIds = setOf(4, 5, 6), relation = FactRelation.STATE_UPDATE)
         book.apply(listOf(MemoryChange(supported)), listOf(4, 5, 6))
-        assertEquals(supported, book.facts[old.key])
+        assertEquals(supported.text, book.facts[old.key]?.text)
+        assertEquals(supported.supportIds, book.facts[old.key]?.supportIds)
+        assertEquals(old.text, book.facts[old.key]?.versions?.first()?.text)
         assertTrue(book.pending.isEmpty())
         book.apply(listOf(MemoryChange(old.copy(support = 100))), emptyList())
-        assertEquals(supported, book.facts[old.key])
+        assertEquals(supported.text, book.facts[old.key]?.text)
     }
 
     @Test fun manualConclusionWinsRegardlessOfNewSupport() {
@@ -73,14 +75,15 @@ class MemorySupportTest {
         assertEquals(old, MemoryFact.read(old.json()))
     }
 
-    @Test fun independentMessagesCanReinforceAPendingConclusion() {
+    @Test fun independentMessagesReinforceOnlyAnExplicitContradictionCandidate() {
         val book = MemoryBook(mutableMapOf(old.key to old))
-        book.apply(listOf(MemoryChange(newer)), listOf(4))
+        val contradiction = newer.copy(relation = FactRelation.CONTRADICTION)
+        book.apply(listOf(MemoryChange(contradiction)), listOf(4))
         assertEquals(old, book.facts[old.key])
-        book.apply(listOf(MemoryChange(newer.copy(messageId = 5, time = 5000))), listOf(5))
-        assertEquals("现居成都", book.facts[old.key]?.text)
-        assertEquals(2, book.facts[old.key]?.support)
-        assertTrue(book.pending.isEmpty())
+        book.apply(listOf(MemoryChange(contradiction.copy(messageId = 5, time = 5000))), listOf(5))
+        assertEquals(old.text, book.facts[old.key]?.text)
+        assertEquals(2, book.pending[old.key]?.fact?.support)
+        assertEquals("现居成都", book.pending[old.key]?.fact?.text)
     }
 
     @Test fun invalidManualCorrectionPreservesPendingEvidence() {

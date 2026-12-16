@@ -22,6 +22,7 @@ class TidyRecoveryTest {
     private fun op(msg: MemoryMessage, topic: String = "计划${msg.id}") = JSONObject()
         .put("op", "keep").put("subject", "contact").put("topic", topic)
         .put("text", "计划去杭州看展").put("id", msg.id).put("quote", msg.text)
+        .put("relation", "状态更新").put("validity", "plan")
 
     private fun response(ops: List<JSONObject>, claimed: Int = ops.size): String {
         val content = JSONObject().put("memory_changes_count", claimed).put("memory_changes", JSONArray(ops))

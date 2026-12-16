@@ -138,10 +138,11 @@ class ConversationMemoryTest {
         apply(msg, "keep", "现居杭州")
         assertEquals("现居成都", book.facts.values.single().text)
         apply(changed.copy(id = 14, time = 3000, text = "我不在成都住了"), "forget", "")
-        assertTrue(book.facts.isEmpty())
+        assertEquals("现居成都", book.facts.values.single().text)
+        assertEquals(FactFreshness.ARCHIVED, MemoryFreshness.info(book.facts.values.single(), 4_000).state)
         book.seen.clear()
         apply(changed, "keep", "现居成都")
-        assertTrue(book.facts.isEmpty())
+        assertEquals("现居成都", book.facts.values.single().text)
     }
 
     @Test fun manualCorrectionAndForgettingWinOverInFlightModelResults() {

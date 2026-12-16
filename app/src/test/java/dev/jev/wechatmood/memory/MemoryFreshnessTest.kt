@@ -39,7 +39,8 @@ class MemoryFreshnessTest {
 
     @Test fun newerTidyConclusionUsesTheSourceMessageTime() {
         val old = fact("居住情况", "还在杭州", time = now - 60 * day)
-        val newer = old.copy(text = "已经搬到成都", quote = "我搬到成都了", messageId = 2, time = now - day)
+        val newer = old.copy(text = "已经搬到成都", quote = "我搬到成都了", messageId = 2, time = now - day,
+            relation = FactRelation.STATE_UPDATE)
         val book = MemoryBook(mutableMapOf(old.key to old))
         book.apply(listOf(MemoryChange(newer)), listOf(newer.messageId))
         assertEquals(newer.time, book.facts[old.key]?.time)

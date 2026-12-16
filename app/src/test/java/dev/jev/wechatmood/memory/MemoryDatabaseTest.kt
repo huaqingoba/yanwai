@@ -137,7 +137,17 @@ class MemoryDatabaseTest {
         else -> value
     }
     private fun decoded(row: JSONObject): Any = contents(JSONObject(row.toString()).apply {
-        optString("book").takeIf { it.isNotEmpty() }?.let { put("book", JSONObject(it)) }
+        optString("book").takeIf { it.isNotEmpty() }?.let { raw ->
+            val book = JSONObject(raw)
+            book.optJSONArray("facts")?.let { facts ->
+                for (index in 0 until facts.length()) facts.optJSONObject(index)?.apply {
+                    // These are the intentional additive fields introduced by the transactional semantic migration.
+                    remove("fact_id")
+                    remove("validity")
+                }
+            }
+            put("book", book)
+        }
     })
 
     @Test fun migratesLegacyPreferencesAndPreservesRetiredAndSeenRecent() {
@@ -178,11 +188,14 @@ class MemoryDatabaseTest {
         val row = JSONObject().put("talker", "wxid_a").put("name", "联系人甲").put("account", "account-a")
         MemoryStorage.storeBook(row, MemoryBook(mutableMapOf(original.key to original)))
         val prefs = Prefs(mapOf(key to row.toString()))
-        val store = backend(prefs, Jdbc(folder.newFile()))
+        val db = Jdbc(folder.newFile())
+        val store = backend(prefs, db)
         store.migrateIfNeeded()
         val restored = MemoryStorage.book(requireNotNull(store.row(key))).facts.getValue(original.key)
         assertEquals(original.reviews, restored.reviews)
         assertEquals(FactFreshness.STALE, MemoryFreshness.info(restored, 90_000).state)
+        assertEquals(FactValidity.PLAN, MemoryFreshness.classify(restored))
+        assertEquals("2", db.query("SELECT value FROM memory_meta WHERE key='fact_semantics'").single().single())
         store.close()
     }
 

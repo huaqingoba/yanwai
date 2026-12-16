@@ -6,13 +6,14 @@ import org.json.JSONObject
 
 /** An unverified candidate is kept out of the fact book and never injected into model context. */
 internal data class UnconfirmedProfileFact(val key: String, val topic: String, val text: String,
-    val sourceIds: Set<Long>, val reason: String = ProfileEvidence.INVALID_EVIDENCE) {
+    val sourceIds: Set<Long>, val reason: String = ProfileEvidence.INVALID_EVIDENCE, val validity: String = "") {
     fun json() = JSONObject().put("key", key).put("topic", topic).put("text", text)
-        .put("source_ids", JSONArray(sourceIds.sorted())).put("reason", reason)
+        .put("source_ids", JSONArray(sourceIds.sorted())).put("reason", reason).put("validity", validity)
 
     companion object {
         fun read(value: JSONObject) = UnconfirmedProfileFact(value.getString("key"), value.getString("topic"),
-            value.getString("text"), value.getJSONArray("source_ids").ids().toSet(), value.getString("reason"))
+            value.getString("text"), value.getJSONArray("source_ids").ids().toSet(), value.getString("reason"),
+            value.optString("validity"))
     }
 }
 
@@ -35,10 +36,11 @@ internal object ProfileEvidenceReview {
 /** Normalize each manual profile operation independently; no invented reference can veto its siblings. */
 internal object ProfileEvidence {
     const val INVALID_EVIDENCE = "证据引用无效"
+    const val UNCLASSIFIED_RELATION = "缺少关系标签，原档案保持不变"
     private const val INVALID_FIELDS = "档案字段无效"
     private data class Reference(val message: MemoryMessage, val quote: String)
 
-    fun candidate(op: JSONObject?, messages: List<MemoryMessage>): UnconfirmedProfileFact {
+    fun candidate(op: JSONObject?, messages: List<MemoryMessage>, known: List<MemoryFact> = emptyList()): UnconfirmedProfileFact {
         val topic = (op?.opt("topic") as? String).orEmpty().trim().take(32)
         val text = (op?.opt("text") as? String).orEmpty().trim().take(120)
         val byId = messages.associateBy { it.id }
@@ -48,11 +50,22 @@ internal object ProfileEvidence {
                 exactId(ref.opt("id"))?.takeIf { it in byId }?.let(::add)
             }
         }.ifEmpty { byId.keys }
+        val identity = (op?.opt("fact_id") as? String)?.trim().orEmpty()
+        val sourceSpeaker = referenced.firstNotNullOfOrNull(byId::get)?.speaker
+        val matchesKnown = known.any { fact ->
+            (identity.isNotBlank() && fact.identity == identity) ||
+                (fact.topic.equals(topic, true) && sourceSpeaker != null && fact.speaker == sourceSpeaker)
+        }
         val safeTopic = topic.takeUnless(MemoryTurn::sensitiveText).orEmpty()
         val safeText = text.takeUnless(MemoryTurn::sensitiveText).orEmpty()
         return UnconfirmedProfileFact(AnalysisCacheKey.digest("invalid-profile", topic, text,
             referenced.sorted().joinToString(","), op?.toString().orEmpty()), safeTopic.ifBlank { "未识别主题" }, safeText,
-            referenced, if (fieldsValid(op)) INVALID_EVIDENCE else INVALID_FIELDS)
+            referenced, when {
+                fieldsValid(op) && matchesKnown && op?.optString("relation").isNullOrBlank() -> UNCLASSIFIED_RELATION
+                fieldsValid(op) -> INVALID_EVIDENCE
+                else -> INVALID_FIELDS
+            },
+            op?.optString("validity").orEmpty())
     }
 
     fun normalize(op: JSONObject?, messages: List<MemoryMessage>, known: List<MemoryFact>): JSONObject? {
@@ -87,6 +100,34 @@ internal object ProfileEvidence {
             .put("speaker", ref.message.speaker).put("quote", ref.quote) }))
         val support = valid.mapTo(linkedSetOf()) { it.message.id }
         normalized.put("support_ids", JSONArray(support.sorted()))
+        val requestedIdentity = (value.opt("fact_id") as? String)?.trim().orEmpty()
+        val topicMatch = known.firstOrNull { it.topic.equals(value.getString("topic"), true) && it.speaker == source.message.speaker }
+        val old = if (requestedIdentity.isNotBlank()) known.firstOrNull { it.identity == requestedIdentity } ?: topicMatch else topicMatch
+        if (requestedIdentity.isNotBlank() && old === topicMatch && topicMatch != null &&
+            topicMatch.identity != requestedIdentity && value.optString("split_from").isBlank()) return null
+        val relationLabel = value.optString("relation")
+        // Missing semantic classification must never turn an old conclusion into a support-count conflict.
+        if (old != null && relationLabel.isBlank()) return null
+        val identity = when {
+            requestedIdentity.isNotEmpty() -> requestedIdentity
+            old != null -> old.identity
+            else -> "auto:${dev.jev.wechatmood.core.AnalysisCacheKey.digest(source.message.speaker, value.getString("topic").trim().lowercase())}"
+        }
+        if (identity.length !in 1..96 || identity.any { !it.isLetterOrDigit() && it !in "_.:-" }) return null
+        normalized.put("fact_id", identity)
+        if (relationLabel.isNotBlank() && FactRelation.fromModel(relationLabel) == null) return null
+        if (relationLabel.isNotBlank()) normalized.put("relation", relationLabel)
+        else if (value.optString("op") == "forget") normalized.put("relation", FactRelation.ENDED.label)
+        val validity = value.optString("validity")
+        if (validity.isNotBlank() && FactValidity.fromModel(validity) == null) return null
+        if (validity.isNotBlank()) normalized.put("validity", validity)
+        val splitFrom = value.optString("split_from").trim()
+        if (splitFrom.isNotBlank()) {
+            val sourceFact = known.firstOrNull { it.identity == splitFrom || it.key == splitFrom } ?: return null
+            val splitCount = value.optInt("split_count", -1)
+            if (splitCount !in 2..12 || identity == sourceFact.identity) return null
+            normalized.put("split_from", sourceFact.identity).put("split_count", splitCount)
+        } else if (value.has("split_count")) return null
         // An optional invalid question can be removed. A shared agreement requires both parties.
         if (value.has("question_id")) {
             val question = byId[exactId(value.opt("question_id"))]
@@ -115,8 +156,12 @@ internal object ProfileEvidence {
             value.opt("subject") !in listOf("contact", "shared")) return false
         val topic = (value.opt("topic") as? String)?.trim() ?: return false
         val text = (value.opt("text") as? String)?.trim() ?: return false
+        val identity = value.opt("fact_id") as? String
         return topic.length in 1..32 && text.length <= 120 &&
             (value.opt("op") == "forget" || text.length >= 2) &&
+            (identity == null || identity.trim().length in 1..96 && identity.trim().all { it.isLetterOrDigit() || it in "_.:-" }) &&
+            (!value.has("relation") || FactRelation.fromModel(value.optString("relation")) != null) &&
+            (!value.has("validity") || FactValidity.fromModel(value.optString("validity")) != null) &&
             !topic.any(Char::isISOControl) && !text.any(Char::isISOControl) &&
             !MemoryTurn.sensitiveText(topic) && !MemoryTurn.sensitiveText(text)
     }

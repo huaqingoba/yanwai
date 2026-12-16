@@ -65,13 +65,21 @@ internal object MemoryFreshness {
     /** Null means that this category has no automatic expiry. */
     fun ttlDays(fact: MemoryFact): Int? {
         if (fact.isLongTerm) return null
+        if (fact.manual || fact.validUntil == Long.MAX_VALUE) return null
+        fact.validity?.let { return it.ttlDays }
+        return classify(fact).ttlDays
+    }
+
+    /** Preserve the former topic/text rules while assigning a per-fact class to migrated data. */
+    fun classify(fact: MemoryFact): FactValidity {
         val topic = fact.topic.trim()
         val text = fact.text.trim()
-        if (permanentTopics.any(topic::contains)) return null
-        if (shortTopics.any(topic::contains) || temporaryText.any(text::contains)) return SHORT_TTL_DAYS
-        if (mediumTopics.any(topic::contains)) return MEDIUM_TTL_DAYS
-        if (preferenceTopics.any(topic::contains)) return PREFERENCE_TTL_DAYS
-        return DEFAULT_TTL_DAYS
+        if (permanentTopics.any(topic::contains)) return FactValidity.PERMANENT
+        if (shortTopics.any(topic::contains) || temporaryText.any(text::contains))
+            return if (listOf("约定", "见面", "改期", "周五", "周末").any(topic::contains)) FactValidity.AGREEMENT else FactValidity.PLAN
+        if (mediumTopics.any(topic::contains)) return FactValidity.CURRENT
+        if (preferenceTopics.any(topic::contains)) return FactValidity.PREFERENCE
+        return FactValidity.DEFAULT
     }
 
     fun info(fact: MemoryFact, now: Long = System.currentTimeMillis()): FactFreshnessInfo {

@@ -51,11 +51,16 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
   - 近期打算与目标：明确计划、正在推进的事情及最新进度
   - 双方约定（subject="shared"）：一方提议且另一方明确确认的见面、事项安排
 - 结合上下文理解口语、情绪表达和省略主语的话（例如“刚分”“我们分手了”“还没搬呢”“最近打算换工作”）。保留意向、否定和时间限定，不要把打算写成已完成。
-- 同一主题或相近主题有新进展或状态变化时，必须沿用已有记录的 topic 覆盖更新，不要换近义词另起新条目；明确取消、不再成立或已过期的短期安排，用 op="forget" 沿用原 topic 清理。
+- 每条 memory_change 必须是一个可独立管理的原子事实。偏好、当前状态、计划、双方约定不能混在同一条里；例如“喜欢甜水果”和“近期减肥”拆成两条，各自使用稳定且不同的 fact_id。
+- 对已有事实必须复用其 fact_id。标注 relation：重复印证=同一结论再获支持；补充=增加不矛盾的新细节，沿用 fact_id 并合并结论；状态更新=同一事实的新状态，沿用 fact_id、替换当前文本并保留旧版本；明确矛盾=两结论不能同时成立，沿用 fact_id；已结束=计划或约定已完成、取消或不再成立。
+- 只有确实互相排斥的内容才标“明确矛盾”；先后不同的近况、计划进度、额外细节属于“状态更新”或“补充”。不确定时保留已有结论并标“补充”，不要制造冲突。
+- validity 按每条原子事实填写：preference（偏好，180天）、current（当前状态，60天）、plan（计划，30天）、agreement（约定，30天）、permanent（生日、称呼、过敏、边界等长期事实）、default（其他，90天）。明确证据优先于主题猜测。
+- 若把已有复合事实拆成多条，只有每个子事实都能由原话支持时才拆；每个子条目使用新 fact_id，并填写相同的 split_from（原 fact_id）和 split_count（拆分总数）。不完整或证据不足就保留原条目，不输出部分拆分。
+- 已结束的安排用 relation="已结束" 和 op="forget"，保留原事实的 fact_id；不要把普通补充或状态更新写成删除。
 - 不记录：纯寒暄附和（如“哈哈”“好的”“晚安”）、明显与对方无关的他人八卦、以及隐私敏感信息（密码、验证码、手机号、微信号）。没有变化时返回 []。
 
 3. memory_changes 每项格式：
-- 必含字段：op（"keep" 或 "forget"）、subject（"contact" 或 "shared"）、topic（简短主题，如“感情状态”“居住地”“饮食偏好”“周五见面”）、text（简明准确的一句话档案结论，如“刚和对象分手，目前单身”，不超过 120 字）、id（支撑该事实的消息 id）、quote（该消息中的原话片段）。
+- 必含字段：op（"keep" 或 "forget"）、subject（"contact" 或 "shared"）、fact_id（稳定事实标识；更新已有事实沿用输入中的 ID）、relation（"重复印证"、"补充"、"状态更新"、"明确矛盾"、"已结束"之一）、validity（preference/current/plan/agreement/permanent/default 之一）、topic（简短主题）、text（一条原子结论，不超过 120 字）、id（依据消息 id）、quote（原话片段）。
 - 若对方是在简短回答我上一条提问（如“还没呢”“是的”），contact 可附 question_id 指向我上一条提问的 id。
 - subject="shared" 时另附 proposal_id 和 proposal_quote（指向提议消息），id 和 quote 指向另一方确认的消息；取消约定时 op="forget"，沿用原 topic。"""
 
@@ -84,11 +89,14 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
   - 近期打算与目标：明确计划、正在推进的事情及最新进度
   - 双方约定（subject="shared"）：一方提议且另一方明确确认的见面、事项安排
 - 结合上下文理解口语、情绪表达和省略主语的话（例如“刚分”“我们分手了”“还没搬呢”“最近打算换工作”）。保留意向、否定和时间限定，不要把打算写成已完成。
-- 同一主题或相近主题有新进展或状态变化时，必须沿用已有记录的 topic 覆盖更新，不要换近义词另起新条目；明确取消、不再成立或已过期的短期安排，用 op="forget" 沿用原 topic 清理。
+- 每条 memory_change 必须是一个原子事实。偏好、当前状态、计划、双方约定不可混写；混合结论需按原话拆成各自可管理、各自有有效期的条目。
+- 对已有事实复用 fact_id，并填写 relation：重复印证、补充、状态更新、明确矛盾、已结束。补充要合并新旧结论；状态更新结束旧版本并保留历史；仅真正互斥的结论标明确矛盾；已完成或取消的事项标已结束。
+- validity 每条单独填写：preference=180天，current=60天，plan/agreement=30天，permanent=长期，default=90天。不得因为一条复合结论中的短期部分而缩短偏好的有效期。
+- 拆分已有复合事实时，所有子项都必须有原话依据；每项使用新 fact_id，并填写同一个 split_from（旧 fact_id）及 split_count（总项数）。不能完整拆分时保留旧条目。
 - 不记录：纯寒暄附和（如“哈哈”“好的”“晚安”）、明显与对方无关的他人八卦、以及隐私敏感信息（密码、验证码、手机号、微信号）。没有变化时返回 []。
 
 2. memory_changes 每项格式：
-- 必含字段：op（"keep" 或 "forget"）、subject（"contact" 或 "shared"）、topic（简短主题，如“感情状态”“居住地”“饮食偏好”“周五见面”）、text（简明准确的一句话档案结论，如“刚和对象分手，目前单身”，不超过 120 字）、id（支撑该事实的消息 id）、quote（该消息中的原话片段）。
+- 必含字段：op（"keep" 或 "forget"）、subject（"contact" 或 "shared"）、fact_id（稳定事实标识）、relation（"重复印证"/"补充"/"状态更新"/"明确矛盾"/"已结束"）、validity（preference/current/plan/agreement/permanent/default）、topic、text（一条原子结论，不超过 120 字）、id、quote。
 - 若对方是在简短回答我上一条提问（如“还没呢”“是的”），contact 可附 question_id 指向我上一条提问的 id。
 - subject="shared" 时另附 proposal_id 和 proposal_quote（指向提议消息），id 和 quote 指向另一方确认的消息；取消约定时 op="forget"，沿用原 topic。"""
 
@@ -223,13 +231,22 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
             val consumed = mutableSetOf<JSONObject>()
             val normalized = if (track == LearningTrack.PROFILE) (0 until operations.length()).map { index ->
                 val original = operations.optJSONObject(index)
-                ProfileEvidence.normalize(original, messages, known) to ProfileEvidence.candidate(original, messages)
+                ProfileEvidence.normalize(original, messages, known) to ProfileEvidence.candidate(original, messages, known)
             } else emptyList()
             val validFields = if (track != LearningTrack.PROFILE) operations else JSONArray(normalized.mapNotNull { it.first })
             // Validate the entire returned window before committing it. Retention still runs after the topic merge.
             val limit = if (wholeWindow || track == LearningTrack.PROFILE) operations.length() else 20
-            val changes = if (group) memberChanges(complete, validFields, known, consumed, limit) else
+            val rawChanges = if (group) memberChanges(complete, validFields, known, consumed, limit) else
                 MemoryTurn(known, complete, batch = true).apply { consumed.addAll(capture(validFields, limit)) }.changes
+            val splitGroups = rawChanges.filter { it.fact.splitFrom.isNotBlank() }.groupBy { it.fact.splitFrom }
+            val changes = rawChanges.filter { change ->
+                val fact = change.fact
+                if (fact.splitFrom.isBlank()) true else {
+                    val pieces = splitGroups[fact.splitFrom].orEmpty()
+                    pieces.size == fact.splitCount && pieces.map { it.fact.identity }.distinct().size == fact.splitCount &&
+                        pieces.all { !it.remove && it.fact.splitCount == fact.splitCount }
+                }
+            }
             if (track == LearningTrack.PROFILE) {
                 skipped += normalized.filter { (operation, _) -> operation == null || operation !in consumed }.map { it.second }
                 // Whole messages are acknowledged even if all their candidate facts were rejected.
