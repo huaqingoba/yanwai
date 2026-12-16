@@ -26,9 +26,9 @@ class PrivacyBackupCodecTest {
         assertFalse(raw.contains("secret-key"))
         assertTrue(PrivacyBackupCodec.inspect(raw).encryptedCredentials)
         assertTrue(PrivacyBackupCodec.decode(raw).credentials.isEmpty())
-        assertEquals("secret-key", PrivacyBackupCodec.decode(raw, "correct horse").credentials["api_key"])
+        assertEquals("secret-key", PrivacyBackupCodec.decode(raw, "correct horse", includeCredentials = true).credentials["api_key"])
         try {
-            PrivacyBackupCodec.decode(raw, "wrong password")
+            PrivacyBackupCodec.decode(raw, "wrong password", includeCredentials = true)
             throw AssertionError("wrong password accepted")
         } catch (_: IllegalArgumentException) {
             // expected
