@@ -21,6 +21,7 @@ import dev.jev.wechatmood.memory.MemoryFreshness
 import dev.jev.wechatmood.memory.MemoryStorage
 import dev.jev.wechatmood.memory.ManualProfileFact
 import dev.jev.wechatmood.memory.ProfileFactEvidence
+import dev.jev.wechatmood.memory.ProfileSource
 import dev.jev.wechatmood.memory.UnconfirmedProfileFact
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -143,31 +144,48 @@ internal class ContactEditorUi(
 
     private class FactRow(var fact: MemoryFact, val input: EditText, val important: CheckBox,
         val longTerm: CheckBox, val header: TextView, val view: LinearLayout, var pinButton: Button? = null) {
+        // 成员筛选刷新时用 label 更新显示文本；header 就是它。
+        val label: TextView get() = header
         fun changed() = input.text.toString() != fact.text || important.isChecked != fact.important ||
             longTerm.isChecked != fact.isLongTerm
     }
 
     private fun profile(editor: Editor, facts: List<MemoryFact>, unconfirmed: List<UnconfirmedProfileFact>) {
         val rows = mutableListOf<FactRow>()
+        var selectedMember: String? = null
         var selectedTopic: String? = null
         var selectedFreshness: FactFreshness? = null
         val filterBar = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
         editor.body.addView(filterBar)
-        var remainingCandidates = unconfirmed.size
+        val groupProfile = profileFactMembers(facts).isNotEmpty()
+        val candidateCards = linkedMapOf<UnconfirmedProfileFact, LinearLayout>()
+        val candidateLabels = mutableMapOf<UnconfirmedProfileFact, TextView>()
+        val candidateMembers = mutableMapOf<UnconfirmedProfileFact, ProfileCandidateMembers>()
         val review = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
         val reviewTitle = TextView(editor.context).apply { editor.style?.bodyText(this, secondary = true) }
         review.addView(reviewTitle)
         editor.body.addView(review)
         fun updateReview() {
-            reviewTitle.text = "待确认 · $remainingCandidates 条\n以下候选未写入档案，请核对聊天原文。"
-            review.visibility = if (remainingCandidates == 0) View.GONE else View.VISIBLE
+            candidateCards.forEach { (candidate, card) ->
+                card.visibility = if (candidateMembers[candidate]?.matches(selectedMember) != false) View.VISIBLE else View.GONE
+            }
+            val visibleCount = candidateCards.values.count { it.visibility == View.VISIBLE }
+            reviewTitle.text = "待确认 · $visibleCount 条\n以下候选未写入档案，请核对聊天原文。"
+            review.visibility = if (visibleCount == 0) View.GONE else View.VISIBLE
         }
         if (unconfirmed.isNotEmpty()) {
             for (candidate in unconfirmed) {
                 val card = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
+                candidateCards[candidate] = card
                 card.addView(TextView(editor.context).apply {
                     text = "待确认 · ${candidate.topic}\n${candidate.text}\n${candidate.reason} · 待核对消息 ${candidate.sourceIds.sorted().joinToString("、")}"
                     editor.style?.bodyText(this, secondary = true)
+                })
+                card.addView(TextView(editor.context).apply {
+                    text = "成员信息读取中…"
+                    visibility = if (groupProfile) View.VISIBLE else View.GONE
+                    editor.style?.bodyText(this, secondary = true)
+                    candidateLabels[candidate] = this
                 })
                 val actions = LinearLayout(editor.context).apply { gravity = Gravity.END }
                 actions.addView(editor.button("查看依据") {
@@ -184,7 +202,7 @@ internal class ContactEditorUi(
                             check(result.getBoolean("saved")) { "未收到确认结果" }
                             result
                         }) {
-                            remainingCandidates--
+                            candidateCards.remove(candidate)
                             card.visibility = View.GONE
                             updateReview()
                             toast("已确认写入档案")
@@ -203,7 +221,7 @@ internal class ContactEditorUi(
                             check(result.getBoolean("saved")) { "未收到忽略结果" }
                             result
                         }) {
-                            remainingCandidates--
+                            candidateCards.remove(candidate)
                             card.visibility = View.GONE
                             updateReview()
                             toast("已忽略这条候选")
@@ -266,7 +284,7 @@ internal class ContactEditorUi(
             empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
             filteredEmpty.visibility = if (rows.isEmpty() || visibleCount > 0) View.GONE else View.VISIBLE
             filterBar.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
-            val filtered = selectedTopic != null || selectedFreshness != null
+            val filtered = selectedMember != null || selectedTopic != null || selectedFreshness != null
             editor.setTitle("${editor.heading}（${if (filtered) visibleCount else rows.size} 条）")
         }
         fun heading(fact: MemoryFact): String {
@@ -315,6 +333,15 @@ internal class ContactEditorUi(
             val currentFacts = rows.map { it.fact }
             filterBar.removeAllViews()
             if (currentFacts.isEmpty()) return
+            val members = profileFactMembers(currentFacts)
+            if (members.isNotEmpty()) {
+                val memberFactCount = members.sumOf { it.count }
+                val options = listOf(null to "全部成员 $memberFactCount") + members.map { it.speaker to "${it.name} ${it.count}" }
+                addFilterRow("按成员", options.map { (member, label) -> label to (selectedMember == member) }) { index ->
+                    selectedMember = options[index].first
+                    refreshRows()
+                }
+            }
             val groups = profileFactGroups(currentFacts)
             val topics = listOf(null to "全部 ${currentFacts.size}") + groups.map { it.topic to "${it.topic} ${it.facts.size}" }
             addFilterRow("按分组", topics.map { (topic, label) -> label to (selectedTopic == topic) }) { index ->
@@ -335,8 +362,17 @@ internal class ContactEditorUi(
             }
         }
         refreshRows = {
-            val visibleFacts = filterProfileFacts(rows.map { it.fact }, selectedTopic, selectedFreshness).toSet()
-            rows.forEach { row -> row.view.visibility = if (row.fact in visibleFacts) View.VISIBLE else View.GONE }
+            val currentFacts = rows.map { it.fact }
+            if (selectedMember != null && currentFacts.none { it.speaker == selectedMember }) selectedMember = null
+            val visibleFacts = filterProfileFacts(currentFacts, selectedTopic, selectedFreshness, member = selectedMember).toSet()
+            rows.forEach { row ->
+                row.view.visibility = if (row.fact in visibleFacts) View.VISIBLE else View.GONE
+                val topic = profileFactDisplayTopic(row.fact, selectedMember)
+                val freshness = MemoryFreshness.info(row.fact)
+                row.label.text = "$topic\n${freshness.label} · 来源 ${MemoryFreshness.dateLabel(row.fact.time)}"
+                row.input.contentDescription = topic
+            }
+            updateReview()
             updateCount()
             rebuildFilters()
         }
@@ -376,9 +412,7 @@ internal class ContactEditorUi(
         }
         fun addFactRow(fact: MemoryFact) {
             val view = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
-            val topic = if (fact.speaker.startsWith("群成员 · ")) {
-                "${profileFactTopic(fact)}（${fact.speaker}）"
-            } else profileFactTopic(fact)
+            val topic = profileFactDisplayTopic(fact)
             val freshness = MemoryFreshness.info(fact)
             val header = TextView(editor.context).apply {
                 text = heading(fact)
@@ -407,7 +441,8 @@ internal class ContactEditorUi(
                 editor.showEvidence("查看依据") { evidence(fact = row.fact) }
             })
             if (freshness.requiresConfirmation) actions.addView(editor.button("仍有效") {
-                editor.confirm("确认这条档案仍有效？", "$topic：${row.fact.text}", "仍有效") {
+                val currentTopic = profileFactDisplayTopic(row.fact, selectedMember)
+                editor.confirm("确认这条档案仍有效？", "$currentTopic：${row.fact.text}", "仍有效") {
                     editor.write({
                         val result = request("memory_fact_keep", Bundle().apply {
                             putString("expected", row.fact.json().toString())
@@ -421,7 +456,8 @@ internal class ContactEditorUi(
                 }
             })
             actions.addView(editor.button("删除", destructive = true) {
-                editor.confirm("删除这条档案？", "$topic：${row.fact.text}", "删除", destructive = true) {
+                val currentTopic = profileFactDisplayTopic(row.fact, selectedMember)
+                editor.confirm("删除这条档案？", "$currentTopic：${row.fact.text}", "删除", destructive = true) {
                     commit(listOf(FactEdit(row.fact, null)))
                 }
             })
@@ -480,6 +516,14 @@ internal class ContactEditorUi(
             val changed = rows.filter { it.changed() }
             if (changed.isNotEmpty()) save(changed) else if (hasNewDraft()) saveNew() else editor.dismiss()
         }
+        if (unconfirmed.isNotEmpty()) editor.readCandidateMembers(unconfirmed) { candidate, members ->
+            candidateMembers[candidate] = members
+            candidateLabels[candidate]?.apply {
+                text = members.label
+                visibility = if (groupProfile || members.speakers.isNotEmpty()) View.VISIBLE else View.GONE
+            }
+            updateReview()
+        }
     }
 
     private inner class Editor(val heading: String, private val embedded: LinearLayout? = null,
@@ -501,6 +545,7 @@ internal class ContactEditorUi(
         private var confirmation: AlertDialog? = null
         private var evidenceDialog: AlertDialog? = null
         private var evidenceJob: Job? = null
+        private var candidateMembersJob: Job? = null
         private var writing = false
         private var closed = false
         private var saveButton: TextView? = null
@@ -513,7 +558,7 @@ internal class ContactEditorUi(
                 header?.let(window::setCustomTitle)
                 val scroll = ScrollView(context).apply { addView(body) }
                 window.setView(style?.content(scroll) ?: scroll)
-                window.setOnDismissListener { confirmation?.dismiss(); evidenceDialog?.dismiss() }
+                window.setOnDismissListener { candidateMembersJob?.cancel(); confirmation?.dismiss(); evidenceDialog?.dismiss() }
             } else {
                 embedded?.removeAllViews()
                 header?.let { embedded?.addView(it) }
@@ -523,12 +568,32 @@ internal class ContactEditorUi(
 
         fun setTitle(title: CharSequence?) { window?.setTitle(title); header?.text = title }
         fun dismiss() {
+            candidateMembersJob?.cancel()
             evidenceJob?.cancel()
             evidenceDialog?.dismiss()
             if (embedded == null) close()
             else { dirty = { false }; body.post { refresh() } }
         }
-        fun close() { closed = true; evidenceJob?.cancel(); evidenceDialog?.dismiss(); confirmation?.dismiss(); window?.dismiss() }
+        fun close() { closed = true; candidateMembersJob?.cancel(); evidenceJob?.cancel(); evidenceDialog?.dismiss(); confirmation?.dismiss(); window?.dismiss() }
+
+        fun readCandidateMembers(candidates: List<UnconfirmedProfileFact>, update: (UnconfirmedProfileFact, ProfileCandidateMembers) -> Unit) {
+            candidateMembersJob?.cancel()
+            candidateMembersJob = scope.launch {
+                val originals = try {
+                    readSources(candidates.flatMap { it.sourceIds }.filter { it > 0 }.toSet()).associateBy { it.id }
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyMap() }
+                for (candidate in candidates) {
+                    if (!isShowing || !current() || dialog !== this@Editor) return@launch
+                    val saved = try { evidence(candidate = candidate).sources }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { candidate.sourceIds.map { ProfileSource(it) } }
+                    if (!isShowing || !current() || dialog !== this@Editor) return@launch
+                    val sources = saved.map { source -> originals[source.id]?.let(source::withOriginal) ?: source }
+                    update(candidate, profileCandidateMembers(candidate, sources))
+                }
+            }
+        }
 
         /** Evidence is a separate window, so opening it never rebuilds or replaces editor inputs. */
         fun showEvidence(title: String, load: suspend () -> ProfileFactEvidence) {
