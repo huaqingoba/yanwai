@@ -48,6 +48,30 @@ class ReplyProtocolTest {
         assertEquals(listOf("好的"), ReplyProtocol.parse(envelope("""{"reply":"好的"}""")).parts)
     }
 
+    @Test fun `structured coach explanations align with each generated reply`() {
+        val body = envelope("""{"replies":["好呀，周六可以。","这周不太行，下周呢？"],"reason":"回应邀约","coaching":[{"scene":"INVITE","goal":"确认日期","anchor":"对方问周末安排","risk":"具体时间还未知","alternative":"周六下午你有空吗？","practice":"换成双方方便的时间。"},{"scene":"DECLINE","goal":"礼貌拒绝并给出替代","anchor":"对方提出这周见面","risk":"不要承诺没有确认的时间","alternative":"这周有安排了，下周再约可以吗？","practice":"练习补上清楚的边界。"}]}""")
+        val result = ReplyProtocol.parse(body)
+        assertEquals(2, result.coaching.size)
+        assertEquals(ReplyScene.INVITE, result.coaching[0]?.scene)
+        assertTrue(result.coaching[1]!!.display().contains("礼貌拒绝"))
+        val partial = ReplyProtocol.parse(envelope("""{"replies":["好呀","周六见"],"coaching":[{"scene":"INVITE"}]}"""))
+        assertTrue(partial.coaching.isEmpty())
+    }
+
+    @Test fun `coach is included in the same request and does not create an extra call`() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(envelope("""{"replies":["周六一起看电影吗？"],"reason":"回应周末邀约","coaching":[{"scene":"INVITE","goal":"发出明确邀请","anchor":"对方提到周末","risk":"不要默认对方有空","alternative":"你周末有空的话，要不要一起看电影？","practice":"把活动换成你真心想提议的安排。"}]}""")))
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "key", "m")
+            val result = ReplyHttpClient(sessionCache = null).generate(config, context, "想看电影", "自然一点", "资料")
+            assertEquals(ReplyScene.INVITE, result.coaching.single()!!.scene)
+            val request = JSONObject(server.takeRequest().body.readUtf8())
+            assertEquals(1, server.requestCount)
+            assertEquals(1900, request.getInt("max_tokens"))
+            assertTrue(request.getJSONArray("messages").getJSONObject(0).getString("content")
+                .contains(ReplyCoaching.GUIDANCE))
+        }
+    }
+
     @Test fun `malformed segments never fall back to a misleading partial reply`() {
         listOf("[]", "[\"\"]", "[\"好的\",null]", "[\"好的\",3]", "[{}]", "\"好的\"",
             org.json.JSONArray(List(7) { "好" }).toString(),

@@ -57,7 +57,8 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         val key = cache?.keyFor(settings, styled, relationship, customRelationship,
             activeMemory?.fingerprint().orEmpty(), accountScope)
         if (cache != null && key != null) {
-            val continuation = cache.tryContinuation(key, settings, styled, draft, direction, knowledge, previous, focusMessageId)
+            val continuation = cache.tryContinuation(key, settings, styled, draft, direction, knowledge, previous, focusMessageId,
+                includeCoach = true)
             if (continuation != null) {
                 var assistantContent = ""
                 try {
@@ -79,7 +80,7 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
             }
         }
         val payload = ReplyProtocol.payload(settings, styled, draft, direction, knowledge, previous, focusMessageId,
-            relationship, customRelationship, generalStyle, activeMemory)
+            relationship, customRelationship, generalStyle, activeMemory, includeCoach = true)
         var assistantContent = ""
         val result = request(settings, payload) { body ->
             assistantContent = runCatching { ReplyProtocol.responseObject(body).toString() }.getOrDefault("")

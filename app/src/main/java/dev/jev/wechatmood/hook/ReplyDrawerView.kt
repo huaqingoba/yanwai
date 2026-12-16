@@ -389,6 +389,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val replyTitle = action("", quiet = true) { composition.result?.context?.let(onEvidence) }.apply {
         textSize = 12f; gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, 0)
     }
+    val phraseLibraryButton = action("我的话术库")
+    val savePhraseButton = action("保存这条话术")
     val clearResults = action("清空结果")
     val resultHeader = LinearLayout(activity).apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -413,10 +415,12 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
     }
     val resultActions = LinearLayout(activity)
+    val phraseActions = buttonRow(phraseLibraryButton, savePhraseButton, height = 48, padding = 4)
     init {
         resultActions.addView(reasonToggle, LinearLayout.LayoutParams(0, -2, 1f))
         resultActions.addView(shorter, LinearLayout.LayoutParams(0, -2, 1f))
         results.addView(resultActions); results.addView(reason)
+        results.addView(phraseActions, spacedRow(0))
         scroll.addView(results); home.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))
         home.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
     }
@@ -447,9 +451,16 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             }
             parts.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
-        reason.text = result?.suggestion?.reason.orEmpty()
+        val coach = result?.suggestion?.coaching?.getOrNull(result.selectedPart)
+        reason.text = buildList {
+            result?.suggestion?.reason?.takeIf(String::isNotBlank)?.let(::add)
+            coach?.let { add(it.display()) }
+        }.joinToString("\n\n")
         reasonToggle.visibility = if (reason.text.isBlank()) View.GONE else View.VISIBLE
         if (reason.text.isBlank()) reason.visibility = View.GONE
         reasonToggle.text = reasonLabel()
+        phraseLibraryButton.isEnabled = true
+        savePhraseButton.isEnabled = result != null && composition.canUse
+        phraseActions.visibility = View.VISIBLE
     }
 }

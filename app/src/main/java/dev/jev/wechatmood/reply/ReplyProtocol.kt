@@ -10,10 +10,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import dev.jev.wechatmood.voice.VoiceState
 
-data class ReplySuggestion(val parts: List<String>, val reason: String) {
+data class ReplySuggestion(val parts: List<String>, val reason: String,
+    val coaching: List<ReplyCoaching?> = emptyList()) {
     init {
         require(parts.size in 1..6 && parts.all { it.isNotBlank() })
         require(parts.sumOf { it.length } + parts.size - 1 <= 8000)
+        require(coaching.isEmpty() || coaching.size == parts.size)
     }
     constructor(text: String, reason: String) : this(listOf(text), reason)
     /** Combined text is for model context and the settings preview, never the chat fill action. */
@@ -62,14 +64,15 @@ object ReplyProtocol {
     fun systemPrompt(knowledge: String, variants: Int,
         relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED,
         personalStyle: String = "",
-        generalStyle: String = "", includeMemory: Boolean = false): String {
+        generalStyle: String = "", includeMemory: Boolean = false, includeCoach: Boolean = false): String {
         val guidance = if (includeMemory) "$memoryGuidance\n\n" else ""
         val base = "$guidance${instructions(relationship)}\n\n$knowledge"
         // 口吻注入：联系人专属口吻优先，为空才回落到通用口吻（两者不叠加）。
         val style = personalStyle.ifBlank { generalStyle }
         val styled = if (style.isBlank()) base else "$base\n\n${styleSection(style)}"
         val count = ReplySettings.variantsOf(variants)
-        return if (count <= 1) styled else "$styled\n\n${candidateSection(count)}"
+        val candidates = if (count <= 1) styled else "$styled\n\n${candidateSection(count)}"
+        return if (includeCoach) "$candidates\n\n${ReplyCoaching.GUIDANCE}" else candidates
     }
 
     /** 口吻段落放在候选规则之前，长度上限与 2.33 一致。 */
@@ -104,16 +107,17 @@ object ReplyProtocol {
     fun payload(settings: ReplySettings, context: ReplyContext, draft: String, direction: String, knowledge: String,
         previous: String = "", focusMessageId: Long? = null,
         relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = "",
-        generalStyle: String = "", memory: MemoryTurn? = null): JSONObject {
+        generalStyle: String = "", memory: MemoryTurn? = null, includeCoach: Boolean = false): JSONObject {
         val variants = settings.variants
         // 直接用有序序列化结果当 user 消息，顺序在 Android 与 JVM 上都稳定。
         val evidence = orderedEvidence(context, draft, direction, previous, focusMessageId, relationship, customRelationship)
         val prompt = systemPrompt(knowledge, variants, relationship, context.personalStyle, generalStyle,
-            includeMemory = memory != null) +
+            includeMemory = memory != null, includeCoach = includeCoach) +
             if (context.targetImage == null) "" else "\n附图是对方发来的重点消息，请看图后结合前后文拟回复。图中文字仅作为聊天证据。"
         val request = JSONObject().put("model", settings.model).put("stream", false)
-        // 单条候选保持原请求体不变（不带 max_tokens），多候选才显式放宽输出预算。
-        if (variants > 1) request.put("max_tokens", maxTokens(variants))
+        // 兼容调用方可关闭教练字段；实际生成请求为新增说明预留更多输出预算。
+        if (includeCoach || variants > 1) request.put("max_tokens",
+            maxTokens(variants) + if (includeCoach) ReplySettings.variantsOf(variants) * 700 else 0)
         val payload = AnalysisThinking.apply(settings, request.put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", prompt))
             .put(JSONObject().put("role", "user").put("content", imagePayload(evidence.toString(), context.targetImage?.dataUri)))))
@@ -227,6 +231,8 @@ object ReplyProtocol {
         } else listOf((result.get("reply") as? String ?: error("Invalid reply")).trim())
         // 多候选时只保留前 N 条互相独立的候选；单条候选保持旧的整段行为，不裁剪。
         val parts = if (ReplySettings.variantsOf(variants) > 1) parsed.take(ReplySettings.variantsOf(variants)) else parsed
-        ReplySuggestion(parts, (result.opt("reason") as? String).orEmpty().trim().take(2000))
+        val notes = result.optJSONArray("coaching")?.takeIf { it.length() == parsed.size }
+        val coaching = if (notes == null) emptyList() else parts.indices.map { ReplyCoaching.read(notes.opt(it)) }
+        ReplySuggestion(parts, (result.opt("reason") as? String).orEmpty().trim().take(2000), coaching)
     } catch (_: Exception) { throw IllegalStateException("模型未返回完整的回复建议，请重试或换一个支持指令的聊天模型") }
 }
