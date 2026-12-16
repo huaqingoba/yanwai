@@ -20,9 +20,21 @@ internal class ReportHistory(val account: String, val talker: String, val total:
         TemperatureHistory(account, talker, total, through, scan).read(periods, checkActive)
 
     fun read(range: ReportRange, checkActive: () -> Unit = {}): ReportSample {
-        val selected = range.actual(total)
         val messages = ArrayList<ReplyMessage>()
         val statistics = ReportStatistics.Accumulator(groupChat = talker.endsWith("@chatroom"))
+        visitRows(range, checkActive) { row ->
+            statistics.addDescending(row.createdAt, row.isSend)
+            val message = ReplyHistory.reportMessage(row) ?: return@visitRows
+            val text = message.voice?.let(transcript)
+            messages.add(if (text == null) message else message.copy(text = text, voiceState = VoiceState.READY))
+        }
+        messages.reverse()
+        return ReportSample(talker, range, total, messages, statistics.finish())
+    }
+
+    /** Stream every selected row, including media, from the same verified and bounded snapshot. */
+    fun visitRows(range: ReportRange, checkActive: () -> Unit = {}, visit: (MessageMetadata) -> Unit) {
+        val selected = range.actual(total)
         var rows = 0
         try {
             checkActive()
@@ -30,16 +42,11 @@ internal class ReportHistory(val account: String, val talker: String, val total:
                 checkActive()
                 check(row.talker == talker && row.messageId <= through)
                 rows++
-                statistics.addDescending(row.createdAt, row.isSend)
-                val message = ReplyHistory.reportMessage(row) ?: return@scan
-                val text = message.voice?.let(transcript)
-                messages.add(if (text == null) message else message.copy(text = text, voiceState = VoiceState.READY))
+                visit(row)
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { throw ChatHistoryUnavailable.readFailure(e) }
         if (rows != selected) throw ChatHistoryUnavailable("聊天记录已变化，请重新选择范围")
-        messages.reverse()
-        return ReportSample(talker, range, total, messages, statistics.finish())
     }
 
     /** Same verified account, frozen upper ID and raw-row window as reports; never invokes a model. */

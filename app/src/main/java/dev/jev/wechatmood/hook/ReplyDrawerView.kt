@@ -195,6 +195,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val historyPicker = action(historyLabel(), chevron = true)
     val conversationSearch = action("搜索对话 · 找原文")
     val groupRolesEntry = action("群聊分工图 · 本地统计", quiet = true)
+    val memoryTimeline = action("共同回忆时间线")
     val effortButton = action(initialEffortLabel, chevron = true)
     val variantButton = action(initialVariantsLabel, chevron = true)
     val selectors = listOf(rolePicker, historyPicker, effortButton, variantButton)
@@ -220,6 +221,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     init { conversationSearch.tag = "reply_conversation_search"; results.addView(conversationSearch, spacedRow()) }
     init { groupRolesEntry.tag = "reply_group_roles"
         results.addView(groupRolesEntry, spacedRow()) }
+    init { memoryTimeline.tag = "reply_memory_timeline"; results.addView(memoryTimeline, spacedRow()) }
     val knowledgePicker = ReplyKnowledgePicker(activity, theme) {}
     init { results.addView(knowledgePicker, spacedRow()) }
     val styleCapture = action("读取中…").apply { isEnabled = false }

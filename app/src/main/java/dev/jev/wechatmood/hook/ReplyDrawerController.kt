@@ -800,6 +800,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     readGroupRoles(groupRolesView.selectedRange(), groupRolesView.includesTopics())
                 }
             }
+            memoryTimeline.setOnClickListener {
+                if (ownsDrawer() && !busy) dev.jev.wechatmood.timeline.MemoryTimelineDialog(
+                    activity, owner, drawerScope, ::ownsDrawer).show()
+            }
             knowledgePicker.button.setOnClickListener {
                 if (!ownsDrawer()) return@setOnClickListener
                 if (knowledgeMode == null) { loadKnowledge(); return@setOnClickListener }

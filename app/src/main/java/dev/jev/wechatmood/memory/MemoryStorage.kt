@@ -521,6 +521,20 @@ object MemoryStorage {
             putString("facts", JSONArray(facts.map(MemoryFact::json)).toString())
         }
     }
+
+    /** All saved facts and their bounded source evidence for the explicitly opened timeline. */
+    @Synchronized internal fun dispatchTimelineFacts(ctx: Context, uid: Int, account: String?, extras: Bundle?): Bundle {
+        if (!enabled(ctx)) return Bundle().apply { putBoolean("enabled", false); putString("facts", "[]") }
+        val talker = extras?.getString("talker")?.takeIf(String::isNotBlank)
+            ?: return Bundle().apply { putBoolean("enabled", true); putString("facts", "[]") }
+        val contactKey = runCatching { key(uid, account, talker) }.getOrNull()
+            ?: return Bundle().apply { putBoolean("enabled", true); putString("facts", "[]") }
+        val facts = row(ctx, contactKey)?.let(::book)?.facts?.values.orEmpty()
+        return Bundle().apply {
+            putBoolean("enabled", true)
+            putString("facts", JSONArray(facts.map(MemoryFact::json)).toString())
+        }
+    }
 }
 
 class HostMemory private constructor(val turn: MemoryTurn) {
