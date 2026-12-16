@@ -153,7 +153,7 @@ class ReplyDrawerSizingTest {
         assertTrue(source("ReplyPageHost").contains("addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))"))
     }
 
-    @Test fun `home pager measures selected page height and forwards the height cap`() {
+    @Test fun `home pager measures both natural pages and freezes the viewport while dragging`() {
         val pager = source("ReplyHomePager")
         assertTrue(pager.contains("orientation = LinearLayout.HORIZONTAL"))
         assertTrue(pager.contains("isFillViewport = false"))
@@ -162,15 +162,17 @@ class ReplyDrawerSizingTest {
         assertTrue(pager.contains("rail.addView(page, LinearLayout.LayoutParams(maxOf(width, 1), LayoutParams.WRAP_CONTENT))"))
         assertFalse(pager.contains("LayoutParams.MATCH_PARENT"))
         val measure = pager.substringAfter("override fun onMeasure(").substringBefore("override fun onSizeChanged(")
-        assertTrue(measure.contains("val activePage = pages.getOrNull(navigation.current.index)"))
-        assertTrue(measure.contains("activePage.measure(pageWidthSpec, pageHeightSpec)"))
-        assertTrue(measure.contains("MeasureSpec.makeMeasureSpec(pageWidth, MeasureSpec.EXACTLY)"))
-        assertTrue(measure.contains("val railHeight = activePage.measuredHeight + rail.paddingTop + rail.paddingBottom"))
-        assertFalse(measure.contains("pages.maxOf") || measure.contains("pages.maxBy"))
         assertTrue(measure.contains("super.onMeasure(widthMeasureSpec, heightMeasureSpec)"))
-        assertFalse(measure.contains("setMeasuredDimension"))
+        assertTrue(measure.contains("pages.getOrNull(navigation.current.index)?.measuredHeight"))
+        assertTrue(measure.contains("if (viewportHeight < 0 || alignOnLayout || !animationsAvailable())"))
+        assertTrue(measure.contains("else if (!touching && (settling || viewportHeight != contentHeight))"))
+        assertTrue(measure.contains("postOnAnimation(transition)"))
+        assertFalse(measure.contains("navigation.pageAt") || measure.contains("scrollTo("))
+        assertTrue(measure.contains("setMeasuredDimension(measuredWidth, resolveSize(viewportHeight, heightMeasureSpec))"))
         val showPage = pager.substringAfter("fun showPage(").substringBefore("override fun onMeasure(")
-        assertTrue(showPage.contains("if (changed) requestLayout()"))
+        assertTrue(showPage.contains("navigation.show(page)"))
+        assertTrue(showPage.contains("requestLayout()"))
+        assertFalse(showPage.contains("smoothScrollTo") || showPage.contains("scrollTo("))
         val view = source("ReplyDrawerView")
         assertTrue(view.contains("home.addView(homePager, LinearLayout.LayoutParams(-1, -2))"))
         assertFalse(view.contains("home.addView(homePager, LinearLayout.LayoutParams(-1, -2, 1f))"))
@@ -262,7 +264,7 @@ class ReplyDrawerSizingTest {
         assertTrue(placement in 0 until view.indexOf("home.addView(homePager,"))
     }
 
-    @Test fun `home page dots track initial page clicks and intermediate swipe positions`() {
+    @Test fun `home page dots preview intermediate swipe positions without committing page height`() {
         val view = source("ReplyDrawerView")
         val update = view.substringAfter("private fun updateHomePageDots(").substringBefore("private fun toolSection(")
         assertTrue(update.contains("mainPageDot to ReplyHomePage.MAIN, toolsPageDot to ReplyHomePage.TOOLS"))
@@ -280,16 +282,75 @@ class ReplyDrawerSizingTest {
         val click = pager.substringAfter("fun showPage(").substringBefore("override fun onMeasure(")
         assertTrue(click.indexOf("navigation.show(page)") in 0 until click.indexOf("onPageChanged(page)"))
         val scroll = pager.substringAfter("setOnScrollChangeListener").substringBefore("override fun onInterceptTouchEvent(")
-        assertTrue(scroll.contains("val page = navigation.pageAt(x, width)"))
-        assertTrue(scroll.contains("onPageChanged(page)"))
+        assertTrue(scroll.contains("if (touching) onPageChanged(navigation.pageAt(x, pageWidth))"))
         val navigation = ReplyHomePageNavigation()
+        assertEquals(ReplyHomePage.TOOLS, navigation.pageAt(200, 360))
+        assertEquals("the tools page is only previewed, so measured page remains main", ReplyHomePage.MAIN, navigation.current)
+        navigation.show(ReplyHomePage.TOOLS)
+        assertEquals(ReplyHomePage.TOOLS, navigation.current)
+        navigation.show(ReplyHomePage.MAIN)
         for (width in listOf(180, 360, 640)) {
             for ((x, expected) in listOf(0 to ReplyHomePage.MAIN, (width / 2 - 1) to ReplyHomePage.MAIN,
                 (width / 2) to ReplyHomePage.TOOLS, width to ReplyHomePage.TOOLS, 0 to ReplyHomePage.MAIN)) {
                 assertEquals(expected, navigation.pageAt(x, width))
-                assertEquals(expected, navigation.current)
+                assertEquals("preview does not commit $expected at x=$x", ReplyHomePage.MAIN, navigation.current)
             }
         }
+    }
+
+    @Test fun `transition expands before sliding and collapses after the destination is fully visible`() {
+        val startX = 0
+        val endX = 360
+        val mainHeight = 560
+        val toolsHeight = 720
+        for ((fraction, expected) in listOf(0f to 560, .25f to 600, .5f to 640, .75f to 680, 1f to 720)) {
+            assertEquals("expand fraction=$fraction", expected,
+                ReplyHomePageTransitionFrame.at(mainHeight, toolsHeight, fraction))
+        }
+        for ((fraction, expected) in listOf(0f to 0, .25f to 90, .5f to 180, .75f to 270, 1f to 360)) {
+            assertEquals("slide fraction=$fraction", expected,
+                ReplyHomePageTransitionFrame.at(startX, endX, fraction))
+        }
+        for ((fraction, expected) in listOf(0f to 720, .25f to 680, .5f to 640, .75f to 600, 1f to 560)) {
+            assertEquals("collapse fraction=$fraction", expected,
+                ReplyHomePageTransitionFrame.at(toolsHeight, mainHeight, fraction))
+        }
+        val pager = source("ReplyHomePager")
+        val end = pager.substringAfter("override fun onSizeChanged(").substringBefore("private fun animationsAvailable()")
+        assertFalse("a height-only frame cannot reset the scroll position", end.contains("showPage(navigation.current, smooth = false)"))
+        assertTrue(end.contains("if (width != oldWidth) super.onSizeChanged(width, height, oldWidth, oldHeight)"))
+        val frame = pager.substringAfter("internal object ReplyHomePageTransitionFrame").substringBefore("/** Stateless-per-drawer")
+        assertTrue(frame.contains("(start + (end - start) * fraction).roundToInt()"))
+        val transition = pager.substringAfter("private fun startTransition()").substringBefore("private fun stopTransition()")
+        assertTrue(transition.contains("val safeRailHeight = if (scrollX != targetX) maxOf(contentHeight, otherHeight) else contentHeight"))
+        assertTrue(transition.contains("viewportHeight < safeRailHeight -> TransitionPhase.EXPAND"))
+        assertTrue(transition.contains("scrollX != targetX -> TransitionPhase.SLIDE"))
+        assertTrue(transition.contains("viewportHeight != contentHeight -> TransitionPhase.COLLAPSE"))
+        assertTrue(transition.contains("if (phase == TransitionPhase.SLIDE) scrollTo(frameX, 0)"))
+        assertTrue(transition.contains("viewportHeight = frameHeight"))
+        assertTrue(transition.contains("duration = 240L"))
+    }
+
+    @Test fun `gesture settlement is the only swipe target commit and cancels competing native flings`() {
+        val pager = source("ReplyHomePager")
+        val touch = pager.substringAfter("override fun dispatchTouchEvent(").substringBefore("override fun onInterceptTouchEvent(")
+        assertTrue(touch.contains("touching = true"))
+        assertTrue(touch.contains("stopTransition()"))
+        assertTrue(touch.contains("super.dispatchTouchEvent(event)"))
+        assertTrue(touch.contains("touching = false"))
+        assertTrue(touch.contains("showPage(target)"))
+        assertTrue(touch.contains("if (horizontalGesture)"))
+        assertTrue(touch.contains("else if (settling || viewportHeight != contentHeight) requestLayout()"))
+        assertFalse(touch.substringBefore("stopTransition()").contains("settling = false"))
+        assertTrue(pager.contains("override fun fling(velocityX: Int) = Unit"))
+        val intercept = pager.substringAfter("override fun onInterceptTouchEvent(").substringBefore("// The release animation")
+        assertTrue(intercept.contains("if (event.actionMasked == MotionEvent.ACTION_MOVE && intercepted) horizontalGesture = true"))
+        val preview = pager.substringAfter("fun pageAt(").substringBefore("fun pageForSwipe(")
+        assertFalse("previewing a page must not trigger a height remeasure", preview.contains("current ="))
+        val show = pager.substringAfter("fun showPage(").substringBefore("override fun onMeasure(")
+        assertTrue(show.indexOf("navigation.show(page)") < show.indexOf("requestLayout()"))
+        assertTrue(show.contains("settling = smooth && animationsAvailable()"))
+        assertFalse(show.contains("smoothScrollTo") || show.contains("scrollTo("))
     }
 
     @Test fun `three main selectors share one weighted row on a standard panel`() {
