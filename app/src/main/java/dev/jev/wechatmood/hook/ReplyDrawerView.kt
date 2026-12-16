@@ -109,6 +109,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     fun releaseReportFullscreen() { reportFullscreen.restore(); reportFullscreen.unbindAction() }
     private var reportDetailFullWidth = false
     val home = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private lateinit var mainPageContainer: LinearLayout
     fun setReportDetailWidth(fullWidth: Boolean) {
         reportDetailFullWidth = fullWidth
         updatePageWidth()
@@ -163,11 +164,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))
     }
     val progress = ReplyLoadingView(activity, theme)
-    init {
-        home.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-    }
     val scroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
+    val toolsScroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
     val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
+    val toolsResults = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
     val gap = dp(ReplyDrawerSizing.CONTROL_GAP_DP)
     private fun spacedRow(margin: Int = gap) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = margin }
     private fun buttonRow(vararg buttons: TextView, height: Int = 38, padding: Int = 3,
@@ -185,8 +185,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             })
         }
     }
-    fun roleLabel() = if (composition.relationship == ReplyRelationship.UNSPECIFIED) "选择对方身份"
-        else "对方身份 · ${composition.relationship.displayLabel(composition.customRelationship)}"
+    fun roleLabel() = if (composition.relationship == ReplyRelationship.UNSPECIFIED) "选择身份"
+        else "身份 · ${composition.relationship.displayLabel(composition.customRelationship)}"
     val rolePicker = action(roleLabel(), chevron = true).apply {
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
         ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
@@ -198,7 +198,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val memoryTimeline = action("共同回忆时间线")
     val effortButton = action(initialEffortLabel, chevron = true)
     val variantButton = action(initialVariantsLabel, chevron = true)
-    val selectors = listOf(rolePicker, historyPicker, effortButton, variantButton)
+    val selectors = listOf(rolePicker, effortButton, historyPicker)
     val selectorGrid = object : LinearLayout(activity) {
         private var rows: List<List<ReplyDrawerSizing.Selector>> = emptyList()
         init { orientation = VERTICAL }
@@ -209,7 +209,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
                 selectors.forEach { (it.parent as? ViewGroup)?.removeView(it) }
                 removeAllViews()
                 next.forEachIndexed { rowIndex, row ->
-                    val controls = buttonRow(*row.map { selectors[it.ordinal] }.toTypedArray(), height = 48, padding = 8)
+                    val controls = buttonRow(*row.map { selectors[it.ordinal] }.toTypedArray(), height = 48, padding = 4)
+                    row.forEach { selector ->
+                        selectors[selector.ordinal].setAutoSizeTextTypeUniformWithConfiguration(10, 12, 1, TypedValue.COMPLEX_UNIT_SP)
+                        selectors[selector.ordinal].ellipsize = android.text.TextUtils.TruncateAt.END
+                    }
                     addView(controls, LinearLayout.LayoutParams(-1, -2).apply { if (rowIndex > 0) topMargin = gap })
                 }
                 rows = next
@@ -218,12 +222,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
     }
     init { results.addView(selectorGrid, spacedRow()) }
-    init { conversationSearch.tag = "reply_conversation_search"; results.addView(conversationSearch, spacedRow()) }
-    init { groupRolesEntry.tag = "reply_group_roles"
-        results.addView(groupRolesEntry, spacedRow()) }
-    init { memoryTimeline.tag = "reply_memory_timeline"; results.addView(memoryTimeline, spacedRow()) }
+    init { conversationSearch.tag = "reply_conversation_search" }
+    init { groupRolesEntry.tag = "reply_group_roles" }
+    init { memoryTimeline.tag = "reply_memory_timeline" }
     val knowledgePicker = ReplyKnowledgePicker(activity, theme) {}
-    init { results.addView(knowledgePicker, spacedRow()) }
     val styleCapture = action("读取中…").apply { isEnabled = false }
     val styleTidy = action("整理", chevron = true)
     val styleClear = action("清空")
@@ -418,19 +420,79 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     val resultActions = LinearLayout(activity)
     val phraseActions = buttonRow(phraseLibraryButton, savePhraseButton, height = 48, padding = 4)
+
+    val mainPageTab = action("回复 · 1 / 2", quiet = true).apply { tag = "reply_home_page_1" }
+    val toolsPageTab = action("工具 · 2 / 2", quiet = true).apply { tag = "reply_home_page_2" }
+    val homePageTabs = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        isBaselineAligned = false
+        addView(mainPageTab, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(4) })
+        addView(toolsPageTab, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginStart = dp(4) })
+    }
+    private fun updateHomePageTabs(page: ReplyHomePage) {
+        listOf(mainPageTab to ReplyHomePage.MAIN, toolsPageTab to ReplyHomePage.TOOLS).forEach { (tab, tabPage) ->
+            val selected = tabPage == page
+            tab.isSelected = selected
+            tab.text = if (tabPage == ReplyHomePage.MAIN) "回复 · 1 / 2" else "工具 · 2 / 2"
+            tab.contentDescription = "第 ${tabPage.pageNumber} 页，${if (tabPage == ReplyHomePage.MAIN) "回复" else "工具"}${if (selected) "，当前页" else "，点击切换"}"
+            tab.background = theme.shape(if (selected) theme.soft else theme.card, 11, if (selected) theme.accent else theme.border)
+            tab.setTextColor(if (selected) theme.accent else theme.muted)
+            tab.setTypeface(tab.typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+    val homePager = ReplyHomePager(activity, ::updateHomePageTabs)
+
+    private fun toolSection(title: String) = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(View(activity).apply { background = theme.shape(theme.accent, 2) },
+            LinearLayout.LayoutParams(dp(3), dp(14)))
+        addView(theme.label(title, 12f, theme.muted, bold = true),
+            LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8) })
+    }
+
     init {
         resultActions.addView(reasonToggle, LinearLayout.LayoutParams(0, -2, 1f))
         resultActions.addView(shorter, LinearLayout.LayoutParams(0, -2, 1f))
         results.addView(resultActions); results.addView(reason)
-        results.addView(phraseActions, spacedRow(0))
-        scroll.addView(results); home.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))
-        home.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
+        toolsResults.addView(toolSection("找聊天内容"), spacedRow(dp(8)))
+        toolsResults.addView(conversationSearch, spacedRow(dp(6)))
+        toolsResults.addView(memoryTimeline, spacedRow(dp(6)))
+        toolsResults.addView(toolSection("回复设置"), spacedRow(dp(16)))
+        toolsResults.addView(knowledgePicker, spacedRow(dp(6)))
+        toolsResults.addView(variantButton, spacedRow(dp(6)))
+        toolsResults.addView(toolSection("话术库"), spacedRow(dp(16)))
+        toolsResults.addView(phraseActions, spacedRow(dp(6)))
+        toolsResults.addView(groupRolesEntry, spacedRow(dp(6)))
+        scroll.addView(results)
+        toolsScroll.addView(toolsResults)
+
+        mainPageContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        mainPageContainer.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        mainPageContainer.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
+        homePager.addPage(mainPageContainer)
+
+        val toolsPage = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -1))
+        homePager.addPage(toolsPage)
+
+        mainPageTab.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }
+        toolsPageTab.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }
+        homePageTabs.setPadding(0, dp(2), 0, dp(2))
+        home.addView(homePageTabs, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(2) })
+        home.addView(homePager, LinearLayout.LayoutParams(-1, 0, 1f))
+        homePager.showPage(ReplyHomePage.MAIN, smooth = false)
     }
     val copy = action("复制这条", primary = true)
-    val footerActions = LinearLayout(activity).apply { setPadding(0, dp(16), 0, 0) }.also { it.addView(copy, LinearLayout.LayoutParams(-1, -2)); home.addView(it) }
+    val footerActions = LinearLayout(activity).apply { setPadding(0, dp(16), 0, 0) }.also { it.addView(copy, LinearLayout.LayoutParams(-1, -2)) }
     val footerHint = theme.label("复制后，请自行粘贴到聊天框发送", 12f, theme.muted).apply {
-        gravity = Gravity.CENTER; setPadding(0, gap, 0, 0)
-    }.also { home.addView(it) }
+        gravity = Gravity.CENTER; setPadding(0, gap, 0, dp(4))
+    }
+    init {
+        mainPageContainer.addView(footerActions, LinearLayout.LayoutParams(-1, -2))
+        mainPageContainer.addView(footerHint, LinearLayout.LayoutParams(-1, -2))
+    }
     fun renderParts(onSelect: (Int) -> Unit) {
         parts.removeAllViews()
         val result = composition.result

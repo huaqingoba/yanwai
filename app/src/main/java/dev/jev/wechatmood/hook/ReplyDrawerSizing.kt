@@ -1,19 +1,24 @@
 package dev.jev.wechatmood.hook
 
 internal object ReplyDrawerSizing {
-    // 120dp fits a short identity label, its arrow and padding at 12.5sp. Four
-    // selectors need 4 × 120dp plus three 8dp gaps; scale text space with fonts.
-    const val MIN_SELECTOR_WIDTH_DP = 120f
+    // Compact labels such as "身份 · 朋友" fit while leaving room for the chevron.
+    const val MIN_SELECTOR_WIDTH_DP = 92f
     const val CONTROL_GAP_DP = 8
 
-    /** 1 means one row of four; 2 means two columns on two rows. Width excludes drawer padding. */
-    fun columns(availableWidthDp: Float, fontScale: Float): Int =
-        if (availableWidthDp >= 4 * MIN_SELECTOR_WIDTH_DP * fontScale.coerceAtLeast(1f) + 3 * CONTROL_GAP_DP) 1 else 2
+    /** Main-page selectors use three columns when they fit, then wrap to two or one. */
+    fun columns(availableWidthDp: Float, fontScale: Float): Int {
+        val scale = fontScale.coerceAtLeast(1f)
+        return when {
+            availableWidthDp >= 3 * MIN_SELECTOR_WIDTH_DP * scale + 2 * CONTROL_GAP_DP -> 3
+            availableWidthDp >= 2 * MIN_SELECTOR_WIDTH_DP * scale + CONTROL_GAP_DP -> 2
+            else -> 1
+        }
+    }
 
-    enum class Selector { IDENTITY, HISTORY, EFFORT, VARIANTS }
+    enum class Selector { IDENTITY, EFFORT, HISTORY }
 
     fun selectorRows(availableWidthDp: Float, fontScale: Float): List<List<Selector>> =
-        Selector.entries.chunked(if (columns(availableWidthDp, fontScale) == 2) 2 else 4)
+        Selector.entries.chunked(columns(availableWidthDp, fontScale))
 
     /** Current window bounds between the status and navigation bars, including runtime cutouts. */
     fun availableHeight(screenHeight: Int, statusBarHeight: Int, navigationBarHeight: Int): Int =
