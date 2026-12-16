@@ -105,14 +105,14 @@ class ReplyPageNavigationTest {
         assertTrue(view.contains("addView(learningBodies.getValue(track), spacedRow())"))
     }
 
-    @Test fun knowledgeSelectorFollowsReplyCountAndUsesGlobalTransport() {
+    @Test fun knowledgeSelectorSharesReplyCountRowAndUsesGlobalTransport() {
         val host = replyDrawerSources()
         val row = host.substringAfter("val selectors =").substringBefore("init { results.addView(selectorGrid")
         assertTrue(row.contains("listOf(rolePicker, effortButton, historyPicker)"))
         assertTrue(row.contains("ReplyDrawerSizing.selectorRows(widthDp, resources.configuration.fontScale)"))
         assertTrue(row.contains("height = 48, padding = 4"))
         assertTrue(host.contains("LinearLayout.LayoutParams(0, dp(height), 1f)"))
-        assertTrue(host.indexOf("toolsResults.addView(knowledgePicker") < host.indexOf("toolsResults.addView(variantButton"))
+        assertTrue(host.contains("toolsResults.addView(toolRow(knowledgePicker, variantButton), spacedRow(toolGap))"))
         assertTrue(host.contains("KnowledgeModeProvider.putGlobal(activity, picked)"))
         val picker = source("hook/ReplyKnowledgePicker.kt")
         assertTrue(picker.contains("库：\$label ▾"))

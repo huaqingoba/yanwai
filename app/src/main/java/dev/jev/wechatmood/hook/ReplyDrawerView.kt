@@ -170,7 +170,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val scroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
     val toolsScroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
     val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
-    val toolsResults = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
+    val toolsResults = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, 0, 0, dp(ReplyDrawerSizing.TOOL_GAP_DP))
+    }
     val gap = dp(ReplyDrawerSizing.CONTROL_GAP_DP)
     private fun spacedRow(margin: Int = gap) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = margin }
     private fun buttonRow(vararg buttons: TextView, height: Int = 38, padding: Int = 3,
@@ -427,7 +430,32 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
     }
     val resultActions = LinearLayout(activity)
-    val phraseActions = buttonRow(phraseLibraryButton, savePhraseButton, height = 48, padding = 4)
+    val phraseActions = toolRow(phraseLibraryButton, savePhraseButton)
+
+    /** Tools share compact cells; the main selectors and learning pages retain their own sizing. */
+    private fun toolRow(vararg controls: View) = LinearLayout(activity).apply {
+        isBaselineAligned = false
+        val height = dp(ReplyDrawerSizing.toolControlHeight(resources.configuration.fontScale))
+        controls.forEachIndexed { index, control ->
+            val button = if (control is ReplyKnowledgePicker) control.button else control as TextView
+            button.minHeight = height
+            button.includeFontPadding = false
+            button.setSingleLine(false)
+            button.maxLines = 2
+            button.ellipsize = null
+            button.setHorizontallyScrolling(false)
+            button.setLineSpacing(0f, 1f)
+            button.setPadding(dp(6), dp(3), dp(6), dp(3))
+            button.setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, TypedValue.COMPLEX_UNIT_SP)
+            if (control is ReplyKnowledgePicker) {
+                // Size the actual clickable button as well as its wrapper.
+                button.layoutParams = FrameLayout.LayoutParams(-1, -1)
+            }
+            addView(control, LinearLayout.LayoutParams(0, height, 1f).apply {
+                if (index > 0) marginStart = dp(ReplyDrawerSizing.TOOL_GAP_DP)
+            })
+        }
+    }
 
     private fun homePageDot(tag: String, indicatorOffset: Int) = FrameLayout(activity).apply {
         this.tag = tag
@@ -473,26 +501,26 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         addView(View(activity).apply { background = theme.shape(theme.accent, 2) },
-            LinearLayout.LayoutParams(dp(3), dp(14)))
-        addView(theme.label(title, 12f, theme.muted, bold = true),
-            LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(8) })
+            LinearLayout.LayoutParams(dp(3), dp(12)))
+        addView(theme.label(title, 12f, theme.muted, bold = true).apply {
+            includeFontPadding = false
+            setLineSpacing(0f, 1f)
+        }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = dp(6) })
     }
 
     init {
         resultActions.addView(reasonToggle, LinearLayout.LayoutParams(0, -2, 1f))
         resultActions.addView(shorter, LinearLayout.LayoutParams(0, -2, 1f))
         results.addView(resultActions); results.addView(reason)
-        toolsResults.addView(toolSection("找聊天内容"), spacedRow(dp(8)))
-        toolsResults.addView(conversationSearch, spacedRow(dp(6)))
-        toolsResults.addView(memoryTimeline, spacedRow(dp(6)))
-        toolsResults.addView(toolSection("回复设置"), spacedRow(dp(16)))
-        toolsResults.addView(knowledgePicker, spacedRow(dp(6)))
-        toolsResults.addView(variantButton, spacedRow(dp(6)))
-        toolsResults.addView(analysisEffortButton, spacedRow(dp(6)))
-        toolsResults.addView(memoryEffortButton, spacedRow(dp(6)))
-        toolsResults.addView(toolSection("话术库"), spacedRow(dp(16)))
-        toolsResults.addView(phraseActions, spacedRow(dp(6)))
-        toolsResults.addView(groupRolesEntry, spacedRow(dp(6)))
+        val toolGap = dp(ReplyDrawerSizing.TOOL_GAP_DP)
+        toolsResults.addView(toolSection("找聊天内容"), spacedRow(toolGap))
+        toolsResults.addView(toolRow(conversationSearch, memoryTimeline), spacedRow(toolGap))
+        toolsResults.addView(toolSection("回复设置"), spacedRow(dp(8)))
+        toolsResults.addView(toolRow(knowledgePicker, variantButton), spacedRow(toolGap))
+        toolsResults.addView(toolRow(analysisEffortButton, memoryEffortButton), spacedRow(toolGap))
+        toolsResults.addView(toolSection("话术库"), spacedRow(dp(8)))
+        toolsResults.addView(phraseActions, spacedRow(toolGap))
+        toolsResults.addView(toolRow(groupRolesEntry), spacedRow(toolGap))
         scroll.addView(results)
         toolsScroll.addView(toolsResults)
 
