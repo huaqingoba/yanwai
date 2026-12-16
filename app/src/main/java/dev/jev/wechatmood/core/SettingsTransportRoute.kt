@@ -1,6 +1,10 @@
 package dev.jev.wechatmood.core
 
 internal object SettingsTransportRoute {
-    fun <C : AutoCloseable, T> call(provider: () -> C?, bound: () -> C, request: (C) -> T): T =
-        (provider() ?: bound()).use(request)
+    val EDITOR_WRITES = setOf("memory_style_save", "memory_facts_save", "memory_profile_review",
+        "memory_fact_keep", "memory_fact_add", "memory_fact_restore")
+
+    fun <C : AutoCloseable, T> call(provider: () -> C?, bound: () -> C,
+        preferBound: Boolean = false, request: (C) -> T): T =
+        (if (preferBound) bound() else provider() ?: bound()).use(request)
 }

@@ -40,4 +40,16 @@ class ContactEvidenceReadTest {
         assertTrue(text.contains("用户手动录入"))
         assertTrue(text.contains("聊天来源缺失"))
     }
+
+    @Test fun evidenceDialogLetsTheBuilderAttachItsViewExactlyOnce() {
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/ui/ContactEditorUi.kt").readText()
+        val showEvidence = source.substringAfter("fun showEvidence").substringBefore("fun input(")
+
+        assertTrue(showEvidence.contains("val text = TextView(context)"))
+        assertTrue(showEvidence.contains("val scroll = ScrollView(context).apply { addView(text) }"))
+        assertTrue(showEvidence.contains(".setView(scroll)"))
+        assertFalse(showEvidence.contains("style?.content(this)"))
+        assertTrue(showEvidence.contains("evidenceJob?.cancel()"))
+        assertTrue(showEvidence.contains("evidenceDialog?.dismiss()"))
+    }
 }

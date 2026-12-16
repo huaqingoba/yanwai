@@ -386,12 +386,8 @@ object MemoryStorage {
                     putString("style", value)
                 }
                 "memory_facts_save" -> {
-                    val changes = JSONArray(requireNotNull(args.getString("edits")))
-                    val book = book(row)
-                    check(book.correct((0 until changes.length()).map { FactEdit.read(changes.getJSONObject(it)) })) {
-                        "有档案已更新或删除，请重新查看后再保存"
-                    }
-                    save(ctx, key, storeBook(row, book))
+                    applyFactEdits(row, requireNotNull(args.getString("edits")))
+                    save(ctx, key, row)
                     putBoolean("saved", true)
                 }
                 "memory_fact_add" -> {
@@ -442,6 +438,16 @@ object MemoryStorage {
                 else -> error("未知的编辑操作")
             }
         }
+    }
+
+    /** Shared by the Provider write path and offline tests of the exact panel edit payload. */
+    internal fun applyFactEdits(row: JSONObject, encodedEdits: String) {
+        val changes = JSONArray(encodedEdits)
+        val book = book(row)
+        check(book.correct((0 until changes.length()).map { FactEdit.read(changes.getJSONObject(it)) })) {
+            "有档案已更新或删除，请重新查看后再保存"
+        }
+        storeBook(row, book)
     }
 
     @Synchronized fun dispatch(ctx: Context, uid: Int, method: String, account: String?, extras: Bundle?): Bundle {

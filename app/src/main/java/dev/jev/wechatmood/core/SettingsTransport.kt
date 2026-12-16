@@ -27,14 +27,15 @@ object SettingsTransport {
             return bind(app, Context.BIND_AUTO_CREATE or capabilities).use { it.call(method, arg, extras) }
         }
         return SettingsTransportRoute.call({
-            // Failure to acquire happens BEFORE dispatch, so falling back cannot duplicate a write.
+            // Editor writes use Binder below: a null Provider reply is ambiguous after dispatch,
+            // so retrying it could repeat a completed write.
             app.contentResolver.acquireUnstableContentProviderClient(SettingsProvider.URI)?.let { client ->
                 object : Connection {
                     override fun call(method: String, arg: String?, extras: Bundle?) = client.call(method, arg, extras)
                     override fun close() = client.close()
                 }
             }
-        }, { bind(app) }) { it.call(method, arg, extras) }
+        }, { bind(app) }, preferBound = method in SettingsTransportRoute.EDITOR_WRITES) { it.call(method, arg, extras) }
     }
 
     private fun bind(context: Context, flags: Int = Context.BIND_AUTO_CREATE): Connection {

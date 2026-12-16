@@ -5,6 +5,7 @@ import dev.jev.wechatmood.memory.MemoryFact
 import dev.jev.wechatmood.memory.ProfileSource
 import dev.jev.wechatmood.memory.UnconfirmedProfileFact
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -59,8 +60,8 @@ class ContactEditorProfileFiltersTest {
         assertTrue(profile.contains("profileFactGroups"))
         assertTrue(profile.contains("editor.button(\"新增事实\")"))
         assertTrue(profile.contains("取消置顶"))
-        assertTrue(profile.contains("important.isChecked"))
-        assertTrue(profile.contains("longTerm.isChecked"))
+        assertTrue(profile.contains("important.checked"))
+        assertTrue(profile.contains("longTerm.checked"))
     }
 
     @Test fun memberAggregationStripsPrefixAndCountsFactsPerMember() {
@@ -141,5 +142,24 @@ class ContactEditorProfileFiltersTest {
         assertTrue(profile.contains("editor.button(\"确认写入\")"))
         assertTrue(profile.contains("editor.button(\"忽略\""))
         assertTrue(profile.contains("editor.readCandidateMembers(unconfirmed)"))
+    }
+
+    @Test fun flagChipsKeepTheirStateAndActionButtonsWrapWithoutReusingLabels() {
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/ui/ContactEditorUi.kt").readText()
+        val profile = source.substringAfter("private fun profile").substringBefore("private inner class Editor")
+
+        assertFalse(profile.contains("CheckBox("))
+        assertTrue(profile.contains("ProfileFlagToggle(editor.context, \"重要\""))
+        assertTrue(profile.contains("ProfileFlagToggle(editor.context, \"长期有效\""))
+        assertTrue(profile.contains("important.checked"))
+        assertTrue(profile.contains("longTerm.checked"))
+        assertTrue(profile.contains("putBoolean(\"important\", addImportant.checked)"))
+        assertTrue(profile.contains("putBoolean(\"longTerm\", addLongTerm.checked)"))
+        assertTrue(profile.contains("actionButtons.chunked(3)"))
+        assertTrue(profile.contains("ViewGroup.LayoutParams.WRAP_CONTENT"))
+        assertFalse(profile.contains("setSingleLine(true)"))
+        assertTrue(source.contains("val label: TextView get() = header"))
+        assertEquals(1, Regex("view\\.addView\\(header\\)").findAll(profile).count())
+        assertFalse(profile.contains("addView(row.label)"))
     }
 }

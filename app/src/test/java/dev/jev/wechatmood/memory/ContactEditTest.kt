@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.UUID
 
 class ContactEditTest {
     private fun fact(id: Long, topic: String = "饮食") =
@@ -67,5 +68,34 @@ class ContactEditTest {
         restored.apply(listOf(MemoryChange(a)), listOf(a.messageId))
         assertEquals(mapOf(b.key to b), restored.facts)
         assertTrue(a.key in restored.retired)
+    }
+
+    @Test fun panelFactEditPayloadRoundTripsThroughTheStorageWritePath() {
+        val original = MemoryFact("饮食偏好", "对花生过敏", "我对花生过敏", "对方", 81, 81_000,
+            factId = "allergy", validity = FactValidity.PERMANENT)
+        val second = MemoryFact("称呼", "叫我小林", "你叫我小林", "对方", 82, 82_000,
+            entryId = UUID.randomUUID().toString(), manual = true)
+        val row = JSONObject()
+        MemoryStorage.storeBook(row, MemoryBook(mutableMapOf(original.key to original, second.key to second)))
+        val payload = JSONArray(listOf(
+            FactEdit(original, "对花生过敏", important = true, longTerm = false).json(),
+            FactEdit(second, "叫我阿林", important = false, longTerm = true).json(),
+        )).toString()
+
+        MemoryStorage.applyFactEdits(row, payload)
+
+        val saved = MemoryStorage.book(JSONObject(row.toString()))
+        val allergy = requireNotNull(saved.facts[original.key])
+        assertEquals("对花生过敏", allergy.text)
+        assertEquals("allergy", allergy.factId)
+        assertTrue(allergy.important)
+        assertFalse(allergy.isLongTerm)
+        assertEquals(FactValidity.PERMANENT, allergy.validity)
+        val nickname = requireNotNull(saved.facts[second.key])
+        assertEquals("叫我阿林", nickname.text)
+        assertEquals(second.entryId, nickname.entryId)
+        assertFalse(nickname.important)
+        assertTrue(nickname.isLongTerm)
+        assertTrue(nickname.manual)
     }
 }

@@ -3,9 +3,16 @@ package dev.jev.wechatmood.ui
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.DialogInterface
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.text.InputFilter
 import android.text.InputType
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -142,16 +149,18 @@ internal class ContactEditorUi(
         }
     }
 
-    private class FactRow(var fact: MemoryFact, val input: EditText, val important: CheckBox,
-        val longTerm: CheckBox, val header: TextView, val view: LinearLayout, var pinButton: Button? = null) {
+    private class FactRow(var fact: MemoryFact, val input: EditText, val important: ProfileFlagToggle,
+        val longTerm: ProfileFlagToggle, val header: TextView, val view: LinearLayout, var pinButton: Button? = null) {
         // 成员筛选刷新时用 label 更新显示文本；header 就是它。
         val label: TextView get() = header
-        fun changed() = input.text.toString() != fact.text || important.isChecked != fact.important ||
-            longTerm.isChecked != fact.isLongTerm
+        fun changed() = input.text.toString() != fact.text || important.checked != fact.important ||
+            longTerm.checked != fact.isLongTerm
     }
 
     private fun profile(editor: Editor, facts: List<MemoryFact>, unconfirmed: List<UnconfirmedProfileFact>) {
         val rows = mutableListOf<FactRow>()
+        fun dp(value: Int) = editor.style?.theme?.dp(value) ?:
+            (value * editor.context.resources.displayMetrics.density).toInt()
         var selectedMember: String? = null
         var selectedTopic: String? = null
         var selectedFreshness: FactFreshness? = null
@@ -251,22 +260,19 @@ internal class ContactEditorUi(
             minLines = 2
             maxLines = 4
         }
-        val addImportant = CheckBox(editor.context).apply {
-            text = "重要（优先级标记）"
-            editor.style?.bodyText(this)
-        }
-        val addLongTerm = CheckBox(editor.context).apply {
-            text = "长期有效"
-            editor.style?.bodyText(this)
-        }
+        val addImportant = ProfileFlagToggle(editor.context, "重要", "重要（优先级标记）", editor.style)
+        val addLongTerm = ProfileFlagToggle(editor.context, "长期有效", "长期有效", editor.style)
         addForm.addView(TextView(editor.context).apply {
             text = "新增事实与手写联系人背景分开保存。保存前会再次确认。"
             editor.style?.bodyText(this, secondary = true)
         })
         addForm.addView(addTopic)
         addForm.addView(addText)
-        addForm.addView(addImportant)
-        addForm.addView(addLongTerm)
+        addForm.addView(LinearLayout(editor.context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(addImportant, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(addLongTerm, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+        })
         editor.body.addView(addForm)
         var saveNew: () -> Unit = {}
         val addAction = editor.button("新增事实") {
@@ -391,8 +397,8 @@ internal class ContactEditorUi(
                         row.fact = value
                         row.header.text = heading(value)
                         row.input.setText(value.text)
-                        row.important.isChecked = value.important
-                        row.longTerm.isChecked = value.isLongTerm
+                        row.important.checked = value.important
+                        row.longTerm.checked = value.isLongTerm
                         row.pinButton?.text = if (value.important) "取消置顶" else "置顶"
                     }
                 }
@@ -407,7 +413,7 @@ internal class ContactEditorUi(
                 invalid.input.error = "请输入 1～${FactEdit.MAX_CHARS} 字，移除条目请点「删除」"
                 return
             }
-            val edits = changed.map { FactEdit(it.fact, it.input.text.toString(), it.important.isChecked, it.longTerm.isChecked) }
+            val edits = changed.map { FactEdit(it.fact, it.input.text.toString(), it.important.checked, it.longTerm.checked) }
             editor.confirm("保存 ${edits.size} 条档案", SAVE_MESSAGE, "保存") { commit(edits) }
         }
         fun addFactRow(fact: MemoryFact) {
@@ -422,26 +428,21 @@ internal class ContactEditorUi(
             view.addView(header)
             val input = editor.input(fact.text, FactEdit.MAX_CHARS, topic)
             view.addView(input)
-            val important = CheckBox(editor.context).apply {
-                text = "重要（优先级标记）"
-                isChecked = fact.important
-                editor.style?.bodyText(this)
-            }
-            val longTerm = CheckBox(editor.context).apply {
-                text = "长期有效"
-                isChecked = fact.isLongTerm
-                editor.style?.bodyText(this)
-            }
-            view.addView(important)
-            view.addView(longTerm)
+            val important = ProfileFlagToggle(editor.context, "重要", "重要（优先级标记）", editor.style, fact.important)
+            val longTerm = ProfileFlagToggle(editor.context, "长期有效", "长期有效", editor.style, fact.isLongTerm)
+            view.addView(LinearLayout(editor.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(important, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(longTerm, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
+            })
             val row = FactRow(fact, input, important, longTerm, header, view)
             rows.add(row)
-            val actions = LinearLayout(editor.context).apply { gravity = Gravity.END }
-            actions.addView(editor.button("查看依据") {
+            val actionButtons = mutableListOf<Button>()
+            actionButtons += editor.button("查看依据") {
                 editor.showEvidence("查看依据") { evidence(fact = row.fact) }
-            })
+            }
             val history = row.fact.historyWithCurrent()
-            if (history.size > 1) actions.addView(editor.button("版本 ${history.size}") {
+            if (history.size > 1) actionButtons += editor.button("版本 ${history.size}") {
                 val previous = history.dropLast(1).asReversed().filterNot {
                     it.text == row.fact.text && it.messageId == row.fact.messageId && it.time == row.fact.time
                 }
@@ -463,8 +464,8 @@ internal class ContactEditorUi(
                             }
                         }
                     }.show()
-            })
-            if (freshness.requiresConfirmation) actions.addView(editor.button("仍有效") {
+            }
+            if (freshness.requiresConfirmation) actionButtons += editor.button("仍有效") {
                 val currentTopic = profileFactDisplayTopic(row.fact, selectedMember)
                 editor.confirm("确认这条档案仍有效？", "$currentTopic：${row.fact.text}", "仍有效") {
                     editor.write({
@@ -478,19 +479,39 @@ internal class ContactEditorUi(
                         editor.dismiss()
                     }
                 }
-            })
-            actions.addView(editor.button("删除", destructive = true) {
+            }
+            actionButtons += editor.button("删除", destructive = true) {
                 val currentTopic = profileFactDisplayTopic(row.fact, selectedMember)
                 editor.confirm("删除这条档案？", "$currentTopic：${row.fact.text}", "删除", destructive = true) {
                     commit(listOf(FactEdit(row.fact, null)))
                 }
-            })
+            }
             row.pinButton = editor.button(if (fact.important) "取消置顶" else "置顶") {
-                row.important.isChecked = !row.important.isChecked
+                row.important.checked = !row.important.checked
                 save(listOf(row))
             }
-            actions.addView(requireNotNull(row.pinButton))
-            actions.addView(editor.button("保存") { if (row.changed()) save(listOf(row)) })
+            actionButtons += requireNotNull(row.pinButton)
+            actionButtons += editor.button("保存") { if (row.changed()) save(listOf(row)) }
+            val actions = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
+            val gap = dp(4)
+            actionButtons.chunked(3).forEachIndexed { rowIndex, buttons ->
+                actions.addView(LinearLayout(editor.context).apply {
+                    gravity = Gravity.CENTER
+                    isBaselineAligned = false
+                    buttons.forEachIndexed { index, button ->
+                        button.apply {
+                            gravity = Gravity.CENTER
+                            setHorizontallyScrolling(false)
+                            minHeight = maxOf(minHeight, dp(48))
+                        }
+                        addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (index > 0) marginStart = gap
+                        })
+                    }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (rowIndex > 0) topMargin = gap
+                })
+            }
             view.addView(actions)
             editor.body.addView(view)
         }
@@ -510,8 +531,8 @@ internal class ContactEditorUi(
                             putString("entryId", entryId)
                             putString("topic", topic)
                             putString("text", text)
-                            putBoolean("important", addImportant.isChecked)
-                            putBoolean("longTerm", addLongTerm.isChecked)
+                            putBoolean("important", addImportant.checked)
+                            putBoolean("longTerm", addLongTerm.checked)
                         })
                         check(result.getBoolean("saved")) { "未收到保存结果" }
                         MemoryFact.read(JSONObject(requireNotNull(result.getString("fact"))))
@@ -527,15 +548,15 @@ internal class ContactEditorUi(
             addView(editor.button("取消") {
                 addTopic.setText("")
                 addText.setText("")
-                addImportant.isChecked = false
-                addLongTerm.isChecked = false
+                addImportant.checked = false
+                addLongTerm.checked = false
                 addForm.visibility = View.GONE
             })
             addView(editor.button("保存新增") { saveNew() })
         })
         refreshRows()
         fun hasNewDraft() = addForm.visibility == View.VISIBLE &&
-            (addTopic.text.isNotBlank() || addText.text.isNotBlank() || addImportant.isChecked || addLongTerm.isChecked)
+            (addTopic.text.isNotBlank() || addText.text.isNotBlank() || addImportant.checked || addLongTerm.checked)
         editor.open("保存全部", { rows.any { it.changed() } || hasNewDraft() }) {
             val changed = rows.filter { it.changed() }
             if (changed.isNotEmpty()) save(changed) else if (hasNewDraft()) saveNew() else editor.dismiss()
@@ -638,10 +659,7 @@ internal class ContactEditorUi(
                         setTextIsSelectable(true)
                         style?.bodyText(this)
                     }
-                    val scroll = ScrollView(context).apply {
-                        addView(text)
-                        style?.content(this)
-                    }
+                    val scroll = ScrollView(context).apply { addView(text) }
                     evidenceDialog = AppDialog.builder(context).setTitle(title).setView(scroll)
                         .setPositiveButton("关闭", null).show()
                 } catch (e: CancellationException) { throw e }
@@ -728,4 +746,83 @@ internal class ContactEditorUi(
     private companion object {
         const val SAVE_MESSAGE = "保存后立即生效，并会用于后续生成的回复。确定保存吗？"
     }
+}
+
+/** A host-independent checkable chip; it avoids the host's CheckBox drawable and width defaults. */
+private class ProfileFlagToggle(
+    context: android.content.Context,
+    private val label: String,
+    accessibleLabel: String,
+    style: AppDialog?,
+    initialChecked: Boolean = false,
+) : Button(context, null, android.R.attr.borderlessButtonStyle) {
+    private val density = resources.displayMetrics.density
+    private val accent = style?.theme?.accent ?: resolveColor(android.R.attr.colorAccent, 0xff20685c.toInt())
+    private val ink = style?.theme?.ink ?: resolveColor(android.R.attr.textColorPrimary, 0xff182b24.toInt())
+    private val muted = style?.theme?.muted ?: resolveColor(android.R.attr.textColorSecondary, 0xff586b62.toInt())
+    private val surface = style?.theme?.card ?: resolveColor(android.R.attr.colorBackground,
+        if (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+            0xff1c2a24.toInt() else 0xfffcfdfc.toInt())
+    private val soft = style?.theme?.soft ?: blend(surface, accent, 0.14f)
+    private val border = style?.theme?.border ?: blend(surface, ink, 0.16f)
+
+    var checked: Boolean = initialChecked
+        set(value) {
+            if (field == value) return
+            field = value
+            renderState()
+        }
+
+    init {
+        textSize = 13f
+        minWidth = dp(76)
+        minHeight = dp(44)
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        backgroundTintList = null
+        stateListAnimator = null
+        contentDescription = accessibleLabel
+        background = RippleDrawable(
+            ColorStateList.valueOf((accent and 0x00ffffff) or 0x22000000),
+            StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_selected), shape(soft, accent))
+                addState(intArrayOf(), shape(surface, border))
+            }, shape(Color.WHITE, Color.WHITE)
+        )
+        setTextColor(ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf(android.R.attr.state_selected), intArrayOf()),
+            intArrayOf(muted, accent, ink)
+        ))
+        setOnClickListener { checked = !checked }
+        renderState()
+    }
+
+    private fun renderState() {
+        isSelected = checked
+        text = if (checked) "✓ $label" else label
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
+            stateDescription = if (checked) "已选中" else "未选中"
+    }
+
+    private fun dp(value: Int) = (value * density).toInt()
+
+    private fun resolveColor(attribute: Int, fallback: Int): Int {
+        val value = TypedValue()
+        if (!context.theme.resolveAttribute(attribute, value, true)) return fallback
+        if (value.resourceId != 0) return runCatching {
+            context.getColorStateList(value.resourceId).defaultColor
+        }.getOrDefault(value.data)
+        return value.data
+    }
+
+    private fun shape(fill: Int, stroke: Int) = GradientDrawable().apply {
+        cornerRadius = dp(12).toFloat()
+        setColor(fill)
+        setStroke(dp(1).coerceAtLeast(1), stroke)
+    }
+
+    private fun blend(background: Int, foreground: Int, fraction: Float) = Color.rgb(
+        (Color.red(background) * (1 - fraction) + Color.red(foreground) * fraction).toInt(),
+        (Color.green(background) * (1 - fraction) + Color.green(foreground) * fraction).toInt(),
+        (Color.blue(background) * (1 - fraction) + Color.blue(foreground) * fraction).toInt(),
+    )
 }

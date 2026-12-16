@@ -23,6 +23,21 @@ class SettingsTransportRouteTest {
         assertTrue(provider.closed)
     }
 
+    @Test fun `archive writes use the stable bound connection even when provider exists`() {
+        val bound = Connection()
+        var providerRequested = false
+        val result = SettingsTransportRoute.call({ providerRequested = true; Connection() }, { bound }, preferBound = true) {
+            "saved"
+        }
+        assertEquals("saved", result)
+        assertFalse(providerRequested)
+        assertTrue(bound.closed)
+        assertTrue(SettingsTransportRoute.EDITOR_WRITES.containsAll(setOf(
+            "memory_facts_save", "memory_fact_keep", "memory_fact_add", "memory_profile_review"
+        )))
+        assertFalse("memory_profile_evidence" in SettingsTransportRoute.EDITOR_WRITES)
+    }
+
     @Test fun `failed write is not replayed over another connection`() {
         val provider = Connection()
         var writes = 0
