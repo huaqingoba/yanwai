@@ -14,16 +14,18 @@ import org.json.JSONObject
 import java.io.File
 
 internal data class ReportHistoryEntry(val id: ReportId, val title: String, val range: String, val count: Int, val summary: String,
-    val contact: String = title.substringBeforeLast(" · "), val wrapped: Boolean = false) {
+    val contact: String = title.substringBeforeLast(" · "), val wrapped: Boolean = false, val temperature: Boolean = false) {
     fun json() = JSONObject().put("hash", id.talkerHash).put("stamp", id.stamp).put("title", title)
         .put("range", range).put("count", count).put("summary", summary).put("contact", contact).put("wrapped", wrapped)
+        .put("temperature", temperature)
 
     companion object {
         fun from(report: StoredReport) = ReportHistoryEntry(report.id, report.title, report.range, report.count, report.summary,
-            report.contact, report.wrapped)
+            report.contact, report.wrapped, report.temperature)
         fun read(json: JSONObject) = ReportHistoryEntry(ReportId(json.getString("hash"), json.getLong("stamp")),
             json.getString("title"), json.getString("range"), json.getInt("count"), json.getString("summary"),
-            json.optString("contact", json.getString("title").substringBeforeLast(" · ")), json.optBoolean("wrapped"))
+            json.optString("contact", json.getString("title").substringBeforeLast(" · ")), json.optBoolean("wrapped"),
+            json.optBoolean("temperature"))
     }
 }
 
@@ -38,9 +40,10 @@ internal object ReportHistoryBridge {
     const val OPEN = "report_history_open"
     const val SKIN_GET = "report_skin_get"
     const val SKIN_PUT = "report_skin_put"
+    const val TEMPERATURES = "report_temperature_history"
 
     private fun call(ctx: Context, talker: String, method: String, id: ReportId? = null, dark: Boolean = false,
-        all: Boolean = false, offset: Int = 0, skin: ReportSkin? = null): Bundle {
+        all: Boolean = false, offset: Int = 0, skin: ReportSkin? = null, scope: String? = null): Bundle {
         val reply = SettingsTransport.call(ctx, method, talker, Bundle().apply {
             if (id != null) { putString("hash", id.talkerHash); putString("stamp", id.stamp.toString()) }
             putBoolean("dark", dark)
@@ -48,11 +51,17 @@ internal object ReportHistoryBridge {
             putBoolean("text_v2", true)
             putInt("offset", offset)
             skin?.let { putString(ReportSkin.KEY, it.id) }
+            scope?.let { putString("scope", it) }
         }) ?: throw ReportReadException(ReportReadProblem.CONNECTION)
         reply.getString("read_error")?.let { code ->
             throw ReportReadException(ReportReadProblem.entries.firstOrNull { it.name == code } ?: ReportReadProblem.IO)
         }
         return reply
+    }
+
+    fun temperatureSnapshots(ctx: Context, talker: String, scope: String): List<TemperatureSnapshot> {
+        val rows = JSONArray(text { offset -> call(ctx, talker, TEMPERATURES, offset = offset, scope = scope) })
+        return (0 until rows.length()).map { TemperatureSnapshot.read(rows.getJSONObject(it)) }
     }
 
     private fun text(fetch: (Int) -> Bundle): String {
@@ -111,6 +120,11 @@ internal object ReportHistoryBridge {
                 return Bundle().apply { putString(ReportSkin.KEY, ReportSkinSettings.load(ctx).id) }
             }
             val all = args.getBoolean("all")
+            if (method == TEMPERATURES) {
+                require(!all && args.getString("scope")?.matches(Regex("[0-9a-f]{64}")) == true)
+                val snapshots = ReportStore.temperatureSnapshots(ctx.filesDir, talker, requireNotNull(args.getString("scope")))
+                return textReply(ctx, JSONArray(snapshots.map(TemperatureSnapshot::toJson)).toString(), args)
+            }
             if (method == LIST) return textReply(ctx, JSONArray(ReportStore.list(ctx.filesDir, talker.takeUnless { all })
                 .map { ReportHistoryEntry.from(it).json() }).toString(), args)
             val id = checkedId(talker, args.getString("hash"), args.getString("stamp"), all)

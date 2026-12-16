@@ -13,6 +13,9 @@ internal class ReportHistory(val account: String, val talker: String, val total:
     private val scan: (String, Array<String>, (MessageMetadata) -> Unit) -> Unit,
     private val transcript: (VoiceSource) -> String?) {
 
+    fun temperature(periods: TemperaturePeriods, checkActive: () -> Unit = {}): TemperatureSnapshot =
+        TemperatureHistory(account, talker, total, through, scan).read(periods, checkActive)
+
     fun read(range: ReportRange, checkActive: () -> Unit = {}): ReportSample {
         val selected = range.actual(total)
         val messages = ArrayList<ReplyMessage>()

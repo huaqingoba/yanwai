@@ -38,9 +38,10 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
     fun readFailed(message: String) { readFailure = message; publish() }
 
     fun content(initial: ReportRange, choose: (ReportRange, (ReportRange) -> Unit) -> Unit,
-        onOpenReport: () -> Unit): View {
+        onOpenReport: () -> Unit, onTemperature: (((Boolean) -> Unit) -> Unit) = {}): View {
         val theme = AppDialog(activity).theme
         var selection = initial
+        var temperatureBusy = false
         val generate = theme.action("生成报告", primary = true) { press(selection, rangeConfirmed = true) }
         val range = theme.action("范围 ${selection.shortLabel} ▾") {}
         range.setOnClickListener {
@@ -53,6 +54,9 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
         val resume = theme.action("继续生成") { command(ReportJobBridge.RESUME) }
         val cancel = theme.action("取消任务") { command(ReportJobBridge.CANCEL) }
         val result = theme.action("查看最近报告", onClick = onOpenReport)
+        val temperature = theme.action("比较互动变化 · 关系温度计") {
+            onTemperature { busy -> temperatureBusy = busy; render?.invoke() }
+        }
         val retryHint = theme.label(ReportRetryActions.explanation, 12f, theme.muted)
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -71,16 +75,18 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
             addView(resume, LinearLayout.LayoutParams(-1, -2))
             addView(cancel, LinearLayout.LayoutParams(-1, -2))
             addView(result, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
+            addView(temperature, LinearLayout.LayoutParams(-1, -2).apply { topMargin = theme.dp(6) })
         }
         render = {
             val active = state.getString("phase") == ReportPhase.ACTIVE.name
             val failed = state.getString("phase") in listOf(ReportPhase.FAILED.name, ReportPhase.CANCELLED.name)
-            progress.visibility = if (active || submitting || checking) View.VISIBLE else View.GONE
-            generate.isEnabled = !active && !submitting && !checking
-            range.isEnabled = !active && !submitting && !checking
+            progress.visibility = if (active || submitting || checking || temperatureBusy) View.VISIBLE else View.GONE
+            generate.isEnabled = !active && !submitting && !checking && !temperatureBusy
+            range.isEnabled = !active && !submitting && !checking && !temperatureBusy
             generate.text = if (submitting) "准备中…" else if (failed || readFailure != null) "重新生成" else "生成报告"
             status.text = when {
                 submitting -> "正在准备聊天快照，切换页面后会继续。"
+                temperatureBusy -> "正在统计本地聊天记录并比较互动变化…"
                 statusError != null -> statusError
                 readFailure != null -> readFailure
                 submissionFailed -> "报告准备或提交失败，请重试生成。"
@@ -94,6 +100,9 @@ internal class ReportPanel(private val activity: Activity, private val talker: S
             resume.isEnabled = !submitting && !checking
             cancel.visibility = if (active) View.VISIBLE else View.GONE
             result.text = if (state.getBoolean("unread")) "查看新报告" else "查看最近报告"
+            temperature.visibility = if (talker.endsWith("@chatroom")) View.GONE else View.VISIBLE
+            temperature.isEnabled = !active && !submitting && !checking && !temperatureBusy &&
+                account?.matches(Regex("[0-9a-f]{64}")) == true
         }
         render?.invoke()
         return root

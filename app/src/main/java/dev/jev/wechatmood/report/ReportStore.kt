@@ -42,7 +42,7 @@ internal data class ReportId(val talkerHash: String, val stamp: Long) {
 }
 
 internal data class StoredReport(val id: ReportId, val html: File, val contact: String, val range: String,
-    val count: Int, val summary: String, val wrapped: Boolean = false) {
+    val count: Int, val summary: String, val wrapped: Boolean = false, val temperature: Boolean = false) {
     val title: String get() = title(contact, id.stamp)
 
     companion object {
@@ -130,8 +130,15 @@ internal object ReportStore {
         val text = summary.trim()
         val boundary = BreakIterator.getSentenceInstance(Locale.CHINA).apply { setText(text) }.next()
         return StoredReport(id, id.file(filesDir, "html"), data.getString("contact"), data.getString("range_label"), data.getInt("actual_count"),
-            if (boundary == BreakIterator.DONE) text else text.substring(0, boundary).trimEnd(), WrappedReportData.isWrapped(data))
+            if (boundary == BreakIterator.DONE) text else text.substring(0, boundary).trimEnd(), WrappedReportData.isWrapped(data),
+            TemperatureReport.isTemperature(data))
     }
+
+    internal fun temperatureSnapshots(filesDir: File, talker: String, scope: String): List<TemperatureSnapshot> =
+        list(filesDir, talker).mapNotNull { report ->
+            runCatching { readData(filesDir, report.id).optJSONObject("temperature_snapshot") }
+                .getOrNull()?.let { data -> runCatching { TemperatureSnapshot.read(data) }.getOrNull() }
+        }.filter { it.scope == scope }
 
     fun list(filesDir: File, talker: String? = null): List<StoredReport> {
         val root = File(filesDir.canonicalFile, "reports")

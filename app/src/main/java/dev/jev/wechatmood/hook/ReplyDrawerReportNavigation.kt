@@ -27,6 +27,7 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
     private var detailPresentation: (ReportSkin, Int) -> Unit = { _, _ -> }
     private var releaseFullscreen: () -> Unit = {}
     private val reportPanel = ReportPanel(activity, owner.talker, owner.account, drawerScope, visible)
+    private val temperature = dev.jev.wechatmood.report.TemperatureReportAction(activity, owner.talker, owner.account, drawerScope, visible)
     private val reportHistory = ReportHistoryDialog(activity, owner.talker, drawerScope,
         onDetail = { showPage(ReplyPage.DETAIL) }, latestId = { reportPanel.latestId },
         onRegenerate = ::regenerate, onBackToList = { showPage(ReplyPage.HISTORY) },
@@ -50,7 +51,7 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
         bindReportSafeInsets(reportHistory::setSafeInsets)
         releaseFullscreen = ::releaseReportFullscreen
         pageHost.addPage(ReplyPage.REPORT, secondaryPage("报告", reportPanel.content(
-            ReportRangeDialog.savedRange(prefs), ::reportRange, { handle(ReplyDrawerReportEvent.LATEST) })))
+            ReportRangeDialog.savedRange(prefs), ::reportRange, { handle(ReplyDrawerReportEvent.LATEST) }, temperature::run)))
         pageHost.addPage(ReplyPage.HISTORY, reportHistory.content)
         pageHost.addPage(ReplyPage.DETAIL, reportHistory.detail)
     }
@@ -69,5 +70,5 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
         reportHistory.show()
         showPage(ReplyPage.HISTORY)
     }
-    fun close() { reportDialog?.dismiss(); reportHistory.dismiss(); reportPanel.dismiss() }
+    fun close() { reportDialog?.dismiss(); reportHistory.dismiss(); reportPanel.dismiss(); temperature.close() }
 }
