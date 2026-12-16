@@ -31,6 +31,7 @@ import dev.jev.wechatmood.core.ReplyLimitBridge
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.*
+import dev.jev.wechatmood.search.*
 import dev.jev.wechatmood.ui.messageCountDialog
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
@@ -49,11 +50,16 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val history = ReplyHistory.process
     private var job: Job? = null
     private var historyJob: Job? = null
+    private var searchJob: Job? = null
+    private var searchAnswerJob: Job? = null
+    private var searchReader: ConversationSearchReader? = null
+    private var searchRequest: SearchRequest? = null
     private var snapshot: ReplyContext? = null
     var savingRole = false
         private set
     val isShowing get() = window.isShowing
-    val generating get() = job?.isActive == true || historyJob?.isActive == true
+    val generating get() = job?.isActive == true || historyJob?.isActive == true ||
+        searchJob?.isActive == true || searchAnswerJob?.isActive == true
     private val selectedTalker = owner.talker
     /** Latest archive snapshot read for this drawer; batches are rechecked before reuse. */
     private var profileFingerprint = ""
@@ -91,6 +97,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var fullscreenWindow: ReplyReportFullscreenWindow? = null
     private val drawer = ReplyDrawerView(activity, style, composition, instructionDraft, effortControl.label, variantsLabel(),
         drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen)
+    private val searchView = ConversationSearchView(activity, drawer.theme, group, ::searchMessages,
+        ::confirmSearchAnswer, ::showSearchOriginal, ::jumpToSearchHit)
     private var limitDialog: AlertDialog? = null
     private var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
     private var instructionExpanded = false
@@ -620,8 +628,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             window.setOnKeyListener { _, keyCode, event -> reportFullscreen.onBackKey(keyCode, event) }
             drawerScope.launch { ModulePrefs.settingsSnapshots.collect { if (ownsDrawer()) showEffort() } }
             pageHost.addPage(ReplyPage.HOME, home)
+            pageHost.addPage(ReplyPage.SEARCH, secondaryPage("对话搜索", searchView.root))
             reports.mountPages(drawer, prefs)
             mountHeading(reportHeading)
+            conversationSearch.setOnClickListener {
+                if (ownsDrawer() && !busy) showPage(ReplyPage.SEARCH)
+            }
             knowledgePicker.button.setOnClickListener {
                 if (!ownsDrawer()) return@setOnClickListener
                 if (knowledgeMode == null) { loadKnowledge(); return@setOnClickListener }
@@ -852,6 +864,117 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     }
     fun dismiss() { if (window.isShowing) window.dismiss() else close() }
     private fun canGenerate() = ModulePrefs.canGenerateReply
+    private fun searchMessages(form: SearchForm, cursor: SearchCursor?) {
+        if (!ownsDrawer()) { window.dismiss(); return }
+        if (searchAnswerJob?.isActive == true) { Toast.makeText(activity, "模型问答正在使用这组证据", Toast.LENGTH_SHORT).show(); return }
+        val loaded = runCatching { MessageSniffer.replyContext(requireBottom = false) }.getOrElse {
+            searchView.fail(it.message ?: "无法读取当前会话"); return
+        }
+        if (loaded.talker != selectedTalker) { window.dismiss(); return }
+        searchJob?.cancel()
+        searchView.setSearchStatus("正在核对当前账号并搜索…")
+        searchJob = drawerScope.launch {
+            try {
+                if (!verifyAccount()) { window.dismiss(); return@launch }
+                val page = withContext(Dispatchers.IO) {
+                    val reader = if (cursor == null) ReplyDatabaseHistory.conversationSearchReader(loaded)
+                        ?: error("微信数据库未能与当前会话核对，请重新进入聊天后重试")
+                    else searchReader ?: error("搜索会话已结束，请重新搜索")
+                    if (cursor == null) searchReader = reader
+                    check(reader.scope.account == owner.account && reader.scope.talker == selectedTalker) { "账号或会话已变化，请重新搜索" }
+                    val request = form.request(reader.scope)
+                    val prior = searchRequest
+                    if (cursor != null) check(prior == request) { "搜索条件已变化，请重新搜索" }
+                    request to reader.search(request, cursor) { coroutineContext.ensureActive() }
+                }
+                if (!ownsDrawer() || !verifyAccount()) { window.dismiss(); return@launch }
+                searchRequest = page.first
+                searchView.showPage(page.second, cursor != null)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (ownsDrawer()) searchView.fail(e.message ?: "聊天搜索失败，请重试") }
+        }
+    }
+
+    private fun confirmSearchAnswer(form: SearchForm, hits: List<SearchHit>) {
+        if (!ownsDrawer()) { window.dismiss(); return }
+        val request = searchRequest
+        if (request == null || request.text != form.text || request.scope.account != owner.account ||
+            request.scope.talker != selectedTalker || hits.any { it.scope != request.scope }) {
+            searchView.showMessage("搜索结果已过期，请重新搜索"); return
+        }
+        val bundle = runCatching { ConversationSearchQa.bundle(request.text, hits) }.getOrElse {
+            searchView.showMessage(it.message ?: "没有可供问答的消息"); return
+        }
+        val config = ModulePrefs.replySettings()
+        if (!config.isConfigured) { configure(); return }
+        val confirmation = AppDialog.builder(activity).setTitle("将发送少量聊天证据给模型")
+            .setMessage("模型：${config.model}\n问题：${bundle.question}\n片段数：${bundle.snippets.size} · 共 ${bundle.characterCount} 字\n\n" +
+                "以下片段和时间、发言人标签会发送给已配置的回复模型；不会发送整库或其它会话。请核对内容：\n\n${bundle.preview()}")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("发送这些片段") { _, _ -> askSearchAnswer(config, bundle) }
+            .create()
+        confirmation.show()
+    }
+
+    private fun askSearchAnswer(config: ReplySettings, bundle: SearchEvidenceBundle) {
+        if (!ownsDrawer() || searchAnswerJob?.isActive == true) return
+        searchView.setModelBusy(true)
+        searchAnswerJob = drawerScope.launch {
+            try {
+                if (!verifyAccount()) { window.dismiss(); return@launch }
+                val current = ModulePrefs.replySettings()
+                check(current.endpoint == config.endpoint && current.model == config.model && current.apiKey == config.apiKey) {
+                    "模型配置已改变，请重新核对后发送"
+                }
+                val recorder = withContext(Dispatchers.IO) { ConversationSearchQa.usageRecorder(bundle.snippets.first().hit) }
+                val answer = ConversationSearchQa.ask(config, bundle, recorder)
+                ensureActive()
+                if (!ownsDrawer() || !verifyAccount()) { window.dismiss(); return@launch }
+                searchView.showAnswer(answer)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (ownsDrawer()) searchView.fail(e.message ?: "证据问答失败，请重试") }
+            finally { if (ownsDrawer()) searchView.setModelBusy(false) }
+        }
+    }
+
+    private fun showSearchOriginal(request: SearchRequest, hit: SearchHit) {
+        if (!ownsDrawer() || request != searchRequest || hit.scope != request.scope) {
+            searchView.showMessage("该消息已过期，请重新搜索"); return
+        }
+        val reader = searchReader ?: run { searchView.showMessage("搜索会话已结束，请重新搜索"); return }
+        drawerScope.launch {
+            try {
+                if (!verifyAccount()) { window.dismiss(); return@launch }
+                val evidence = withContext(Dispatchers.IO) { reader.original(request, hit) { coroutineContext.ensureActive() } }
+                if (!ownsDrawer() || !verifyAccount()) { window.dismiss(); return@launch }
+                val text = evidence.messages.joinToString("\n\n────────\n\n") { item ->
+                    val marker = if (item.message.id == hit.message.id) "【命中原文】\n" else ""
+                    "$marker${item.message.speaker} · ${ReplyProtocol.formatTime(item.message.time)} · #${item.message.id}\n" +
+                        item.message.text.take(1200) + if (item.message.text.length > 1200) "…（显示前 1,200 字）" else ""
+                }
+                AppDialog.builder(activity).setTitle("微信原文 · #${hit.message.id}")
+                    .setMessage(text.ifBlank { hit.message.text.take(1200) })
+                    .setNegativeButton("关闭", null)
+                    .setPositiveButton("定位到微信") { _, _ -> jumpToSearchHit(hit) }
+                    .show()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (ownsDrawer()) searchView.showMessage(e.message ?: "原消息暂不可读，请重新搜索") }
+        }
+    }
+
+    private fun jumpToSearchHit(hit: SearchHit) {
+        if (!ownsDrawer() || hit.scope.account != owner.account || hit.scope.talker != selectedTalker) {
+            searchView.showMessage("当前账号或会话已变化，无法定位"); return
+        }
+        drawerScope.launch {
+            if (!verifyAccount()) { searchView.showMessage("当前会话核对失败，无法定位"); return@launch }
+            MessageSniffer.jumpToSearchHit(hit) { found ->
+                if (ownsDrawer()) searchView.showMessage(if (found) "已定位到微信原消息" else
+                    "微信列表暂未加载该条位置。原文时间：${ReplyProtocol.formatTime(hit.message.time)} · 消息 #${hit.message.id}")
+            }
+        }
+    }
+
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
     private fun close() = with(drawer) {
         if (tasks.closed) return
@@ -861,6 +984,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         ViewCompat.setOnApplyWindowInsetsListener(body, null)
         remember()
         tasks.close()
+        searchReader = null
+        searchRequest = null
+        searchJob = null
+        searchAnswerJob = null
         job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()
         reports.close()
         limitDialog?.dismiss(); instructionClearDialog?.dismiss(); learning.close()
