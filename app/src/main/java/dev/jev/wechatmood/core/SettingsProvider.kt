@@ -14,6 +14,7 @@ import dev.jev.wechatmood.report.ReportBridge
 import dev.jev.wechatmood.report.ReportJobBridge
 import dev.jev.wechatmood.report.ReportHistoryBridge
 import java.util.UUID
+import dev.jev.wechatmood.timeline.TimelineStore
 
 /** Settings bridge restricted to this app and WeChat, where the model requests run. */
 class SettingsProvider : ContentProvider() {
@@ -75,6 +76,8 @@ class SettingsProvider : ContentProvider() {
                 }
                 "memory_read" -> dev.jev.wechatmood.memory.MemoryStorage.dispatch(ctx, caller, method, arg, extras)
                 "wrapped_facts" -> dev.jev.wechatmood.memory.MemoryStorage.dispatchWrappedFacts(ctx, caller, arg, extras)
+                TimelineStore.FACTS -> dev.jev.wechatmood.memory.MemoryStorage.dispatchTimelineFacts(ctx, caller, arg, extras)
+                TimelineStore.CHOICES_GET, TimelineStore.CHOICE_SET -> TimelineStore.dispatch(ctx, method, arg, extras)
                 "memory_edit_get", "memory_style_save", "memory_facts_save", "memory_profile_review",
                 "memory_profile_evidence", "memory_fact_keep", "memory_fact_add", "memory_fact_restore" ->
                     dev.jev.wechatmood.memory.MemoryStorage.dispatchEdit(ctx, caller, arg, method, requireNotNull(extras))

@@ -634,6 +634,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             conversationSearch.setOnClickListener {
                 if (ownsDrawer() && !busy) showPage(ReplyPage.SEARCH)
             }
+            memoryTimeline.setOnClickListener {
+                if (ownsDrawer() && !busy) dev.jev.wechatmood.timeline.MemoryTimelineDialog(
+                    activity, owner, drawerScope, ::ownsDrawer).show()
+            }
             knowledgePicker.button.setOnClickListener {
                 if (!ownsDrawer()) return@setOnClickListener
                 if (knowledgeMode == null) { loadKnowledge(); return@setOnClickListener }
