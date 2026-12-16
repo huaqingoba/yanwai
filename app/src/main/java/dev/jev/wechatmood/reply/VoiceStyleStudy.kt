@@ -31,7 +31,7 @@ internal object VoiceStyleStudy {
             val host = url.host + if (url.port == defaultPort) "" else ":${url.port}"
             if (provider == ReplyProvider.CUSTOM) "自定义服务（$host）" else "${provider.label}（$host）"
         }
-        return "整理会把所选文字发给当前回复模型：$service" + config.model.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+        return "整理会把所选文字发给整理与报告模型：$service" + config.model.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
     }
 
     internal data class Material(val samples: List<String>, val prior: String)
@@ -81,7 +81,7 @@ internal object VoiceStyleStudy {
             currentCoroutineContext().ensureActive()
             val material = store.read(ticket)
             val config = settings()
-            check(config.isConfigured) { "请先在「回复 LLM」里保存地址、Key 和模型" }
+            check(config.isConfigured) { "请先在模型配置中保存整理与报告模型，或配置回复模型以沿用" }
             val turns = material.samples.map { VoiceStylePrompt.LessonTurn("我", it) }
             check(turns.isNotEmpty()) { "还没有可学习的本人文字，先在这个聊天里积累一些" }
             val request = VoiceStylePrompt.request(config, turns, material.prior, conversation = false)

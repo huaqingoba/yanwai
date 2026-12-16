@@ -89,6 +89,7 @@ class MainActivity : AppCompatActivity() {
         binding.toolbar.title = getString(R.string.app_title_version, BuildConfig.VERSION_NAME)
         onBackPressedDispatcher.addCallback(this, backToHome)
         dev.jev.wechatmood.ui.ReplySettingsUi(this, binding.replySettings, uiScope, ::openHelp)
+        dev.jev.wechatmood.ui.MemorySettingsUi(this, binding.memoryModelSettings, uiScope)
         binding.navigation.setOnItemSelectedListener { item ->
             showPage(item.itemId)
             true

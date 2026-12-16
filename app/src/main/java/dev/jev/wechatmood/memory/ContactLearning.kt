@@ -831,8 +831,8 @@ object ContactLearning {
             val result = try {
                 currentCoroutineContext().ensureActive()
                 val config = MemorySettings.settings(ctx)
-                if (!config.isConfigured) throw MemoryRequestFailure("待配置回复模型")
-                val capabilityKey = "image_unsupported." + AnalysisCacheKey.digest(config.endpoint, config.model, config.apiKey)
+                if (!config.isConfigured) throw MemoryRequestFailure("待配置整理与报告模型（未单独设置时沿用回复模型）")
+                val capabilityKey = "image_unsupported." + config.connectionFingerprint
                 val skipImages = track == LearningTrack.STYLE || MemoryStorage.prefs(ctx).getBoolean(capabilityKey, false)
                 val request = ContactModelRequest.prepare(config, task.batch, task.known, task.own,
                     includeImages = !skipImages, track = track,

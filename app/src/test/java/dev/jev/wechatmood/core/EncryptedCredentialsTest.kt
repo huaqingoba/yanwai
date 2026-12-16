@@ -39,9 +39,21 @@ class EncryptedCredentialsTest {
         assertFalse(bytes.toString(Charsets.UTF_8).contains(secret))
     }
 
+    @Test fun independentMemoryKeyUsesTheSameEncryptedCredentialBoundary() {
+        val f = Fixture()
+        val secret = "memory-only-private-key"
+        assertTrue(EncryptedCredentials.isCredential("memory_api_key"))
+        f.commit(f.store.encoded("memory_api_key", secret))
+        assertEquals(secret, f.store.get("memory_api_key"))
+        assertFalse(f.values.containsKey("memory_api_key"))
+        val encrypted = f.values.getValue(EncryptedCredentials.encryptedName("memory_api_key"))
+        assertFalse(Base64.getDecoder().decode(encrypted).toString(Charsets.UTF_8).contains(secret))
+        assertFalse(f.values.keys.any(EncryptedCredentials::isCredential))
+    }
+
     @Test fun migrationIsIdempotentAndDeletesPlaintextKeys() {
         val f = Fixture()
-        val keys = listOf("api_key", "channel_typesafe_key", "reply_api_key", "reply_profile_openai_key",
+        val keys = listOf("api_key", "channel_typesafe_key", "reply_api_key", "memory_api_key", "reply_profile_openai_key",
             "intent_api_key", "intent_profile_custom_key")
         keys.forEach { f.values[it] = "secret-$it" }
         keys.forEach { assertEquals("secret-$it", f.store.get(it)) }

@@ -25,6 +25,7 @@ class ReplyConversationCache(
     internal data class Key(
         val endpoint: String,
         val model: String,
+        val connectionFingerprint: String,
         val talker: String,
         val relationship: ReplyRelationship,
         val customRelationship: String,
@@ -63,6 +64,7 @@ class ReplyConversationCache(
         memoryFingerprint: String = "", accountScope: String = ""): Key = Key(
         endpoint = settings.endpoint,
         model = settings.model,
+        connectionFingerprint = settings.connectionFingerprint,
         talker = context.talker,
         relationship = relationship,
         customRelationship = relationship.customValue(customRelationship),

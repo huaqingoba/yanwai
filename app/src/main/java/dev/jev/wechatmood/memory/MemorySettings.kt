@@ -4,23 +4,41 @@ import android.content.Context
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.ApiCredentials
 import dev.jev.wechatmood.reply.ReplySettings
+import dev.jev.wechatmood.reply.ThinkingEffort
 
-/**
- * 2.33 的 `core.MyVoiceTasks.settings(ctx)` 在 2.7.7 里不存在（2.7.7 没有个人语音库）。
- * 2.7.7 的回复模型凭据统一落在 `ModulePrefs.FILE_NAME`，键名由 ReplySettings 提供，
- * 所以这里做同一个读取：地址 / Key / 模型 / 思考档位，不新增任何存储。
- */
+/** Module-only model selection for style/profile learning, fact reviews and relationship reports. */
 internal object MemorySettings {
-    fun model(ctx: Context): String = ctx.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
-        .getString(ReplySettings.KEY_MODEL, "").orEmpty()
+    const val KEY_REUSE_REPLY = "memory_reuse_reply"
+    const val KEY_ENDPOINT = "memory_endpoint"
+    const val KEY_API_KEY = "memory_api_key"
+    const val KEY_MODEL = "memory_model"
+    const val KEY_THINKING_EFFORT = "memory_thinking_effort"
+    const val DEFAULT_REUSE_REPLY = true
+    private const val SCOPE = "memory"
+
+    fun model(ctx: Context): String = settings(ctx).model
 
     fun settings(ctx: Context): ReplySettings {
         val prefs = ctx.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
-        return ReplySettings.fromInput(
-            prefs.getString(ReplySettings.KEY_ENDPOINT, "").orEmpty(),
-            ApiCredentials.getString(prefs, ReplySettings.KEY_API_KEY, "").orEmpty(),
-            prefs.getString(ReplySettings.KEY_MODEL, "").orEmpty(),
-            ReplySettings.readEffort { key -> prefs.getString(key, null) },
-        )
+        return settings(prefs.getBoolean(KEY_REUSE_REPLY, DEFAULT_REUSE_REPLY)) {
+            ApiCredentials.getString(prefs, it)
+        }
+    }
+
+    /** No field-by-field mixing: an incomplete independent profile falls back as a whole. */
+    internal fun settings(reuseReply: Boolean = DEFAULT_REUSE_REPLY, read: (String) -> String?): ReplySettings {
+        if (!reuseReply) {
+            val endpoint = read(KEY_ENDPOINT).orEmpty()
+            val key = read(KEY_API_KEY).orEmpty()
+            val model = read(KEY_MODEL).orEmpty()
+            if (endpoint.isNotBlank() && key.isNotBlank() && model.isNotBlank()) {
+                return ReplySettings.fromInput(endpoint, key, model, ThinkingEffort.resolve(read(KEY_THINKING_EFFORT)))
+                    .withConfigurationScope(SCOPE)
+            }
+        }
+        // Keep the legacy normalization and effort default exactly as before.
+        return ReplySettings.fromInput(read(ReplySettings.KEY_ENDPOINT).orEmpty(),
+            read(ReplySettings.KEY_API_KEY).orEmpty(), read(ReplySettings.KEY_MODEL).orEmpty(),
+            ReplySettings.readEffort(read))
     }
 }

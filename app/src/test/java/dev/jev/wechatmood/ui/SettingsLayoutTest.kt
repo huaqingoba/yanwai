@@ -28,6 +28,23 @@ class SettingsLayoutTest {
         assertTrue(page.node("openReplyModel").label.isNotBlank())
     }
 
+    @Test fun memoryModelHasAnOptOutSwitchEncryptedKeyFieldAndSyntheticTestAction() {
+        val page = SettingsResources("memory_model_settings", includeHidden = true)
+        val reuse = page.node("reuseReply")
+        assertEquals("沿用回复模型", reuse.label)
+        assertEquals("true", reuse.attributes["android:checked"])
+        listOf("endpoint", "apiKey", "model", "effort", "testMemory", "saveMemory").forEach {
+            assertNotNull(page.node(it))
+        }
+        assertFalse(page.node("apiKey").savesState)
+        assertEquals("no", page.node("apiKey").attributes["android:importantForAutofill"])
+        assertTrue(page.node("testMemory").label.contains("保存并检测"))
+        assertTrue(page.node("sharingHint").label.contains("自动复核、关系报告"))
+        assertTrue(page.nodes.any { it.attributes["android:text"].orEmpty().contains("始终使用回复模型") })
+        val reply = SettingsResources("reply_settings").nodes
+        assertTrue(reply.any { it.attributes["android:text"].orEmpty().contains("未单独设置时沿用回复模型") })
+    }
+
     @Test fun analysisPageKeepsCredentialsOnTheDedicatedModelPage() {
         val page = SettingsResources("intent_settings")
         assertFalse(page.nodes.any { it.attributes["android:inputType"] == "textPassword" })
