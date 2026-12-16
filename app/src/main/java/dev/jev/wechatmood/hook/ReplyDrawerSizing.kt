@@ -4,6 +4,12 @@ internal object ReplyDrawerSizing {
     // Compact labels such as "身份 · 朋友" fit while leaving room for the chevron.
     const val MIN_SELECTOR_WIDTH_DP = 92f
     const val CONTROL_GAP_DP = 8
+    const val TOOL_CONTROL_HEIGHT_DP = 44
+    const val TOOL_GAP_DP = 4
+
+    /** Two-line tool labels keep room to wrap even when system fonts are enlarged. */
+    fun toolControlHeight(fontScale: Float): Int =
+        kotlin.math.ceil(TOOL_CONTROL_HEIGHT_DP * fontScale.coerceAtLeast(1f)).toInt()
 
     /** Main-page selectors use three columns when they fit, then wrap to two or one. */
     fun columns(availableWidthDp: Float, fontScale: Float): Int {

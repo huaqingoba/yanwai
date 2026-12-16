@@ -32,6 +32,16 @@ class ReplyDrawerSizingTest {
         assertEquals(listOf(selectors), ReplyDrawerSizing.selectorRows(430f, 1.5f))
     }
 
+    @Test fun `compact tools keep two line height at normal and enlarged font sizes`() {
+        assertEquals(44, ReplyDrawerSizing.toolControlHeight(.85f))
+        assertEquals(44, ReplyDrawerSizing.toolControlHeight(1f))
+        assertEquals(58, ReplyDrawerSizing.toolControlHeight(1.3f))
+        assertEquals(66, ReplyDrawerSizing.toolControlHeight(1.5f))
+        assertEquals(88, ReplyDrawerSizing.toolControlHeight(2f))
+        assertTrue(ReplyDrawerSizing.TOOL_CONTROL_HEIGHT_DP < 48)
+        assertTrue(ReplyDrawerSizing.TOOL_GAP_DP < ReplyDrawerSizing.CONTROL_GAP_DP)
+    }
+
     @Test fun `content height excludes runtime status and navigation insets`() {
         assertEquals(3000, ReplyDrawerSizing.availableHeight(3168, 96, 72))
         assertEquals(1704, ReplyDrawerSizing.availableHeight(1920, 72, 144))
@@ -216,19 +226,34 @@ class ReplyDrawerSizingTest {
             ReplyHomeControl.FIND_TOPIC)))
         assertTrue(ReplyHomeControlPlacement.tools.containsAll(setOf(ReplyHomeControl.SEARCH,
             ReplyHomeControl.MEMORY_TIMELINE, ReplyHomeControl.KNOWLEDGE, ReplyHomeControl.VARIANTS,
-            ReplyHomeControl.PHRASE_LIBRARY, ReplyHomeControl.SAVE_PHRASE)))
+            ReplyHomeControl.ANALYSIS_THINKING, ReplyHomeControl.MEMORY_THINKING,
+            ReplyHomeControl.PHRASE_LIBRARY, ReplyHomeControl.SAVE_PHRASE, ReplyHomeControl.GROUP_ROLES)))
 
         val view = source("ReplyDrawerView")
         val selectors = view.substringAfter("val selectors =").substringBefore("val selectorGrid =")
         assertTrue(selectors.contains("listOf(rolePicker, effortButton, historyPicker)"))
-        val toolsPage = view.substringAfter("toolsResults.addView(toolSection(\"找聊天内容\")")
+        val toolsPage = view.substringAfter("val toolGap = dp(ReplyDrawerSizing.TOOL_GAP_DP)")
             .substringBefore("scroll.addView(results)")
-        for (control in listOf("conversationSearch", "memoryTimeline", "knowledgePicker", "variantButton", "phraseActions", "groupRolesEntry")) {
-            assertTrue("$control belongs on the tools page", toolsPage.contains("toolsResults.addView($control"))
-            assertEquals("$control occurs once on the tools page", 1,
-                Regex("toolsResults\\.addView\\($control(?:[,\\)])").findAll(toolsPage).count())
+        val phraseRow = view.substringAfter("val phraseActions = toolRow(").substringBefore(")")
+            .split(", ")
+        val toolRows = Regex("toolsResults\\.addView\\((?:toolRow\\(([^)]+)\\)|phraseActions),")
+            .findAll(toolsPage).map { match ->
+                match.groupValues[1].takeIf(String::isNotEmpty)?.split(", ") ?: phraseRow
+            }.toList()
+        assertEquals(listOf(
+            listOf("conversationSearch", "memoryTimeline"),
+            listOf("knowledgePicker", "variantButton"),
+            listOf("analysisEffortButton", "memoryEffortButton"),
+            listOf("phraseLibraryButton", "savePhraseButton"),
+            listOf("groupRolesEntry")), toolRows)
+        assertEquals(listOf(2, 2, 2, 2, 1), toolRows.map(List<String>::size))
+        val tools = toolRows.flatten()
+        assertEquals(ReplyHomeControlPlacement.tools.size, tools.size)
+        assertEquals("every tool is mounted once", tools.size, tools.toSet().size)
+        for (title in listOf("找聊天内容", "回复设置", "话术库")) {
+            assertTrue("$title stays on the tools page", toolsPage.contains("toolSection(\"$title\")"))
         }
-        for (control in listOf("conversationSearch", "memoryTimeline", "knowledgePicker", "variantButton", "phraseActions", "groupRolesEntry")) {
+        for (control in tools + "phraseActions") {
             assertFalse("$control must not also appear on the main page", view.contains("results.addView($control"))
         }
         for (control in listOf("rolePicker", "effortButton", "historyPicker")) {
@@ -236,13 +261,37 @@ class ReplyDrawerSizingTest {
         }
         assertTrue(view.contains("listOf(roleToggle, instructionToggle)"))
         assertTrue(view.contains("listOf(saveIdentityButton, generateButton, topicButton)"))
-        assertTrue(view.contains("buttonRow(phraseLibraryButton, savePhraseButton, height = 48, padding = 4)"))
+        assertTrue(view.contains("val phraseActions = toolRow(phraseLibraryButton, savePhraseButton)"))
         assertTrue(view.contains("mainPageContainer.addView(progress,"))
         assertTrue(view.contains("mainPageContainer.addView(footerActions,"))
         assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(view.contains("toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -2))"))
         assertTrue(view.contains("mainPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }"))
         assertTrue(view.contains("toolsPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }"))
+    }
+
+    @Test fun `tool cells wrap and autosize complete labels including the clickable knowledge picker`() {
+        val view = source("ReplyDrawerView")
+        val row = view.substringAfter("private fun toolRow(").substringBefore("private fun homePageDot(")
+        assertTrue(row.contains("isBaselineAligned = false"))
+        assertTrue(row.contains("ReplyDrawerSizing.toolControlHeight(resources.configuration.fontScale)"))
+        assertTrue(row.contains("if (control is ReplyKnowledgePicker) control.button else control as TextView"))
+        assertTrue(row.contains("button.minHeight = height"))
+        assertTrue(row.contains("button.includeFontPadding = false"))
+        assertTrue(row.contains("button.setSingleLine(false)"))
+        assertTrue(row.contains("button.maxLines = 2"))
+        assertTrue(row.contains("button.ellipsize = null"))
+        assertTrue(row.contains("button.setHorizontallyScrolling(false)"))
+        assertTrue(row.contains("button.setPadding(dp(6), dp(3), dp(6), dp(3))"))
+        assertTrue(row.contains("button.setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, TypedValue.COMPLEX_UNIT_SP)"))
+        assertTrue(row.contains("button.layoutParams = FrameLayout.LayoutParams(-1, -1)"))
+        assertTrue(row.contains("LinearLayout.LayoutParams(0, height, 1f)"))
+        assertTrue(row.contains("if (index > 0) marginStart = dp(ReplyDrawerSizing.TOOL_GAP_DP)"))
+        assertFalse(row.contains("setOnClickListener") || row.contains(".tag =") || row.contains(".text ="))
+        for (tag in listOf("reply_conversation_search", "reply_memory_timeline", "reply_group_roles",
+            "reply_effort", "reply_analysis_effort", "reply_memory_effort")) {
+            assertEquals("$tag stays attached once", 1, Regex("\\.tag = \"$tag\"").findAll(view).count())
+        }
     }
 
     @Test fun `home page dots replace text tabs with compact accessible touch targets`() {
