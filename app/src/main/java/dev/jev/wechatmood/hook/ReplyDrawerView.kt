@@ -490,18 +490,19 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
 
         mainPageContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         mainPageContainer.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        // Measure natural content first; weight shrinks only the scroll region on overflow.
+        mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))
         mainPageContainer.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
         homePager.addPage(mainPageContainer)
 
         val toolsPage = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -1))
+        toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -2))
         homePager.addPage(toolsPage)
 
         mainPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }
         toolsPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }
         home.addView(homePageDots, LinearLayout.LayoutParams(-1, dp(36)))
-        home.addView(homePager, LinearLayout.LayoutParams(-1, 0, 1f))
+        home.addView(homePager, LinearLayout.LayoutParams(-1, -2, 1f))
         homePager.showPage(ReplyHomePage.MAIN, smooth = false)
     }
     val copy = action("复制这条", primary = true)

@@ -30,7 +30,7 @@ internal class ReplyHomePageNavigation {
         if (fingerDeltaX < 0f) ReplyHomePage.TOOLS else ReplyHomePage.MAIN
 }
 
-/** A two-page horizontal rail whose child widths track the drawer's measured width. */
+/** Fixed-width swipe pages share their taller natural height, bounded by the drawer's height spec. */
 internal class ReplyHomePager(context: Context, private val onPageChanged: (ReplyHomePage) -> Unit) : HorizontalScrollView(context) {
     val navigation = ReplyHomePageNavigation()
     private val rail = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -39,10 +39,10 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
 
     init {
         isHorizontalScrollBarEnabled = false
-        isFillViewport = true
+        isFillViewport = false
         isSmoothScrollingEnabled = true
         overScrollMode = View.OVER_SCROLL_NEVER
-        addView(rail, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        addView(rail, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> downX = event.x
@@ -73,7 +73,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     fun addPage(page: View) {
         check(pages.size < ReplyHomePage.entries.size) { "The reply home has exactly two pages" }
         pages += page
-        rail.addView(page, LinearLayout.LayoutParams(maxOf(width, 1), LayoutParams.MATCH_PARENT))
+        rail.addView(page, LinearLayout.LayoutParams(maxOf(width, 1), LayoutParams.WRAP_CONTENT))
     }
 
     fun showPage(page: ReplyHomePage, smooth: Boolean = true) {

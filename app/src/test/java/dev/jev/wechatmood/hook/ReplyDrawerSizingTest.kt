@@ -64,6 +64,16 @@ class ReplyDrawerSizingTest {
         }
     }
 
+    @Test fun `home grows for progress and results then shrinks after clearing without exceeding the cap`() {
+        val available = 3000
+        val contentAndExpectedHeights = listOf(560 to 560, 640 to 640, 1800 to 1800,
+            4000 to 2850, 6000 to 2850, 560 to 560)
+        for ((content, expected) in contentAndExpectedHeights) {
+            assertEquals("HOME content=$content", expected,
+                ReplyDrawerSizing.height(ReplyPage.HOME, available, content))
+        }
+    }
+
     @Test fun `detail return and reopening restore the destination page height`() {
         val available = ReplyDrawerSizing.availableHeight(3168, 96, 72)
         val navigation = ReplyPageNavigation()
@@ -129,11 +139,28 @@ class ReplyDrawerSizingTest {
         assertTrue(body.contains("else View.MeasureSpec.AT_MOST"))
         assertTrue(body.contains("View.MeasureSpec.makeMeasureSpec(limit, mode)"))
         assertTrue(view.contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))"))
-        assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))"))
+        assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(view.contains("addView(region, LinearLayout.LayoutParams(-1, -2, 1f)"))
         assertEquals(3, Regex("isFillViewport = false").findAll(view).count())
         assertTrue(view.contains("val safeBottom = contentPaddingBottom + bottom"))
         assertTrue(source("ReplyPageHost").contains("addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))"))
+    }
+
+    @Test fun `home pager wraps both pages at their taller content height and forwards the height cap`() {
+        val pager = source("ReplyHomePager")
+        assertTrue(pager.contains("orientation = LinearLayout.HORIZONTAL"))
+        assertTrue(pager.contains("isFillViewport = false"))
+        assertFalse(pager.contains("isFillViewport = true"))
+        assertTrue(pager.contains("addView(rail, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))"))
+        assertTrue(pager.contains("rail.addView(page, LinearLayout.LayoutParams(maxOf(width, 1), LayoutParams.WRAP_CONTENT))"))
+        assertFalse(pager.contains("LayoutParams.MATCH_PARENT"))
+        val measure = pager.substringAfter("override fun onMeasure(").substringBefore("override fun onSizeChanged(")
+        assertTrue(measure.contains("super.onMeasure(widthMeasureSpec, heightMeasureSpec)"))
+        assertFalse(measure.contains("MeasureSpec.EXACTLY") || measure.contains("setMeasuredDimension"))
+        val view = source("ReplyDrawerView")
+        assertTrue(view.contains("home.addView(homePager, LinearLayout.LayoutParams(-1, -2, 1f))"))
+        assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
+        assertTrue(view.contains("toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -2))"))
     }
 
     @Test fun `page switches resize synchronously before revealing retained content`() {
@@ -195,8 +222,8 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("buttonRow(phraseLibraryButton, savePhraseButton, height = 48, padding = 4)"))
         assertTrue(view.contains("mainPageContainer.addView(progress,"))
         assertTrue(view.contains("mainPageContainer.addView(footerActions,"))
-        assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))"))
-        assertTrue(view.contains("toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -1))"))
+        assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
+        assertTrue(view.contains("toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -2))"))
         assertTrue(view.contains("mainPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }"))
         assertTrue(view.contains("toolsPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }"))
     }
