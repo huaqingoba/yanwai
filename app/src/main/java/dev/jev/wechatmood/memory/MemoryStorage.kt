@@ -81,6 +81,22 @@ object MemoryStorage {
     @Synchronized internal fun contactKeys(ctx: Context): List<String> = storage(ctx).keys()
     @Synchronized internal fun contactSummaries(ctx: Context, track: LearningTrack): List<MemoryContactSummary> =
         storage(ctx).summaries(track)
+    @Synchronized internal fun agreementItems(ctx: Context): List<AgreementItem> = contactKeys(ctx).flatMap { key ->
+        val row = row(ctx, key) ?: return@flatMap emptyList()
+        val contact = row.optString("alias").ifBlank { row.optString("name").ifBlank { row.optString("talker") } }
+        val saved = AgreementRadar.saved(row)
+        val candidates = AgreementRadar.candidates(row).associateBy { it.id }
+        val savedIds = saved.mapTo(hashSetOf()) { it.id }
+        saved.map { AgreementItem(key, contact, row.optString("account"), it, it.id !in candidates) } +
+            candidates.values.filter { it.id !in savedIds }.map { AgreementItem(key, contact, row.optString("account"), it, false) }
+    }
+    @Synchronized internal fun decideAgreementForContact(ctx: Context, contactKey: String, expected: AgreementEntry,
+        status: AgreementStatus, dueAt: Long = expected.dueAt, allDay: Boolean = expected.allDay): AgreementEntry {
+        val row = row(ctx, contactKey) ?: error("这个聊天的记忆记录已移除")
+        val decided = AgreementRadar.decide(row, expected, status, dueAt, allDay)
+        save(ctx, contactKey, row)
+        return decided
+    }
     internal fun since(ctx: Context): Long { migrateIfNeeded(ctx); return prefs(ctx).getLong(SINCE, 0) }
     fun enabled(ctx: Context) = since(ctx) > 0
     @Synchronized internal fun beginStyleStudy(ctx: Context, key: String, job: Job): MemoryTaskGate.Ticket =
@@ -293,7 +309,10 @@ object MemoryStorage {
     }
 
     internal fun clearTrack(row: JSONObject, track: LearningTrack) {
-        if (track == LearningTrack.PROFILE) row.remove(ProfileTidyPreview.FIELD)
+        if (track == LearningTrack.PROFILE) {
+            row.remove(ProfileTidyPreview.FIELD)
+            row.remove(AgreementRadar.FIELD)
+        }
         row.remove(track.queueField)
         row.remove(track.historyField)
         row.remove(track.bufferField)

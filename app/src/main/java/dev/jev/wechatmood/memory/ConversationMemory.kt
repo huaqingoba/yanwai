@@ -72,7 +72,11 @@ data class MemoryFact(val topic: String, val text: String, val quote: String, va
     val relation: FactRelation? = null,
     val versions: List<FactVersion> = emptyList(),
     val splitFrom: String = "",
-    val splitCount: Int = 0) {
+    val splitCount: Int = 0,
+    /** A suggested event date, model-derived only when the source uses an ambiguous expression. */
+    val dueAt: Long = 0,
+    val dueAtFromModel: Boolean = false,
+    val dueAllDay: Boolean? = null) {
     internal val sources get() = (supportIds + messageId).filter { it > 0 }.toSet()
     internal val lastReview get() = reviews.lastOrNull()
     val isLongTerm get() = longTerm ?: (manual || validUntil == Long.MAX_VALUE)
@@ -105,6 +109,9 @@ data class MemoryFact(val topic: String, val text: String, val quote: String, va
             if (versions.isNotEmpty()) put("versions", JSONArray(versions.map { it.json() }))
             if (splitFrom.isNotBlank()) put("split_from", splitFrom)
             if (splitCount > 0) put("split_count", splitCount)
+            if (dueAt > 0) put("due_at", dueAt)
+            if (dueAtFromModel) put("due_at_model", true)
+            dueAllDay?.let { put("due_all_day", it) }
             if (validUntil > 0) put("validUntil", validUntil)
             if (reviews.isNotEmpty()) put("reviews", JSONArray(reviews.map { it.json() }))
             fun attach(key: String, source: MemoryMessage?) {
@@ -126,7 +133,8 @@ data class MemoryFact(val topic: String, val text: String, val quote: String, va
             j.optString("fact_id"),
             FactValidity.fromModel(j.optString("validity")), FactRelation.fromModel(j.optString("relation")),
             j.optJSONArray("versions")?.objects().orEmpty().map(FactVersion::read),
-            j.optString("split_from"), j.optInt("split_count"))
+            j.optString("split_from"), j.optInt("split_count"), j.optLong("due_at"),
+            j.optBoolean("due_at_model"), if (j.opt("due_all_day") is Boolean) j.getBoolean("due_all_day") else null)
 
         private fun source(j: JSONObject, key: String) = j.optJSONObject(key)?.let {
             MemoryMessage(it.getLong("id"), it.getLong("time"), it.getString("speaker"), it.getString("quote"))
@@ -311,12 +319,17 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
                 val renewal = fact.messageId > 0 && fact.messageId !in previous.sources &&
                     fact.time > maxOf(previous.time, previous.lastReview?.evidenceAt ?: 0) && fact.time <= now
                 val evidence = FactEvidence.merge(previous, fact)
+                val dateSuggestion = if (fact.dueAt > 0 && fact.dueAtFromModel) fact else previous
                 val reinforced = if (renewal) previous.copy(support = support, supportIds = sources, evidenceSources = evidence,
                     time = fact.time,
+                    dueAt = dateSuggestion.dueAt, dueAtFromModel = dateSuggestion.dueAtFromModel,
+                    dueAllDay = dateSuggestion.dueAllDay,
                     reviews = previous.reviews + FactReview(FactReviewState.CONFIRMED, FactReviewOrigin.RULE,
                         now, fact.time, batchId, "同一结论获得新的独立来源，按来源时间续期",
                         listOf(MemoryMessage(fact.messageId, fact.time, fact.speaker, fact.quote))))
-                else previous.copy(support = support, supportIds = sources, evidenceSources = evidence)
+                else previous.copy(support = support, supportIds = sources, evidenceSources = evidence,
+                    dueAt = dateSuggestion.dueAt, dueAtFromModel = dateSuggestion.dueAtFromModel,
+                    dueAllDay = dateSuggestion.dueAllDay)
                 if (reinforced != previous) {
                     facts[fact.key] = reinforced
                     applied += MemoryChange(reinforced)
@@ -630,6 +643,9 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
             val summary = if (op == "keep") text else text.ifBlank { previous?.text.orEmpty() }
             if (summary.length > 120) return@mapNotNull null
             consumed.add(obj)
+            val dueSuggestion = if (op == "keep") AgreementDates.modelSuggestion(obj.opt("due_at"), obj.opt("due_all_day"),
+                listOfNotNull(msg, proposal, question), System.currentTimeMillis(), ZoneId.systemDefault()) else null
+            val sameConclusion = previous != null && normalizedConclusion(previous.text) == normalizedConclusion(summary)
             val provisional = MemoryFact(previous?.topic ?: topic, summary, quote, msg.speaker, msg.id, msg.time,
                     proposal = proposal, question = question, support = supportIds.size, supportIds = supportIds,
                     evidenceSources = FactEvidence.bounded(supportIds.mapNotNull { id -> byId[id]?.let {
@@ -639,7 +655,10 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
                     validity = FactValidity.fromModel(obj.optString("validity")) ?: previous?.validity,
                     relation = FactRelation.fromModel(obj.optString("relation"))
                         ?: if (op == "forget") FactRelation.ENDED else null,
-                    splitFrom = obj.optString("split_from"), splitCount = obj.optInt("split_count"))
+                    splitFrom = obj.optString("split_from"), splitCount = obj.optInt("split_count"),
+                    dueAt = dueSuggestion?.at ?: if (sameConclusion) previous?.dueAt ?: 0 else 0,
+                    dueAtFromModel = dueSuggestion?.model ?: (sameConclusion && previous?.dueAtFromModel == true),
+                    dueAllDay = dueSuggestion?.allDay ?: if (sameConclusion) previous?.dueAllDay else null)
             val fact = provisional.copy(validity = provisional.validity ?: MemoryFreshness.classify(provisional))
             MemoryChange(fact, remove = op == "forget")
         }

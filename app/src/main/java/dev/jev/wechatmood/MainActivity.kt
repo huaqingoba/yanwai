@@ -157,6 +157,7 @@ class MainActivity : AppCompatActivity() {
         binding.openReplyModel.setOnClickListener { openModels(R.id.modelReply) }
         binding.openAllModels.setOnClickListener { openModels(R.id.modelJev) }
         binding.openReports.setOnClickListener { startActivity(Intent(this, ReportListActivity::class.java)) }
+        binding.openAgreements.setOnClickListener { startActivity(Intent(this, dev.jev.wechatmood.ui.AgreementRadarActivity::class.java)) }
         binding.toolbar.setNavigationOnClickListener { backToHome.handleOnBackPressed() }
         showModelTab(savedInstanceState?.getInt("model_tab", R.id.modelJev) ?: R.id.modelJev)
         if (savedInstanceState?.getBoolean("models_open") == true) {
