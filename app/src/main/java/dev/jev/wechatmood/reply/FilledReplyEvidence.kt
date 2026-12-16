@@ -11,6 +11,7 @@ import org.json.JSONObject
 /** One filled candidate can explain one confirmed outgoing text in the same account and chat. */
 internal class FilledReplyEvidence(private val records: JSONArray = JSONArray()) {
     data class Match(val candidateBeforeEdit: String?)
+    data class ConfirmedEdit(val candidate: String, val sentText: String, val sentAt: Long, val messageId: Long)
 
     /** Generated texts stay in the drawer until a selected part is copied and observed in the editor. */
     class Candidates(private val texts: List<String>, private val recordDraft: (String, Long, String?) -> Unit) {
@@ -57,7 +58,8 @@ internal class FilledReplyEvidence(private val records: JSONArray = JSONArray())
     fun filled(talker: String, candidate: String, at: Long) {
         if (candidate.isBlank() || talker.isBlank() || at <= 0) return
         while (records.length() >= 256) records.remove(0)
-        records.put(JSONObject().put("at", at).put("copy", hash(talker, candidate)))
+        records.put(JSONObject().put("at", at).put("copy", hash(talker, candidate))
+            .put("chat", AnalysisCacheKey.digest("filled-chat", talker)))
         changed = true
     }
 
@@ -89,10 +91,25 @@ internal class FilledReplyEvidence(private val records: JSONArray = JSONArray())
                 val row = eligible.firstOrNull { it.optLong("id") == message.messageId }
                     ?: eligible.firstOrNull { !it.has("id") } ?: continue
                 if (!row.has("id")) { row.put("id", message.messageId); changed = true }
+                if (row.optString("edited").isNotEmpty() && row.optString("edited") == digest &&
+                    row.optString("sentText").isEmpty()) {
+                    // The exact edited wording is retained only after matching a server-confirmed bubble.
+                    row.put("sentText", message.content).put("sentAt", message.createdAt)
+                    changed = true
+                }
                 put(message.messageId, Match(if (row.optString("edited") == digest) row.getString("candidate") else null))
             }
         }
     }
+
+    /** User edits available for a manual save, after matching the actual sent bubble. */
+    fun confirmedEdits(talker: String): List<ConfirmedEdit> = entries().mapNotNull { row ->
+        if (row.optString("chat") != AnalysisCacheKey.digest("filled-chat", talker) ||
+            !row.has("sentText") || !row.has("candidate")) return@mapNotNull null
+        runCatching {
+            ConfirmedEdit(row.getString("candidate"), row.getString("sentText"), row.getLong("sentAt"), row.getLong("id"))
+        }.getOrNull()
+    }.sortedByDescending { it.sentAt }.toList()
 
     companion object {
         const val WINDOW_MS = 15 * 60_000L

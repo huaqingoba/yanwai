@@ -79,14 +79,14 @@ class ReplyConversationCache(
     /** 命中返回可发送的续写请求；否则 null，调用方走原来的一次性完整请求。 */
     internal fun tryContinuation(key: Key, settings: ReplySettings, context: ReplyContext, draft: String,
         direction: String, knowledge: String = "", previous: String = "", focusMessageId: Long? = null,
-        nowMs: Long = System.currentTimeMillis()): Continuation? {
+        nowMs: Long = System.currentTimeMillis(), includeCoach: Boolean = false): Continuation? {
         if (!enabled) return null
         val session = synchronized(lock) {
             sessions[key]?.takeIf { nowMs - it.updatedAtMs <= ttlMs && it.turns < maxTurns }
         } ?: return null
         // A mode change or newly relevant passages can change either group in the system message.
         val system = ReplyProtocol.systemPrompt(knowledge, settings.variants, key.relationship, context.personalStyle,
-            includeMemory = key.memoryFingerprint.isNotEmpty())
+            includeMemory = key.memoryFingerprint.isNotEmpty(), includeCoach = includeCoach)
         if (session.messages.first().content != system) return null
         val newMessages = incrementalMessages(session, context.messages) ?: return null
         val userContent = ReplyProtocol.followUpUserContent(newMessages, draft, direction, previous, focusMessageId)
@@ -97,7 +97,8 @@ class ReplyConversationCache(
         messages.put(JSONObject().put("role", "user").put("content", userContent))
         val request = JSONObject().put("model", settings.model).put("stream", false)
         // 与完整请求保持同一输出预算规则：单条候选沿用历史默认，不额外加 max_tokens。
-        if (settings.variants > 1) request.put("max_tokens", ReplyProtocol.maxTokens(settings.variants))
+        if (includeCoach || settings.variants > 1) request.put("max_tokens", ReplyProtocol.maxTokens(settings.variants) +
+            if (includeCoach) settings.variants * 700 else 0)
         val payload = dev.jev.wechatmood.analysis.AnalysisThinking.apply(settings, request.put("messages", messages))
         MoodLog.i("REPLY_CACHE_HIT turn=${session.turns} added=${newMessages.size}")
         return Continuation(

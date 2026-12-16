@@ -61,8 +61,13 @@ class FilledReplyEvidenceTest {
         assertTrue(evidence.match(talker, 1, listOf(sent(2, actual).copy(serverId = 0))).isEmpty())
         evidence.filled(talker, "原样采用", at + 2)
         val rows = listOf(sent(1, candidate), sent(2, actual), sent(3, "原样采用"), sent(4, "自己写的"))
+        assertTrue(evidence.confirmedEdits(talker).isEmpty())
         val matches = evidence.match(talker, 1, rows)
         assertEquals(mapOf(2L to FilledReplyEvidence.Match(candidate), 3L to FilledReplyEvidence.Match(null)), matches)
+        assertEquals(FilledReplyEvidence.ConfirmedEdit(candidate, actual, rows[1].createdAt, 2L),
+            evidence.confirmedEdits(talker).single())
+        assertTrue(records.toString().contains("sentText"))
+        assertFalse(records.toString().contains(talker))
         val captured = ConversationCapture.encode(talker, "", rows.mapIndexed { i, m -> ConversationCapture.Row(i, m) },
             1, rows.map { it.messageId }.toSet(), at + 100, matches)
         val samples = (0 until captured.length()).map { ContactSample.read(captured.getJSONObject(it), 1)!! }

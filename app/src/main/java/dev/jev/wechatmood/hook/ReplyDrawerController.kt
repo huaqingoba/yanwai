@@ -12,6 +12,8 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
+import android.text.InputFilter
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -362,6 +364,154 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
         }
     }
+
+    private fun phraseLibrary() = ReplyPhraseLibrary(owner.account, { key ->
+        activity.getSharedPreferences("yanwai_reply_phrases", Context.MODE_PRIVATE).getString(key, null)
+    }, { key, value ->
+        val edit = activity.getSharedPreferences("yanwai_reply_phrases", Context.MODE_PRIVATE).edit()
+        if (value == null) edit.remove(key) else edit.putString(key, value)
+        edit.commit()
+    })
+
+    private fun ReplyDrawerView.savePhraseDialog() {
+        if (!ownsDrawer() || !composition.canUse) return
+        if (owner.account == null || !phraseLibrary().available) { toast("微信账号尚未确认，话术不会保存"); return }
+        val result = composition.result ?: return
+        val currentText = composition.selectedText ?: return
+        val coach = result.suggestion.coaching.getOrNull(result.selectedPart)
+        val sources = mutableListOf<Pair<String, String>>("当前建议 · 第 ${result.selectedPart + 1} 条" to currentText)
+        runCatching {
+            FilledReplyEvidence.snapshot(activity.applicationContext, owner.account!!).confirmedEdits(selectedTalker)
+        }.getOrDefault(emptyList()).forEachIndexed { index, edit ->
+            val time = if (edit.sentAt > 0) ReplyProtocol.formatTime(edit.sentAt) else "时间未知"
+            sources += "我修改后已发送 · $time · ${edit.sentText.replace(Regex("\\s+"), " ").take(24)}" to edit.sentText
+        }
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(drawer.dp(20), drawer.dp(8), drawer.dp(20), drawer.dp(8))
+        }
+        root.addView(drawer.theme.label("选择保存内容（只读本机已确认发送的修改记录）", 12f, drawer.theme.muted))
+        val sourcePicker = Spinner(activity).apply {
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, sources.map { it.first })
+        }
+        root.addView(sourcePicker, LinearLayout.LayoutParams(-1, drawer.dp(48)))
+        root.addView(drawer.theme.label("场景", 12f, drawer.theme.muted))
+        val scenePicker = Spinner(activity).apply {
+            adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, ReplyScene.entries.map { it.label })
+            setSelection(ReplyScene.entries.indexOf(coach?.scene ?: ReplyScene.CONNECT).coerceAtLeast(0))
+        }
+        root.addView(scenePicker, LinearLayout.LayoutParams(-1, drawer.dp(48)))
+        val title = EditText(activity).apply {
+            hint = "话术名称，如：婉拒临时邀约"
+            setSingleLine(true); filters = arrayOf(InputFilter.LengthFilter(ReplyPhraseLibrary.MAX_TITLE_LENGTH))
+            setText("${(coach?.scene ?: ReplyScene.CONNECT).label}话术")
+            style.input(this)
+        }
+        root.addView(title, LinearLayout.LayoutParams(-1, -2).apply { topMargin = drawer.dp(8) })
+        val phrase = EditText(activity).apply {
+            hint = "可编辑要保存的说法"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 3; maxLines = 7; filters = arrayOf(InputFilter.LengthFilter(ReplyPhraseLibrary.MAX_TEXT_LENGTH))
+            setText(currentText); style.input(this)
+        }
+        root.addView(phrase, LinearLayout.LayoutParams(-1, -2).apply { topMargin = drawer.dp(8) })
+        root.addView(drawer.theme.label("话术与解释默认保存在本机；保存后可复制或作为本次补充使用。", 12f,
+            drawer.theme.muted).apply { setPadding(0, drawer.dp(8), 0, 0) })
+        sourcePicker.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                sources.getOrNull(position)?.second?.let(phrase::setText)
+            }
+        }
+        // Do not let the initial selection callback overwrite edits made before choosing another source.
+        sourcePicker.setSelection(0, false)
+        val dialog = AppDialog.builder(activity).setTitle("保存为场景话术").setView(root)
+            .setNegativeButton("取消", null).setPositiveButton("保存", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (busy || !ownsDrawer()) return@setOnClickListener
+                val savedText = phrase.text.toString().trim()
+                val savedTitle = title.text.toString()
+                val scene = ReplyScene.entries.getOrNull(scenePicker.selectedItemPosition) ?: ReplyScene.CONNECT
+                val savedCoach = coach.takeIf { sourcePicker.selectedItemPosition == 0 }
+                if (savedTitle.trim().isEmpty() || savedText.isEmpty()) { toast("请填写话术名称和内容"); return@setOnClickListener }
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                scope.launch {
+                    try {
+                        check(verifyAccount()) { "微信账号或当前会话未能核对" }
+                        withContext(Dispatchers.IO) {
+                            phraseLibrary().save(savedTitle, scene, savedText, savedCoach)
+                        }
+                        if (ownsDrawer()) { dialog.dismiss(); toast("已保存在本机话术库") }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        if (ownsDrawer()) {
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            toast(e.message ?: "话术保存失败，请重试")
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun ReplyDrawerView.openPhraseLibrary() {
+        if (!ownsDrawer()) return
+        if (owner.account == null || !phraseLibrary().available) { toast("微信账号尚未确认，无法读取账号话术库"); return }
+        scope.launch {
+            try {
+                check(verifyAccount()) { "微信账号或当前会话未能核对" }
+                val phrases = withContext(Dispatchers.IO) { phraseLibrary().list() }
+                if (!ownsDrawer()) return@launch
+                if (phrases.isEmpty()) { toast("话术库还是空的，先保存一条回复或发送后的修改"); return@launch }
+                AppDialog.builder(activity).setTitle("我的话术库 · 仅本机")
+                    .setItems(phrases.map { "${it.scene.label} · ${it.title}\n${it.text.replace(Regex("\\s+"), " ").take(54)}" }.toTypedArray()) { _, index ->
+                        phrases.getOrNull(index)?.let { showPhrase(phrases, it) }
+                    }.setNegativeButton("关闭", null).show()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (ownsDrawer()) toast(e.message ?: "话术库读取失败，请重试") }
+        }
+    }
+
+    private fun ReplyDrawerView.showPhrase(phrases: List<SavedReplyPhrase>, phrase: SavedReplyPhrase) {
+        val message = buildString {
+            append(phrase.text)
+            phrase.coaching?.let { append("\n\n").append(it.display()) }
+        }
+        val dialog = AppDialog.builder(activity, destructive = true).setTitle("${phrase.scene.label} · ${phrase.title}")
+            .setMessage(message).setNeutralButton("复制") { _, _ ->
+                (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(ClipData.newPlainText("言外场景话术", phrase.text))
+                toast("话术已复制，请自行检查和发送")
+            }.setNegativeButton("用于本次补充") { _, _ ->
+                if (phrase.text.length > ReplyInstructionDraft.MAX_LENGTH) {
+                    toast("这条超过本次补充的长度上限，可复制后自行编辑")
+                } else if (ownsDrawer()) {
+                    instructionDraft.text = "参考这条话术的表达方向，并按当前聊天事实改写，不照搬不适用的内容：\n${phrase.text}"
+                    instruction.setText(instructionDraft.text)
+                    instructionExpanded = true
+                    controls(false)
+                    toast("已作为本次补充；点生成才会调用模型")
+                }
+            }.setPositiveButton("删除") { _, _ ->
+                AppDialog.builder(activity, destructive = true).setTitle("删除这条话术？")
+                    .setMessage("删除后无法从本机话术库恢复。")
+                    .setNegativeButton("保留", null).setPositiveButton("删除") { _, _ ->
+                        scope.launch {
+                            try {
+                                check(verifyAccount()) { "微信账号或当前会话未能核对" }
+                                withContext(Dispatchers.IO) { phraseLibrary().delete(phrase.id) }
+                                if (ownsDrawer()) {
+                                    toast("话术已删除")
+                                    if (phrases.size > 1) openPhraseLibrary()
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { if (ownsDrawer()) toast(e.message ?: "话术删除失败，请重试") }
+                        }
+                    }.show()
+            }.show()
+    }
     private fun ReplyDrawerView.showRoleMenu(savedRoles: List<ReplyRole>, libraryAvailable: Boolean = true) {
         PopupMenu(activity, rolePicker).apply {
             // Persisted presets and custom roles share the app's catalog; never resurrect deleted presets.
@@ -700,6 +850,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     toast("已复制第 ${composition.selectedPart + 1} 条，请自行粘贴发送")
                 }
             }
+            phraseLibraryButton.setOnClickListener { openPhraseLibrary() }
+            savePhraseButton.setOnClickListener { savePhraseDialog() }
             roleToggle.setOnClickListener {
                 if (!ownsDrawer() || busy) return@setOnClickListener
                 val expand = !roleExpanded
