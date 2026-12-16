@@ -30,7 +30,7 @@ internal class ReplyHomePageNavigation {
         if (fingerDeltaX < 0f) ReplyHomePage.TOOLS else ReplyHomePage.MAIN
 }
 
-/** Fixed-width swipe pages share their taller natural height, bounded by the drawer's height spec. */
+/** Fixed-width swipe pages resize to the selected page's natural height within the drawer's height spec. */
 internal class ReplyHomePager(context: Context, private val onPageChanged: (ReplyHomePage) -> Unit) : HorizontalScrollView(context) {
     val navigation = ReplyHomePageNavigation()
     private val rail = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
@@ -60,7 +60,9 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
             false // Keep HorizontalScrollView's normal nested horizontal/vertical gesture handling.
         }
         setOnScrollChangeListener { _, x, _, _, _ ->
+            val previous = navigation.current
             val page = navigation.pageAt(x, width)
+            if (page != previous) requestLayout()
             onPageChanged(page)
         }
     }
@@ -77,16 +79,18 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     }
 
     fun showPage(page: ReplyHomePage, smooth: Boolean = true) {
+        val changed = navigation.current != page
         navigation.show(page)
+        if (changed) requestLayout()
         onPageChanged(page)
         val target = width * page.index
         if (smooth) smoothScrollTo(target, 0) else scrollTo(target, 0)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val pageWidth = MeasureSpec.getSize(widthMeasureSpec)
+        val pageWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
         if (pageWidth > 0) {
-            val railWidth = pageWidth * pages.size
+            val railWidth = pageWidth * pages.size + rail.paddingLeft + rail.paddingRight
             if (rail.layoutParams.width != railWidth) {
                 rail.layoutParams = rail.layoutParams.apply { width = railWidth }
             }
@@ -94,6 +98,19 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
                 val params = page.layoutParams as LinearLayout.LayoutParams
                 if (params.width != pageWidth) page.layoutParams = params.apply { width = pageWidth }
             }
+        }
+
+        // The rail is wider than the viewport, so its default WRAP_CONTENT measurement uses the
+        // tallest page. Measure the selected page first and constrain the rail to that height;
+        // otherwise a taller tools page leaves blank space below the shorter reply page.
+        val activePage = pages.getOrNull(navigation.current.index)
+        if (activePage != null) {
+            val pageWidthSpec = MeasureSpec.makeMeasureSpec(pageWidth, MeasureSpec.EXACTLY)
+            val pageHeightSpec = getChildMeasureSpec(heightMeasureSpec,
+                paddingTop + paddingBottom + rail.paddingTop + rail.paddingBottom, LayoutParams.WRAP_CONTENT)
+            activePage.measure(pageWidthSpec, pageHeightSpec)
+            val railHeight = activePage.measuredHeight + rail.paddingTop + rail.paddingBottom
+            if (rail.layoutParams.height != railHeight) rail.layoutParams.height = railHeight
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }

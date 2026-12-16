@@ -74,6 +74,13 @@ class ReplyDrawerSizingTest {
         }
     }
 
+    @Test fun `short home content keeps the window at its natural height`() {
+        val available = ReplyDrawerSizing.availableHeight(3168, 96, 72)
+        val smallContent = 560
+        assertTrue(smallContent < available)
+        assertEquals(smallContent, ReplyDrawerSizing.height(ReplyPage.HOME, available, smallContent))
+    }
+
     @Test fun `detail return and reopening restore the destination page height`() {
         val available = ReplyDrawerSizing.availableHeight(3168, 96, 72)
         val navigation = ReplyPageNavigation()
@@ -146,7 +153,7 @@ class ReplyDrawerSizingTest {
         assertTrue(source("ReplyPageHost").contains("addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))"))
     }
 
-    @Test fun `home pager wraps both pages at their taller content height and forwards the height cap`() {
+    @Test fun `home pager measures selected page height and forwards the height cap`() {
         val pager = source("ReplyHomePager")
         assertTrue(pager.contains("orientation = LinearLayout.HORIZONTAL"))
         assertTrue(pager.contains("isFillViewport = false"))
@@ -155,10 +162,18 @@ class ReplyDrawerSizingTest {
         assertTrue(pager.contains("rail.addView(page, LinearLayout.LayoutParams(maxOf(width, 1), LayoutParams.WRAP_CONTENT))"))
         assertFalse(pager.contains("LayoutParams.MATCH_PARENT"))
         val measure = pager.substringAfter("override fun onMeasure(").substringBefore("override fun onSizeChanged(")
+        assertTrue(measure.contains("val activePage = pages.getOrNull(navigation.current.index)"))
+        assertTrue(measure.contains("activePage.measure(pageWidthSpec, pageHeightSpec)"))
+        assertTrue(measure.contains("MeasureSpec.makeMeasureSpec(pageWidth, MeasureSpec.EXACTLY)"))
+        assertTrue(measure.contains("val railHeight = activePage.measuredHeight + rail.paddingTop + rail.paddingBottom"))
+        assertFalse(measure.contains("pages.maxOf") || measure.contains("pages.maxBy"))
         assertTrue(measure.contains("super.onMeasure(widthMeasureSpec, heightMeasureSpec)"))
-        assertFalse(measure.contains("MeasureSpec.EXACTLY") || measure.contains("setMeasuredDimension"))
+        assertFalse(measure.contains("setMeasuredDimension"))
+        val showPage = pager.substringAfter("fun showPage(").substringBefore("override fun onMeasure(")
+        assertTrue(showPage.contains("if (changed) requestLayout()"))
         val view = source("ReplyDrawerView")
-        assertTrue(view.contains("home.addView(homePager, LinearLayout.LayoutParams(-1, -2, 1f))"))
+        assertTrue(view.contains("home.addView(homePager, LinearLayout.LayoutParams(-1, -2))"))
+        assertFalse(view.contains("home.addView(homePager, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(view.contains("toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -2))"))
     }

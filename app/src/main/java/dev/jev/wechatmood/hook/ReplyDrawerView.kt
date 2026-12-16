@@ -502,7 +502,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         mainPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }
         toolsPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }
         home.addView(homePageDots, LinearLayout.LayoutParams(-1, dp(36)))
-        home.addView(homePager, LinearLayout.LayoutParams(-1, -2, 1f))
+        home.addView(homePager, LinearLayout.LayoutParams(-1, -2))
         homePager.showPage(ReplyHomePage.MAIN, smooth = false)
     }
     val copy = action("复制这条", primary = true)
