@@ -76,10 +76,15 @@ data class MemoryFact(val topic: String, val text: String, val quote: String, va
     internal val sources get() = (supportIds + messageId).filter { it > 0 }.toSet()
     internal val lastReview get() = reviews.lastOrNull()
     val isLongTerm get() = longTerm ?: (manual || validUntil == Long.MAX_VALUE)
-    val identity: String get() = factId.ifBlank { "legacy:$legacyKey" }
+    val identity: String get() = when {
+        factId.isNotBlank() -> factId
+        entryId.isNotBlank() -> "manual:$entryId"
+        else -> "legacy:$legacyKey"
+    }
     private val legacyKey: String get() = if (speaker.startsWith("群成员 · ")) AnalysisCacheKey.digest(speaker, topic.trim().lowercase())
         else AnalysisCacheKey.digest(topic.trim().lowercase())
-    val key: String get() = if (identity.startsWith("legacy:")) identity.removePrefix("legacy:")
+    val key: String get() = if (entryId.isNotBlank()) AnalysisCacheKey.digest("manual-fact", entryId)
+        else if (identity.startsWith("legacy:")) identity.removePrefix("legacy:")
         else AnalysisCacheKey.digest("profile-fact-v2", speaker.takeIf { it.startsWith("群成员 · ") }.orEmpty(), identity)
 
     fun version(confirmedAt: Long = time, relationOverride: FactRelation? = relation) = FactVersion(
