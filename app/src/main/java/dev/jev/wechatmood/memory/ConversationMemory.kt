@@ -18,14 +18,26 @@ data class MemoryFact(val topic: String, val text: String, val quote: String, va
     val question: MemoryMessage? = null, val support: Int = 1, val supportIds: Set<Long> = emptySet(),
     /** Legacy/user confirmations remain valid until new evidence replaces them. */
     val validUntil: Long = 0,
-    val reviews: List<FactReview> = emptyList()) {
-    internal val sources get() = supportIds + messageId
+    val reviews: List<FactReview> = emptyList(),
+    /** User priority is data; the reply caller chooses its injection order. */
+    val important: Boolean = false,
+    /** Null preserves legacy manual validity; false explicitly opts into category-based review. */
+    val longTerm: Boolean? = null,
+    /** Only user-created entries have an independent ID; legacy topic keys stay unchanged. */
+    val entryId: String = "",
+    val evidenceSources: List<FactEvidenceSource> = emptyList()) {
+    internal val sources get() = (supportIds + messageId).filter { it > 0 }.toSet()
     internal val lastReview get() = reviews.lastOrNull()
-    val key: String get() = if (speaker.startsWith("群成员 · ")) AnalysisCacheKey.digest(speaker, topic.trim().lowercase())
+    val isLongTerm get() = longTerm ?: (manual || validUntil == Long.MAX_VALUE)
+    val key: String get() = if (entryId.isNotBlank()) AnalysisCacheKey.digest("manual-fact", entryId)
+        else if (speaker.startsWith("群成员 · ")) AnalysisCacheKey.digest(speaker, topic.trim().lowercase())
         else AnalysisCacheKey.digest(topic.trim().lowercase())
     fun json(): JSONObject = JSONObject().put("topic", topic).put("text", text).put("quote", quote)
         .put("speaker", speaker).put("id", messageId).put("time", time).put("manual", manual)
-        .put("support", support).put("supportIds", JSONArray(supportIds.sorted())).apply {
+        .put("support", support).put("supportIds", JSONArray(supportIds.sorted())).put("important", important).apply {
+            longTerm?.let { put("longTerm", it) }
+            if (entryId.isNotBlank()) put("entryId", entryId)
+            if (evidenceSources.isNotEmpty()) put("evidenceSources", JSONArray(FactEvidence.bounded(evidenceSources).map { it.json() }))
             if (validUntil > 0) put("validUntil", validUntil)
             if (reviews.isNotEmpty()) put("reviews", JSONArray(reviews.map { it.json() }))
             fun attach(key: String, source: MemoryMessage?) {
@@ -38,9 +50,12 @@ data class MemoryFact(val topic: String, val text: String, val quote: String, va
     companion object {
         fun read(j: JSONObject) = MemoryFact(j.getString("topic"), j.getString("text"), j.getString("quote"),
             j.getString("speaker"), j.getLong("id"), j.getLong("time"), j.optBoolean("manual"),
-            source(j, "proposal"), source(j, "question"), j.optInt("support", 1).coerceAtLeast(1),
+            source(j, "proposal"), source(j, "question"), j.optInt("support", 1)
+                .coerceAtLeast(if (j.optBoolean("manual") && j.optString("entryId").isNotBlank()) 0 else 1),
             j.optJSONArray("supportIds")?.ids()?.filter { it > 0 }?.toSet().orEmpty(), j.optLong("validUntil"),
-            j.optJSONArray("reviews")?.objects().orEmpty().map(FactReview::read))
+            j.optJSONArray("reviews")?.objects().orEmpty().map(FactReview::read), j.optBoolean("important"),
+            if (j.opt("longTerm") is Boolean) j.getBoolean("longTerm") else null, j.optString("entryId"),
+            FactEvidence.bounded(j.optJSONArray("evidenceSources")?.objects().orEmpty().map(FactEvidenceSource::read)))
 
         private fun source(j: JSONObject, key: String) = j.optJSONObject(key)?.let {
             MemoryMessage(it.getLong("id"), it.getLong("time"), it.getString("speaker"), it.getString("quote"))
@@ -59,19 +74,26 @@ data class MemoryChange(val fact: MemoryFact, val remove: Boolean = false) {
 
 private fun normalizedConclusion(value: String) = value.trim().trimEnd('。', '.', '！', '!')
 
-internal data class FactEdit(val expected: MemoryFact, val text: String?) {
+internal data class FactEdit(val expected: MemoryFact, val text: String?,
+    val important: Boolean? = null, val longTerm: Boolean? = null) {
     val replacement: MemoryFact? get() {
         val value = text?.trim() ?: return null
-        if (value == expected.text) return expected
-        return expected.copy(text = value, manual = true)
+        return expected.copy(text = value, manual = expected.manual || value != expected.text,
+            important = important ?: expected.important, longTerm = longTerm ?: expected.longTerm,
+            validUntil = if (longTerm == false) 0 else expected.validUntil)
     }
-    fun json() = JSONObject().put("expected", expected.json()).put("text", text ?: JSONObject.NULL)
+    fun json() = JSONObject().put("expected", expected.json()).put("text", text ?: JSONObject.NULL).apply {
+        important?.let { put("important", it) }
+        longTerm?.let { put("longTerm", it) }
+    }
 
     companion object {
         const val MAX_CHARS = 120
         fun read(row: JSONObject): FactEdit {
             val text = row.get("text")
-            return FactEdit(MemoryFact.read(row.getJSONObject("expected")), if (text == JSONObject.NULL) null else text as String)
+            return FactEdit(MemoryFact.read(row.getJSONObject("expected")), if (text == JSONObject.NULL) null else text as String,
+                if (row.has("important")) row.getBoolean("important") else null,
+                if (row.has("longTerm")) row.getBoolean("longTerm") else null)
         }
     }
 }
@@ -85,14 +107,14 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
         val fact = facts.remove(key) ?: return
         pending.remove(key)
         retired[key] = maxOf(now, retired[key] ?: 0, fact.time)
-        retired[evidenceKey(fact)] = fact.time
+        if (fact.messageId > 0) retired[evidenceKey(fact)] = fact.time
     }
 
     /** Keep the source timestamp intact while recording an explicit user validity decision. */
     internal fun keepValid(expected: MemoryFact, now: Long = System.currentTimeMillis()): MemoryFact? {
         val current = facts[expected.key] ?: return null
         if (current != expected) return null
-        val kept = current.copy(validUntil = Long.MAX_VALUE, reviews = current.reviews + FactReview(
+        val kept = current.copy(validUntil = Long.MAX_VALUE, longTerm = true, reviews = current.reviews + FactReview(
             FactReviewState.CONFIRMED, FactReviewOrigin.USER, now, 0, "", "用户点选「仍有效」", emptyList()))
         facts[current.key] = kept
         pending.remove(current.key)
@@ -113,6 +135,8 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
                     speaker = source.speaker, support = (current.support.toLong() + decision.sources.size)
                         .coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
                     supportIds = current.sources + decision.sources.map { it.id }, validUntil = 0,
+                    evidenceSources = FactEvidence.bounded(FactEvidence.recorded(current) +
+                        decision.sources.map(FactEvidenceSource::from)),
                     reviews = current.reviews + review)
             } else current.copy(reviews = current.reviews + review)
         }
@@ -147,10 +171,12 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
             val change = if (waiting != null && !waiting.remove && !incoming.remove &&
                 normalizedConclusion(waiting.fact.text) == normalizedConclusion(incoming.fact.text)) {
                 incoming.copy(fact = incoming.fact.copy(support = maxOf(incoming.fact.support, waiting.fact.support,
-                    (waiting.fact.sources + incoming.fact.sources).size), supportIds = waiting.fact.sources + incoming.fact.sources))
+                    (waiting.fact.sources + incoming.fact.sources).size), supportIds = waiting.fact.sources + incoming.fact.sources,
+                    evidenceSources = FactEvidence.merge(waiting.fact, incoming.fact)))
             } else incoming
-            val (fact, remove) = change
-            val previous = facts[fact.key]
+            val (offered, remove) = change
+            val previous = facts[offered.key]
+            val fact = if (previous == null) offered else offered.copy(important = previous.important, longTerm = previous.longTerm)
             if ((!fromStart && fact.messageId in processed) || previous?.manual == true ||
                 (retired[fact.key] ?: 0) >= fact.time || evidenceKey(fact) in retired) continue
             if (!remove && previous != null && previous.speaker == fact.speaker &&
@@ -161,12 +187,13 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
                 // Only a distinct, later source can renew freshness. Replaying a tidy run cannot.
                 val renewal = fact.messageId > 0 && fact.messageId !in previous.sources &&
                     fact.time > maxOf(previous.time, previous.lastReview?.evidenceAt ?: 0) && fact.time <= now
-                val reinforced = if (renewal) previous.copy(support = support, supportIds = sources,
+                val evidence = FactEvidence.merge(previous, fact)
+                val reinforced = if (renewal) previous.copy(support = support, supportIds = sources, evidenceSources = evidence,
                     time = fact.time,
                     reviews = previous.reviews + FactReview(FactReviewState.CONFIRMED, FactReviewOrigin.RULE,
                         now, fact.time, batchId, "同一结论获得新的独立来源，按来源时间续期",
                         listOf(MemoryMessage(fact.messageId, fact.time, fact.speaker, fact.quote))))
-                else previous.copy(support = support, supportIds = sources)
+                else previous.copy(support = support, supportIds = sources, evidenceSources = evidence)
                 if (reinforced != previous) {
                     facts[fact.key] = reinforced
                     applied += MemoryChange(reinforced)
@@ -177,7 +204,7 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
                 (previous.time == fact.time && previous.messageId >= fact.messageId))) continue
             if (!fact.manual && previous != null && previous.support >= 3 && fact.support == 1) {
                 if (waiting == null || compareValuesBy(fact, waiting.fact, { it.time }, { it.messageId }) > 0)
-                    pending[fact.key] = change
+                    pending[fact.key] = MemoryChange(fact, remove)
                 continue
             }
             if (remove) {
@@ -186,7 +213,7 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
                 retired[fact.key] = fact.time
             } else facts[fact.key] = fact
             pending.remove(fact.key)
-            applied += change
+            applied += MemoryChange(fact, remove)
         }
         processed.record(checked)
         return applied
@@ -199,7 +226,7 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
      */
     fun compact(now: Long = System.currentTimeMillis(), isGroup: Boolean = false) {
         if (facts.isEmpty()) return
-        fun retainedForReview(fact: MemoryFact) = fact.lastReview?.state in
+        fun retainedForReview(fact: MemoryFact) = fact.important || fact.isLongTerm || fact.lastReview?.state in
             setOf(FactReviewState.STALE, FactReviewState.ARCHIVED)
         val evictionOrder = compareBy<Map.Entry<String, MemoryFact>> {
             if (it.value.support == 1 && now > it.value.time && now - it.value.time > RECENT_WINDOW_MS) 0 else 1
@@ -294,6 +321,7 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
                     .put("topic", fact.topic)
                     .put("text", fact.text)
                     .put("as_of", formatMemoryDate(fact.time))
+                    .put("important", fact.important)
                     .apply {
                         if (fact.speaker != "对方") put("source_speaker", fact.speaker)
                         if (fact.proposal != null) put("subject", "shared")
@@ -313,7 +341,7 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
         val ordered = stableKnown()
         if (ordered.isNotEmpty()) state.put("contact_memory", JSONArray(ordered.map {
             JSONObject().put("topic", it.topic).put("text", it.text)
-                .put("as_of", formatMemoryDate(it.time)).apply {
+                .put("as_of", formatMemoryDate(it.time)).put("important", it.important).apply {
                     if (it.speaker != "对方") put("source_speaker", it.speaker)
                     if (it.proposal != null) put("subject", "shared")
                 }
@@ -379,7 +407,7 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
                     return@mapNotNull null
                 sources.mapTo(linkedSetOf()) { it.id } + msg.id
             } else setOf(msg.id)
-            val previous = known.find { it.topic.equals(topic, ignoreCase = true) }
+            val previous = known.find { it.entryId.isBlank() && it.topic.equals(topic, ignoreCase = true) }
             if (op == "forget" && previous == null) return@mapNotNull null
 
             var question: MemoryMessage? = null
@@ -416,7 +444,10 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
             consumed.add(obj)
             MemoryChange(
                 MemoryFact(previous?.topic ?: topic, summary, quote, msg.speaker, msg.id, msg.time,
-                    proposal = proposal, question = question, support = supportIds.size, supportIds = supportIds),
+                    proposal = proposal, question = question, support = supportIds.size, supportIds = supportIds,
+                    evidenceSources = FactEvidence.bounded(supportIds.mapNotNull { id -> byId[id]?.let {
+                        FactEvidenceSource.from(it).copy(quote = if (id == msg.id) quote else it.text.take(160))
+                    } })),
                 remove = op == "forget",
             )
         }

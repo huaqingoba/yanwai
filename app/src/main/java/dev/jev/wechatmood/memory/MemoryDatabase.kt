@@ -13,6 +13,17 @@ internal interface MemorySqlConnection : Closeable {
 }
 
 internal object MemorySql {
+    const val VERSION = 2
+    val upgradeTo2 = listOf(
+        "ALTER TABLE fact ADD COLUMN important INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE fact ADD COLUMN longTerm INTEGER",
+    )
+
+    fun upgrade(oldVersion: Int, newVersion: Int): List<String> {
+        require(oldVersion in 1..VERSION && newVersion in oldVersion..VERSION)
+        return if (oldVersion < 2 && newVersion >= 2) upgradeTo2 else emptyList()
+    }
+
     val create = listOf(
         """CREATE TABLE IF NOT EXISTS contact (
             talkerHash TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, alias TEXT NOT NULL,
@@ -24,7 +35,8 @@ internal object MemorySql {
             contact TEXT NOT NULL REFERENCES contact(talkerHash) ON DELETE CASCADE,
             factKey TEXT NOT NULL, topic TEXT NOT NULL, text TEXT NOT NULL, manual INTEGER NOT NULL,
             time INTEGER NOT NULL, messageId INTEGER NOT NULL, support INTEGER NOT NULL,
-            payload TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(contact, factKey))""",
+            payload TEXT NOT NULL, position INTEGER NOT NULL, important INTEGER NOT NULL DEFAULT 0,
+            longTerm INTEGER, PRIMARY KEY(contact, factKey))""",
         "CREATE INDEX IF NOT EXISTS fact_contact_time ON fact(contact, time)",
         "CREATE INDEX IF NOT EXISTS fact_contact_topic ON fact(contact, topic)",
         // talkerHash's primary-key index is the required unique contact(talkerHash) index.
@@ -56,7 +68,7 @@ internal object MemorySql {
 }
 
 /** Only the module process opens this file; host processes keep using the Provider channels. */
-internal class MemoryDatabase(context: Context) : SQLiteOpenHelper(context, FILE, null, 1) {
+internal class MemoryDatabase(context: Context) : SQLiteOpenHelper(context, FILE, null, MemorySql.VERSION) {
     init { setWriteAheadLoggingEnabled(true) }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -65,7 +77,7 @@ internal class MemoryDatabase(context: Context) : SQLiteOpenHelper(context, FILE
 
     override fun onCreate(db: SQLiteDatabase) { MemorySql.create.forEach(db::execSQL) }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Unsupported memory database upgrade: $oldVersion -> $newVersion")
+        MemorySql.upgrade(oldVersion, newVersion).forEach(db::execSQL)
     }
 
     fun store(): SqliteMemoryStore {

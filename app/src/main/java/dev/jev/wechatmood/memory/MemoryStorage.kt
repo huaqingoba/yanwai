@@ -394,6 +394,15 @@ object MemoryStorage {
                     save(ctx, key, storeBook(row, book))
                     putBoolean("saved", true)
                 }
+                "memory_fact_add" -> {
+                    val book = book(row)
+                    val fact = ManualProfileFact.add(book, requireNotNull(args.getString("entryId")),
+                        requireNotNull(args.getString("topic")), requireNotNull(args.getString("text")),
+                        args.getBoolean("important"), args.getBoolean("longTerm"))
+                    save(ctx, key, storeBook(row, book))
+                    putString("fact", fact.json().toString())
+                    putBoolean("saved", true)
+                }
                 "memory_profile_review" -> {
                     val candidate = UnconfirmedProfileFact.read(JSONObject(requireNotNull(args.getString("candidate"))))
                     val decision = requireNotNull(args.getString("decision"))

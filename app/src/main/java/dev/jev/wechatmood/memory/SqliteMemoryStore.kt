@@ -147,8 +147,10 @@ internal class SqliteMemoryStore(private val db: MemorySqlConnection) : Closeabl
             val factKey = factKeys[position]
             val raw = payload.toString()
             if (oldFacts.remove(factKey) != (raw to position)) db.execute("""INSERT OR REPLACE INTO fact(
-                contact, factKey, topic, text, manual, time, messageId, support, payload, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                listOf(key, factKey, fact.topic, fact.text, if (fact.manual) 1 else 0, fact.time, fact.messageId, fact.support, raw, position))
+                contact, factKey, topic, text, manual, time, messageId, support, payload, position, important, longTerm)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                listOf(key, factKey, fact.topic, fact.text, if (fact.manual) 1 else 0, fact.time, fact.messageId, fact.support, raw, position,
+                    if (fact.important) 1 else 0, fact.longTerm?.let { if (it) 1 else 0 }))
         }
         oldFacts.keys.forEach { db.execute("DELETE FROM fact WHERE contact = ? AND factKey = ?", listOf(key, it)) }
 

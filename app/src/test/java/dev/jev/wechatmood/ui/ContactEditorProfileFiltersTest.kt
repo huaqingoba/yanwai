@@ -52,5 +52,9 @@ class ContactEditorProfileFiltersTest {
         assertTrue(profile.contains("editor.button(\"忽略\""))
         assertTrue(profile.contains("filterProfileFacts"))
         assertTrue(profile.contains("profileFactGroups"))
+        assertTrue(profile.contains("editor.button(\"新增事实\")"))
+        assertTrue(profile.contains("取消置顶"))
+        assertTrue(profile.contains("important.isChecked"))
+        assertTrue(profile.contains("longTerm.isChecked"))
     }
 }

@@ -13,14 +13,27 @@ import java.time.format.DateTimeFormatter
 
 internal fun ProfileFactEvidence.description(): String = buildString {
     append(topic)
+    val manualEntry = evidenceType == "用户手动录入"
+    if (evidenceType.isNotBlank()) append("\n证据类型：").append(evidenceType)
+    if (supportCount > 0) append("\n出现情况：").append(if (supportCount == 1) "单次表达" else "多次提及")
+        .append("（整理记录的支持数：").append(supportCount).append("；不代表概率或置信度）")
     if (reason.isNotBlank()) append("\n待确认原因：").append(reason)
-    if (sources.isEmpty()) append("\n原文未保存")
+    val sourceEvidence = sources.filter { it.id in evidenceIds }
+    val datedTimes = sourceEvidence.map { it.time }.filter { it > 0 }.sorted()
+    val dateCoverageIncomplete = datedTimes.size < evidenceIds.size ||
+        (supportCount > 0 && supportCount > evidenceIds.size)
+    if (datedTimes.isEmpty()) append("\n来源日期范围：缺失")
+    else if (dateCoverageIncomplete) {
+        append("\n已记录来源日期范围：").append(formatDate(datedTimes.first())).append(" → ")
+            .append(formatDate(datedTimes.last())).append("（支持来源日期不完整）")
+    } else append("\n首见 → 末见：").append(formatDate(datedTimes.first())).append(" → ").append(formatDate(datedTimes.last()))
+    if (sources.isEmpty()) append(if (manualEntry) "\n聊天来源缺失（用户手动录入）" else "\n聊天原文及来源缺失")
     val format = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault())
     for (source in sources) {
         append("\n\n消息 ").append(source.id)
         append("\n说话人：").append(source.speaker.ifBlank { "未知" })
         append("\n时间：").append(if (source.time > 0) format.format(Instant.ofEpochMilli(source.time)) else "未知")
-        if (source.text == null) append("\n原文未保存")
+        if (source.text == null) append("\n原聊天记录不可读取")
         else {
             append(if (source.voice) "\n语音转写：\n" else "\n消息原文：\n").append(source.text)
             if (!source.complete) append("\n（原文未完整保存）")
@@ -28,6 +41,9 @@ internal fun ProfileFactEvidence.description(): String = buildString {
         if (source.quote.isNotBlank()) append("\n已保存的引用：\n").append(source.quote)
     }
 }
+
+private fun formatDate(time: Long): String = if (time <= 0) "未知日期" else
+    DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(time))
 
 internal suspend fun ProfileFactEvidence.loadOriginals(read: suspend (Long) -> MemoryMessage?,
     update: (ProfileFactEvidence) -> Unit = {}): ProfileFactEvidence {

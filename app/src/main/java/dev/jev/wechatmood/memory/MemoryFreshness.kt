@@ -64,7 +64,7 @@ internal object MemoryFreshness {
 
     /** Null means that this category has no automatic expiry. */
     fun ttlDays(fact: MemoryFact): Int? {
-        if (fact.manual || fact.validUntil == Long.MAX_VALUE) return null
+        if (fact.isLongTerm) return null
         val topic = fact.topic.trim()
         val text = fact.text.trim()
         if (permanentTopics.any(topic::contains)) return null
@@ -79,8 +79,9 @@ internal object MemoryFreshness {
         val evidenceAt = maxOf(fact.time, review?.evidenceAt ?: 0)
         val ageDays = if (evidenceAt <= 0 || now <= evidenceAt) 0 else (now - evidenceAt) / DAY_MS
         fun detail(label: String) = listOf(label, reviewLabel(fact)).filter { it.isNotBlank() }.joinToString("\n")
-        if (fact.manual || fact.validUntil == Long.MAX_VALUE) {
-            return FactFreshnessInfo(FactFreshness.CONFIRMED, null, ageDays, detail("仍有效 · 用户确认"))
+        if (fact.isLongTerm) {
+            return FactFreshnessInfo(FactFreshness.CONFIRMED, null, ageDays,
+                detail(if (fact.longTerm == true) "长期有效 · 用户设置" else "仍有效 · 用户确认"))
         }
         val ttl = ttlDays(fact)
         if (review?.state == FactReviewState.STALE || review?.state == FactReviewState.ARCHIVED) {

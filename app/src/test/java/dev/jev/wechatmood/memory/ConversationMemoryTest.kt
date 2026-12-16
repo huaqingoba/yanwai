@@ -46,6 +46,19 @@ class ConversationMemoryTest {
         val decorated = next.decorate(LlmEmotionProtocol.payload(AnalysisInput(later.text, "friend"), config))
         val state = JSONObject(decorated.getJSONArray("messages").getJSONObject(1).getString("content"))
         assertEquals("现居杭州", state.getJSONArray("contact_memory").getJSONObject(0).getString("text"))
+        assertFalse(state.getJSONArray("contact_memory").getJSONObject(0).getBoolean("important"))
+    }
+
+    @Test fun importantIsExposedAsDataWithoutChangingTheOrderingOfFacts() {
+        val important = fact.copy(important = true)
+        val normal = fact.copy(topic = "昵称", messageId = 9)
+        val turn = MemoryTurn(listOf(important, normal), emptyList())
+        val context = JSONObject(turn.contextPrefixJson().toString()).getJSONArray("contact_memory")
+
+        assertEquals("居住地", context.getJSONObject(0).getString("topic"))
+        assertTrue(context.getJSONObject(0).getBoolean("important"))
+        assertEquals("昵称", context.getJSONObject(1).getString("topic"))
+        assertFalse(context.getJSONObject(1).getBoolean("important"))
     }
 
     @Test fun relevantPrioritizesMatchedFactsAndStillIncludesImportantRecentProfile() {
