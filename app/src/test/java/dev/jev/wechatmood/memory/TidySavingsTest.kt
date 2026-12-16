@@ -190,14 +190,16 @@ class TidySavingsTest {
             assertTrue((0 until parts.length()).sumOf { parts.getJSONObject(it).getString("content").length } <= 60_000)
             sent += request.messages.map { it.id }
             val last = request.messages.last()
-            val change = MemoryChange(MemoryFact("城市", "记录${last.id}", last.text, last.speaker, last.id, last.time))
+            val change = MemoryChange(MemoryFact("城市", "长期居住杭州", last.text, last.speaker, last.id, last.time,
+                relation = FactRelation.REINFORCEMENT))
             work.finishProfile(row, request, BatchInsights(listOf(change), ""), 100_000, false)
         }
         assertEquals(rows.map { it.sent.id }, sent)
         assertNull(FullTidy.read(row, profile))
         assertEquals("已完成 ${estimate.windows.size}/${estimate.windows.size} 批", row.getJSONObject(profile.resultField).getString("message"))
         val reopened = JSONObject(row.toString())
-        assertEquals(18_342L, MemoryStorage.book(reopened).facts.values.single().messageId)
+        assertEquals(20L, MemoryStorage.book(reopened).facts.values.single().messageId)
+        assertEquals(18_342L, MemoryStorage.book(reopened).facts.values.single().time)
         val processed = MemoryStorage.processed(reopened, profile)
         assertEquals(18_342, processed.count)
         assertFalse(processed.lowerBound)

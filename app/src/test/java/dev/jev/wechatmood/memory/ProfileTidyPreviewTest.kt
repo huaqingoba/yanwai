@@ -137,17 +137,19 @@ class ProfileTidyPreviewTest {
         val updated = fact(9, "工作")
         MemoryStorage.storeBook(row, MemoryBook(mutableMapOf(old.key to old, removed.key to removed, updated.key to updated)))
         ProfileTidyPreview.begin(row, enabled = true)
-        finish(row, listOf(MemoryChange(fact(11, old.topic)), MemoryChange(removed.copy(messageId = 11, time = 11_000), true),
-            MemoryChange(updated.copy(text = "已经入职", messageId = 11, time = 11_000))))
+        finish(row, listOf(MemoryChange(fact(11, old.topic).copy(relation = FactRelation.CONTRADICTION)),
+            MemoryChange(removed.copy(messageId = 11, time = 11_000, relation = FactRelation.ENDED), true),
+            MemoryChange(updated.copy(text = "已经入职", messageId = 11, time = 11_000, relation = FactRelation.STATE_UPDATE))))
         ProfileTidyPreview.finish(row)
         val preview = requireNotNull(ProfileTidyPreview.result(row))
-        assertEquals("新增 0 条 / 更新 1 条 / 删除 1 条", preview.summary)
+        assertEquals("新增 0 条 / 更新 2 条 / 删除 0 条", preview.summary)
         val pending = preview.entries.single { it.pending }
         assertEquals(old, pending.before)
         assertEquals("现居城市11", pending.after?.text)
         val reopened = JSONObject(row.toString())
         ProfileTidyPreview.confirm(row, preview.id, emptySet())
         assertEquals(old, MemoryStorage.book(row).facts[old.key])
+        assertEquals(FactFreshness.ARCHIVED, MemoryFreshness.info(MemoryStorage.book(row).facts.getValue(removed.key), 200_000).state)
         ProfileTidyPreview.confirm(reopened, preview.id, setOf(old.key))
         assertEquals("现居城市11", MemoryStorage.book(reopened).facts[old.key]?.text)
         assertTrue(requireNotNull(MemoryStorage.book(reopened).facts[old.key]).manual)
@@ -210,5 +212,33 @@ class ProfileTidyPreviewTest {
         assertEquals(10L, row.getLong("processedUpTo"))
         ProfileTidyPreview.discard(row, preview.id)
         assertTrue(runCatching { ProfileTidyPreview.confirm(row, preview.id, emptySet()) }.isFailure)
+    }
+
+    @Test fun compositeFactIsArchivedOnlyWhenTheCompleteSplitPreviewIsConfirmed() {
+        val row = document()
+        val original = MemoryStorage.book(row).facts.values.single()
+            .copy(factId = "legacy-composite", text = "喜欢甜水果，近期在减肥")
+        MemoryStorage.storeBook(row, MemoryBook(mutableMapOf(original.key to original)))
+        ProfileTidyPreview.begin(row, enabled = true)
+        val draft = ProfileTidyPreview.working(row)
+        val first = fact(11, "水果偏好").copy(text = "喜欢甜水果", factId = "fruit-preference",
+            validity = FactValidity.PREFERENCE, splitFrom = original.identity, splitCount = 2)
+        val second = fact(11, "近期计划").copy(text = "近期在减肥", factId = "weight-plan",
+            validity = FactValidity.PLAN, splitFrom = original.identity, splitCount = 2)
+        val staged = MemoryBook(mutableMapOf(original.key to original, first.key to first, second.key to second),
+            processed = MemoryStorage.book(draft).processed,
+            splits = mutableMapOf(original.key to setOf(first.key, second.key)))
+        MemoryStorage.storeBook(draft, staged)
+        ProfileTidyPreview.saveWorking(row, draft)
+        ProfileTidyPreview.finish(row)
+        val preview = requireNotNull(ProfileTidyPreview.result(row))
+        assertTrue(preview.entries.any { it.splitTargets.size == 2 })
+        assertEquals("喜欢甜水果，近期在减肥", MemoryStorage.book(row).facts.getValue(original.key).text)
+        ProfileTidyPreview.confirm(row, preview.id, emptySet())
+        val published = MemoryStorage.book(row)
+        assertEquals("喜欢甜水果，近期在减肥", published.facts.getValue(original.key).text)
+        assertEquals(FactFreshness.ARCHIVED, MemoryFreshness.info(published.facts.getValue(original.key), 200_000).state)
+        assertEquals(FactValidity.PREFERENCE, published.facts.getValue(first.key).validity)
+        assertEquals(FactValidity.PLAN, published.facts.getValue(second.key).validity)
     }
 }

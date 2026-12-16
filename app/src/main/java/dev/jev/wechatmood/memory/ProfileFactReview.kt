@@ -65,12 +65,15 @@ internal object ProfileFactReview {
                 (it.speaker.startsWith("群成员 · ") && !it.speaker.endsWith("未知")) }
                 ?: references.firstOrNull { it.text != null } ?: references.firstOrNull()
             val sourceId = source?.id ?: expected.sourceIds.firstOrNull { it > 0 } ?: 0
+            val now = System.currentTimeMillis()
             MemoryFact(topic, text, source?.text.orEmpty().take(160), source?.speaker?.ifBlank { "未知" } ?: "未知",
                 sourceId, source?.time ?: 0, manual = true,
                 // Keep the number of distinct candidate references as the evidence strength;
                 // the manual flag records that the user, rather than the batch, published it.
                 support = expected.sourceIds.count { it > 0 }.coerceAtLeast(1),
-                supportIds = expected.sourceIds.filter { it > 0 }.toSet()).also {
+                supportIds = expected.sourceIds.filter { it > 0 }.toSet(),
+                validity = FactValidity.fromModel(expected.validity) ?: FactValidity.DEFAULT,
+                versions = emptyList()).let { it.copy(versions = listOf(it.version(now))) }.also {
                 check(it.key !in book.facts) { "这个主题已有档案，请编辑现有条目或忽略候选" }
             }
         } else null

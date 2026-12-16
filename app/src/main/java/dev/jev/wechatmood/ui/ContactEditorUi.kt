@@ -342,6 +342,30 @@ internal class ContactEditorUi(
             actions.addView(editor.button("查看依据") {
                 editor.showEvidence("查看依据") { evidence(fact = row.fact) }
             })
+            val history = row.fact.historyWithCurrent()
+            if (history.size > 1) actions.addView(editor.button("版本 ${history.size}") {
+                val previous = history.dropLast(1).asReversed().filterNot {
+                    it.text == row.fact.text && it.messageId == row.fact.messageId && it.time == row.fact.time
+                }
+                AppDialog.builder(editor.context).setTitle("选择要恢复的历史版本")
+                    .setItems(previous.map { "${MemoryFreshness.dateLabel(it.time)} · ${it.text}" }.toTypedArray()) { _, index ->
+                        val version = previous[index]
+                        editor.confirm("恢复这个历史版本？", "${topic}：${version.text}", "恢复") {
+                            editor.write({
+                                val result = request("memory_fact_restore", Bundle().apply {
+                                    putString("expected", row.fact.json().toString())
+                                    putString("versionId", version.id)
+                                })
+                                MemoryFact.read(JSONObject(requireNotNull(result.getString("fact"))))
+                            }) { restored ->
+                                row.fact = restored
+                                row.input.setText(restored.text)
+                                toast("已恢复历史版本")
+                                editor.dismiss()
+                            }
+                        }
+                    }.show()
+            })
             if (freshness.requiresConfirmation) actions.addView(editor.button("仍有效") {
                 editor.confirm("确认这条档案仍有效？", "$topic：${row.fact.text}", "仍有效") {
                     editor.write({

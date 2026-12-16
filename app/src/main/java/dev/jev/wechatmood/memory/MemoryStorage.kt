@@ -419,6 +419,17 @@ object MemoryStorage {
                     putString("fact", kept.json().toString())
                     putBoolean("saved", true)
                 }
+                "memory_fact_restore" -> {
+                    val expected = MemoryFact.read(JSONObject(requireNotNull(args.getString("expected"))))
+                    val versionId = requireNotNull(args.getString("versionId"))
+                    val book = book(row)
+                    val restored = checkNotNull(book.restoreVersion(expected, versionId)) {
+                        "这条档案或历史版本已变化，请重新查看"
+                    }
+                    save(ctx, key, storeBook(row, book))
+                    putString("fact", restored.json().toString())
+                    putBoolean("saved", true)
+                }
                 else -> error("未知的编辑操作")
             }
         }

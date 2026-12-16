@@ -47,7 +47,7 @@ internal class SqliteMemoryStore(private val db: MemorySqlConnection) : Closeabl
 
     fun migrate(legacy: () -> Map<String, String>, dirty: Set<String>, now: Long, global: Long): MemoryMigrationState = db.transaction {
         val imported = meta("imported_at")?.toLong()
-        if (imported == null || dirty.isNotEmpty()) {
+        val state = if (imported == null || dirty.isNotEmpty()) {
             // Import all-or-nothing. The completion marker commits with the last contact.
             val rows = legacy()
             val selected = if (imported == null) rows else rows.filterKeys { it in dirty }
@@ -56,6 +56,14 @@ internal class SqliteMemoryStore(private val db: MemorySqlConnection) : Closeabl
             putMeta("backup_cleaned", "0")
             MemoryMigrationState(now, false)
         } else MemoryMigrationState(imported, meta("backup_cleaned") == "1")
+        migrateFactSemantics()
+        state
+    }
+
+    /** Record the additive fact payload contract atomically; old facts derive metadata on read. */
+    private fun migrateFactSemantics() {
+        if ((meta("fact_semantics")?.toIntOrNull() ?: 0) >= FACT_SEMANTICS_VERSION) return
+        putMeta("fact_semantics", FACT_SEMANTICS_VERSION.toString())
     }
 
     fun markBackupCleaned() = db.transaction { putMeta("backup_cleaned", "1") }
@@ -182,4 +190,6 @@ internal class SqliteMemoryStore(private val db: MemorySqlConnection) : Closeabl
     }
 
     override fun close() = db.close()
+
+    private companion object { const val FACT_SEMANTICS_VERSION = 2 }
 }

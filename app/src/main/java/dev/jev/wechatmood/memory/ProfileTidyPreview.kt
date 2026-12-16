@@ -5,13 +5,15 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal data class TidyDiffEntry(val key: String, val before: MemoryFact?, val after: MemoryFact?,
-    val pending: Boolean = false) {
+    val pending: Boolean = false, val splitTargets: List<String> = emptyList()) {
     val topic get() = requireNotNull(after ?: before).topic
     fun json() = JSONObject().put("key", key).put("before", before?.json() ?: JSONObject.NULL)
         .put("after", after?.json() ?: JSONObject.NULL).put("pending", pending)
+        .put("splitTargets", JSONArray(splitTargets))
     companion object {
         fun read(row: JSONObject) = TidyDiffEntry(row.getString("key"), row.optJSONObject("before")?.let(MemoryFact::read),
-            row.optJSONObject("after")?.let(MemoryFact::read), row.optBoolean("pending"))
+            row.optJSONObject("after")?.let(MemoryFact::read), row.optBoolean("pending"),
+            row.optJSONArray("splitTargets")?.let { values -> (0 until values.length()).map { values.getString(it) } }.orEmpty())
     }
 }
 
@@ -113,6 +115,14 @@ internal object ProfileTidyPreview {
             if (old == new) null else TidyDiffEntry(key, old, new)
         } + book.pending.mapNotNull { (key, change) ->
             book.facts[key]?.let { TidyDiffEntry(key, it, change.fact.takeUnless { change.remove }, pending = true) }
+        } + book.splits.mapNotNull { (sourceKey, targets) ->
+            val source = book.facts[sourceKey] ?: return@mapNotNull null
+            val pieces = targets.mapNotNull(book.facts::get)
+            if (pieces.size != targets.size || pieces.size < 2 || pieces.any { it.splitCount != targets.size || it.splitFrom != source.identity })
+                return@mapNotNull null
+            val original = before[sourceKey] ?: source
+            TidyDiffEntry(sourceKey, original, source.copy(relation = FactRelation.ENDED),
+                splitTargets = pieces.map { "${it.topic}：${it.text}" })
         }
         val progress = TidyProgress.read(state, track)
         val failure = if (progress?.phase == TidyPhase.FAILED) progress.message(track).replace("已完成批次已保留", "已完成部分等待确认") else
@@ -131,10 +141,11 @@ internal object ProfileTidyPreview {
         val book = MemoryStorage.book(result)
         check(book.pending.keys.containsAll(acceptedPending)) { "待确认条目已变化，请重新查看" }
         val before = book.facts.toMap()
+        book.confirmSplits(System.currentTimeMillis())
         for (key in acceptedPending) {
             val change = book.pending.remove(key) ?: continue
             if (book.facts[key]?.manual == true) continue
-            if (change.remove) book.forget(key) else book.facts[key] = change.fact.copy(manual = true)
+            if (change.remove) book.forget(key) else book.acceptPending(change, System.currentTimeMillis())
         }
         // Unchecked contradictions retain the established conclusion and are not silently applied later.
         book.pending.clear()
