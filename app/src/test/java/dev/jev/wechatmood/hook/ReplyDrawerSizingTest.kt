@@ -7,29 +7,29 @@ import org.junit.Test
 import java.io.File
 
 class ReplyDrawerSizingTest {
-    @Test fun `four readable selectors require 504dp before using a single row`() {
-        assertEquals(2, ReplyDrawerSizing.columns(320f, 1f))
-        assertEquals(2, ReplyDrawerSizing.columns(360f, 1f))
-        assertEquals(2, ReplyDrawerSizing.columns(503f, 1f))
-        assertEquals(1, ReplyDrawerSizing.columns(504f, 1f))
-        assertEquals(1, ReplyDrawerSizing.columns(600f, 1f))
+    @Test fun `three compact home selectors fit a row on phone widths and degrade on narrow panels`() {
+        assertEquals(3, ReplyDrawerSizing.columns(320f, 1f))
+        assertEquals(3, ReplyDrawerSizing.columns(360f, 1f))
+        assertEquals(3, ReplyDrawerSizing.columns(292f, 1f))
+        assertEquals(2, ReplyDrawerSizing.columns(291f, 1f))
+        assertEquals(2, ReplyDrawerSizing.columns(192f, 1f))
+        assertEquals(1, ReplyDrawerSizing.columns(191f, 1f))
     }
 
     @Test fun `large fonts reserve readable width for each selector`() {
         assertEquals(2, ReplyDrawerSizing.columns(320f, 1.5f))
         assertEquals(2, ReplyDrawerSizing.columns(360f, 1.5f))
-        assertEquals(2, ReplyDrawerSizing.columns(600f, 1.5f))
-        assertEquals(1, ReplyDrawerSizing.columns(744f, 1.5f))
+        assertEquals(3, ReplyDrawerSizing.columns(430f, 1.5f))
+        assertEquals(1, ReplyDrawerSizing.columns(150f, 1.5f))
     }
 
-    @Test fun `narrow rows pair identity with history and effort with variants`() {
+    @Test fun `the three home selectors stay together when possible and wrap at narrow widths`() {
         val selectors = ReplyDrawerSizing.Selector.entries
-        for (width in listOf(320f, 360f)) {
-            for (scale in listOf(1f, 1.5f)) {
-                assertEquals(listOf(selectors.take(2), selectors.drop(2)), ReplyDrawerSizing.selectorRows(width, scale))
-            }
-        }
-        assertEquals(listOf(selectors), ReplyDrawerSizing.selectorRows(600f, 1f))
+        assertEquals(listOf(selectors), ReplyDrawerSizing.selectorRows(320f, 1f))
+        assertEquals(listOf(selectors), ReplyDrawerSizing.selectorRows(360f, 1f))
+        assertEquals(listOf(selectors.take(2), selectors.drop(2)), ReplyDrawerSizing.selectorRows(280f, 1f))
+        assertEquals(selectors.map(::listOf), ReplyDrawerSizing.selectorRows(100f, 1f))
+        assertEquals(listOf(selectors), ReplyDrawerSizing.selectorRows(430f, 1.5f))
     }
 
     @Test fun `content height excludes runtime status and navigation insets`() {
@@ -129,9 +129,9 @@ class ReplyDrawerSizingTest {
         assertTrue(body.contains("else View.MeasureSpec.AT_MOST"))
         assertTrue(body.contains("View.MeasureSpec.makeMeasureSpec(limit, mode)"))
         assertTrue(view.contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))"))
-        assertTrue(view.contains("home.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
+        assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))"))
         assertTrue(view.contains("addView(region, LinearLayout.LayoutParams(-1, -2, 1f)"))
-        assertEquals(2, Regex("isFillViewport = false").findAll(view).count())
+        assertEquals(3, Regex("isFillViewport = false").findAll(view).count())
         assertTrue(view.contains("val safeBottom = contentPaddingBottom + bottom"))
         assertTrue(source("ReplyPageHost").contains("addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))"))
     }
@@ -146,6 +146,92 @@ class ReplyDrawerSizingTest {
         assertTrue(hostShow.indexOf("navigation.open(page)") in 0 until hostShow.indexOf("beforeDisplay()"))
         assertTrue(hostShow.indexOf("beforeDisplay()") in 0 until hostShow.indexOf("display(page)"))
         assertFalse(hostShow.contains("post") || hostShow.contains("removeView"))
+    }
+
+    @Test fun `home swipe navigation starts on page one and switches both ways`() {
+        val navigation = ReplyHomePageNavigation()
+        assertEquals(ReplyHomePage.MAIN, navigation.current)
+        assertEquals(ReplyHomePage.MAIN, navigation.pageAt(0, 360))
+        assertEquals(ReplyHomePage.TOOLS, navigation.pageForSwipe(-14f))
+        navigation.show(ReplyHomePage.TOOLS)
+        assertEquals(ReplyHomePage.TOOLS, navigation.current)
+        assertEquals(ReplyHomePage.TOOLS, navigation.pageAt(200, 360))
+        assertEquals(ReplyHomePage.MAIN, navigation.pageForSwipe(14f))
+        navigation.show(ReplyHomePage.MAIN)
+        assertEquals(ReplyHomePage.MAIN, navigation.current)
+        assertEquals(ReplyHomePage.MAIN, ReplyHomePageNavigation().current)
+    }
+
+    @Test fun `home placements contain each function once and keep requested controls on their page`() {
+        assertTrue(ReplyHomeControlPlacement.main.intersect(ReplyHomeControlPlacement.tools).isEmpty())
+        assertEquals(ReplyHomeControlPlacement.all,
+            ReplyHomeControlPlacement.main + ReplyHomeControlPlacement.tools)
+        assertTrue(ReplyHomeControlPlacement.main.containsAll(setOf(ReplyHomeControl.IDENTITY,
+            ReplyHomeControl.THINKING, ReplyHomeControl.HISTORY, ReplyHomeControl.ROLE_BACKGROUND,
+            ReplyHomeControl.INSTRUCTION, ReplyHomeControl.SAVE_ROLE, ReplyHomeControl.GENERATE_REPLY,
+            ReplyHomeControl.FIND_TOPIC)))
+        assertTrue(ReplyHomeControlPlacement.tools.containsAll(setOf(ReplyHomeControl.SEARCH,
+            ReplyHomeControl.MEMORY_TIMELINE, ReplyHomeControl.KNOWLEDGE, ReplyHomeControl.VARIANTS,
+            ReplyHomeControl.PHRASE_LIBRARY, ReplyHomeControl.SAVE_PHRASE)))
+
+        val view = source("ReplyDrawerView")
+        val selectors = view.substringAfter("val selectors =").substringBefore("val selectorGrid =")
+        assertTrue(selectors.contains("listOf(rolePicker, effortButton, historyPicker)"))
+        val toolsPage = view.substringAfter("toolsResults.addView(toolSection(\"找聊天内容\")")
+            .substringBefore("scroll.addView(results)")
+        for (control in listOf("conversationSearch", "memoryTimeline", "knowledgePicker", "variantButton", "phraseActions", "groupRolesEntry")) {
+            assertTrue("$control belongs on the tools page", toolsPage.contains("toolsResults.addView($control"))
+            assertEquals("$control occurs once on the tools page", 1,
+                Regex("toolsResults\\.addView\\($control(?:[,\\)])").findAll(toolsPage).count())
+        }
+        for (control in listOf("conversationSearch", "memoryTimeline", "knowledgePicker", "variantButton", "phraseActions", "groupRolesEntry")) {
+            assertFalse("$control must not also appear on the main page", view.contains("results.addView($control"))
+        }
+        for (control in listOf("rolePicker", "effortButton", "historyPicker")) {
+            assertEquals("$control occurs once in the main selector grid", 1, Regex("listOf\\(rolePicker, effortButton, historyPicker\\)").findAll(selectors).count())
+        }
+        assertTrue(view.contains("listOf(roleToggle, instructionToggle)"))
+        assertTrue(view.contains("listOf(saveIdentityButton, generateButton, topicButton)"))
+        assertTrue(view.contains("buttonRow(phraseLibraryButton, savePhraseButton, height = 48, padding = 4)"))
+        assertTrue(view.contains("mainPageContainer.addView(progress,"))
+        assertTrue(view.contains("mainPageContainer.addView(footerActions,"))
+        assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))"))
+        assertTrue(view.contains("toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -1))"))
+        assertTrue(view.contains("mainPageTab.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }"))
+        assertTrue(view.contains("toolsPageTab.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }"))
+    }
+
+    @Test fun `three main selectors share one weighted row on a standard panel`() {
+        val selectors = ReplyDrawerSizing.selectorRows(360f, 1f).single()
+        assertEquals(listOf(ReplyDrawerSizing.Selector.IDENTITY, ReplyDrawerSizing.Selector.EFFORT,
+            ReplyDrawerSizing.Selector.HISTORY), selectors)
+        val view = source("ReplyDrawerView")
+        val grid = view.substringAfter("val selectorGrid =").substringBefore("init { results.addView(selectorGrid")
+        assertTrue(grid.contains("widthDp, resources.configuration.fontScale"))
+        assertTrue(grid.contains("buttonRow(*row.map { selectors[it.ordinal] }.toTypedArray()"))
+        val row = view.substringAfter("private fun buttonRow(").substringBefore("fun roleLabel()")
+        assertTrue(row.contains("LinearLayout.LayoutParams(0, dp(height), 1f)"))
+        val pager = source("ReplyHomePager")
+        assertTrue(pager.contains("abs(distance) >= dp(14)"))
+        assertTrue(pager.contains("override fun onInterceptTouchEvent(event: MotionEvent): Boolean"))
+        assertTrue(pager.contains("if (event.actionMasked == MotionEvent.ACTION_DOWN) downX = event.x"))
+    }
+
+    @Test fun `both WeChat entry paths open the same drawer and the tool callbacks remain connected`() {
+        val host = source("ReplyHostUi")
+        val menu = source("HostUi")
+        val row = source("ReplyPlusRow")
+        val controller = source("ReplyDrawerController")
+        assertTrue(host.contains("private val plusEntry = ReplyPlusRow(activity, createAnalysisControl) { open() }"))
+        assertTrue(menu.contains("0 -> replyUi.open()"))
+        assertTrue(host.contains("private fun openResolved("))
+        assertTrue(host.contains("ReplyDrawerController(activity,"))
+        assertTrue(controller.contains("conversationSearch.setOnClickListener"))
+        assertTrue(controller.contains("memoryTimeline.setOnClickListener"))
+        assertTrue(controller.contains("knowledgePicker.button.setOnClickListener"))
+        assertTrue(controller.contains("phraseLibraryButton.setOnClickListener"))
+        assertTrue(controller.contains("savePhraseButton.setOnClickListener"))
+        assertTrue(row.contains("runCatching(open)"))
     }
 
     @Test fun `heading shrinks all entry labels before replacing close with an icon`() {
