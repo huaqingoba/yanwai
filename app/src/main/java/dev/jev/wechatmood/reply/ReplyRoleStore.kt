@@ -119,6 +119,25 @@ class ReplyRoleStore(private val db: AnalysisCacheDatabase, private val identiti
             requireNotNull(find(target))
         }
     }
+
+    /** Restore a portable role snapshot without treating its old revision as an edit token. */
+    fun restore(role: ReplyRole): ReplyRole = synchronized(identities) {
+        transaction {
+            if (role.fromContact) {
+                val key = ReplyContactKey(role.id.removePrefix("contact:"))
+                val identity = if (role.relationship == ReplyRelationship.OTHER)
+                    ReplyIdentitySetting(ReplyRelationship.OTHER, role.name)
+                else ReplyIdentitySetting(role.relationship)
+                identities.save(key, identity)
+                identities.saveBackground(key, role.background)
+            } else {
+                db.execute("INSERT OR REPLACE INTO reply_roles(role_id, payload) VALUES(?, ?)",
+                    listOf(role.id, role.encode(includeBackground = true)))
+            }
+            db.execute("UPDATE reply_role_revision SET revision = revision + 1 WHERE id = 1")
+            requireNotNull(find(role.id))
+        }
+    }
     /** Save the selected catalog record; a new custom role gets its own ID, never a contact-derived slot. */
     fun saveFromChat(key: ReplyContactKey, identity: ReplyIdentitySetting, text: String): AppliedReplyRole = synchronized(identities) {
         require(identity.relationship != ReplyRelationship.UNSPECIFIED)

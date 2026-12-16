@@ -134,6 +134,13 @@
                 <TextView style="@style/Yanwai.PageTitle" android:text="更多" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAllModels" style="@style/Yanwai.Button.Outline" android:text="模型配置" app:icon="@drawable/ic_settings" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openReports" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="关系报告" />
+                <TextView style="@style/Yanwai.Section" android:layout_marginTop="24dp" android:text="隐私中心" />
+                <TextView style="@style/Yanwai.Body" android:text="把角色、口吻、联系人档案和关系报告带到新设备。默认导出脱敏内容，API Key 只有在单独确认并设置备份密码后才会加入。" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/buttonExportPrivacy" style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:text="导出脱敏备份" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/buttonExportPrivacyEncrypted" style="@style/Yanwai.Button.Text" android:text="导出密码加密备份" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/buttonExportPrivacyKeys" style="@style/Yanwai.Button.Text" android:text="导出含 API Key 的加密备份" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/buttonImportPrivacy" style="@style/Yanwai.Button.Text" android:text="导入备份并预览" />
+                <TextView android:id="@+id/privacyBackupStatus" style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="备份文件由你负责保管；导入前会显示版本和覆盖范围。" android:accessibilityLiveRegion="polite" />
                 <TextView style="@style/Yanwai.Section" android:text="分析卡片显示" android:layout_marginTop="20dp" />
                 <TextView android:id="@+id/showIntent" style="@style/Yanwai.Body" android:text="意图解析、可能在意、情绪倾向三段固定显示。" />
                 <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="卡片也会显示情绪指标；分析失败时可点击卡片重试。" />

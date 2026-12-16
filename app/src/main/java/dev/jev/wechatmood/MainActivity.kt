@@ -12,6 +12,11 @@ import android.view.View
 import android.widget.Toast
 import android.widget.TextView
 import android.widget.SeekBar
+import android.widget.EditText
+import android.text.InputType
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.core.app.ActivityCompat
@@ -35,6 +40,10 @@ import dev.jev.wechatmood.core.ReplyEnvironment
 import dev.jev.wechatmood.core.SettingsProvider
 import dev.jev.wechatmood.databinding.ActivityMainBinding
 import dev.jev.wechatmood.reply.ReplyKnowledgeMode
+import dev.jev.wechatmood.privacy.PrivacyBackupCodec
+import dev.jev.wechatmood.privacy.PrivacyBackupManager
+import dev.jev.wechatmood.privacy.PrivacyExportOptions
+import dev.jev.wechatmood.privacy.PrivacyImportOptions
 import dev.jev.wechatmood.ui.ProbeState
 import dev.jev.wechatmood.ui.ReportListActivity
 import dev.jev.wechatmood.ui.SetupPresenter
@@ -80,6 +89,52 @@ class MainActivity : AppCompatActivity() {
     // No data class: accidental logging must not print a key. Drafts never cross channels.
     private class ApiDraft(val endpoint: String, val key: String, val model: String)
     private val drafts = mutableMapOf<JevProvider, ApiDraft>()
+    private var pendingPrivacyImport: String? = null
+    private val createPrivacyBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val raw = pendingPrivacyImport ?: return@registerForActivityResult
+        pendingPrivacyImport = null
+        uiScope.launch(Dispatchers.IO) {
+            runCatching {
+                contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8).use { writer ->
+                    checkNotNull(writer) { "无法写入备份文件" }
+                    writer.write(raw)
+                }
+            }.onSuccess {
+                withContext(Dispatchers.Main) { binding.privacyBackupStatus.text = "备份已导出。文件由你负责保管。" }
+            }.onFailure { error ->
+                withContext(Dispatchers.Main) { binding.privacyBackupStatus.text = "导出失败：${error.message.orEmpty()}" }
+            }
+        }
+    }
+    private val openPrivacyBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        uiScope.launch(Dispatchers.IO) {
+            val raw = runCatching {
+                contentResolver.openInputStream(uri)?.use(::readPrivacyBytes)
+                    ?.toString(StandardCharsets.UTF_8) ?: error("无法读取备份文件")
+            }
+            withContext(Dispatchers.Main) {
+                raw.onSuccess(::showPrivacyPreview).onFailure { error ->
+                    binding.privacyBackupStatus.text = "导入失败：${error.message.orEmpty()}"
+                }
+            }
+        }
+    }
+
+    private fun readPrivacyBytes(input: java.io.InputStream): ByteArray {
+        val result = ByteArrayOutputStream()
+        val buffer = ByteArray(32 * 1024)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= PrivacyBackupCodec.MAX_BYTES) { "备份文件过大" }
+            result.write(buffer, 0, count)
+        }
+        return result.toByteArray()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -208,6 +263,148 @@ class MainActivity : AppCompatActivity() {
         binding.buttonCopyLog.setOnClickListener { Diagnostics.copy(this) }
         binding.buttonExportLog.setOnClickListener { Diagnostics.export(this) }
         binding.buttonTestModel.setOnClickListener { testModel() }
+        binding.buttonExportPrivacy.setOnClickListener { exportPrivacy(includeKeys = false) }
+        binding.buttonExportPrivacyEncrypted.setOnClickListener { confirmEncryptedExport() }
+        binding.buttonExportPrivacyKeys.setOnClickListener { confirmKeyExport() }
+        binding.buttonImportPrivacy.setOnClickListener { openPrivacyBackup.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
+    }
+
+    private fun exportPrivacy(includeKeys: Boolean, password: String? = null, encryptWholeBackup: Boolean = false) {
+        uiScope.launch(Dispatchers.IO) {
+            runCatching { PrivacyBackupManager.export(this@MainActivity,
+                PrivacyExportOptions(includeApiKeys = includeKeys, password = password, encryptWholeBackup = encryptWholeBackup)) }
+                .onSuccess { raw ->
+                    withContext(Dispatchers.Main) {
+                        pendingPrivacyImport = raw
+                        createPrivacyBackup.launch("yanwai-privacy-${System.currentTimeMillis()}.json")
+                    }
+                }.onFailure { error ->
+                    withContext(Dispatchers.Main) { binding.privacyBackupStatus.text = "导出失败：${error.message.orEmpty()}" }
+                }
+        }
+    }
+
+    private fun confirmEncryptedExport() = requestBackupPassword(
+        title = "导出密码加密备份",
+        message = "整个备份文件会使用密码加密。请妥善保管文件和密码；本次不包含 API Key。",
+        includeKeys = false)
+
+    private fun confirmKeyExport() {
+        requestBackupPassword(
+            title = "导出 API Key？",
+            message = "只有单独确认后才会包含 API Key。密钥区会单独加密，整个备份文件也会加密。请妥善保管备份文件和密码。",
+            includeKeys = true)
+    }
+
+    private fun requestBackupPassword(title: String, message: String, includeKeys: Boolean) {
+        val input = EditText(this).apply {
+            hint = "备份密码（8–256 个字符）"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setView(input)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("继续导出", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                        val password = input.text.toString()
+                        if (password.length !in 8..PrivacyBackupCodec.MAX_PASSWORD_LENGTH) {
+                            input.error = "密码需为 8–256 个字符"
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        exportPrivacy(includeKeys = includeKeys, password = password, encryptWholeBackup = true)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun showPrivacyPreview(raw: String) {
+        val preview = runCatching { PrivacyBackupManager.preview(raw) }.getOrElse { error ->
+            binding.privacyBackupStatus.text = "备份无效：${error.message.orEmpty()}"
+            return
+        }
+        val sectionEntries = preview.sections.entries.toList()
+        val selectedSections = sectionEntries.map { it.key }.toMutableSet()
+        var selectedCredentials = false
+        val importEntries = sectionEntries.map { (section, count) -> "${section.label}（$count）" }.toMutableList()
+        val importChecks = BooleanArray(sectionEntries.size + if (preview.encryptedCredentials) 1 else 0) { true }
+        if (preview.encryptedCredentials) {
+            importEntries += "恢复 API Key（需单独勾选确认）"
+            importChecks[importChecks.lastIndex] = false
+        }
+        val keyLine = when {
+            preview.encryptedPayload -> "\n整个文件已加密"
+            preview.encryptedCredentials -> "\n密钥区单独加密"
+            else -> "\n不包含 API Key"
+        }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle("导入备份 · v${preview.version}")
+            .setMessage("选择要覆盖的范围。$keyLine\n\n请确认文件来自你本人并由你负责保管。")
+            .setMultiChoiceItems(importEntries.toTypedArray(), importChecks) { _, which, checked ->
+                    if (which < sectionEntries.size) {
+                        if (checked) selectedSections += sectionEntries[which].key else selectedSections -= sectionEntries[which].key
+                    } else selectedCredentials = checked
+                }
+            .setNegativeButton("取消", null)
+            .setPositiveButton("继续", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                        dialog.dismiss()
+                        val options = PrivacyImportOptions(sections = selectedSections.toSet(), includeApiKeys = selectedCredentials)
+                        if (preview.encryptedPayload || selectedCredentials) askImportPassword(raw, options)
+                        else restorePrivacy(raw, null, options)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun askImportPassword(raw: String, options: PrivacyImportOptions) {
+        val input = EditText(this).apply {
+            hint = "备份密码"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle("解锁 API Key")
+            .setMessage("文件的普通配置可以预览；输入备份密码后才会恢复 API Key。")
+            .setView(input)
+            .setNegativeButton("跳过 API Key") { _, _ ->
+                val withoutKeys = options.copy(includeApiKeys = false)
+                if (runCatching { PrivacyBackupManager.preview(raw).encryptedPayload }.getOrDefault(false)) {
+                    Toast.makeText(this, "此备份整体加密，仍需密码才能解锁其他内容。", Toast.LENGTH_SHORT).show()
+                    askImportPassword(raw, withoutKeys)
+                } else restorePrivacy(raw, null, withoutKeys)
+            }
+            .setPositiveButton("解锁并导入", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                        val password = input.text.toString()
+                        if (password.isBlank()) { input.error = "请输入备份密码"; return@setOnClickListener }
+                        dialog.dismiss()
+                        restorePrivacy(raw, password, options)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun restorePrivacy(raw: String, password: String?, options: PrivacyImportOptions) {
+        uiScope.launch(Dispatchers.IO) {
+            runCatching { PrivacyBackupManager.restore(this@MainActivity, raw, password, options) }
+                .onSuccess { result -> withContext(Dispatchers.Main) {
+                    binding.privacyBackupStatus.text = "已导入：配置 ${result.settings} 项、角色 ${result.roles} 个、档案 ${result.profiles} 个、报告 ${result.reports} 个、密钥 ${result.credentials} 个。"
+                }}
+                .onFailure { error -> withContext(Dispatchers.Main) {
+                    binding.privacyBackupStatus.text = "导入失败：${error.message.orEmpty()}"
+                }}
+        }
     }
 
     private fun save(key: String, value: Boolean) {

@@ -79,6 +79,15 @@ object MemoryStorage {
     }
     @Synchronized fun migrateIfNeeded(ctx: Context) { storage(ctx).migrateIfNeeded() }
     @Synchronized internal fun contactKeys(ctx: Context): List<String> = storage(ctx).keys()
+    /** Snapshot used by the portable privacy backup. Keys are opaque hashes, never filesystem paths. */
+    @Synchronized internal fun backupRows(ctx: Context): List<Pair<String, JSONObject>> =
+        contactKeys(ctx).mapNotNull { key -> row(ctx, key)?.let { key to JSONObject(it.toString()) } }
+
+    /** Restore one opaque contact document after the backup layer has validated its key. */
+    @Synchronized internal fun restoreRow(ctx: Context, key: String, value: JSONObject) {
+        require(key.matches(Regex("book\\.[0-9a-f]{64}"))) { "档案键无效" }
+        save(ctx, key, JSONObject(value.toString()))
+    }
     @Synchronized internal fun contactSummaries(ctx: Context, track: LearningTrack): List<MemoryContactSummary> =
         storage(ctx).summaries(track)
     internal fun since(ctx: Context): Long { migrateIfNeeded(ctx); return prefs(ctx).getLong(SINCE, 0) }
