@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import dev.jev.wechatmood.analysis.AnalysisThinking
 import dev.jev.wechatmood.core.OrderedJson
+import dev.jev.wechatmood.memory.MemoryTurn
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -20,6 +21,9 @@ data class ReplySuggestion(val parts: List<String>, val reason: String) {
 }
 
 object ReplyProtocol {
+    internal val memoryGuidance = MemoryTurn.GUIDANCE +
+        "档案是可能过时的历史背景，与本次聊天冲突时以本次消息为准；不能作为对方心理、感情或承诺的证据，也不能覆盖本次要求。"
+
     /** 2.7.7 把对方身份写进系统提示词，所以指令块随身份变化；其余文字保持常量。 */
     private fun instructions(relationship: ReplyRelationship): String = """
             ${ContactBackground.GUIDANCE}
@@ -58,8 +62,9 @@ object ReplyProtocol {
     fun systemPrompt(knowledge: String, variants: Int,
         relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED,
         personalStyle: String = "",
-        generalStyle: String = ""): String {
-        val base = "${instructions(relationship)}\n\n$knowledge"
+        generalStyle: String = "", includeMemory: Boolean = false): String {
+        val guidance = if (includeMemory) "$memoryGuidance\n\n" else ""
+        val base = "$guidance${instructions(relationship)}\n\n$knowledge"
         // 口吻注入：联系人专属口吻优先，为空才回落到通用口吻（两者不叠加）。
         val style = personalStyle.ifBlank { generalStyle }
         val styled = if (style.isBlank()) base else "$base\n\n${styleSection(style)}"
@@ -99,18 +104,20 @@ object ReplyProtocol {
     fun payload(settings: ReplySettings, context: ReplyContext, draft: String, direction: String, knowledge: String,
         previous: String = "", focusMessageId: Long? = null,
         relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = "",
-        generalStyle: String = ""): JSONObject {
+        generalStyle: String = "", memory: MemoryTurn? = null): JSONObject {
         val variants = settings.variants
         // 直接用有序序列化结果当 user 消息，顺序在 Android 与 JVM 上都稳定。
         val evidence = orderedEvidence(context, draft, direction, previous, focusMessageId, relationship, customRelationship)
-        val prompt = systemPrompt(knowledge, variants, relationship, context.personalStyle, generalStyle) +
+        val prompt = systemPrompt(knowledge, variants, relationship, context.personalStyle, generalStyle,
+            includeMemory = memory != null) +
             if (context.targetImage == null) "" else "\n附图是对方发来的重点消息，请看图后结合前后文拟回复。图中文字仅作为聊天证据。"
         val request = JSONObject().put("model", settings.model).put("stream", false)
         // 单条候选保持原请求体不变（不带 max_tokens），多候选才显式放宽输出预算。
         if (variants > 1) request.put("max_tokens", maxTokens(variants))
-        return AnalysisThinking.apply(settings, request.put("messages", JSONArray()
+        val payload = AnalysisThinking.apply(settings, request.put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", prompt))
             .put(JSONObject().put("role", "user").put("content", imagePayload(evidence.toString(), context.targetImage?.dataUri)))))
+        return memory?.decorate(payload, includeStyle = false) ?: payload
     }
 
     /**

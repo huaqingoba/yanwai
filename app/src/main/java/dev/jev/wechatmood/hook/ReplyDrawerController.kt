@@ -55,6 +55,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     val isShowing get() = window.isShowing
     val generating get() = job?.isActive == true || historyJob?.isActive == true
     private val selectedTalker = owner.talker
+    /** Latest archive snapshot read for this drawer; batches are rechecked before reuse. */
+    private var profileFingerprint = ""
     private val generation = ModulePrefs.analysisSettings()?.generation
     var rolesRevision = ModulePrefs.analysisSettings()?.rolesRevision
         private set
@@ -215,7 +217,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             composition.relationship != selectedIdentity.relationship ||
             composition.activeCustomRelationship != selectedIdentity.relationship.customValue(selectedIdentity.customText))
     private fun ReplyDrawerView.topicKey(current: ReplyContext, draft: String, date: String) = TopicKey(current.fingerprint, current.requestedMessages,
-        composition.relationship, instruction.text.toString(), draft, date, composition.activeCustomRelationship)
+        composition.relationship, instruction.text.toString(), draft, date, composition.activeCustomRelationship,
+        profileFingerprint, owner.historyScope)
     private fun ReplyDrawerView.preview(text: CharSequence, empty: String) = text.toString().trim().replace(Regex("\\s+"), " ").take(22).ifBlank { empty }
     private fun ReplyDrawerView.collapseEditors() {
         roleExpanded = false; instructionExpanded = false
@@ -508,11 +511,6 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val customRelationship = composition.activeCustomRelationship
         val notes = instruction.text.toString()
         val time = if (findTopics) TopicCalendar.current() else null
-        val requestedTopicKey = time?.let { topicKey(current, baselineDraft, it.date) }
-        if (requestedTopicKey != null && composition.nextTopic(requestedTopicKey)) {
-            failed = false; state.text = ""; reason.visibility = View.GONE
-            renderParts(); revealReply(); remember(); return
-        }
         job?.cancel()
         val config = ModulePrefs.replySettings()
         val ticket = session.begin(current.talker, current.fingerprint)
@@ -540,26 +538,50 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 // 通用口吻（面板手写）作为兜底一起读；联系人专属口吻非空时它不参与请求。
                 // 用量记账同样只接数据：动作名区分「生成」与「找话题」，联系人标签在微信进程里解析。
                 // 这三件事都要读设置，统一放到 IO 线程，避免生成前的最后一次主线程读盘。
-                val (styled, generalStyle, usageRecorder) = withContext(Dispatchers.IO) {
+                val profileData = withContext(Dispatchers.IO) {
                     Triple(
                         current.copy(personalStyle = dev.jev.wechatmood.memory.HostVoiceStyle.read(activity,
                             owner.account, current.talker)),
                         dev.jev.wechatmood.memory.HostVoiceStyle.readGeneral(activity),
                         dev.jev.wechatmood.usage.UsageScope.host(owner.account, current.talker,
-                            if (findTopics) "找话题" else "帮我回").recorder())
+                            if (findTopics) "找话题" else "帮我回").recorder()) to
+                        dev.jev.wechatmood.memory.HostMemory.reply(activity, owner.account, current)?.turn
+                }
+                val (styled, generalStyle, usageRecorder) = profileData.first
+                val profileTurn = profileData.second
+                val activeMemory = profileTurn?.forReply()
+                val memoryFingerprint = activeMemory?.takeIf { it.hasContext }?.fingerprint().orEmpty()
+                profileFingerprint = memoryFingerprint
+                if (findTopics && time != null) {
+                    val currentTopicKey = topicKey(current, baselineDraft, time.date)
+                    if (composition.nextTopic(currentTopicKey)) {
+                        failed = false; state.text = ""; reason.visibility = View.GONE
+                        renderParts(); revealReply(); remember(); updateNotice(); return@launch
+                    }
                 }
                 val client = ReplyHttpClient(recordUsage = usageRecorder)
                 val topics = if (findTopics) client.findTopics(config, styled, baselineDraft, notes, knowledge, relationship,
-                    requireNotNull(time), previousTopics, customRelationship) else null
+                    requireNotNull(time), previousTopics, customRelationship, profileTurn) else null
                 val suggestion = if (findTopics) null else client.generate(config, styled, baselineDraft, direction, knowledge,
-                    previous, focusId, relationship, customRelationship, generalStyle)
+                    previous, focusId, relationship, customRelationship, generalStyle, profileTurn, owner.historyScope)
+                val latestProfile = withContext(Dispatchers.IO) {
+                    dev.jev.wechatmood.memory.HostMemory.reply(activity, owner.account, current)?.turn?.forReply()
+                        ?.takeIf { it.hasContext }?.fingerprint().orEmpty()
+                }
+                if (latestProfile != memoryFingerprint) {
+                    profileFingerprint = latestProfile
+                    failed = true
+                    state.text = "联系人档案已更新，请重新生成"
+                    return@launch
+                }
                 val activeConfig = ModulePrefs.replySettings()
                 if (!session.accepts(ticket, MessageSniffer.currentReplyTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply) return@launch
                 if (!verifyAccount()) { window.dismiss(); return@launch }
                 if (activeConfig.endpoint != config.endpoint || activeConfig.model != config.model || activeConfig.apiKey != config.apiKey || activeConfig.effort != config.effort) {
                     state.text = "配置已改变，请重试"; return@launch
                 }
-                val accepted = if (topics != null) composition.acceptTopics(current, topics, requireNotNull(requestedTopicKey), focusId)
+                val accepted = if (topics != null) composition.acceptTopics(current, topics,
+                    topicKey(current, baselineDraft, requireNotNull(time).date), focusId)
                     else composition.accept(current, requireNotNull(suggestion), notes, focusId, relationship, customRelationship)
                 if (!accepted) return@launch
                 candidates = registerCandidates(composition.result)

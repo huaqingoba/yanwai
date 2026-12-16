@@ -62,4 +62,14 @@ class MemoryFreshnessTest {
         assertNull(book.keepValid(original))
         assertEquals(latest, book.facts[original.key])
     }
+
+    @Test fun replyTurnDropsExpiredAndFutureFactsBeforeFingerprinting() {
+        val expired = fact("近期打算", "去体检", now - 30 * day)
+        val future = fact("称呼", "叫我小林", now + 1)
+        val fresh = fact("称呼", "叫我阿林", now - 1)
+        val turn = MemoryTurn(listOf(expired, future, fresh), emptyList())
+        val filtered = turn.forReply(now)
+        assertEquals(listOf(fresh), filtered.known)
+        assertNotEquals(turn.fingerprint(), filtered.fingerprint())
+    }
 }

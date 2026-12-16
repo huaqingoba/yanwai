@@ -21,7 +21,7 @@ class ReplyConversationCache(
     private val ttlMs: Long = SESSION_TTL_MS,
     @Volatile var enabled: Boolean = true,
 ) {
-    /** 会话身份：talker + 角色 + 模型（含端点、背景修订、参考条数、候选条数与口吻指纹）。 */
+    /** 会话身份包含已确认账号、联系人，以及实际注入的档案与口吻指纹。 */
     internal data class Key(
         val endpoint: String,
         val model: String,
@@ -33,6 +33,8 @@ class ReplyConversationCache(
         val variants: Int,
         /** 口吻说明变了就不能复用旧前缀，否则续写请求会沿用不带口吻的系统提示词。 */
         val styleHash: String,
+        val accountScope: String,
+        val memoryFingerprint: String,
     )
 
     internal data class MessageEntry(val role: String, val content: String)
@@ -57,7 +59,8 @@ class ReplyConversationCache(
     private val sessions = LinkedHashMap<Key, Session>(maxSessions + 1, 0.75f, true)
 
     internal fun keyFor(settings: ReplySettings, context: ReplyContext,
-        relationship: ReplyRelationship, customRelationship: String): Key = Key(
+        relationship: ReplyRelationship, customRelationship: String,
+        memoryFingerprint: String = "", accountScope: String = ""): Key = Key(
         endpoint = settings.endpoint,
         model = settings.model,
         talker = context.talker,
@@ -67,6 +70,8 @@ class ReplyConversationCache(
         requestedMessages = context.requestedMessages,
         variants = settings.variants,
         styleHash = dev.jev.wechatmood.core.AnalysisCacheKey.digest(context.personalStyle.take(2000)),
+        accountScope = accountScope,
+        memoryFingerprint = memoryFingerprint,
     )
 
     /** 命中返回可发送的续写请求；否则 null，调用方走原来的一次性完整请求。 */
@@ -78,7 +83,8 @@ class ReplyConversationCache(
             sessions[key]?.takeIf { nowMs - it.updatedAtMs <= ttlMs && it.turns < maxTurns }
         } ?: return null
         // A mode change or newly relevant passages can change either group in the system message.
-        val system = ReplyProtocol.systemPrompt(knowledge, settings.variants, key.relationship, context.personalStyle)
+        val system = ReplyProtocol.systemPrompt(knowledge, settings.variants, key.relationship, context.personalStyle,
+            includeMemory = key.memoryFingerprint.isNotEmpty())
         if (session.messages.first().content != system) return null
         val newMessages = incrementalMessages(session, context.messages) ?: return null
         val userContent = ReplyProtocol.followUpUserContent(newMessages, draft, direction, previous, focusMessageId)

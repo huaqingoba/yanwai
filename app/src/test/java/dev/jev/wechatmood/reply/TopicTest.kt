@@ -1,5 +1,7 @@
 package dev.jev.wechatmood.reply
 
+import dev.jev.wechatmood.memory.MemoryFact
+import dev.jev.wechatmood.memory.MemoryTurn
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -123,6 +125,18 @@ class TopicTest {
         assertEquals("国庆节", calendar.getJSONArray("occasions").getJSONObject(0).getString("name"))
         assertEquals(5, evidence.getJSONArray("avoid_topics").length())
         assertFalse(messages.getJSONObject(0).getString("content").contains("数组是同一轮连续消息"))
+    }
+
+    @Test fun `topic request receives the contact archive as separate context with cautious guidance`() {
+        val fact = MemoryFact("兴趣", "对方喜欢摄影", "我平时喜欢拍照", "对方", 7, context.messages.last().time)
+        val turn = MemoryTurn(listOf(fact), emptyList())
+        val payload = TopicProtocol.payload(ReplySettings.fromInput("https://example.com", "key", "model"), context,
+            "", "", "", relationship, time, memory = turn)
+        val system = payload.getJSONArray("messages").getJSONObject(0).getString("content")
+        val evidence = JSONObject(payload.getJSONArray("messages").getJSONObject(1).getString("content"))
+        assertTrue(system.contains(MemoryTurn.GUIDANCE))
+        assertEquals("对方喜欢摄影", evidence.getJSONArray("contact_memory").getJSONObject(0).getString("text"))
+        assertEquals("", evidence.getJSONObject("contact_background").getString("text"))
     }
 
     @Test fun `fixed calendar occasions cross year without inventing vacation schedules`() {

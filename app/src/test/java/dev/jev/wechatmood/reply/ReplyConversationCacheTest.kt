@@ -1,5 +1,7 @@
 package dev.jev.wechatmood.reply
 
+import dev.jev.wechatmood.memory.MemoryFact
+import dev.jev.wechatmood.memory.MemoryTurn
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -130,6 +132,54 @@ class ReplyConversationCacheTest {
         assertEquals("同事", cache.keyFor(settings, base, ReplyRelationship.OTHER, "  同事 ").customRelationship)
         cache.invalidateConversation("wxid_a")
         assertNull(cache.tryContinuation(key, settings, context("在吗", "在", "新"), "", "", ""))
+    }
+
+    @Test fun `edited archive and account scope use separate continuation prefixes`() {
+        val cache = ReplyConversationCache()
+        val chat = context("在吗", "在")
+        val original = MemoryFact("称呼", "称呼我老大", "叫我老大", "对方", 1, chat.messages.last().time)
+        val edited = original.copy(text = "称呼我英杰", quote = "叫我英杰")
+        val firstTurn = MemoryTurn(listOf(original), emptyList())
+        val editedTurn = MemoryTurn(listOf(edited), emptyList())
+        val firstKey = cache.keyFor(settings, chat, relationship, "", firstTurn.fingerprint(), "account-a")
+        val firstPayload = ReplyProtocol.payload(settings, chat, "", "", "", relationship = relationship, memory = firstTurn)
+        cache.recordInitial(firstKey, firstPayload, chat, assistant(listOf("嗯好")))
+
+        val updatedKey = cache.keyFor(settings, chat, relationship, "", editedTurn.fingerprint(), "account-a")
+        assertNotEquals(firstKey, updatedKey)
+        assertNull(cache.tryContinuation(updatedKey, settings, context("在吗", "在", "新消息"), "", "", ""))
+        val otherAccount = cache.keyFor(settings, chat, relationship, "", firstTurn.fingerprint(), "account-b")
+        assertNotEquals(firstKey, otherAccount)
+        assertNull(cache.tryContinuation(otherAccount, settings, context("在吗", "在", "新消息"), "", "", ""))
+        assertNotNull(cache.tryContinuation(firstKey, settings, context("在吗", "在", "新消息"), "", "", ""))
+    }
+
+    @Test fun `changed profile causes a full request containing the edited fact`() = runBlocking {
+        MockWebServer().use { server ->
+            fun envelope(reply: String) = JSONObject().put("choices", org.json.JSONArray().put(
+                JSONObject().put("finish_reason", "stop").put("message",
+                    JSONObject().put("content", JSONObject().put("replies", org.json.JSONArray().put(reply))
+                        .put("reason", "理由").toString())))).toString()
+            server.enqueue(MockResponse().setBody(envelope("嗯好")))
+            server.enqueue(MockResponse().setBody(envelope("叫我英杰")))
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "secret", "m")
+            val client = ReplyHttpClient(sessionCache = ReplyConversationCache())
+            val chat = context("在吗", "在")
+            val original = MemoryFact("称呼", "称呼我老大", "叫我老大", "对方", 1, chat.messages.last().time)
+            val edited = original.copy(text = "称呼我英杰", quote = "叫我英杰")
+            client.generate(config, chat, "", "", "", relationship = relationship,
+                memory = MemoryTurn(listOf(original), emptyList()), accountScope = "account-a")
+            val first = JSONObject(server.takeRequest().body.readUtf8())
+            client.generate(config, context("在吗", "在", "新消息"), "", "", "", relationship = relationship,
+                memory = MemoryTurn(listOf(edited), emptyList()), accountScope = "account-a")
+            val second = JSONObject(server.takeRequest().body.readUtf8())
+            assertEquals(2, first.getJSONArray("messages").length())
+            assertEquals(2, second.getJSONArray("messages").length())
+            val input = JSONObject(second.getJSONArray("messages").getJSONObject(1).getString("content"))
+            assertEquals("称呼我英杰", input.getJSONArray("contact_memory").getJSONObject(0).getString("text"))
+            assertTrue(second.getJSONArray("messages").getJSONObject(0).getString("content").contains(MemoryTurn.GUIDANCE))
+            assertEquals(2, server.requestCount)
+        }
     }
 
     @Test fun `client reuses the prefix over http and a failed continuation only fails that attempt`() = runBlocking {

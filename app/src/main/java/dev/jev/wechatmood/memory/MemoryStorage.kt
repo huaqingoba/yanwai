@@ -474,6 +474,13 @@ class HostMemory private constructor(val turn: MemoryTurn) {
             }.map {
                 MemoryMessage(it.id, it.time, it.speaker, it.text)
             }, includeStyle = true)
+
+        /** Report snapshots use the same consent, identity, freshness and cutoff checks as replies. */
+        fun report(ctx: Context, account: String?, talker: String,
+            messages: List<dev.jev.wechatmood.reply.ReplyMessage>): HostMemory? = open(ctx, account, talker,
+            messages.filter {
+                (it.voice == null || it.voiceState == dev.jev.wechatmood.voice.VoiceState.READY) && !it.text.startsWith("【引用")
+            }.map { MemoryMessage(it.id, it.time, it.speaker, it.text) }, includeStyle = false)
         private fun open(ctx: Context, account: String?, talker: String, messages: List<MemoryMessage>,
             includeStyle: Boolean): HostMemory? {
             val isGroup = talker.endsWith("@chatroom")

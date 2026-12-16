@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.report
 
+import dev.jev.wechatmood.memory.MemoryFact
 import dev.jev.wechatmood.reply.ReplyFailureKind
 import dev.jev.wechatmood.reply.ReplyHttpClient
 import dev.jev.wechatmood.reply.ReplyMessage
@@ -58,7 +59,8 @@ class ReportBackgroundTest {
     }
 
     @Test fun snapshotRoundTripKeepsExactIdsAndOmitsRawVoiceAndCredentials() {
-        val original = input(3)
+        val original = input(3).copy(profileContext = listOf(
+            MemoryFact("爱好", "喜欢散步", "隐私引用不随报告快照传输", "对方", 99, 1002)))
         val (text, waiting, ready) = original.sample.messages
         val voice = VoiceSource("friend", waiting.id, waiting.time, 0, "private-file-token")
         val sample = original.sample.copy(range = requireNotNull(ReportRange.custom("3")), messages = listOf(
@@ -69,10 +71,33 @@ class ReportBackgroundTest {
         assertFalse(encoded.contains("private-file-token") || encoded.contains("private-audio") || encoded.contains("api_key"))
         val restored = ReportInput.readFrom(encoded.reader().buffered())
         assertEquals(original.usage, restored.usage)
+        assertEquals(original.profileContext.map { it.topic to it.text }, restored.profileContext.map { it.topic to it.text })
         assertEquals("林", restored.contact)
         assertEquals("custom", restored.sample.range.key)
         assertEquals(sample.messages.map { it.id }, restored.sample.messages.map { it.id })
         assertEquals(ReportAnalyzer.evidence(sample.messages).toString(), ReportAnalyzer.evidence(restored.sample.messages).toString())
+    }
+
+    @Test fun reportArchiveContextIsCutOffByMessageTimeAndNeverAddsEvidenceIds() {
+        val start = 1_700_000_000_000L
+        val selection = input(10).sample.copy(messages = input(10).sample.messages.mapIndexed { index, message ->
+            message.copy(time = start + index)
+        })
+        val cutoff = selection.messages.last().time
+        val facts = listOf(
+            MemoryFact("称呼", "旧称呼", "", "对方", 100, cutoff - 1),
+            MemoryFact("称呼", "范围之后的新称呼", "", "对方", 101, cutoff + 1),
+            MemoryFact("普通信息", "过期背景", "", "对方", 102,
+                cutoff - 90L * 24 * 60 * 60 * 1000))
+        val payload = ReportAnalyzer.payload(selection, ReplySettings.empty(), facts)
+        val messages = payload.getJSONArray("messages")
+        val user = JSONObject(messages.getJSONObject(1).getString("content"))
+        val history = user.getJSONArray("historical_profile_context")
+        assertEquals(1, history.length())
+        assertEquals("旧称呼", history.getJSONObject(0).getString("text"))
+        assertFalse(history.toString().contains("范围之后") || history.toString().contains("过期背景"))
+        assertFalse(history.getJSONObject(0).has("id") || history.getJSONObject(0).has("evidence_ids"))
+        assertTrue(messages.getJSONObject(0).getString("content").contains("只能以 messages 为依据"))
     }
 
     @Test fun cancellingInFlightResumesOnlyTheUnfinishedBatchAndSynthesis() = runBlocking {

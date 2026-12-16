@@ -5,6 +5,7 @@ import android.widget.Toast
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.hook.MessageSniffer
 import dev.jev.wechatmood.hook.ReplyDatabaseHistory
+import dev.jev.wechatmood.memory.HostMemory
 import dev.jev.wechatmood.reply.ChatHistoryUnavailable
 import dev.jev.wechatmood.usage.UsageScope
 import kotlinx.coroutines.CancellationException
@@ -57,8 +58,10 @@ internal object ReportSubmission {
                         throw ChatHistoryUnavailable("聊天账号已变化，请重新打开面板")
                     val usage = UsageScope.host(source.account, talker, "关系分析报告")
                     val sample = source.read(range) { ensureActive() }
+                    val profileContext = HostMemory.report(app, source.account, talker, sample.messages)
+                        ?.turn?.known.orEmpty()
                     MoodLog.i("REPORT_PICK_RANGE talker=$talker range=${range.key} selected=${sample.messages.size}")
-                    ReportJobBridge.submit(app, owner, ticket, ReportInput(sample, usage))
+                    ReportJobBridge.submit(app, owner, ticket, ReportInput(sample, usage, profileContext))
                 }
                 val message = when {
                     result.getString("phase") in setOf(ReportPhase.FAILED.name, ReportPhase.CANCELLED.name) -> result.getString("detail")

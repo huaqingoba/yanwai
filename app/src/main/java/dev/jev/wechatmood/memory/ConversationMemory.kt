@@ -281,11 +281,17 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
     private fun stableKnown(): List<MemoryFact> =
         known.sortedWith(compareBy<MemoryFact>({ it.speaker }, { it.topic.trim().lowercase() }, { it.messageId }))
 
+    internal val hasContext get() = known.isNotEmpty() || ownStyle.isNotBlank() || ownSamples.isNotEmpty()
+
+    /** Recheck wall-clock expiry even when the last chat message is old; retain the style snapshot. */
+    fun forReply(at: Long = System.currentTimeMillis()): MemoryTurn = MemoryTurn(
+        known.filter { it.time in 1..at && MemoryFreshness.usable(it, at) }, examined, ownStyle, batch, ownSamples)
+
     fun fingerprint(): String = AnalysisCacheKey.digest(
         contextPrefixJson().toString(),
     )
 
-    internal fun contextPrefixJson(): OrderedJson {
+    internal fun contextPrefixJson(includeStyle: Boolean = true): OrderedJson {
         val out = OrderedJson()
         val ordered = stableKnown()
         if (ordered.isNotEmpty()) {
@@ -300,7 +306,7 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
                     }
             })
         }
-        if (ownStyle.isNotBlank() || ownSamples.isNotEmpty()) {
+        if (includeStyle && (ownStyle.isNotBlank() || ownSamples.isNotEmpty())) {
             val styleObj = OrderedJson()
             if (ownStyle.isNotBlank()) styleObj.put("my_style", ownStyle)
             if (ownSamples.isNotEmpty()) styleObj.put("my_samples", ownSamples.takeLast(12))
@@ -330,8 +336,8 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
      * Injects stable contact memory and per-contact writing style into the prefix of the user
      * payload without mutating the shared static system prompt, preserving cross-contact KV cache.
      */
-    fun decorate(payload: JSONObject): JSONObject {
-        val prefix = contextPrefixJson()
+    fun decorate(payload: JSONObject, includeStyle: Boolean = true): JSONObject {
+        val prefix = contextPrefixJson(includeStyle)
         if (prefix.isEmpty()) return payload
         val messages = payload.getJSONArray("messages")
         val user = messages.getJSONObject(1)
@@ -339,6 +345,8 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
         val holder = part ?: user
         val field = if (part == null) "content" else "text"
         val raw = holder.getString(field)
+        // ReplyProtocol already has a role-owned contact_background field. Add archive fields as
+        // siblings after it; duplicate JSON object keys would otherwise silently overwrite data.
         val spliced = OrderedJson.spliceIntoJsonObject(raw, "contact_background", prefix)
         holder.put(field, spliced)
         return payload

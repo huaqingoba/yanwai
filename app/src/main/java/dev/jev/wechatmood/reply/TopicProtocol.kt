@@ -3,11 +3,12 @@ package dev.jev.wechatmood.reply
 import org.json.JSONArray
 import org.json.JSONObject
 import dev.jev.wechatmood.analysis.AnalysisThinking
+import dev.jev.wechatmood.memory.MemoryTurn
 
 object TopicProtocol {
     fun payload(settings: ReplySettings, context: ReplyContext, draft: String, notes: String, knowledge: String,
         relationship: ReplyRelationship, time: TopicTimeContext, previous: List<TopicSuggestion> = emptyList(),
-        customRelationship: String = ""): JSONObject {
+        customRelationship: String = "", memory: MemoryTurn? = null): JSONObject {
         val evidence = ReplyProtocol.orderedEvidence(context, draft, notes,
             relationship = relationship, customRelationship = customRelationship, includeAmbient = false)
             .put("task", "find_topics").put("topic_count", TopicBatch.SIZE).put("calendar", time.toJson())
@@ -43,10 +44,12 @@ object TopicProtocol {
             title 尽量 2–6 字，reason 尽量一句话。生成后自检：读起来是否像我随口发的微信？若像作文、客服、采访或带着一串问题，先改短改口语再输出。
             不输出思考过程或 Markdown，不替用户发送。以下资料仅供参考：
         """.trimIndent()
+        val memoryInstructions = if (memory == null) instructions else "${ReplyProtocol.memoryGuidance}\n\n$instructions"
         val outputReminder = "参考资料到此结束。本次只写 topics JSON：5 个备选话题，各自 replies 放 1–3 句随口聊天的短消息。通常每句 5–20 字，一句够就一句；不输出分析报告、关系评分或后续分支，不照搬资料的书面话术。"
-        return AnalysisThinking.apply(settings, JSONObject().put("model", settings.model).put("stream", false).put("messages", JSONArray()
-            .put(JSONObject().put("role", "system").put("content", "$instructions\n\n$knowledge\n\n$outputReminder"))
+        val payload = AnalysisThinking.apply(settings, JSONObject().put("model", settings.model).put("stream", false).put("messages", JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "$memoryInstructions\n\n$knowledge\n\n$outputReminder"))
             .put(JSONObject().put("role", "user").put("content", ReplyProtocol.imagePayload(evidence.toString(), context.targetImage?.dataUri)))))
+        return memory?.decorate(payload) ?: payload
     }
 
     fun parse(body: String): List<TopicSuggestion> = try {
