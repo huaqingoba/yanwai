@@ -24,7 +24,8 @@ import kotlinx.coroutines.CoroutineScope
 /** Native widget assembly only. The owner retains request state and registers business callbacks. */
 internal class ReplyDrawerView(private val activity: Activity, private val style: AppDialog,
     private val composition: ReplyComposition, private val instructionDraft: ReplyInstructionDraft,
-    initialEffortLabel: String, initialVariantsLabel: String, private val drawerScope: CoroutineScope,
+    initialEffortLabel: String, initialAnalysisEffortLabel: String, initialMemoryEffortLabel: String,
+    initialVariantsLabel: String, private val drawerScope: CoroutineScope,
     private val ownsDrawer: () -> Boolean, private val openSettings: () -> Unit,
     private val onEvidence: (ReplyContext) -> Unit, private val fitWindow: () -> Unit,
     private val onReportFullscreen: (Boolean) -> Unit = {}) {
@@ -199,6 +200,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val groupRolesEntry = action("群聊分工图 · 本地统计", quiet = true)
     val memoryTimeline = action("共同回忆时间线")
     val effortButton = action(initialEffortLabel, chevron = true)
+    val analysisEffortButton = action(initialAnalysisEffortLabel, chevron = true)
+    val memoryEffortButton = action(initialMemoryEffortLabel, chevron = true)
     val variantButton = action(initialVariantsLabel, chevron = true)
     val selectors = listOf(rolePicker, effortButton, historyPicker)
     val selectorGrid = object : LinearLayout(activity) {
@@ -227,6 +230,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     init { conversationSearch.tag = "reply_conversation_search" }
     init { groupRolesEntry.tag = "reply_group_roles" }
     init { memoryTimeline.tag = "reply_memory_timeline" }
+    init { effortButton.tag = "reply_effort" }
+    init { analysisEffortButton.tag = "reply_analysis_effort" }
+    init { memoryEffortButton.tag = "reply_memory_effort" }
     val knowledgePicker = ReplyKnowledgePicker(activity, theme) {}
     val styleCapture = action("读取中…").apply { isEnabled = false }
     val styleTidy = action("整理", chevron = true)
@@ -482,6 +488,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         toolsResults.addView(toolSection("回复设置"), spacedRow(dp(16)))
         toolsResults.addView(knowledgePicker, spacedRow(dp(6)))
         toolsResults.addView(variantButton, spacedRow(dp(6)))
+        toolsResults.addView(analysisEffortButton, spacedRow(dp(6)))
+        toolsResults.addView(memoryEffortButton, spacedRow(dp(6)))
         toolsResults.addView(toolSection("话术库"), spacedRow(dp(16)))
         toolsResults.addView(phraseActions, spacedRow(dp(6)))
         toolsResults.addView(groupRolesEntry, spacedRow(dp(6)))

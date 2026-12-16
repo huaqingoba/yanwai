@@ -14,8 +14,8 @@ class ContentAnalysisCacheTest {
     @get:Rule val folder = TemporaryFolder()
     private val input = AnalysisInput("好 👩🏽‍💻", "alice", messageId = 1, createdAt = 100,
         accountScope = AnalysisCacheKey.digest("account"))
-    private val settings = RuntimeSettings(1, false,
-        ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "key"), "install")
+    private val settings = RuntimeSettings(1, false, "install",
+        intent = IntentSettings(ReplySettings.fromInput("https://analysis.test/v1", "key", "model")))
     private val mood = Mood("开心", 0.8, 0, "", "意图解析：同意\n可能在意：安排\n情绪倾向：开心")
     private fun key(request: AnalysisInput = input) = requireNotNull(AnalysisCacheKey.of(request, settings))
     private fun jdbc() = PersistentAnalysisCacheTest.Jdbc(folder.newFile())
@@ -44,8 +44,8 @@ class ContentAnalysisCacheTest {
     }
 
     @Test fun `thinking effort and roles revision isolate content results`() {
-        fun config(effort: ThinkingEffort, roles: Long = 0) = RuntimeSettings(1, false, settings.api, "install",
-            intent = IntentSettings(IntentRoute.LLM, ReplySettings.fromInput("https://example.com/v1", "key", "model", effort)),
+        fun config(effort: ThinkingEffort, roles: Long = 0) = RuntimeSettings(1, false, "install",
+            intent = IntentSettings(ReplySettings.fromInput("https://example.com/v1", "key", "model", effort)),
             rolesRevision = roles)
         assertNotEquals(AnalysisCacheKey.of(input, config(ThinkingEffort.MINIMAL)), AnalysisCacheKey.of(input, config(ThinkingEffort.HIGH)))
         assertNotEquals(AnalysisCacheKey.of(input, config(ThinkingEffort.MINIMAL)), AnalysisCacheKey.of(input, config(ThinkingEffort.MINIMAL, 1)))

@@ -45,8 +45,7 @@ object SettingsSync {
         first.keySet().all { first.get(it) == second.get(it) }
 
     fun decode(bundle: Bundle): RuntimeSettings? = runCatching {
-        require(listOf(ModulePrefs.KEY_EXPLORE,
-            ModulePrefs.KEY_API_BASE, ModulePrefs.KEY_API_KEY).all(bundle::containsKey))
+        require(bundle.containsKey(ModulePrefs.KEY_EXPLORE))
         val generation = bundle.getString(SettingsProvider.KEY_GENERATION).orEmpty()
         require(generation.isNotBlank())
         val variants = runCatching {
@@ -54,12 +53,14 @@ object SettingsSync {
                 dev.jev.wechatmood.reply.ReplySettings.DEFAULT_VARIANTS)
         }.getOrDefault(dev.jev.wechatmood.reply.ReplySettings.DEFAULT_VARIANTS)
         val emotion = EmotionSettings.load { bundle.getString(it) }
-        val api = runCatching { ApiSettings.fromStoredInput(
-            bundle.getString(ModulePrefs.KEY_API_BASE).orEmpty(), bundle.getString(ModulePrefs.KEY_API_KEY).orEmpty(),
-            bundle.getString(ModulePrefs.KEY_API_PROVIDER), bundle.getString(ModulePrefs.KEY_API_MODEL).orEmpty()) }
-            .getOrElse { if (emotion.source == EmotionSource.LLM) ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "") else throw it }
+        val replyEffort = dev.jev.wechatmood.reply.ReplySettings.readEffort { bundle.getString(it) }
+        val intentEffort = bundle.getString(IntentSettings.KEY_THINKING_EFFORT)
+            ?.let(dev.jev.wechatmood.reply.ThinkingEffort::resolve) ?: replyEffort
+        val memoryReuseReply = bundle.getBoolean(dev.jev.wechatmood.memory.MemorySettings.KEY_REUSE_REPLY,
+            dev.jev.wechatmood.memory.MemorySettings.DEFAULT_REUSE_REPLY)
+        val memoryEffort = dev.jev.wechatmood.memory.MemorySettings.effort(memoryReuseReply) { bundle.getString(it) }
         RuntimeSettings(bundle.getLong(SettingsProvider.KEY_REVISION, 0L),
-            bundle.getBoolean(ModulePrefs.KEY_EXPLORE), api, generation,
+            bundle.getBoolean(ModulePrefs.KEY_EXPLORE), generation,
             runCatching { dev.jev.wechatmood.reply.ReplySettings.fromStoredInput(
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_ENDPOINT).orEmpty(),
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_API_KEY).orEmpty(),
@@ -68,12 +69,12 @@ object SettingsSync {
                 .getOrElse { dev.jev.wechatmood.reply.ReplySettings.empty(
                     dev.jev.wechatmood.reply.ReplySettings.readEffort { bundle.getString(it) }, variants) },
             bundle.getBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT, false),
-            IntentSettings.load { bundle.getString(it) },
+            IntentSettings.load { key -> if (key == IntentSettings.KEY_THINKING_EFFORT) intentEffort.name else bundle.getString(key) },
             CardDisplaySettings.load { bundle.getBoolean(it, true) }, emotion,
             bundle.getLong(ReplyIdentityProvider.KEY_ROLE_REVISION, 0),
             CardOpacity.load { bundle.getInt(it, CardOpacity.DEFAULT) },
             CardPalette.load { bundle.getString(it) },
             bundle.getBoolean(SettingsProvider.CONVERSATION_LEARNING),
-            AnalysisMedia.enabled { bundle.getBoolean(it, AnalysisMedia.DEFAULT_ENABLED) })
+            AnalysisMedia.enabled { bundle.getBoolean(it, AnalysisMedia.DEFAULT_ENABLED) }, memoryEffort)
     }.getOrNull()
 }

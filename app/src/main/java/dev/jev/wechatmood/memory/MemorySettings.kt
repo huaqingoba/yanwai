@@ -27,18 +27,31 @@ internal object MemorySettings {
 
     /** No field-by-field mixing: an incomplete independent profile falls back as a whole. */
     internal fun settings(reuseReply: Boolean = DEFAULT_REUSE_REPLY, read: (String) -> String?): ReplySettings {
+        val effort = effort(reuseReply, read)
         if (!reuseReply) {
             val endpoint = read(KEY_ENDPOINT).orEmpty()
             val key = read(KEY_API_KEY).orEmpty()
             val model = read(KEY_MODEL).orEmpty()
             if (endpoint.isNotBlank() && key.isNotBlank() && model.isNotBlank()) {
-                return ReplySettings.fromInput(endpoint, key, model, ThinkingEffort.resolve(read(KEY_THINKING_EFFORT)))
+                return ReplySettings.fromInput(endpoint, key, model, effort)
                     .withConfigurationScope(SCOPE)
             }
         }
         // Keep the legacy normalization and effort default exactly as before.
         return ReplySettings.fromInput(read(ReplySettings.KEY_ENDPOINT).orEmpty(),
             read(ReplySettings.KEY_API_KEY).orEmpty(), read(ReplySettings.KEY_MODEL).orEmpty(),
-            ReplySettings.readEffort(read))
+            effort)
     }
+
+    /**
+     * Explicit memory effort is always independent of the reply model. When it was never set,
+     * preserve the old behavior: an independent profile defaulted to MINIMAL, while reusing or
+     * falling back to the reply profile inherited the reply effort.
+     */
+    internal fun effort(reuseReply: Boolean, read: (String) -> String?): ThinkingEffort =
+        read(KEY_THINKING_EFFORT)?.let(ThinkingEffort::resolve)
+            ?: if (!reuseReply && independentConfigured(read)) ThinkingEffort.MINIMAL else ReplySettings.readEffort(read)
+
+    internal fun independentConfigured(read: (String) -> String?): Boolean =
+        listOf(KEY_ENDPOINT, KEY_API_KEY, KEY_MODEL).all { !read(it).isNullOrBlank() }
 }

@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.collect
 internal class ReplyDrawerController(private val activity: Activity, private val scope: CoroutineScope,
     private val live: ReplyContext, private val owner: ReplyIdentityOwner, identity: ReplyIdentitySetting,
     preferredLimit: Int, contactBackground: ContactBackground, focusMessageId: Long?,
+    val externalContext: Boolean,
     private val current: () -> ReplyDrawerController?, private val editor: () -> EditText?,
     private val openSettings: () -> Unit, private val configure: () -> Unit,
     private val showEvidence: (ReplyContext) -> Unit, private val reportNavigation: ReplyDrawerReportsFactory,
@@ -93,6 +94,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val tasks = ReplyDrawerTasks(scope)
     private val drawerScope = tasks.scope
     private val effortControl = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings, ModulePrefs::saveThinkingEffort)
+    private val analysisEffortControl = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
+        { ModulePrefs.saveEffort(ModulePrefs.EffortScope.ANALYSIS, it) },
+        effortOf = { it?.intent?.llm?.effort ?: ThinkingEffort.MINIMAL }, labelPrefix = "分析思考")
+    private val memoryEffortControl = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
+        { ModulePrefs.saveEffort(ModulePrefs.EffortScope.MEMORY, it) },
+        effortOf = { it?.memoryEffort ?: ThinkingEffort.MINIMAL }, labelPrefix = "整理思考")
     private val instructionDraft = ReplyInstructionDraft(owner.account, selectedTalker,
         read = { prefs.getString(it, null) }, write = { key, value ->
             val edit = prefs.edit()
@@ -100,7 +107,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             edit.commit()
         })
     private var fullscreenWindow: ReplyReportFullscreenWindow? = null
-    private val drawer = ReplyDrawerView(activity, style, composition, instructionDraft, effortControl.label, variantsLabel(),
+    private val drawer = ReplyDrawerView(activity, style, composition, instructionDraft, effortControl.label,
+        analysisEffortControl.label, memoryEffortControl.label, variantsLabel(),
         drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen)
     private val searchView = ConversationSearchView(activity, drawer.theme, group, ::searchMessages,
         ::confirmSearchAnswer, ::showSearchOriginal, ::jumpToSearchHit)
@@ -131,11 +139,13 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val hostLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         if (window.isShowing) fitWindow()
     }
+    private fun ownerTalker() = if (externalContext) owner.talker else MessageSniffer.currentReplyTalker()
     private fun ownsDrawer() = tasks.active { current() === this@ReplyDrawerController } && generation == ModulePrefs.analysisSettings()?.generation &&
         rolesRevision == ModulePrefs.analysisSettings()?.rolesRevision &&
-        owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker())
+        owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), ownerTalker())
     private suspend fun verifyAccount(): Boolean {
         if (!ownsDrawer()) return false
+        if (externalContext) return true
         val currentPage = runCatching { MessageSniffer.replyContext(requireBottom = false) }.getOrNull() ?: return false
         val account = withContext(Dispatchers.IO) { ReplyDatabaseHistory.replyAccount(currentPage) }
         return ownsDrawer() && owner.acceptsAccount(account)
@@ -192,8 +202,37 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun variantsLabel() = "回复 ${variantCount()} 条"
     private fun ReplyDrawerView.effortLabel() = effortControl.label
     private fun ReplyDrawerView.showEffort() {
-        effortButton.text = if (effortControl.saving) effortLabel() else pickerLabel(effortLabel())
-        effortButton.isEnabled = !effortControl.saving
+        fun render(button: TextView, control: dev.jev.wechatmood.core.ThinkingEffortControl) {
+            button.text = if (control.saving) control.label else pickerLabel(control.label)
+            button.isEnabled = !control.saving
+        }
+        render(effortButton, effortControl)
+        render(analysisEffortButton, analysisEffortControl)
+        render(memoryEffortButton, memoryEffortControl)
+    }
+    private fun bindEffortButton(button: TextView, control: dev.jev.wechatmood.core.ThinkingEffortControl,
+        update: () -> Unit, failure: String) {
+        button.setOnClickListener {
+            if (!ownsDrawer() || control.saving) return@setOnClickListener
+            val current = control.effort
+            PopupMenu(activity, button).apply {
+                ThinkingEffort.entries.forEach { effort ->
+                    menu.add(0, effort.ordinal, effort.ordinal, effort.label).isChecked = effort == current
+                }
+                menu.setGroupCheckable(0, true, true)
+                setOnMenuItemClickListener { item ->
+                    val picked = ThinkingEffort.entries.getOrNull(item.itemId)
+                        ?: return@setOnMenuItemClickListener false
+                    if (!ownsDrawer() || control.saving) return@setOnMenuItemClickListener true
+                    drawerScope.launch {
+                        val saved = control.select(picked) { if (ownsDrawer()) update() }
+                        if (ownsDrawer() && !saved) toast(failure)
+                    }
+                    true
+                }
+                show()
+            }
+        }
     }
     // Broadcasts and module-page saves update the mounted drawer from the same adopted state.
     private fun ReplyDrawerView.loadKnowledge(picked: ReplyKnowledgeMode? = null) {
@@ -221,7 +260,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         FilledReplyEvidence.Candidates(texts) { candidate, filledAt, finalText ->
             // Paste and send happen after the drawer closes. Verify the original chat at both events.
             if (learning.isCapturing(LearningTrack.STYLE) && ModulePrefs.conversationLearning &&
-                owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker())) {
+                owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), ownerTalker())) {
                 VisibleChatCapture.recordDraft(activity, account, owner.talker, candidate, filledAt, finalText)
             }
         }
@@ -585,6 +624,22 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (busy) return
         if (!ownsDrawer()) { window.dismiss(); return }
         if (!canGenerate()) { configure(); return }
+        if (externalContext) {
+            historyJob?.cancel()
+            composition.historyLimit = limit
+            val ticket = reference.begin(limit)
+            val frozen = live.copy(requestedMessages = limit, targetImage = targetImage)
+            if (!reference.complete(ticket, frozen, owner.talker)) {
+                reference.fail(ticket)
+                toast("朋友圈上下文已失效，请重新打开操作卡")
+                return
+            }
+            snapshot = frozen
+            failed = false
+            state.text = "本次使用所选朋友圈正文${if (targetImage != null) "与配图" else ""}；没有额外聊天历史。"
+            renderParts(); controls(false)
+            return
+        }
         historyJob?.cancel()
         NativeVoiceBridge.retryFailures()
         composition.historyLimit = limit
@@ -618,7 +673,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     state.text = "尚无可用正文，语音可能未能转写，请在条数菜单中重试"
                     return@launch
                 }
-                if (!reference.complete(ticket, current, MessageSniffer.currentReplyTalker())) return@launch
+                if (!reference.complete(ticket, current, ownerTalker())) return@launch
                 snapshot = current
                 state.text = when {
                     current.targetImage != null -> "已附上所选消息的图片" +
@@ -645,8 +700,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         reference.cancel(); snapshot = null; stale.visibility = View.GONE
         failed = false; state.text = ""; renderParts(); controls(false)
         val revision = ++limitSaveRevision
-        if (owner.account == null) toast("账号尚未确认，本次条数不会保存")
-        else ReplyLimitBridge.save(activity, owner, limit, { ReplyDatabaseHistory.replyAccount(live) }) { saved ->
+        if (owner.account == null) {
+            if (!externalContext) toast("账号尚未确认，本次条数不会保存")
+        } else ReplyLimitBridge.save(activity, owner, limit, { ReplyDatabaseHistory.replyAccount(live) }) { saved ->
             activity.runOnUiThread {
                 if (ownsDrawer() && revision == limitSaveRevision && !saved) toast("条数保存失败，请重新选择后重试")
             }
@@ -661,12 +717,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (!ownsDrawer()) { window.dismiss(); return }
         if (!canGenerate()) { configure(); return }
         val current = reference.context?.copy(background = composition.background) ?: run { prepareHistory(composition.historyLimit); return }
-        val latest = MessageSniffer.replyBoundary()
+        val latest = if (externalContext) null else MessageSniffer.replyBoundary()
         if (latest != null && latest != current.latestLoadedId && current.messages.none { it.id == latest }) {
             prepareHistory(composition.historyLimit); toast("聊天有更新，读取完成后再点生成"); return
         }
         val input = editor()
-        if (input == null && current.targetImage == null) { toast("请先切换到文字输入"); return }
+        if (input == null && current.targetImage == null && !externalContext) { toast("请先切换到文字输入"); return }
         // Read existing draft for context only. Never write to the host's chat editor.
         val baselineDraft = input?.text?.toString().orEmpty()
         val relationship = composition.relationship
@@ -691,7 +747,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 val knowledge = withContext(Dispatchers.IO) { ReplyKnowledge.forChat(activity, current) }
                 // Upload only the prepared evidence, after rechecking configuration, conversation and settings.
                 ensureActive()
-                if (!session.accepts(ticket, MessageSniffer.currentReplyTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply || current.background != composition.background) return@launch
+                if (!session.accepts(ticket, ownerTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply || current.background != composition.background) return@launch
                 val beforeSend = ModulePrefs.replySettings()
                 if (beforeSend.endpoint != config.endpoint || beforeSend.model != config.model || beforeSend.apiKey != config.apiKey || beforeSend.effort != config.effort) {
                     state.text = "配置已改变，请重试"; return@launch
@@ -737,7 +793,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     return@launch
                 }
                 val activeConfig = ModulePrefs.replySettings()
-                if (!session.accepts(ticket, MessageSniffer.currentReplyTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply) return@launch
+                if (!session.accepts(ticket, ownerTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply) return@launch
                 if (!verifyAccount()) { window.dismiss(); return@launch }
                 if (activeConfig.endpoint != config.endpoint || activeConfig.model != config.model || activeConfig.apiKey != config.apiKey || activeConfig.effort != config.effort) {
                     state.text = "配置已改变，请重试"; return@launch
@@ -754,7 +810,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 remember(); updateNotice()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                if (session.accepts(ticket, MessageSniffer.currentReplyTalker()) && ownsDrawer()) {
+                if (session.accepts(ticket, ownerTalker()) && ownsDrawer()) {
                     failed = true
                     state.text = "${if (findTopics) "找话题" else "生成"}失败${if (composition.result == null) "" else " · 保留上次建议"}"
                     state.setTextColor(theme.error)
@@ -768,7 +824,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     fun open(): Boolean {
         if (captured.talker != selectedTalker) return false
         val initialEditor = editor()
-        if (remembered == null && initialEditor == null && targetImage == null) { toast("请先切换到文字输入"); return true }
+        if (!externalContext && remembered == null && initialEditor == null && targetImage == null) { toast("请先切换到文字输入"); return true }
         initialEditor?.let { (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
             ?.hideSoftInputFromWindow(it.windowToken, 0) }
         snapshot = reference.context
@@ -819,27 +875,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 }.show()
             }
     
-            effortButton.setOnClickListener {
-                if (!ownsDrawer() || effortControl.saving) return@setOnClickListener
-                val current = effortControl.effort
-                PopupMenu(activity, effortButton).apply {
-                    dev.jev.wechatmood.reply.ThinkingEffort.entries.forEach { effort ->
-                        menu.add(0, effort.ordinal, effort.ordinal, effort.label).isChecked = effort == current
-                    }
-                    menu.setGroupCheckable(0, true, true)
-                    setOnMenuItemClickListener { item ->
-                        val picked = dev.jev.wechatmood.reply.ThinkingEffort.entries.getOrNull(item.itemId)
-                            ?: return@setOnMenuItemClickListener false
-                        if (!ownsDrawer() || effortControl.saving) return@setOnMenuItemClickListener true
-                        drawerScope.launch {
-                            val saved = effortControl.select(picked) { if (ownsDrawer()) showEffort() }
-                            if (ownsDrawer() && !saved) toast("思考强度保存失败，请重新选择后重试")
-                        }
-                        true
-                    }
-                    show()
-                }
-            }
+            bindEffortButton(effortButton, effortControl, { showEffort() }, "思考强度保存失败，请重新选择后重试")
+            bindEffortButton(analysisEffortButton, analysisEffortControl, { showEffort() }, "分析档位保存失败，请重新选择后重试")
+            bindEffortButton(memoryEffortButton, memoryEffortControl, { showEffort() }, "整理档位保存失败，请重新选择后重试")
             variantButton.setOnClickListener {
                 PopupMenu(activity, variantButton).apply {
                     listOf(1, 2, 3, 5).forEach { count ->
@@ -913,7 +951,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                         val saved = ReplyIdentityBridge.saveRole(activity, owner, identityValue, backgroundText,
                             { ReplyDatabaseHistory.replyAccount(live) })
                         if (current() === this@ReplyDrawerController && generation == ModulePrefs.analysisSettings()?.generation &&
-                            owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker())) {
+                            owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), ownerTalker())) {
                             rolesRevision = saved.catalogRevision
                         }
                         if (ownsDrawer()) {
@@ -1196,6 +1234,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         onDismiss(this@ReplyDrawerController)
     }
     fun updateNotice() {
+        if (externalContext) return
         val captured = snapshot ?: return
         val latest = MessageSniffer.replyBoundary() ?: return
         drawer.stale.visibility = if (latest != captured.latestLoadedId && captured.messages.none { it.id == latest }) View.VISIBLE else View.GONE

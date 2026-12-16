@@ -20,15 +20,21 @@ class MemorySettingsSelectionTest {
     )
     private val values = replyValues + independent
 
-    @Test fun absentSettingDefaultsToTheExactLegacyReplyConfiguration() {
+    @Test fun absentMemoryEffortDefaultsToTheExactLegacyReplyConfiguration() {
         val oldPath = ReplySettings.fromInput(replyValues.getValue(ReplySettings.KEY_ENDPOINT),
             replyValues.getValue(ReplySettings.KEY_API_KEY), replyValues.getValue(ReplySettings.KEY_MODEL), ThinkingEffort.HIGH)
-        val selected = MemorySettings.settings(read = values::get)
+        val selected = MemorySettings.settings(read = replyValues::get)
         assertEquals(oldPath.endpoint, selected.endpoint)
         assertEquals(oldPath.apiKey, selected.apiKey)
         assertEquals(oldPath.model, selected.model)
         assertEquals(oldPath.effort, selected.effort)
         assertEquals(oldPath.connectionFingerprint, selected.connectionFingerprint)
+    }
+
+    @Test fun configuredMemoryEffortOverridesReplyEffortWhenReusingItsConnection() {
+        val selected = MemorySettings.settings(read = values::get)
+        assertEquals("reply-model", selected.model)
+        assertEquals(ThinkingEffort.LOW, selected.effort)
     }
 
     @Test fun disabledReuseUsesACompleteIndependentProfileAndHasItsOwnCacheIdentity() {

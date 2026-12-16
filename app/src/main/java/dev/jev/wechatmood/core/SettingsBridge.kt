@@ -109,7 +109,7 @@ class SettingsBridge<T>(
             SettingsAcceptance.ADOPTED -> {
                 // Revoke the old fallback even if encrypting its replacement subsequently fails.
                 if (previous != null && (!previous.sameAnalysis(snapshot) ||
-                        previous.reply.apiKey != snapshot.reply.apiKey || previous.api.apiKey != snapshot.api.apiKey ||
+                        previous.reply.apiKey != snapshot.reply.apiKey ||
                         previous.intent.llm.apiKey != snapshot.intent.llm.apiKey ||
                         previous.exploreMode != snapshot.exploreMode ||
                         previous.conversationLearning != snapshot.conversationLearning)) writer?.clear(order())

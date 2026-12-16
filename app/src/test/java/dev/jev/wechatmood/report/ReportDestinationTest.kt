@@ -19,11 +19,12 @@ class ReportDestinationTest {
         assertFalse(destination.contains("reply-key"))
     }
 
-    @Test fun fingerprintedReportRunsRejectAChangedDestinationAndLegacyReplyRunsRemainResumable() {
+    @Test fun reportRunsRejectChangedConnectionOrEffortAndRequireTheCurrentFingerprint() {
         val destination = ReportJobs.destination(memory("memory-key"))
         assertTrue(ReportJobs.destinationMatches(memory("memory-key"), destination))
         assertFalse(ReportJobs.destinationMatches(memory("rotated-key"), destination))
-        assertTrue(ReportJobs.destinationMatches(reply,
+        assertFalse(ReportJobs.destinationMatches(memory("memory-key", ThinkingEffort.HIGH), destination))
+        assertFalse(ReportJobs.destinationMatches(reply,
             dev.jev.wechatmood.core.AnalysisCacheKey.digest(reply.endpoint, reply.model)))
     }
 }

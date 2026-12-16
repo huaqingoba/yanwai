@@ -2,7 +2,7 @@ package dev.jev.wechatmood.reply
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** Separate from Jev configuration; never include credentials in toString. */
+/** Immutable model connection and generation settings; never include credentials in toString. */
 class ReplySettings private constructor(val endpoint: String, val apiKey: String, val model: String,
     val effort: ThinkingEffort = ThinkingEffort.MINIMAL, variants: Int = DEFAULT_VARIANTS,
     internal val configurationScope: String = "reply") {
@@ -25,7 +25,7 @@ class ReplySettings private constructor(val endpoint: String, val apiKey: String
         const val KEY_API_KEY = "reply_api_key"
         const val KEY_MODEL = "reply_model"
         const val KEY_CONSENT = "reply_consent"
-        // Shared by independent analysis, reused reply models and manual generation.
+        // Reply model only; analysis and memory keep their own independent effort keys.
         const val KEY_THINKING_EFFORT = "reply_thinking_effort"
         // Written by the in-chat panel as an Int; read back as an Int, never as a string.
         const val KEY_VARIANT_COUNT = "reply_variant_count"

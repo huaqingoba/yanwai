@@ -24,13 +24,14 @@ class AnalysisThinkingTest {
         val values = mutableMapOf<String, String>()
         ReplySettings.saveEffort(ThinkingEffort.HIGH) { key, value -> values[key] = value }
         assertEquals(ThinkingEffort.HIGH, ReplySettings.readEffort(values::get))
+        assertFalse(values.containsKey(IntentSettings.KEY_THINKING_EFFORT))
         assertEquals(ThinkingEffort.HIGH, IntentSettings.load(values::get).llm.effort)
         assertEquals(ThinkingEffort.HIGH, ReplyProfiles.load(ReplyProvider.DEEPSEEK, values::get).effort)
         assertEquals(ThinkingEffort.HIGH, IntentProfiles.load(ReplyProvider.DEEPSEEK, values::get).effort)
         val updates = IntentProfiles.valuesToSave(ReplyProvider.DEEPSEEK,
             settings(ReplyProvider.DEEPSEEK.endpoint, effort = ThinkingEffort.OFF), values::get)
-        assertEquals("OFF", updates[ReplySettings.KEY_THINKING_EFFORT])
-        assertFalse(updates.containsKey("intent_thinking_effort"))
+        assertEquals("OFF", updates[IntentSettings.KEY_THINKING_EFFORT])
+        assertFalse(updates.containsKey(ReplySettings.KEY_THINKING_EFFORT))
         assertFalse(updates.containsKey(ReplySettings.KEY_API_KEY))
     }
 
@@ -152,10 +153,8 @@ class AnalysisThinkingTest {
     }
 
     @Test fun `effort changes invalidate analysis cache and diagnostics show actual mapping`() {
-        val api = ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "")
-        fun runtime(effort: ThinkingEffort) = RuntimeSettings(1, false, api, "install",
-            intent = IntentSettings(IntentRoute.LLM, settings("https://api.openai.com/v1", "gpt-5", effort)),
-            emotion = EmotionSettings(EmotionSource.LLM))
+        fun runtime(effort: ThinkingEffort) = RuntimeSettings(1, false, "install",
+            intent = IntentSettings(settings("https://api.openai.com/v1", "gpt-5", effort)))
         assertFalse(runtime(ThinkingEffort.OFF).sameAnalysis(runtime(ThinkingEffort.HIGH)))
         assertFalse(runtime(ThinkingEffort.OFF).intent.sameAs(runtime(ThinkingEffort.HIGH).intent))
         assertEquals("思考强度：最低（reasoning_effort=minimal）", AnalysisThinking.description(settings("https://api.openai.com/v1", "gpt-5")))

@@ -31,8 +31,7 @@ class CardOpacityTest {
         var resets = 0
         var previews = 0
         val session = SettingsSession { resets++ }.apply { onCardOpacityChanged = { previews++ } }
-        val api = ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "key")
-        val before = RuntimeSettings(1, false, api, "install")
+        val before = RuntimeSettings(1, false, "install")
         session.accept(before)
         val mood = Mood("cached", 0.0, 0, "")
         MoodStore.complete(requireNotNull(MoodStore.acquire("cached")), mood)
@@ -41,7 +40,7 @@ class CardOpacityTest {
         val key = AnalysisCacheKey.of(input, before)
         assertNotNull(key)
         for ((index, opacity) in listOf(60, 100, 88).withIndex()) {
-            val next = RuntimeSettings(index + 2L, false, api, "install", cardOpacity = opacity)
+            val next = RuntimeSettings(index + 2L, false, "install", cardOpacity = opacity)
             session.accept(next, fromProvider = false)
             assertEquals(opacity, session.current!!.cardOpacity)
             assertEquals(key, AnalysisCacheKey.of(input, next))
@@ -49,10 +48,10 @@ class CardOpacityTest {
         }
         assertEquals(1, resets)
         assertEquals(4, previews)
-        session.accept(RuntimeSettings(2, false, api, "install", cardOpacity = 85), fromProvider = false)
-        session.accept(RuntimeSettings(5, false, api, "install", cardOpacity = 88), fromProvider = false)
+        session.accept(RuntimeSettings(2, false, "install", cardOpacity = 85), fromProvider = false)
+        session.accept(RuntimeSettings(5, false, "install", cardOpacity = 88), fromProvider = false)
         assertEquals(4, previews) // Old broadcasts and unchanged alpha do not redraw.
-        assertEquals(88, RuntimeSettings(6, false, api, "install", cardOpacity = 101).cardOpacity)
+        assertEquals(88, RuntimeSettings(6, false, "install", cardOpacity = 101).cardOpacity)
         assertTrue(MoodStore.complete(pending, mood))
         MoodStore.clear()
     }

@@ -39,9 +39,13 @@ data class AnalysisInput(
     val imageDataUri: String? = null,
     /** Type 1 emoji retain their original text when visual analysis is disabled. */
     val imageHasText: Boolean = false,
+    /** Some sources (for example a Moments post) have meaningful text and an attached image. */
+    val imageAccompaniesText: Boolean = false,
+    /** A source exposed an image, but it was unavailable locally; continue with text and disclose it. */
+    val imageUnavailable: Boolean = false,
 ) {
     val key: String get() = MoodStore.keyOf(text, talker, context, messageId, speaker, createdAt, coverage,
-        zoneId + (voice?.let { "|voice:${it.key}:$voiceState" } ?: "") + imageKey?.let { "|image:$it" }.orEmpty() +
+        zoneId + (voice?.let { "|voice:${it.key}:$voiceState" } ?: "") + imageKey?.let { "|image:$it:${imageAccompaniesText}:$imageUnavailable" }.orEmpty() +
             "|background:${background.revision}:$backgroundReady|settings:$settingsFingerprint", quoted, accountScope)
 }
 

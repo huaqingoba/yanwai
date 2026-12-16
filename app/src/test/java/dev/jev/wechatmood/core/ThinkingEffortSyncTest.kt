@@ -1,211 +1,134 @@
 package dev.jev.wechatmood.core
 
 import dev.jev.wechatmood.reply.*
-import dev.jev.wechatmood.support.replyDrawerSources
-import kotlinx.coroutines.*
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.File
-import java.util.concurrent.atomic.AtomicInteger
 
 class ThinkingEffortSyncTest {
     private data class Wire(val generation: String, val revision: Long, val values: Map<String, String>)
+    private val replyKey = ReplySettings.KEY_THINKING_EFFORT
+    private val analysisKey = IntentSettings.KEY_THINKING_EFFORT
+    private val memoryKey = dev.jev.wechatmood.memory.MemorySettings.KEY_THINKING_EFFORT
 
-    /** Module preferences and host session communicate only through full, versioned snapshots. */
-    private class Fixture {
-        val values = mutableMapOf(ReplySettings.KEY_ENDPOINT to "https://api.openai.com/v1",
-            ReplySettings.KEY_API_KEY to "test-key", ReplySettings.KEY_MODEL to "gpt-5",
-            ReplySettings.KEY_THINKING_EFFORT to ThinkingEffort.MINIMAL.name)
-        private val moduleLock = Any()
-        private var revision = 1L
-        var generation = "a"
-        var allowCommit = true
-        var throwOnSave = false
-        var broadcastToHost = true
-        var rollbacks = 0
-        var beforeResponse: (() -> Unit)? = null
-        val host = SettingsSession()
-        val module = SettingsSession()
-        val bridge = SettingsBridge<Wire>(host, {}, { 0L }, { candidate(wire()) }, {})
-        val drawer = ThinkingEffortControl({ host.current }, ::saveFromDrawer)
-        private fun wire() = Wire(generation, revision, values.toMap())
-        private fun runtime(wire: Wire): RuntimeSettings {
-            val read: (String) -> String? = wire.values::get
-            val reply = ReplySettings.fromInput(read(ReplySettings.KEY_ENDPOINT).orEmpty(),
-                read(ReplySettings.KEY_API_KEY).orEmpty(), read(ReplySettings.KEY_MODEL).orEmpty(), ReplySettings.readEffort(read))
-            return RuntimeSettings(wire.revision, false, ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, ""),
-                wire.generation, reply, intent = IntentSettings.load(read))
-        }
-        private fun candidate(wire: Wire) = SettingsCandidate(runtime(wire), wire)
-        private fun publish() {
-            val snapshot = wire()
-            module.accept(runtime(snapshot))
-            if (broadcastToHost) bridge.receive(candidate(snapshot))
-        }
-        init { publish() }
+    private fun fixture(reply: ThinkingEffort = ThinkingEffort.MINIMAL,
+        analysis: ThinkingEffort = ThinkingEffort.MINIMAL, memory: ThinkingEffort = ThinkingEffort.MINIMAL): MutableMap<String, String> =
+        mutableMapOf(replyKey to reply.name, analysisKey to analysis.name, memoryKey to memory.name,
+            ReplySettings.KEY_ENDPOINT to "https://reply.test/v1", ReplySettings.KEY_API_KEY to "reply-key",
+            ReplySettings.KEY_MODEL to "reply-model", IntentSettings.KEY_ENDPOINT to "https://analysis.test/v1",
+            IntentSettings.KEY_API_KEY to "analysis-key", IntentSettings.KEY_MODEL to "analysis-model")
 
-        private fun commit(picked: ThinkingEffort): Boolean {
-            ReplySettings.saveEffort(picked) { key, value -> values[key] = value }
-            revision++
-            if (allowCommit) publish()
-            return allowCommit
-        }
+    private fun runtime(revision: Long, values: Map<String, String>, generation: String = "install"): RuntimeSettings {
+        val read: (String) -> String? = values::get
+        return RuntimeSettings(revision, false, generation,
+            reply = ReplySettings.fromInput(read(ReplySettings.KEY_ENDPOINT).orEmpty(), read(ReplySettings.KEY_API_KEY).orEmpty(),
+                read(ReplySettings.KEY_MODEL).orEmpty(), ReplySettings.readEffort(read)),
+            intent = IntentSettings.load(read), memoryEffort = dev.jev.wechatmood.memory.MemorySettings.effort(true, read))
+    }
 
-        fun saveFromPage(picked: ThinkingEffort?, unrelatedValue: String = "page-value") = synchronized(moduleLock) {
-            values[IntentSettings.KEY_ROUTE] = unrelatedValue
-            if (picked != null) ReplySettings.saveEffort(picked) { key, value -> values[key] = value }
-            revision++
-            publish()
-        }
-
-        private suspend fun saveFromDrawer(picked: ThinkingEffort): Boolean {
-            if (throwOnSave) error("Injected transport failure")
-            var saved = false
-            bridge.update {
-                val result = synchronized(moduleLock) {
-                    updateThinkingEffort(requireNotNull(host.current).generation, picked, ::wire, { it.generation }, ::commit,
-                        { before -> values.clear(); values.putAll(before.values); revision = before.revision; rollbacks++ })
-                }
-                saved = result.saved
-                beforeResponse?.invoke()
-                candidate(result.snapshot)
-            }
-            return saved
-        }
-
-        fun assertAligned(expected: ThinkingEffort) {
-            assertEquals(expected, drawer.effort)
-            assertEquals("思考 ${expected.label}", drawer.label)
-            assertEquals(expected, ReplySettings.readEffort(values::get))
-            assertEquals(expected, module.current!!.reply.effort)
-            assertEquals(expected, module.current!!.intent.llm.effort)
-            val context = ReplyContext("test", listOf(ReplyMessage(1, "我", 0, "你好")))
-            assertEquals(expected.name.lowercase(), ReplyProtocol.payload(host.current!!.reply, context, "", "", "")
-                .getString("reasoning_effort"))
+    @Test fun savingEachScopeChangesOnlyItsOwnValueAndKeepsSnapshotsAligned() = runBlocking {
+        for (scope in ModulePrefs.EffortScope.entries) {
+            val values = fixture()
+            var revision = 1L
+            val session = SettingsSession()
+            session.accept(runtime(revision, values))
+            val before = requireNotNull(session.current)
+            val result = updateThinkingEffort(before.generation, ThinkingEffort.HIGH,
+                { Wire("install", revision, values.toMap()) }, { it.generation },
+                { effort ->
+                    values[scope.key] = effort.name
+                    revision++
+                    true
+                }, { error("unexpected rollback") })
+            assertTrue(result.saved)
+            val after = runtime(revision, values)
+            session.accept(after)
+            assertEquals(ThinkingEffort.HIGH, when (scope) {
+                ModulePrefs.EffortScope.REPLY -> after.reply.effort
+                ModulePrefs.EffortScope.ANALYSIS -> after.intent.llm.effort
+                ModulePrefs.EffortScope.MEMORY -> after.memoryEffort
+            })
+            val otherEfforts = listOf(after.reply.effort, after.intent.llm.effort, after.memoryEffort)
+                .filterIndexed { index, _ -> index != scope.ordinal }
+            assertEquals(listOf(ThinkingEffort.MINIMAL, ThinkingEffort.MINIMAL), otherEfforts)
         }
     }
 
-    @Test fun oneDrawerSaveAlignsDrawerModulePageAndNextRequest() = runBlocking {
-        val fixture = Fixture()
-        assertTrue(fixture.drawer.select(ThinkingEffort.HIGH))
-        fixture.assertAligned(ThinkingEffort.HIGH)
+    @Test fun analysisEffortFallbackPinsTheLegacyValueBeforeChangingAnotherScope() {
+        val values = fixture(analysis = ThinkingEffort.MINIMAL)
+        values.remove(analysisKey)
+        assertEquals(ThinkingEffort.HIGH, IntentSettings.load { key ->
+            when (key) { replyKey -> "HIGH"; else -> values[key] }
+        }.llm.effort)
+        val inherited = IntentSettings.load { key -> if (key == replyKey) "HIGH" else values[key] }.llm.effort
+        values[analysisKey] = inherited.name
+        values[replyKey] = ThinkingEffort.LOW.name
+        assertEquals(ThinkingEffort.HIGH, IntentSettings.load(values::get).llm.effort)
+        assertEquals(ThinkingEffort.LOW, ReplySettings.readEffort(values::get))
     }
 
-    @Test fun acknowledgedSnapshotWorksWhenBroadcastIsUnavailable() = runBlocking {
-        val fixture = Fixture()
-        fixture.broadcastToHost = false
-        assertTrue(fixture.drawer.select(ThinkingEffort.HIGH))
-        fixture.assertAligned(ThinkingEffort.HIGH)
+    @Test fun replyAndAnalysisPayloadsUseTheirIndependentEfforts() {
+        val values = fixture(reply = ThinkingEffort.LOW, analysis = ThinkingEffort.HIGH)
+        val state = runtime(1, values)
+        assertEquals("low", ReplyProtocol.payload(state.reply, ReplyContext("x", listOf(ReplyMessage(1, "我", 0, "你好"))), "", "", "")
+            .getString("reasoning_effort"))
+        assertEquals("high", dev.jev.wechatmood.analysis.LlmEmotionProtocol.payload(
+            AnalysisInput("文本", "x"), state.intent.llm).getString("reasoning_effort"))
     }
 
-    @Test fun failedCommitRollsBackAndRetryUsesLastEffectiveValue() = runBlocking {
-        val fixture = Fixture()
-        fixture.saveFromPage(ThinkingEffort.LOW)
-        fixture.allowCommit = false
-        val displayed = mutableListOf<String>()
-        assertFalse(fixture.drawer.select(ThinkingEffort.HIGH) { displayed += fixture.drawer.label })
-        assertEquals(listOf("思考 · 正在保存…", "思考 ${ThinkingEffort.LOW.label}"), displayed)
-        assertEquals(1, fixture.rollbacks)
-        assertFalse(fixture.drawer.saving)
-        fixture.assertAligned(ThinkingEffort.LOW)
-        fixture.allowCommit = true
-        assertTrue(fixture.drawer.select(ThinkingEffort.MEDIUM))
-        fixture.assertAligned(ThinkingEffort.MEDIUM)
+    @Test fun memoryReuseReplyReusesConnectionOnlyAndUsesMemoryEffort() {
+        val values = fixture(reply = ThinkingEffort.HIGH, memory = ThinkingEffort.LOW)
+        val reused = dev.jev.wechatmood.memory.MemorySettings.settings(true) { values[it] }
+        assertEquals("reply-model", reused.model)
+        assertEquals(ThinkingEffort.LOW, reused.effort)
+        values[dev.jev.wechatmood.memory.MemorySettings.KEY_REUSE_REPLY] = "false"
+        values[dev.jev.wechatmood.memory.MemorySettings.KEY_ENDPOINT] = "https://memory.test/v1"
+        values[dev.jev.wechatmood.memory.MemorySettings.KEY_API_KEY] = "memory-key"
+        values[dev.jev.wechatmood.memory.MemorySettings.KEY_MODEL] = "memory-model"
+        val independent = dev.jev.wechatmood.memory.MemorySettings.settings(false) { values[it] }
+        assertEquals("memory-model", independent.model)
+        assertEquals(ThinkingEffort.LOW, independent.effort)
     }
 
-    @Test fun failedTransportReturnsToEffectiveValueAndAllowsRetry() = runBlocking {
-        val fixture = Fixture()
-        fixture.throwOnSave = true
-        assertFalse(fixture.drawer.select(ThinkingEffort.HIGH))
-        fixture.assertAligned(ThinkingEffort.MINIMAL)
-        fixture.throwOnSave = false
-        assertTrue(fixture.drawer.select(ThinkingEffort.LOW))
-        fixture.assertAligned(ThinkingEffort.LOW)
+    @Test fun legacyIndependentMemoryDefaultPreservesPreviousMinimalBehavior() {
+        val values = mapOf(dev.jev.wechatmood.memory.MemorySettings.KEY_REUSE_REPLY to "false",
+            dev.jev.wechatmood.memory.MemorySettings.KEY_ENDPOINT to "https://memory.test/v1",
+            dev.jev.wechatmood.memory.MemorySettings.KEY_API_KEY to "memory-key",
+            dev.jev.wechatmood.memory.MemorySettings.KEY_MODEL to "memory-model")
+        assertEquals(ThinkingEffort.MINIMAL, dev.jev.wechatmood.memory.MemorySettings.effort(false, values::get))
     }
 
-    @Test fun moduleThenDrawerAndDrawerThenModuleKeepLastExplicitSelection() = runBlocking {
-        val fixture = Fixture()
-        fixture.saveFromPage(ThinkingEffort.LOW, "module-first")
-        fixture.assertAligned(ThinkingEffort.LOW)
-        assertTrue(fixture.drawer.select(ThinkingEffort.HIGH))
-        fixture.assertAligned(ThinkingEffort.HIGH)
-        assertEquals("module-first", fixture.values[IntentSettings.KEY_ROUTE])
-        fixture.saveFromPage(null, "unrelated-page-save")
-        fixture.assertAligned(ThinkingEffort.HIGH)
-        fixture.saveFromPage(ThinkingEffort.MEDIUM, "module-last")
-        fixture.assertAligned(ThinkingEffort.MEDIUM)
-        assertTrue(fixture.drawer.select(ThinkingEffort.MINIMAL))
-        fixture.saveFromPage(ThinkingEffort.HIGH)
-        fixture.assertAligned(ThinkingEffort.HIGH)
+    @Test fun drawerHasThreeSeparateSelectorsAndProviderSnapshotCarriesAllEfforts() {
+        val root = java.io.File("src/main/java/dev/jev/wechatmood")
+        val drawer = java.io.File(root, "hook/ReplyDrawerController.kt").readText()
+        val view = java.io.File(root, "hook/ReplyDrawerView.kt").readText()
+        val provider = java.io.File(root, "core/SettingsProvider.kt").readText()
+        val sync = java.io.File(root, "core/SettingsSync.kt").readText()
+        assertTrue(drawer.contains("ModulePrefs::saveThinkingEffort"))
+        assertTrue(drawer.contains("EffortScope.ANALYSIS"))
+        assertTrue(drawer.contains("EffortScope.MEMORY"))
+        assertTrue(view.contains("reply_effort"))
+        assertTrue(view.contains("reply_analysis_effort"))
+        assertTrue(view.contains("reply_memory_effort"))
+        assertTrue(provider.contains("putString(IntentSettings.KEY_THINKING_EFFORT"))
+        assertTrue(provider.contains("MemorySettings.KEY_THINKING_EFFORT"))
+        assertTrue(sync.contains("IntentSettings.KEY_THINKING_EFFORT"))
     }
 
-    @Test fun newerModuleSaveBeforeOldDrawerResponseCannotBeOverwritten() = runBlocking {
-        val fixture = Fixture()
-        fixture.beforeResponse = { fixture.saveFromPage(ThinkingEffort.LOW) }
-        assertTrue(fixture.drawer.select(ThinkingEffort.HIGH))
-        fixture.assertAligned(ThinkingEffort.LOW)
-    }
-
-    @Test fun selectionDoesZeroIpcOnClickThreadAndShowsSavingUntilAdoption() = runBlocking {
-        val callerThread = Thread.currentThread()
-        val ipcOnClick = AtomicInteger()
-        val totalIpc = AtomicInteger()
-        val entered = CompletableDeferred<Unit>()
-        val release = CompletableDeferred<Unit>()
-        val session = SettingsSession()
-        fun settings(effort: ThinkingEffort) = RuntimeSettings(1, false,
-            ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, ""), "a", ReplySettings.empty(effort))
-        session.accept(settings(ThinkingEffort.MINIMAL))
-        val control = ThinkingEffortControl({ session.current }, {
-            totalIpc.incrementAndGet()
-            if (Thread.currentThread() === callerThread) ipcOnClick.incrementAndGet()
-            entered.complete(Unit)
-            release.await()
-            session.accept(settings(it))
-            true
-        })
-        val pending = async { control.select(ThinkingEffort.HIGH) }
-        try {
-            withTimeout(3000) { entered.await() }
-            assertEquals(0, ipcOnClick.get())
-            assertEquals(1, totalIpc.get())
-            assertTrue(control.saving)
-            assertEquals("思考 · 正在保存…", control.label)
-            assertEquals(ThinkingEffort.MINIMAL, control.effort)
-            assertFalse(control.select(ThinkingEffort.LOW))
-        } finally { release.complete(Unit) }
-        assertTrue(pending.await())
-        assertEquals("思考 ${ThinkingEffort.HIGH.label}", control.label)
-    }
-
-    @Test fun oldInstallationCannotMutateNewInstallationAtSameRevision() {
-        val before = Wire("new-install", 1, mapOf(ReplySettings.KEY_THINKING_EFFORT to "LOW"))
-        var commits = 0
-        val result = updateThinkingEffort("old-install", ThinkingEffort.HIGH, { before }, { it.generation },
-            { commits++; true }, { error("unexpected rollback") })
-        assertFalse(result.saved)
-        assertEquals(0, commits)
-        assertSame(before, result.snapshot)
-    }
-
-    @Test fun drawerAndModulePageAreWiredToSnapshotsAndLegacyEffortIsRemovedOnlyInHost() {
-        fun source(name: String) = File("src/main/java/dev/jev/wechatmood/$name.kt").readText()
-        val host = replyDrawerSources()
-        val selection = host.substringAfter("effortButton.setOnClickListener").substringBefore("variantButton.setOnClickListener")
-        assertTrue(selection.contains("drawerScope.launch"))
-        assertTrue(selection.contains("effortControl.select(picked)"))
-        assertFalse(selection.contains("prefs.") || selection.contains("reload(") || selection.contains("SettingsTransport.call"))
-        assertTrue(host.contains("ModulePrefs.settingsSnapshots.collect"))
-        assertTrue(host.contains("ThinkingEffortControl(ModulePrefs::analysisSettings, ModulePrefs::saveThinkingEffort)"))
-        val module = source("core/ModulePrefs")
-        val cleanup = module.substringAfter("if (app.packageName == \"com.tencent.mm\") {")
-            .substringBefore("cachedSnapshot()?.let")
-        assertTrue(cleanup.contains("bridgeWorker.execute"))
-        assertTrue(cleanup.contains("remove(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT)"))
-        assertFalse(module.contains("prefs.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT"))
-        val page = source("ui/IntentSettingsUi")
-        assertTrue(page.contains("if (effortDirty) ReplySettings.saveEffort(effort)"))
-        assertTrue(page.contains("key != ReplySettings.KEY_THINKING_EFFORT || effortDirty"))
-        assertTrue(page.contains("ModulePrefs.settingsSnapshots.collect"))
+    @Test fun settingsSessionInvalidatesAnalysisCacheOnlyWhenAnalysisEffortChanges() {
+        val base = runtime(1, fixture(reply = ThinkingEffort.LOW, analysis = ThinkingEffort.MINIMAL,
+            memory = ThinkingEffort.MEDIUM))
+        val replyChanged = runtime(2, fixture(reply = ThinkingEffort.HIGH, analysis = ThinkingEffort.MINIMAL,
+            memory = ThinkingEffort.MEDIUM))
+        val memoryChanged = runtime(3, fixture(reply = ThinkingEffort.HIGH, analysis = ThinkingEffort.MINIMAL,
+            memory = ThinkingEffort.HIGH))
+        val analysisChanged = runtime(4, fixture(reply = ThinkingEffort.HIGH, analysis = ThinkingEffort.HIGH,
+            memory = ThinkingEffort.HIGH))
+        assertTrue(base.sameAnalysis(replyChanged))
+        assertTrue(base.sameAnalysis(memoryChanged))
+        assertFalse(base.sameAnalysis(analysisChanged))
+        assertEquals("high", dev.jev.wechatmood.analysis.AnalysisThinking.apply(analysisChanged.intent.llm, JSONObject())
+            .getString("reasoning_effort"))
     }
 }

@@ -23,17 +23,12 @@ import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import dev.jev.wechatmood.analysis.ChatAnalysis
-import dev.jev.wechatmood.analysis.JevHttpClient
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.AnalysisMedia
-import dev.jev.wechatmood.core.ApiSettings
 import dev.jev.wechatmood.core.CardOpacity
 import dev.jev.wechatmood.core.CardOpacityEdit
 import dev.jev.wechatmood.core.CardPalette
-import dev.jev.wechatmood.core.ApiProfiles
 import dev.jev.wechatmood.core.ApiCredentials
-import dev.jev.wechatmood.core.JevProvider
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.Diagnostics
 import dev.jev.wechatmood.core.ReplyEnvironment
@@ -50,7 +45,6 @@ import dev.jev.wechatmood.ui.SetupPresenter
 import dev.jev.wechatmood.ui.SettingsStatus
 import dev.jev.wechatmood.ui.StatusTone
 import kotlinx.coroutines.*
-import androidx.core.widget.doAfterTextChanged
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -59,9 +53,6 @@ class MainActivity : AppCompatActivity() {
     private var weatherJob: Job? = null
     private val updateWeatherAge = Runnable { if (currentPage == R.id.tabReply) renderWeather() }
     private var syncingSwitches = false
-    private var selectedProvider = JevProvider.TYPESAFE
-    private var bindingInputs = false
-    private var probeState = ProbeState.UNTESTED
     private val pagePositions = mutableMapOf<Int, Int>()
     private var currentPage = R.id.tabHome
     private var modelsReturnPage = R.id.tabEmotion
@@ -86,9 +77,6 @@ class MainActivity : AppCompatActivity() {
         binding.root.removeCallbacks(refreshAfterSettings)
         binding.root.post(refreshAfterSettings)
     }
-    // No data class: accidental logging must not print a key. Drafts never cross channels.
-    private class ApiDraft(val endpoint: String, val key: String, val model: String)
-    private val drafts = mutableMapOf<JevProvider, ApiDraft>()
     private var pendingPrivacyImport: String? = null
     private val createPrivacyBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@registerForActivityResult
@@ -198,43 +186,20 @@ class MainActivity : AppCompatActivity() {
         roleManagerUi = dev.jev.wechatmood.ui.ReplyRoleManagerUi(this, binding.roleManager, uiScope, ::scrollTo)
         voiceProfileUi = dev.jev.wechatmood.ui.VoiceProfileUi(this, binding.voiceProfile, uiScope, ::scrollTo)
         if (currentPage == R.id.tabReply) { roleManagerUi?.onShown(); voiceProfileUi?.onShown() }
-        val savedEndpoint = prefs.getString(ModulePrefs.KEY_API_BASE, ApiSettings.DEFAULT_ENDPOINT).orEmpty()
-        selectedProvider = JevProvider.resolve(prefs.getString(ModulePrefs.KEY_API_PROVIDER, null), savedEndpoint)
-        drafts[selectedProvider] = ApiDraft(savedEndpoint, ApiCredentials.getString(prefs, ModulePrefs.KEY_API_KEY, "").orEmpty(),
-            prefs.getString(ModulePrefs.KEY_API_MODEL, "").orEmpty())
-        binding.inputProvider.setSimpleItems(JevProvider.entries.map { it.label }.toTypedArray())
-        showProvider()
         intentSettingsUi = dev.jev.wechatmood.ui.IntentSettingsUi(this, binding.intentSettings,
             binding.analysisModelSettings, uiScope, ::openHelp,
-            { openModels(R.id.modelReply) }, { openModels(R.id.modelJev) }) { renderOverview() }
+            { openModels(R.id.modelAnalysis) })
         usageStatsUi = dev.jev.wechatmood.ui.UsageStatsUi(this, binding.usageStats, uiScope)
         binding.modelTabs.addOnButtonCheckedListener { _, id, checked -> if (checked) showModelTab(id) }
         binding.openReplyModel.setOnClickListener { openModels(R.id.modelReply) }
-        binding.openAllModels.setOnClickListener { openModels(R.id.modelJev) }
+        binding.openAllModels.setOnClickListener { openModels(R.id.modelAnalysis) }
         binding.openReports.setOnClickListener { startActivity(Intent(this, ReportListActivity::class.java)) }
         binding.openAgreements.setOnClickListener { startActivity(Intent(this, dev.jev.wechatmood.ui.AgreementRadarActivity::class.java)) }
         binding.toolbar.setNavigationOnClickListener { backToHome.handleOnBackPressed() }
-        showModelTab(savedInstanceState?.getInt("model_tab", R.id.modelJev) ?: R.id.modelJev)
+        showModelTab(savedInstanceState?.getInt("model_tab", R.id.modelAnalysis) ?: R.id.modelAnalysis)
         if (savedInstanceState?.getBoolean("models_open") == true) {
             modelsReturnPage = selectedTab
             showPage(R.id.modelsPanel)
-        }
-        binding.inputProvider.setOnItemClickListener { _, _, position, _ ->
-            drafts[selectedProvider] = ApiDraft(binding.inputApiBase.text.toString(), binding.inputApiKey.text.toString(),
-                binding.inputApiModel.text.toString())
-            selectedProvider = JevProvider.entries[position]
-            showProvider()
-        }
-        binding.buttonGetKey.setOnClickListener { selectedProvider.keyUrl?.let(::openHelp) }
-        binding.buttonProviderDocs.setOnClickListener { openHelp(selectedProvider.docsUrl) }
-        listOf(binding.inputApiBase, binding.inputApiKey, binding.inputApiModel).forEach { field ->
-            field.doAfterTextChanged {
-                if (!bindingInputs) {
-                    probeState = ProbeState.UNTESTED
-                    binding.textTestResult.visibility = View.GONE
-                    renderOverview()
-                }
-            }
         }
         binding.switchExplore.isChecked = prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false)
         binding.switchExplore.setOnCheckedChangeListener { _, value ->
@@ -249,11 +214,6 @@ class MainActivity : AppCompatActivity() {
             binding.buttonDebug.text = if (open) "收起详细排查信息" else "查看详细排查信息"
             if (open) binding.textLog.text = Diagnostics.collect(this)
         }
-        binding.buttonProviderHelp.setOnClickListener {
-            val open = binding.providerHelpPanel.visibility != View.VISIBLE
-            binding.providerHelpPanel.visibility = if (open) View.VISIBLE else View.GONE
-            binding.buttonProviderHelp.text = if (open) "收起 Key 获取方法" else "没有 Key？查看获取方法"
-        }
         binding.buttonSetupGuide.setOnClickListener {
             val open = binding.setupGuidePanel.visibility != View.VISIBLE
             showSetupGuide(open)
@@ -263,7 +223,6 @@ class MainActivity : AppCompatActivity() {
         binding.buttonRefreshLog.setOnClickListener { refresh() }
         binding.buttonCopyLog.setOnClickListener { Diagnostics.copy(this) }
         binding.buttonExportLog.setOnClickListener { Diagnostics.export(this) }
-        binding.buttonTestModel.setOnClickListener { testModel() }
         binding.buttonExportPrivacy.setOnClickListener { exportPrivacy(includeKeys = false) }
         binding.buttonExportPrivacyEncrypted.setOnClickListener { confirmEncryptedExport() }
         binding.buttonExportPrivacyKeys.setOnClickListener { confirmKeyExport() }
@@ -416,82 +375,11 @@ class MainActivity : AppCompatActivity() {
         refresh()
     }
 
-    private fun showProvider() {
-        bindingInputs = true
-        val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
-        val draft = drafts[selectedProvider] ?: ApiDraft(
-            prefs.getString("channel_${selectedProvider.id}_endpoint", selectedProvider.endpoint).orEmpty(),
-            ApiCredentials.getString(prefs, "channel_${selectedProvider.id}_key", "").orEmpty(),
-            prefs.getString("channel_${selectedProvider.id}_model", selectedProvider.model).orEmpty())
-        val custom = selectedProvider == JevProvider.CUSTOM
-        binding.inputProvider.setText(selectedProvider.label, false)
-        binding.inputApiBase.setText(if (custom) draft.endpoint else selectedProvider.endpoint)
-        binding.inputApiModel.setText(if (custom) draft.model else selectedProvider.model)
-        binding.inputApiKey.setText(draft.key)
-        binding.layoutApiBase.isEnabled = custom
-        binding.layoutApiBase.visibility = if (custom) View.VISIBLE else View.GONE
-        binding.layoutApiBase.helperText = if (custom) "请填写完整 Jev 兼容接口地址，不会自动补路径。" else "已按渠道匹配，无需手动修改。"
-        binding.layoutApiModel.visibility = if (custom) View.VISIBLE else View.GONE
-        binding.textProviderGuide.text = selectedProvider.guide
-        binding.textProviderSummary.text = if (custom) "填写支持 Jev 协议的完整地址、模型名和 Key。" else
-            "${selectedProvider.label} 的地址和模型已匹配，只需填写对应 Key。"
-        binding.buttonGetKey.visibility = if (selectedProvider.keyUrl == null) View.GONE else View.VISIBLE
-        binding.layoutApiBase.error = null
-        binding.layoutApiKey.error = null
-        binding.layoutApiModel.error = null
-        binding.textTestResult.visibility = View.GONE
-        probeState = ProbeState.UNTESTED
-        bindingInputs = false
-        renderOverview()
-    }
-
     private fun openHelp(url: String) {
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
         catch (_: android.content.ActivityNotFoundException) {
             Toast.makeText(this, "未找到浏览器，请先安装浏览器", Toast.LENGTH_SHORT).show()
         }
-    }
-
-    private fun saveApiSettings(): Boolean {
-        binding.layoutApiBase.error = null
-        binding.layoutApiKey.error = null
-        binding.layoutApiModel.error = null
-        val endpoint = binding.inputApiBase.text?.toString().orEmpty()
-        val key = binding.inputApiKey.text?.toString().orEmpty()
-        val model = binding.inputApiModel.text?.toString().orEmpty()
-        try { ApiSettings.fromInput(endpoint, "", selectedProvider.id) } catch (e: IllegalArgumentException) {
-            binding.layoutApiBase.error = e.message
-            binding.inputApiBase.requestFocus()
-            return false
-        }
-        try { ApiSettings.fromInput(endpoint, "", selectedProvider.id, model) } catch (e: IllegalArgumentException) {
-            binding.layoutApiModel.error = e.message
-            binding.inputApiModel.requestFocus()
-            return false
-        }
-        val settings = try { ApiSettings.fromInput(endpoint, key, selectedProvider.id, model) } catch (e: IllegalArgumentException) {
-            binding.layoutApiKey.error = e.message
-            binding.inputApiKey.requestFocus()
-            return false
-        }
-        MoodLog.protect(settings.apiKey)
-        val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
-        val values = ApiProfiles.valuesToSave(settings) { ApiCredentials.getString(prefs, it) }
-        val saved = SettingsProvider.save(this) {
-            values.forEach { (name, value) -> putString(name, value) }
-        }
-        if (!saved) {
-            showResult("配置未保存\n请重试；若仍失败，可在「更多 → 遇到问题」中导出日志。", StatusTone.ERROR)
-            return false
-        }
-        bindingInputs = true
-        binding.inputApiBase.setText(settings.endpoint)
-        binding.inputApiModel.setText(settings.model)
-        bindingInputs = false
-        binding.textTestResult.visibility = View.GONE
-        ModulePrefs.reload(force = true)
-        refresh()
-        return true
     }
 
     override fun onResume() {
@@ -547,88 +435,7 @@ class MainActivity : AppCompatActivity() {
         renderOverview()
     }
 
-    private fun testModel() {
-        if (probeState == ProbeState.CHECKING) return
-        if (!saveApiSettings()) return
-        if (ModulePrefs.apiKey.isBlank()) {
-            binding.layoutApiKey.error = "请先填写 API Key"
-            binding.inputApiKey.requestFocus()
-            return
-        }
-        val testedSettings = ModulePrefs.analysisSettings() ?: return
-        binding.buttonTestModel.isEnabled = false
-        binding.layoutProvider.isEnabled = false
-        binding.layoutApiBase.isEnabled = false
-        binding.layoutApiKey.isEnabled = false
-        binding.layoutApiModel.isEnabled = false
-        probeState = ProbeState.CHECKING
-        binding.progressModel.visibility = View.VISIBLE
-        showResult("正在使用示例消息检测\n不会读取你的微信聊天，请稍等。", StatusTone.NEUTRAL)
-        renderOverview()
-        uiScope.launch {
-            try {
-                // Test this connector only, even if the user has an unsaved route change.
-                val sample = dev.jev.wechatmood.core.AnalysisInput("这还差不多。", "sample", listOf(
-                    dev.jev.wechatmood.core.ContextMessage("对方", "你是不是忘了周末吃饭的事？"),
-                    dev.jev.wechatmood.core.ContextMessage("我", "记得，这次我来安排，明天把餐厅和时间告诉你。")))
-                val client = JevHttpClient()
-                val mood = ChatAnalysis.analyzeSuspending(sample, testedSettings.api.model,
-                    { payload -> client.exchangeSuspending(payload, testedSettings.api) })
-                if (!sameJevSettings(testedSettings.api)) {
-                    return@launch
-                }
-                probeState = ProbeState.PASSED
-                showResult("JEV 检测通过\n${mood.detail}\n\n仅验证 JEV 连接；微信模块状态见首页。", StatusTone.SUCCESS)
-                MoodLog.i("模型连接检测成功")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!sameJevSettings(testedSettings.api)) {
-                    return@launch
-                }
-                probeState = ProbeState.FAILED
-                showResult("检测失败\n${e.message}\n\n修正配置或检查网络后，点击「保存并检测」重试。", StatusTone.ERROR)
-                MoodLog.e("模型连接检测失败：${e.message}")
-            } finally {
-                if (!sameJevSettings(testedSettings.api)) {
-                    probeState = ProbeState.UNTESTED
-                    showResult("配置已变化，请重新检测。", StatusTone.WARNING)
-                }
-                binding.buttonTestModel.isEnabled = true
-                binding.layoutProvider.isEnabled = true
-                binding.layoutApiBase.isEnabled = selectedProvider == JevProvider.CUSTOM
-                binding.layoutApiKey.isEnabled = true
-                binding.layoutApiModel.isEnabled = true
-                binding.progressModel.visibility = View.GONE
-                refresh()
-            }
-        }
-    }
-
-    private fun sameJevSettings(tested: ApiSettings): Boolean {
-        val current = ModulePrefs.analysisSettings()?.api ?: return false
-        return current.endpoint == tested.endpoint && current.apiKey == tested.apiKey &&
-            current.model == tested.model && current.provider == tested.provider
-    }
-
-    private fun draftDirty(): Boolean {
-        val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
-        val draft = runCatching { ApiSettings.fromInput(binding.inputApiBase.text.toString(),
-            binding.inputApiKey.text.toString(), selectedProvider.id, binding.inputApiModel.text.toString()) }.getOrNull() ?: return true
-        val saved = runCatching { ApiSettings.fromInput(prefs.getString(ModulePrefs.KEY_API_BASE, ApiSettings.DEFAULT_ENDPOINT).orEmpty(),
-            ApiCredentials.getString(prefs, ModulePrefs.KEY_API_KEY, "").orEmpty(), prefs.getString(ModulePrefs.KEY_API_PROVIDER, null),
-            prefs.getString(ModulePrefs.KEY_API_MODEL, "").orEmpty()) }.getOrNull() ?: return true
-        return draft.endpoint != saved.endpoint || draft.apiKey != saved.apiKey || draft.model != saved.model || draft.provider != saved.provider
-    }
-
     private fun renderOverview() {
-        val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
-        val dirty = draftDirty()
-        val hasKey = !ApiCredentials.getString(prefs, ModulePrefs.KEY_API_KEY, "").isNullOrBlank()
-        val state = SetupPresenter.resolve(hasKey, dirty, probeState, 0, System.currentTimeMillis())
-        binding.textModelStatus.text = "JEV · ${state.modelLabel}"
-        tintStatus(binding.textModelStatus, state.modelTone)
-        if (probeState == ProbeState.CHECKING) SettingsStatus.show(binding.textModelStatus, "JEV · 正在检测", R.color.status_info)
         val reply = ModulePrefs.replySettings()
         SettingsStatus.show(binding.replySummary, if (reply.isConfigured) "当前模型：" + reply.model else "先连接回复模型", if (reply.isConfigured) R.color.status_neutral else R.color.status_warning)
     }
@@ -826,12 +633,6 @@ class MainActivity : AppCompatActivity() {
         SettingsStatus.show(view, view.text.toString(), color)
     }
 
-    private fun showResult(message: String, tone: StatusTone) {
-        binding.textTestResult.text = message
-        binding.textTestResult.visibility = View.VISIBLE
-        tintStatus(binding.textTestResult, tone)
-    }
-
     private fun scrollTo(view: View) {
         binding.pageScroll.post {
             val content = binding.pageScroll.getChildAt(0) as android.view.ViewGroup
@@ -855,9 +656,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showModelTab(id: Int) {
-        val tab = id.takeIf { it in listOf(R.id.modelJev, R.id.modelAnalysis, R.id.modelReply) } ?: R.id.modelJev
+        val tab = id.takeIf { it in listOf(R.id.modelAnalysis, R.id.modelReply) } ?: R.id.modelAnalysis
         if (binding.modelTabs.checkedButtonId != tab) binding.modelTabs.check(tab)
-        binding.jevModelPage.visibility = if (tab == R.id.modelJev) View.VISIBLE else View.GONE
         binding.analysisModelSettings.root.visibility = if (tab == R.id.modelAnalysis) View.VISIBLE else View.GONE
         binding.replySettings.root.visibility = if (tab == R.id.modelReply) View.VISIBLE else View.GONE
         currentFocus?.clearFocus()

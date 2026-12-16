@@ -24,7 +24,10 @@ data class AnalysisCacheKey(val value: String) {
             // A waiting voice marker is shared by every voice; only actual transcript text is content.
             if (input.voice != null && input.voiceState != dev.jev.wechatmood.voice.VoiceState.READY) return null
             if (!input.accountScope.matches(Regex("[0-9a-f]{64}")) || input.talker.isBlank() || normalize(input.text).isEmpty()) return null
-            input.imageKey?.let { return AnalysisCacheKey(digest("analysis-image-v1", conversationKey(input), it, settings.analysisFingerprint())) }
+            input.imageKey?.let { return AnalysisCacheKey(digest("analysis-image-v2", conversationKey(input), it,
+                input.imageAccompaniesText.toString(), input.imageUnavailable.toString(),
+                if (input.imageAccompaniesText) normalize(input.text) else "",
+                settings.analysisFingerprint())) }
             val source = "analysis-v4|${conversationKey(input)}|${normalize(input.text)}|${settings.analysisFingerprint()}"
             return AnalysisCacheKey(MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) })
@@ -61,10 +64,9 @@ object AnalysisCacheLookup {
 data class CachedAnalysisResult(val mood: Mood, val evidence: String, val createdAt: Long = 0) {
     fun isExpired(now: Long, failureTtlMillis: Long = FAILURE_TTL_MILLIS): Boolean =
         mood.intentFailed && now - createdAt >= failureTtlMillis
-    private val hasHeader get() = mood.detail.lineSequence().firstOrNull()?.matches(Regex("yanwai \\S+")) == true
     fun encode(): String = JSONObject().put("format", 1).put("label", mood.label).put("score", mood.score)
-        .put("risk", mood.risk).put("detail", if (hasHeader) mood.detail.substringAfter('\n', "") else mood.detail)
-        .put("version_header", hasHeader).put("emotions", JSONObject(mood.emotions))
+        .put("risk", mood.risk).put("detail", mood.detail)
+        .put("emotions", JSONObject(mood.emotions))
         .put("intent_failed", mood.intentFailed).put("created_at", createdAt)
         .put("evidence", evidence).toString()
     companion object {
@@ -76,7 +78,7 @@ data class CachedAnalysisResult(val mood: Mood, val evidence: String, val create
             val json = JSONObject(payload)
             require(json.getInt("format") == 1)
             val emotions = json.getJSONObject("emotions")
-            val detail = (if (json.optBoolean("version_header")) dev.jev.wechatmood.analysis.JevProtocol.header + "\n" else "") + json.getString("detail")
+            val detail = json.getString("detail")
             val mood = Mood(json.getString("label"), json.getDouble("score"), json.getInt("risk"), "",
                 detail, intentFailed = json.optBoolean("intent_failed"),
                 emotions = emotions.keys().asSequence().associateWith(emotions::getDouble))

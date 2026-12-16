@@ -9,11 +9,13 @@ import kotlinx.coroutines.withContext
 class ThinkingEffortControl(
     private val current: () -> RuntimeSettings?,
     private val save: suspend (ThinkingEffort) -> Boolean,
+    private val effortOf: (RuntimeSettings?) -> ThinkingEffort = { it?.reply?.effort ?: ThinkingEffort.MINIMAL },
+    private val labelPrefix: String = "思考",
 ) {
     var saving = false
         private set
-    val effort get() = current()?.reply?.effort ?: ThinkingEffort.MINIMAL
-    val label get() = if (saving) "思考 · 正在保存…" else "思考 ${effort.label}"
+    val effort get() = effortOf(current())
+    val label get() = if (saving) "$labelPrefix · 正在保存…" else "$labelPrefix ${effort.label}"
 
     suspend fun select(picked: ThinkingEffort, changed: () -> Unit = {}): Boolean {
         if (saving) return false

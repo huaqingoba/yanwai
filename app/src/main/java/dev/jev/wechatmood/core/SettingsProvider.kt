@@ -106,8 +106,12 @@ class SettingsProvider : ContentProvider() {
                 // 用量投递：微信进程写完本地行后经这里落到本应用账本，回执 saved 才删本地行。
                 "token_usage_record" -> dev.jev.wechatmood.usage.TokenUsageMonitor.receive(ctx, arg, requireNotNull(extras))
                 "config" -> snapshot(ctx)
-                REPLY_EFFORT_PUT -> saveThinkingEffort(ctx, requireNotNull(arg),
-                    requireNotNull(extras?.getString(KEY_GENERATION)))
+                REPLY_EFFORT_PUT -> saveEffort(ctx, dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT,
+                    requireNotNull(arg), requireNotNull(extras?.getString(KEY_GENERATION)))
+                INTENT_EFFORT_PUT -> saveEffort(ctx, IntentSettings.KEY_THINKING_EFFORT,
+                    requireNotNull(arg), requireNotNull(extras?.getString(KEY_GENERATION)))
+                MEMORY_EFFORT_PUT -> saveEffort(ctx, dev.jev.wechatmood.memory.MemorySettings.KEY_THINKING_EFFORT,
+                    requireNotNull(arg), requireNotNull(extras?.getString(KEY_GENERATION)))
                 "report" -> {
                     ctx.getSharedPreferences(RUNTIME_FILE, 0).edit()
                         .putString("status", arg.orEmpty().take(200))
@@ -129,21 +133,25 @@ class SettingsProvider : ContentProvider() {
         const val KEY_GENERATION = "settings_generation"
         internal const val REPLY_WEATHER = "reply_weather_get"
         internal const val REPLY_EFFORT_PUT = "reply_effort_put"
+        internal const val INTENT_EFFORT_PUT = "intent_effort_put"
+        internal const val MEMORY_EFFORT_PUT = "memory_effort_put"
         /** 对话记忆学习的总开关；默认关闭（只有 opt-in 后 since>0 才算开启）。 */
         const val CONVERSATION_LEARNING = "conversation_learning"
 
         /** This operation changes one shared field, never writes back a host's entire snapshot. */
-        @Synchronized private fun saveThinkingEffort(context: Context, value: String, generation: String): Bundle {
+        @Synchronized private fun saveEffort(context: Context, key: String, value: String, generation: String): Bundle {
             val effort = requireNotNull(dev.jev.wechatmood.reply.ThinkingEffort.entries.firstOrNull { it.name == value })
             val result = updateThinkingEffort(generation, effort, { snapshot(context) }, { it.getString(KEY_GENERATION) },
-                { picked -> save(context) {
-                    dev.jev.wechatmood.reply.ReplySettings.saveEffort(picked) { key, setting -> putString(key, setting) }
-                } }, { before ->
+                { picked -> save(context) { putString(key, picked.name) } }, { before ->
                     // Commit failure can update SharedPreferences' memory map. Restore before replying.
                     val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
                     val restored = prefs.edit().putLong(KEY_REVISION, before.getLong(KEY_REVISION))
                         .putString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT,
-                            before.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT)).commit()
+                            before.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT))
+                        .putString(IntentSettings.KEY_THINKING_EFFORT, before.getString(IntentSettings.KEY_THINKING_EFFORT))
+                        .putString(dev.jev.wechatmood.memory.MemorySettings.KEY_THINKING_EFFORT,
+                            before.getString(dev.jev.wechatmood.memory.MemorySettings.KEY_THINKING_EFFORT))
+                        .commit()
                     if (!restored) MoodLog.e("EFFORT_ROLLBACK_FAILED 思考强度保存失败后的回滚未落盘")
                 })
             return Bundle().apply {
@@ -168,17 +176,38 @@ class SettingsProvider : ContentProvider() {
                 CardDisplaySettings.KEYS.forEach { putBoolean(it, prefs.getBoolean(it, true)) }
                 putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })
                 putString(CardPalette.KEY, CardPalette.load { prefs.all[it] }.id)
-                putString(ModulePrefs.KEY_API_BASE, prefs.getString(ModulePrefs.KEY_API_BASE, ApiSettings.DEFAULT_ENDPOINT))
-                putString(ModulePrefs.KEY_API_KEY, ApiCredentials.getString(prefs, ModulePrefs.KEY_API_KEY, ""))
-                putString(ModulePrefs.KEY_API_PROVIDER, prefs.getString(ModulePrefs.KEY_API_PROVIDER, null))
-                putString(ModulePrefs.KEY_API_MODEL, prefs.getString(ModulePrefs.KEY_API_MODEL, ""))
-                listOf(IntentSettings.KEY_ROUTE, IntentSettings.KEY_ENDPOINT, IntentSettings.KEY_API_KEY,
-                    IntentSettings.KEY_MODEL, EmotionSettings.KEY_SOURCE, EmotionSettings.KEY_REUSE_REPLY,
-                    EmotionSettings.KEY_REUSE_CONTEXT).forEach { putString(it, ApiCredentials.getString(prefs, it, "")) }
+                val replyEffort = dev.jev.wechatmood.reply.ReplySettings.readEffort { prefs.getString(it, null) }
                 listOf(dev.jev.wechatmood.reply.ReplySettings.KEY_ENDPOINT,
                     dev.jev.wechatmood.reply.ReplySettings.KEY_API_KEY,
-                    dev.jev.wechatmood.reply.ReplySettings.KEY_MODEL,
-                    dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT).forEach { putString(it, ApiCredentials.getString(prefs, it, "")) }
+                    dev.jev.wechatmood.reply.ReplySettings.KEY_MODEL).forEach {
+                    putString(it, ApiCredentials.getString(prefs, it, ""))
+                }
+                putString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, replyEffort.name)
+                putString(IntentSettings.KEY_ENDPOINT, prefs.getString(IntentSettings.KEY_ENDPOINT, ""))
+                putString(IntentSettings.KEY_API_KEY, ApiCredentials.getString(prefs, IntentSettings.KEY_API_KEY, ""))
+                putString(IntentSettings.KEY_MODEL, prefs.getString(IntentSettings.KEY_MODEL, ""))
+                putString(IntentSettings.KEY_THINKING_EFFORT, IntentSettings.load { key ->
+                    if (key == IntentSettings.KEY_API_KEY) ApiCredentials.getString(prefs, key, "")
+                    else prefs.getString(key, null)
+                }.llm.effort.name)
+                putString(IntentProfiles.KEY_PROVIDER, prefs.getString(IntentProfiles.KEY_PROVIDER, null))
+                putBoolean(IntentProfiles.KEY_PRESET_SELECTED, prefs.getBoolean(IntentProfiles.KEY_PRESET_SELECTED, false))
+                val memoryReuseReply = prefs.getBoolean(dev.jev.wechatmood.memory.MemorySettings.KEY_REUSE_REPLY,
+                    dev.jev.wechatmood.memory.MemorySettings.DEFAULT_REUSE_REPLY)
+                putBoolean(dev.jev.wechatmood.memory.MemorySettings.KEY_REUSE_REPLY, memoryReuseReply)
+                putString(dev.jev.wechatmood.memory.MemorySettings.KEY_ENDPOINT,
+                    prefs.getString(dev.jev.wechatmood.memory.MemorySettings.KEY_ENDPOINT, ""))
+                putString(dev.jev.wechatmood.memory.MemorySettings.KEY_API_KEY,
+                    ApiCredentials.getString(prefs, dev.jev.wechatmood.memory.MemorySettings.KEY_API_KEY, ""))
+                putString(dev.jev.wechatmood.memory.MemorySettings.KEY_MODEL,
+                    prefs.getString(dev.jev.wechatmood.memory.MemorySettings.KEY_MODEL, ""))
+                putString(dev.jev.wechatmood.memory.MemorySettings.KEY_THINKING_EFFORT,
+                    dev.jev.wechatmood.memory.MemorySettings.effort(memoryReuseReply) { key ->
+                        if (key == dev.jev.wechatmood.memory.MemorySettings.KEY_API_KEY ||
+                            key == dev.jev.wechatmood.reply.ReplySettings.KEY_API_KEY) ApiCredentials.getString(prefs, key, "")
+                        else prefs.getString(key, null)
+                    }.name)
+                putString(EmotionSettings.KEY_REUSE_CONTEXT, prefs.getString(EmotionSettings.KEY_REUSE_CONTEXT, "false"))
                 putBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT,
                     prefs.getBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT, false))
                 // Older running hosts only understand the all-or-nothing selection flag.
@@ -196,6 +225,9 @@ class SettingsProvider : ContentProvider() {
             val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
             val saved = runCatching {
                 ApiCredentials.commit(prefs) {
+                    // Pin any legacy effort that was only inherited before this edit. Changing one
+                    // effort must never silently move the other two scopes.
+                    pinMissingEfforts(prefs, this)
                     edit()
                     putLong(KEY_REVISION, prefs.getLong(KEY_REVISION, 0L) + 1L)
                 }
@@ -203,6 +235,23 @@ class SettingsProvider : ContentProvider() {
             MoodLog.i("SETTINGS_DISK_SAVE saved=$saved revision=${prefs.getLong(KEY_REVISION, 0L)}")
             if (saved) publish(context)
             return saved
+        }
+
+        private fun pinMissingEfforts(prefs: SharedPreferences, editor: SharedPreferences.Editor) {
+            val replyKey = dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT
+            val intentKey = IntentSettings.KEY_THINKING_EFFORT
+            val memoryKey = dev.jev.wechatmood.memory.MemorySettings.KEY_THINKING_EFFORT
+            if (prefs.contains(replyKey) && prefs.contains(intentKey) && prefs.contains(memoryKey)) return
+            val read: (String) -> String? = { key ->
+                prefs.getString(key, null) ?: if (prefs.contains(EncryptedCredentials.encryptedName(key))) "encrypted" else null
+            }
+            if (!prefs.contains(replyKey)) editor.putString(replyKey, dev.jev.wechatmood.reply.ReplySettings.readEffort(read).name)
+            if (!prefs.contains(intentKey)) editor.putString(intentKey, IntentSettings.load(read).llm.effort.name)
+            if (!prefs.contains(memoryKey)) {
+                val reuse = prefs.getBoolean(dev.jev.wechatmood.memory.MemorySettings.KEY_REUSE_REPLY,
+                    dev.jev.wechatmood.memory.MemorySettings.DEFAULT_REUSE_REPLY)
+                editor.putString(memoryKey, dev.jev.wechatmood.memory.MemorySettings.effort(reuse, read).name)
+            }
         }
 
         fun publish(context: Context) {

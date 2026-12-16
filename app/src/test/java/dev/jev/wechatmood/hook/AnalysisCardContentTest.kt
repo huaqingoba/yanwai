@@ -1,12 +1,11 @@
 package dev.jev.wechatmood.hook
 
-import dev.jev.wechatmood.analysis.JevProtocol
 import dev.jev.wechatmood.core.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class AnalysisCardContentTest {
-    private val full = Mood("智能分析", 0.0, 0, "", "${JevProtocol.header}\n情绪：平静 80%\n智能分析\n意图解析：说明安排\n可能在意：时间\n情绪倾向：平和\n仅供参考",
+    private val full = Mood("智能分析", 0.0, 0, "", "情绪：平静 80%\n智能分析\n意图解析：说明安排\n可能在意：时间\n情绪倾向：平和\n仅供参考",
         emotions = mapOf("平静" to 0.8))
 
     @Test fun `cards always show all three sections without modifying cached fields`() {
@@ -51,7 +50,7 @@ class AnalysisCardContentTest {
         assertEquals("情绪倾向：平和", lines[4].text)
     }
 
-    @Test fun `JEV lines loading failure retry and coverage are preserved`() {
+    @Test fun `legacy lines loading failure retry and coverage are preserved`() {
         val off = CardDisplaySettings(false, false, false)
         val legacy = full.copy(detail = "意图：询问\n事件：确认时间\n建议：问清楚")
         val projected = AnalysisCardContent.lines(legacy, off)
@@ -59,7 +58,7 @@ class AnalysisCardContentTest {
         assertEquals("可能在意：确认时间", projected[3].text)
         for (body in listOf("智能分析中…", "模型未配置或设置未连接", "正在读取对方背景；读取失败时会重试",
             "智能分析失败，已保留情绪。点击卡片重试。", "分析失败：连接失败\n点击此卡重试", "前文有 1 条语音未能转写")) {
-            val mood = full.copy(detail = "${JevProtocol.header}\n$body", intentFailed = true, emotions = emptyMap())
+            val mood = full.copy(detail = "$body", intentFailed = true, emotions = emptyMap())
             val lines = AnalysisCardContent.lines(mood, off)
             assertTrue(lines.first().emotion)
             assertTrue(lines.joinToString("\n") { it.text }.endsWith(body))
@@ -79,7 +78,7 @@ class AnalysisCardContentTest {
     }
 
     @Test fun `old qualitative text is replaced by a normalized probability row`() {
-        val mood = full.copy(emotions = emptyMap(), detail = "${JevProtocol.header}\n情绪：平静（LLM 定性，非概率）\n仅供参考")
+        val mood = full.copy(emotions = emptyMap(), detail = "情绪：平静（LLM 定性，非概率）\n仅供参考")
         assertEquals(70, mood.distribution.single { it.label == "平静" }.percent)
         val lines = AnalysisCardContent.lines(mood, CardDisplaySettings())
         assertTrue(lines.first().emotion)

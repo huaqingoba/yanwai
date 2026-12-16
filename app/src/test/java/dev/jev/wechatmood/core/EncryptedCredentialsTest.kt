@@ -53,7 +53,7 @@ class EncryptedCredentialsTest {
 
     @Test fun migrationIsIdempotentAndDeletesPlaintextKeys() {
         val f = Fixture()
-        val keys = listOf("api_key", "channel_typesafe_key", "reply_api_key", "memory_api_key", "reply_profile_openai_key",
+        val keys = listOf("api_key", "reply_api_key", "memory_api_key", "reply_profile_openai_key",
             "intent_api_key", "intent_profile_custom_key")
         keys.forEach { f.values[it] = "secret-$it" }
         keys.forEach { assertEquals("secret-$it", f.store.get(it)) }
@@ -63,6 +63,7 @@ class EncryptedCredentialsTest {
         assertEquals(writes, f.writes)
         assertEquals(ciphertexts, f.values)
         keys.forEach { assertFalse(f.values.containsKey(it)) }
+        assertFalse(EncryptedCredentials.isCredential("channel_typesafe_key"))
     }
 
     @Test fun encryptionOrCommitFailureKeepsLegacyKeyAndLogsWithoutSecret() {
@@ -128,13 +129,8 @@ class EncryptedCredentialsTest {
         assertNotEquals(f.store.encoded("api_key", "same-key")[name], f.store.encoded("api_key", "same-key")[name])
     }
 
-    @Test fun encryptedProfilesSurviveSwitchAndExplicitClear() {
+    @Test fun replyAndAnalysisProfilesSurviveSwitchAndExplicitClear() {
         val f = Fixture()
-        f.values.putAll(mapOf("api_base" to ApiSettings.DEFAULT_ENDPOINT, "api_key" to "jev-old"))
-        val updates = ApiProfiles.valuesToSave(ApiSettings.fromInput("", "jev-new", "openrouter"), f.store::get)
-        updates.forEach { (name, value) -> f.commit(if (EncryptedCredentials.isCredential(name)) f.store.encoded(name, value) else mapOf(name to value)) }
-        assertEquals("jev-old", f.store.get("channel_typesafe_key"))
-        assertEquals("jev-new", f.store.get("api_key"))
         for (intent in listOf(false, true)) {
             val values = if (intent) IntentProfiles.valuesToSave(ReplyProvider.OPENAI,
                 ReplySettings.fromInput(ReplyProvider.OPENAI.endpoint, "model-key", "model"), f.store::get)
