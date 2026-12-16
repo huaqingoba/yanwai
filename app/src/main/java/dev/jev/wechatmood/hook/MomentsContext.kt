@@ -10,6 +10,17 @@ import dev.jev.wechatmood.reply.ReplyMessage
 
 private const val MAX_MOMENTS_EVIDENCE_CODEPOINTS = 1000
 
+internal enum class MomentsAction { ANALYZE, REPLY, PARAMETERS, CLOSE }
+
+internal data class MomentsActionOption(val action: MomentsAction, val label: String)
+
+internal val MOMENTS_ACTION_OPTIONS = listOf(
+    MomentsActionOption(MomentsAction.ANALYZE, "分析意图"),
+    MomentsActionOption(MomentsAction.REPLY, "帮我回"),
+    MomentsActionOption(MomentsAction.PARAMETERS, "参数设置"),
+    MomentsActionOption(MomentsAction.CLOSE, "关闭卡片"),
+)
+
 /** Content captured from one visible WeChat Moments item; it never consults or writes chat history. */
 internal data class MomentsContext(
     val snsId: String,
