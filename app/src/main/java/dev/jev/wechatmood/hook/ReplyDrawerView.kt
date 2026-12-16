@@ -2,7 +2,9 @@ package dev.jev.wechatmood.hook
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.text.InputFilter
 import android.text.InputType
 import android.util.TypedValue
@@ -421,26 +423,45 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val resultActions = LinearLayout(activity)
     val phraseActions = buttonRow(phraseLibraryButton, savePhraseButton, height = 48, padding = 4)
 
-    val mainPageTab = action("回复 · 1 / 2", quiet = true).apply { tag = "reply_home_page_1" }
-    val toolsPageTab = action("工具 · 2 / 2", quiet = true).apply { tag = "reply_home_page_2" }
-    val homePageTabs = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        isBaselineAligned = false
-        addView(mainPageTab, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(4) })
-        addView(toolsPageTab, LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginStart = dp(4) })
+    private fun homePageDot(tag: String, indicatorOffset: Int) = FrameLayout(activity).apply {
+        this.tag = tag
+        isClickable = true
+        isFocusable = true
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        // The transparent parent is the touch target; only its small centered dot is painted.
+        background = null
+        addView(View(activity).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            translationX = dp(indicatorOffset).toFloat()
+        },
+            FrameLayout.LayoutParams(dp(8), dp(8), Gravity.CENTER))
     }
-    private fun updateHomePageTabs(page: ReplyHomePage) {
-        listOf(mainPageTab to ReplyHomePage.MAIN, toolsPageTab to ReplyHomePage.TOOLS).forEach { (tab, tabPage) ->
-            val selected = tabPage == page
-            tab.isSelected = selected
-            tab.text = if (tabPage == ReplyHomePage.MAIN) "回复 · 1 / 2" else "工具 · 2 / 2"
-            tab.contentDescription = "第 ${tabPage.pageNumber} 页，${if (tabPage == ReplyHomePage.MAIN) "回复" else "工具"}${if (selected) "，当前页" else "，点击切换"}"
-            tab.background = theme.shape(if (selected) theme.soft else theme.card, 11, if (selected) theme.accent else theme.border)
-            tab.setTextColor(if (selected) theme.accent else theme.muted)
-            tab.setTypeface(tab.typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+    val mainPageDot = homePageDot("reply_home_page_dot_1", 12)
+    val toolsPageDot = homePageDot("reply_home_page_dot_2", -12)
+    val homePageDots = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+        isBaselineAligned = false
+        addView(mainPageDot, LinearLayout.LayoutParams(dp(40), dp(36)))
+        addView(toolsPageDot, LinearLayout.LayoutParams(dp(40), dp(36)))
+    }
+    private fun updateHomePageDots(page: ReplyHomePage) {
+        listOf(mainPageDot to ReplyHomePage.MAIN, toolsPageDot to ReplyHomePage.TOOLS).forEach { (dot, dotPage) ->
+            val selected = dotPage == page
+            val indicator = dot.getChildAt(0)
+            if (dot.isSelected == selected && indicator.background != null) return@forEach
+            dot.isSelected = selected
+            dot.contentDescription = "第 ${dotPage.pageNumber} 页，共 2 页，${if (dotPage == ReplyHomePage.MAIN) "回复" else "工具"}${if (selected) "，当前页" else "，点击切换"}"
+            val diameter = dp(if (selected) 8 else 6)
+            indicator.layoutParams = FrameLayout.LayoutParams(diameter, diameter, Gravity.CENTER)
+            indicator.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (selected) theme.accent else Color.TRANSPARENT)
+                if (!selected) setStroke(dp(1).coerceAtLeast(1), theme.muted)
+            }
         }
     }
-    val homePager = ReplyHomePager(activity, ::updateHomePageTabs)
+    val homePager = ReplyHomePager(activity, ::updateHomePageDots)
 
     private fun toolSection(title: String) = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -477,10 +498,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -1))
         homePager.addPage(toolsPage)
 
-        mainPageTab.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }
-        toolsPageTab.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }
-        homePageTabs.setPadding(0, dp(2), 0, dp(2))
-        home.addView(homePageTabs, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(2) })
+        mainPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }
+        toolsPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }
+        home.addView(homePageDots, LinearLayout.LayoutParams(-1, dp(36)))
         home.addView(homePager, LinearLayout.LayoutParams(-1, 0, 1f))
         homePager.showPage(ReplyHomePage.MAIN, smooth = false)
     }

@@ -197,8 +197,57 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("mainPageContainer.addView(footerActions,"))
         assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))"))
         assertTrue(view.contains("toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -1))"))
-        assertTrue(view.contains("mainPageTab.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }"))
-        assertTrue(view.contains("toolsPageTab.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }"))
+        assertTrue(view.contains("mainPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }"))
+        assertTrue(view.contains("toolsPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }"))
+    }
+
+    @Test fun `home page dots replace text tabs with compact accessible touch targets`() {
+        val view = source("ReplyDrawerView")
+        assertFalse(Regex("(?:回复|工具) · [12] / 2").containsMatchIn(view))
+        assertTrue(view.contains("val mainPageDot = homePageDot(\"reply_home_page_dot_1\", 12)"))
+        assertTrue(view.contains("val toolsPageDot = homePageDot(\"reply_home_page_dot_2\", -12)"))
+        assertEquals(2, Regex("val \\w+PageDot = homePageDot\\(").findAll(view).count())
+        val dots = view.substringAfter("private fun homePageDot(").substringBefore("private fun updateHomePageDots(")
+        assertTrue(dots.contains("isClickable = true"))
+        assertTrue(dots.contains("isFocusable = true"))
+        assertTrue(dots.contains("importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES"))
+        assertTrue(dots.contains("importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO"))
+        assertTrue(dots.contains("background = null"))
+        assertTrue(dots.contains("gravity = Gravity.CENTER"))
+        assertEquals(2, Regex("LinearLayout.LayoutParams\\(dp\\(40\\), dp\\(36\\)\\)").findAll(dots).count())
+        assertFalse(dots.contains("action(") || dots.contains("TextView("))
+        val placement = view.indexOf("home.addView(homePageDots, LinearLayout.LayoutParams(-1, dp(36)))")
+        assertTrue(placement in 0 until view.indexOf("home.addView(homePager,"))
+    }
+
+    @Test fun `home page dots track initial page clicks and intermediate swipe positions`() {
+        val view = source("ReplyDrawerView")
+        val update = view.substringAfter("private fun updateHomePageDots(").substringBefore("private fun toolSection(")
+        assertTrue(update.contains("mainPageDot to ReplyHomePage.MAIN, toolsPageDot to ReplyHomePage.TOOLS"))
+        assertTrue(update.contains("val selected = dotPage == page"))
+        assertTrue(update.contains("dot.isSelected = selected"))
+        assertTrue(update.contains("dot.contentDescription ="))
+        assertTrue(update.contains("当前页") && update.contains("点击切换"))
+        assertTrue(update.contains("dp(if (selected) 8 else 6)"))
+        assertTrue(update.contains("shape = GradientDrawable.OVAL"))
+        assertTrue(update.contains("setColor(if (selected) theme.accent else Color.TRANSPARENT)"))
+        assertTrue(update.contains("if (!selected) setStroke(dp(1).coerceAtLeast(1), theme.muted)"))
+        assertTrue(update.contains("ReplyHomePager(activity, ::updateHomePageDots)"))
+        assertTrue(view.contains("homePager.showPage(ReplyHomePage.MAIN, smooth = false)"))
+        val pager = source("ReplyHomePager")
+        val click = pager.substringAfter("fun showPage(").substringBefore("override fun onMeasure(")
+        assertTrue(click.indexOf("navigation.show(page)") in 0 until click.indexOf("onPageChanged(page)"))
+        val scroll = pager.substringAfter("setOnScrollChangeListener").substringBefore("override fun onInterceptTouchEvent(")
+        assertTrue(scroll.contains("val page = navigation.pageAt(x, width)"))
+        assertTrue(scroll.contains("onPageChanged(page)"))
+        val navigation = ReplyHomePageNavigation()
+        for (width in listOf(180, 360, 640)) {
+            for ((x, expected) in listOf(0 to ReplyHomePage.MAIN, (width / 2 - 1) to ReplyHomePage.MAIN,
+                (width / 2) to ReplyHomePage.TOOLS, width to ReplyHomePage.TOOLS, 0 to ReplyHomePage.MAIN)) {
+                assertEquals(expected, navigation.pageAt(x, width))
+                assertEquals(expected, navigation.current)
+            }
+        }
     }
 
     @Test fun `three main selectors share one weighted row on a standard panel`() {

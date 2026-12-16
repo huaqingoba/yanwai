@@ -13,7 +13,7 @@ internal enum class ReplyHomePage(val index: Int) {
     val pageNumber get() = index + 1
 }
 
-/** Stateless-per-drawer navigation shared by the swipe rail and its page tabs. */
+/** Stateless-per-drawer navigation shared by the swipe rail and its page dots. */
 internal class ReplyHomePageNavigation {
     var current = ReplyHomePage.MAIN
         private set
