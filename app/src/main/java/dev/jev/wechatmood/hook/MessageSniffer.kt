@@ -21,6 +21,7 @@ import dev.jev.wechatmood.core.AnalysisMedia
 import dev.jev.wechatmood.core.ManualAnalysis
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.ReplyContext
+import dev.jev.wechatmood.search.SearchHit
 import dev.jev.wechatmood.reply.ReplyHistoryAnchor
 import dev.jev.wechatmood.reply.ReplyImage
 import kotlinx.coroutines.CancellationException
@@ -380,6 +381,46 @@ object MessageSniffer {
 
     fun replyContext(requireBottom: Boolean = true, targetImage: ReplyImage? = null): ReplyContext =
         replyPage(requireBottom, targetImage).context
+
+    /** Best-effort jump within the current WeChat adapter; scan incrementally to keep its UI responsive. */
+    internal fun jumpToSearchHit(hit: SearchHit, onResult: (Boolean) -> Unit) {
+        val activity = active.get() ?: run { onResult(false); return }
+        val rows = runCatching { loadedRows() }.getOrNull()
+            ?.takeIf { it.talker == hit.scope.talker && currentReplyTalker() == hit.scope.talker }
+            ?: run { onResult(false); return }
+        var index = rows.count - 1
+        var scanned = 0
+        val work = object : Runnable {
+            override fun run() {
+                if (active.get() !== activity || currentReplyTalker() != hit.scope.talker) { onResult(false); return }
+                val deadline = android.os.SystemClock.uptimeMillis() + 8
+                var count = 0
+                while (index >= 0 && scanned < 50_000 && count < 400 && android.os.SystemClock.uptimeMillis() < deadline) {
+                    val position = index--
+                    scanned++; count++
+                    val row = rows.read(position) ?: continue
+                    if (row.talker != hit.scope.talker || row.messageId != hit.message.id || row.createdAt != hit.message.time) continue
+                    if (!hit.anchor.matches(row)) { onResult(false); return }
+                    val scrolled = runCatching {
+                        when (val view = rows.scrollingView) {
+                            is ListView -> { view.setSelection(position); true }
+                            else -> {
+                                val manager = view.javaClass.getMethod("getLayoutManager").invoke(view) ?: return@runCatching false
+                                manager.javaClass.methods.firstOrNull { it.name == "scrollToPosition" &&
+                                    it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType }
+                                    ?.let { it.invoke(manager, position); true } ?: false
+                            }
+                        }
+                    }.getOrDefault(false)
+                    onResult(scrolled)
+                    return
+                }
+                if (index >= 0 && scanned < 50_000) rows.scrollingView.postDelayed(this, 16)
+                else onResult(false)
+            }
+        }
+        rows.scrollingView.post(work)
+    }
 
     internal data class ReplyPage(val context: ReplyContext, val records: List<MessageMetadata>)
 

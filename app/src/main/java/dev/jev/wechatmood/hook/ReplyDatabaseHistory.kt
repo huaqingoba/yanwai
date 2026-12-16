@@ -25,6 +25,8 @@ import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.AnalysisAccountIdentity
 import dev.jev.wechatmood.core.AnalysisAccountScopes
+import dev.jev.wechatmood.search.SearchScope
+import dev.jev.wechatmood.search.ConversationSearchReader
 
 /** Reuses WeChat's open WCDB handle. Never opens files, obtains keys, writes, or closes its database. */
 object ReplyDatabaseHistory {
@@ -104,6 +106,17 @@ object ReplyDatabaseHistory {
     }
 
     fun replyAccount(page: ReplyContext): String? = verifiedDatabase(page)?.first
+
+    /** Keep the verified account handle and ID upper bound together for one in-chat search session. */
+    internal fun conversationSearchReader(page: ReplyContext): ConversationSearchReader? {
+        val anchor = page.historyAnchor?.takeIf { it.id > 0 && it.time > 0 } ?: return null
+        val (account, db) = verifiedDatabase(page) ?: return null
+        val through = try { chatBounds(db, page.talker).second } catch (error: Exception) {
+            throw ChatHistoryUnavailable.readFailure(error)
+        }
+        if (through < anchor.id) return null
+        return ConversationSearchReader(SearchScope(account, page.talker), through, anchor, source(db, 51) {})
+    }
 
     private fun chatBounds(db: Any, talker: String) =
         query(db, TidyHistoryReader.CHAT_COUNT_SQL, arrayOf(talker)).use {
