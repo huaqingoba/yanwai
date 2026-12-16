@@ -47,4 +47,68 @@ internal object MessageEmoji {
         }
         return seen
     }
+
+    /** Return each WeChat/Unicode emoji grapheme once, without treating plain digits as emoji. */
+    fun extract(text: String): List<String> {
+        val result = mutableListOf<String>()
+        var index = 0
+        while (index < text.length) {
+            if (text[index] == '[') {
+                val end = text.indexOf(']', index + 1)
+                if (end > index + 1 && text.substring(index + 1, end) in smileys) {
+                    result += text.substring(index, end + 1)
+                    index = end + 1
+                    continue
+                }
+            }
+            val cp = text.codePointAt(index)
+            if (cp in '0'.code..'9'.code || cp == '#'.code || cp == '*'.code) {
+                val start = index
+                var next = index + Character.charCount(cp)
+                if (next < text.length && text.codePointAt(next) == 0xFE0F) next += Character.charCount(0xFE0F)
+                if (next < text.length && text.codePointAt(next) == 0x20E3) {
+                    next += Character.charCount(0x20E3)
+                    result += text.substring(start, next)
+                    index = next
+                    continue
+                }
+                index += Character.charCount(cp)
+                continue
+            }
+            if (cp in 0x1F1E6..0x1F1FF) {
+                val next = index + Character.charCount(cp)
+                if (next < text.length && text.codePointAt(next) in 0x1F1E6..0x1F1FF) {
+                    val end = next + Character.charCount(text.codePointAt(next))
+                    result += text.substring(index, end)
+                    index = end
+                    continue
+                }
+            }
+            val match = emoji.matchAt(text, index)
+            if (match == null || Character.isLetterOrDigit(cp)) {
+                index += Character.charCount(cp)
+                continue
+            }
+            val start = index
+            var end = match.range.last + 1
+            fun consumeExtensions() {
+                while (end < text.length) {
+                    val extension = text.codePointAt(end)
+                    if (extension == 0xFE0F || extension in 0x1F3FB..0x1F3FF || extension in 0xE0020..0xE007F) {
+                        end += Character.charCount(extension)
+                    } else break
+                }
+            }
+            consumeExtensions()
+            while (end < text.length && text.codePointAt(end) == 0x200D) {
+                val joinedAt = end + Character.charCount(0x200D)
+                val joined = emoji.matchAt(text, joinedAt) ?: break
+                end = joined.range.last + 1
+                consumeExtensions()
+            }
+            result += text.substring(start, end)
+            index = end
+        }
+        return result
+    }
 }

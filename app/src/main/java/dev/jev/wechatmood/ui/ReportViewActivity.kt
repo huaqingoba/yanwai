@@ -34,6 +34,7 @@ import dev.jev.wechatmood.hook.ReplyReportFullscreen
 import dev.jev.wechatmood.hook.ReplyReportFullscreenWindow
 import dev.jev.wechatmood.hook.ReplyReportFullscreenContent
 import dev.jev.wechatmood.hook.ReplyReportFullscreenInsets
+import dev.jev.wechatmood.hook.AppDialog
 import dev.jev.wechatmood.report.ReportDownloads
 import dev.jev.wechatmood.report.ReportId
 import dev.jev.wechatmood.report.ReportImageCapture
@@ -75,6 +76,7 @@ class ReportViewActivity : AppCompatActivity() {
     private var readFailed = false
     private var pendingSaveFormat: ReportSaveFormat? = null
     private var displayedSkin: ReportSkin? = null
+    private var wrappedReport = false
     private lateinit var reportFullscreen: ReplyReportFullscreen
     private lateinit var fullscreenWindow: ReplyReportFullscreenWindow
     private lateinit var fullscreenContent: ReplyReportFullscreenContent
@@ -124,10 +126,16 @@ class ReportViewActivity : AppCompatActivity() {
                 .setItems(ReportSaveFormat.entries.map { it.label }.toTypedArray()) { dialog, index ->
                     dialog.dismiss()
                     val format = ReportSaveFormat.entries[index]
-                    if (Build.VERSION.SDK_INT == 28 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                        pendingSaveFormat = format
-                        writePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                    } else saveReport(format)
+                    val continueSave = {
+                        if (Build.VERSION.SDK_INT == 28 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                            pendingSaveFormat = format
+                            writePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        } else saveReport(format)
+                    }
+                    if (wrappedReport) AppDialog.builder(this).setTitle("保存年度 Wrapped")
+                        .setMessage("导出的 HTML 或图片可能包含联系人姓名和你选择的聊天原文。文件会保存到下载目录或相册，请先检查后再分享。")
+                        .setNegativeButton("取消", null).setPositiveButton("继续保存") { _, _ -> continueSave() }.show()
+                    else continueSave()
                 }.show()
         }
         binding.skin.setOnClickListener { selectSkin(id) }
@@ -200,6 +208,7 @@ class ReportViewActivity : AppCompatActivity() {
     }
 
     private fun selectSkin(id: ReportId) {
+        if (wrappedReport) return
         if (skinPicker?.isShowing == true) return
         val selected = displayedSkin ?: ReportSkinSettings.load(this)
         skinPicker = AlertDialog.Builder(this).setTitle("报告样式")
@@ -236,11 +245,14 @@ class ReportViewActivity : AppCompatActivity() {
         pageJob = lifecycleScope.launch {
             try {
                 val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-                val (skin, rendered) = withContext(Dispatchers.IO) {
-                    val selected = ReportSkinSettings.load(this@ReportViewActivity)
+                val (skin, isWrapped, rendered) = withContext(Dispatchers.IO) {
+                    val stored = ReportStore.open(filesDir, id)
+                    val selected = if (stored.wrapped) ReportSkin.WRAPPED else ReportSkinSettings.load(this@ReportViewActivity)
                     val (contactTime, page) = ReportStore.forDisplay(filesDir, id, dark, selected)
-                    selected to (contactTime to ReportWebContent.forEmbeddedDisplay(this@ReportViewActivity, page))
+                    Triple(selected, stored.wrapped, contactTime to ReportWebContent.forEmbeddedDisplay(this@ReportViewActivity, page))
                 }
+                wrappedReport = isWrapped
+                binding.skin.visibility = if (isWrapped) View.GONE else View.VISIBLE
                 val (contactTime, html) = rendered
                 title = contactTime
                 binding.heading.text = contactTime
@@ -275,7 +287,7 @@ class ReportViewActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (displayedSkin != null && pageJob?.isActive != true && ReportSkinSettings.load(this) != displayedSkin)
+        if (!wrappedReport && displayedSkin != null && pageJob?.isActive != true && ReportSkinSettings.load(this) != displayedSkin)
             reportId?.let(::loadReport)
     }
 

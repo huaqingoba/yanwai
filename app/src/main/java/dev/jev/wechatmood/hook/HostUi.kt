@@ -14,6 +14,7 @@ import dev.jev.wechatmood.core.Diagnostics
 import dev.jev.wechatmood.core.KnowledgeModeProvider
 import dev.jev.wechatmood.reply.ReplyImage
 import dev.jev.wechatmood.report.ReportRangeDialog
+import dev.jev.wechatmood.report.WrappedEntryDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -105,7 +106,8 @@ class HostUi(private val activity: Activity) {
         }
         fun currentChat() = selectedTalker == talker && !activity.isFinishing && !activity.isDestroyed
         val knowledgeLabel = StringBuilder("知识库：读取中…")
-        val items = arrayOf<CharSequence>("帮我回 / 上次建议", "分析本屏", "助手设置", "导出运行日志", knowledgeLabel, "生成关系分析报告…")
+        val items = arrayOf<CharSequence>("帮我回 / 上次建议", "分析本屏", "助手设置", "导出运行日志", knowledgeLabel,
+            "生成关系分析报告…", "年度 Wrapped / 聊天彩蛋…")
         val menu = AppDialog.builder(activity).setTitle("言外 · $status")
             .setItems(items) { _, which ->
                 when (which) {
@@ -134,6 +136,9 @@ class HostUi(private val activity: Activity) {
                     }
                     5 -> if (selectedTalker != null && currentChat()) {
                         dialog = ReportRangeDialog(activity, selectedTalker, menuScope).show()
+                    } else Toast.makeText(activity, "当前聊天未识别，请重新进入聊天后重试", Toast.LENGTH_SHORT).show()
+                    6 -> if (selectedTalker != null && currentChat()) {
+                        dialog = WrappedEntryDialog(activity, selectedTalker, menuScope).show()
                     } else Toast.makeText(activity, "当前聊天未识别，请重新进入聊天后重试", Toast.LENGTH_SHORT).show()
                 }
             }

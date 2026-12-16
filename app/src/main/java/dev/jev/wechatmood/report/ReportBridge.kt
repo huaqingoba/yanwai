@@ -37,6 +37,17 @@ internal object ReportBridge {
         }
     }
 
+    /** Yearly recaps are already complete locally and use the same local-only report store. */
+    fun saveWrapped(context: Context, talker: String, json: org.json.JSONObject): PendingIntent {
+        require(WrappedReportData.isWrapped(json))
+        val draft = File.createTempFile("yanwai-wrapped-", ".json", context.cacheDir)
+        try {
+            draft.writeText(json.toString())
+            val result = submit(context, AnalysisCacheKey.digest(talker), draft, null)
+            return viewIntent(result)
+        } finally { draft.delete() }
+    }
+
     fun requestHistory(context: Context, talker: String): PendingIntent =
         viewIntent(SettingsTransport.call(context, HISTORY, talker, null))
 

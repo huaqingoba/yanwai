@@ -74,6 +74,7 @@ class SettingsProvider : ContentProvider() {
                     result
                 }
                 "memory_read" -> dev.jev.wechatmood.memory.MemoryStorage.dispatch(ctx, caller, method, arg, extras)
+                "wrapped_facts" -> dev.jev.wechatmood.memory.MemoryStorage.dispatchWrappedFacts(ctx, caller, arg, extras)
                 "memory_edit_get", "memory_style_save", "memory_facts_save", "memory_profile_review",
                 "memory_profile_evidence", "memory_fact_keep", "memory_fact_add", "memory_fact_restore" ->
                     dev.jev.wechatmood.memory.MemoryStorage.dispatchEdit(ctx, caller, arg, method, requireNotNull(extras))
