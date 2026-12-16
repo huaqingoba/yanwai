@@ -47,7 +47,7 @@ internal object ReportJobs {
     const val UNREAD = "unread."
     private const val JOB = "job."
     private const val SEQUENCE = "last_run"
-    private const val MISSING_SETTINGS = "请先在言外的回复设置中保存地址、API Key 和模型名"
+    private const val MISSING_SETTINGS = "请先在言外的模型配置中保存整理与报告模型，或配置回复模型以沿用"
     private class ReportProblem(message: String) : Exception(message)
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private fun run(ctx: Context, owner: String) = prefs(ctx).getString(JOB + owner, null)?.let(ReportRun::read)
@@ -57,7 +57,11 @@ internal object ReportJobs {
         check(prefs(ctx).edit().putInt(SEQUENCE, maxOf(prefs(ctx).getInt(SEQUENCE, 0x52000000), run.id))
             .putString(JOB + owner, run.json()).commit()) { "报告任务状态写入失败" }
     }
-    private fun destination(settings: ReplySettings) = AnalysisCacheKey.digest(settings.endpoint, settings.model)
+    internal fun destination(settings: ReplySettings) = settings.connectionFingerprint
+    /** Keep pre-fingerprint reply-model jobs resumable; independent configurations always require a new ticket. */
+    internal fun destinationMatches(settings: ReplySettings, destination: String) =
+        destination == destination(settings) || (settings.configurationScope == "reply" &&
+            destination == AnalysisCacheKey.digest(settings.endpoint, settings.model))
     private fun settings(ctx: Context) = runCatching { MemorySettings.settings(ctx) }.getOrElse { ReplySettings.empty() }
     private fun changed(ctx: Context) {
         runCatching { ctx.contentResolver.notifyChange(ReportJobBridge.changes, null, 0) }
@@ -271,7 +275,7 @@ internal object ReportJobs {
                         val config = settings(ctx)
                         if (current.count >= ReportAnalyzer.MIN_MESSAGES) {
                             if (!config.isConfigured) throw ReportProblem(MISSING_SETTINGS)
-                            if (destination(config) != current.destination) throw ReportProblem("回复模型或地址已变化，请重新生成报告")
+                            if (!destinationMatches(config, current.destination)) throw ReportProblem("整理与报告模型配置已变化，请重新生成报告")
                         }
                         TokenUsageMonitor.init(ctx)
                         synchronized(this) { lifecycle(ctx).analyzing(owner, ticket) }

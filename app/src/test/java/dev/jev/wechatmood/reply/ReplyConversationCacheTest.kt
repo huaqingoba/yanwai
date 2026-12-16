@@ -122,6 +122,9 @@ class ReplyConversationCacheTest {
         val key = cache.keyFor(settings, base, relationship, "")
         val louder = ReplySettings.fromInput("https://example.com/v1", "key", "m", variants = 3)
         assertNotEquals(key, cache.keyFor(louder, base, relationship, ""))
+        assertNotEquals(key, cache.keyFor(ReplySettings.fromInput("https://example.com/v1", "rotated-key", "m"),
+            base, relationship, ""))
+        assertNotEquals(key, cache.keyFor(settings.withConfigurationScope("memory"), base, relationship, ""))
         assertNotEquals(key, cache.keyFor(settings, base, ReplyRelationship.OTHER, "同事"))
         assertNotEquals(key, cache.keyFor(settings, base.copy(talker = "wxid_b"), relationship, ""))
         assertNotEquals(key, cache.keyFor(settings, base.copy(requestedMessages = 30), relationship, ""))

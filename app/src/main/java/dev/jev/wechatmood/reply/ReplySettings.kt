@@ -4,15 +4,22 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Separate from Jev configuration; never include credentials in toString. */
 class ReplySettings private constructor(val endpoint: String, val apiKey: String, val model: String,
-    val effort: ThinkingEffort = ThinkingEffort.MINIMAL, variants: Int = DEFAULT_VARIANTS) {
+    val effort: ThinkingEffort = ThinkingEffort.MINIMAL, variants: Int = DEFAULT_VARIANTS,
+    internal val configurationScope: String = "reply") {
     /** 1..3：每次请求要求模型给出的候选条数。1 表示沿用原来的「一轮连续短消息」自由发挥。 */
     val variants: Int = variants.coerceIn(MIN_VARIANTS, MAX_VARIANTS)
     val isConfigured get() = endpoint.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
     /** 只换条数，地址 / Key / 模型 / 思考档位保持不变（面板改条数后由本地 prefs 覆盖）。 */
     fun withVariants(value: Int): ReplySettings {
         val normalized = variantsOf(value)
-        return if (normalized == variants) this else ReplySettings(endpoint, apiKey, model, effort, normalized)
+        return if (normalized == variants) this else ReplySettings(endpoint, apiKey, model, effort, normalized, configurationScope)
     }
+    /** Only a digest enters cache keys/checkpoints; credentials never enter their text form. */
+    internal val connectionFingerprint: String by lazy {
+        dev.jev.wechatmood.core.AnalysisCacheKey.digest(configurationScope, endpoint, model, apiKey, effort.name)
+    }
+    internal fun withConfigurationScope(scope: String): ReplySettings =
+        if (scope == configurationScope) this else ReplySettings(endpoint, apiKey, model, effort, variants, scope)
     companion object {
         const val KEY_ENDPOINT = "reply_endpoint"
         const val KEY_API_KEY = "reply_api_key"

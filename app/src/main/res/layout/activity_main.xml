@@ -126,6 +126,7 @@
                 </LinearLayout>
                 <include android:id="@+id/analysisModelSettings" layout="@layout/analysis_model_settings" />
                 <include android:id="@+id/replySettings" layout="@layout/reply_settings" />
+                <include android:id="@+id/memoryModelSettings" layout="@layout/memory_model_settings" />
             </LinearLayout>
             <!-- 用量与预算：独立的第五个页面，只由首页入口进入，不进底部导航。 -->
             <include android:id="@+id/usageStats" layout="@layout/usage_stats" />

@@ -142,7 +142,7 @@ class VoiceStyleAuthorizationTest {
     }
 
     @Test fun disclosureNamesActualReplyServiceForOfficialAndCustomEndpointsAndRemainsVisibleWhenDisabled() {
-        assertTrue(VoiceStyleStudy.disclosure(config).contains("当前回复模型：DeepSeek（api.deepseek.com）"))
+        assertTrue(VoiceStyleStudy.disclosure(config).contains("整理与报告模型：DeepSeek（api.deepseek.com）"))
         val custom = ReplySettings.fromInput("https://relay.example.org/v1", "test-key", "some-model")
         val text = VoiceStyleStudy.disclosure(custom)
         assertTrue(text.contains("自定义服务（relay.example.org）"))
