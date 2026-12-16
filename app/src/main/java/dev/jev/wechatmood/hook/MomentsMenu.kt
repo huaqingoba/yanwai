@@ -24,6 +24,7 @@ import dev.jev.wechatmood.reply.*
 import kotlinx.coroutines.*
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
@@ -41,18 +42,31 @@ internal object MomentsMenu {
     private const val LIKE_LABEL_ID = 0x7f0a031f
     private const val COMMENT_LABEL_ID = 0x7f0a02f9
 
+    /** All entries are string constants in WeChat 8.0.78's az.a(View):boolean. */
+    internal val LOCATE_STRING_CANDIDATES = listOf(
+        listOf("com.tencent.mm.plugin.sns.ui.TimeLineCommentHelper", "addCommentView",
+            "snsCommentFix addView(commentView, apar)."),
+        listOf("com.tencent.mm.plugin.sns.ui.TimeLineCommentHelper", "addCommentView"),
+    )
+
     fun locate(bridge: DexKitBridge, loader: ClassLoader): List<HookPoint> = runCatching {
-        bridge.findMethod {
-            matcher { usingStrings("com.tencent.mm.plugin.sns.ui.TimeLineCommentHelper", "addCommentView",
-                "com.tencent.mm.plugin.sns.ui.SnsCommentShowAbLayout") }
+        val methods = LOCATE_STRING_CANDIDATES.flatMap { strings ->
+            runCatching {
+                bridge.findMethod { matcher { usingStrings(*strings.toTypedArray()) } }
+            }.onFailure { MoodLog.w("MOMENTS_LOCATE_CANDIDATE_FAILED ${it.javaClass.simpleName}") }
+                .getOrElse { emptyList() }
         }.mapNotNull { data -> runCatching { data.getMethodInstance(loader) }.getOrNull() }
-            .filter { method -> method.name == "a" &&
-                method.parameterTypes.contentEquals(arrayOf(View::class.java)) &&
-                method.returnType == Boolean::class.javaPrimitiveType &&
-                method.declaringClass.name.startsWith("com.tencent.mm.plugin.sns.ui.") }
-            .distinct().map(::HookPoint)
+            .filter(::isTargetMethod)
+            .distinct()
+        methods.forEach { MoodLog.i("MOMENTS_LOCATE_MATCH ${it.toGenericString()}") }
+        methods.map(::HookPoint)
     }.onFailure { MoodLog.w("MOMENTS_LOCATE_FAILED ${it.javaClass.simpleName}") }
         .getOrDefault(emptyList())
+
+    internal fun isTargetMethod(method: Method): Boolean = method.name == "a" &&
+        method.parameterTypes.contentEquals(arrayOf(View::class.java)) &&
+        method.returnType == Boolean::class.javaPrimitiveType &&
+        method.declaringClass.name.startsWith("com.tencent.mm.plugin.sns.ui.")
 
     fun install(points: List<HookPoint>) {
         if (points.isEmpty()) {
@@ -77,7 +91,7 @@ internal object MomentsMenu {
                             val activeId = popup?.tag?.let { readString(it, "a") }
                             val holderId = runCatching { readString(anchor.tag ?: return, "f") }.getOrNull()
                             val closesCurrentPopup = !activeId.isNullOrBlank() &&
-                                (activeId == bound.post.snsId || activeId == holderId)
+                                !holderId.isNullOrBlank() && activeId == holderId
                             param.setObjectExtra(TARGET_EXTRA, bound)
                             param.setObjectExtra(CLOSE_EXTRA, closesCurrentPopup)
                         } catch (error: Throwable) {
