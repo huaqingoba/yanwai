@@ -199,6 +199,34 @@ class MemoryDatabaseTest {
         store.close()
     }
 
+    @Test fun confirmedAgreementTodoAndCalendarDateSurviveSqliteReopen() {
+        val sourceTime = 1_700_000_000_000L
+        val modelSuggestedDate = sourceTime + 3 * 86_400_000L
+        val fact = MemoryFact("搬家约定", "约好帮忙搬家", "周五我可以帮你搬家", "对方", 202,
+            sourceTime, proposal = MemoryMessage(201, sourceTime - 60_000, "我", "周五一起搬家"),
+            validity = FactValidity.AGREEMENT,
+            evidenceSources = listOf(FactEvidenceSource(202, sourceTime, "对方", "周五我可以帮你搬家")),
+            dueAt = modelSuggestedDate, dueAtFromModel = true, dueAllDay = true)
+        val row = MemoryStorage.storeBook(JSONObject().put("account", "account-a").put("talker", "wxid_a"),
+            MemoryBook(mutableMapOf(fact.key to fact)))
+        val candidate = AgreementRadar.candidates(row, sourceTime + 1_000, java.time.ZoneId.of("UTC")).single()
+        val dueAt = sourceTime + 86_400_000L
+        val todo = AgreementRadar.decide(row, candidate, AgreementStatus.TODO, dueAt, allDay = true,
+            now = sourceTime + 2_000)
+        val file = folder.newFile()
+        SqliteMemoryStore(Jdbc(file)).use { it.save(key, row, global) }
+
+        SqliteMemoryStore(Jdbc(file)).use { reopened ->
+            val restored = requireNotNull(reopened.read(key))
+            assertEquals(listOf(todo), AgreementRadar.saved(restored))
+            assertEquals(todo, AgreementEntry.read(todo.json()))
+            assertEquals(dueAt, AgreementRadar.saved(restored).single().dueAt)
+            assertEquals("对方", AgreementRadar.saved(restored).single().fact.speaker)
+            assertEquals(modelSuggestedDate, AgreementRadar.saved(restored).single().fact.dueAt)
+            assertTrue(AgreementRadar.saved(restored).single().fact.dueAtFromModel)
+        }
+    }
+
     @Test fun v1SqliteSchemaUpgradeAddsPriorityFieldsAndPreservesExistingFacts() {
         val db = Jdbc(folder.newFile(), initialize = false)
         db.execute("""CREATE TABLE fact (

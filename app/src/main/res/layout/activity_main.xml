@@ -134,6 +134,7 @@
                 <TextView style="@style/Yanwai.PageTitle" android:text="更多" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAllModels" style="@style/Yanwai.Button.Outline" android:text="模型配置" app:icon="@drawable/ic_settings" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openReports" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="关系报告" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/openAgreements" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="约定雷达 · 查看待办" />
                 <TextView style="@style/Yanwai.Section" android:text="分析卡片显示" android:layout_marginTop="20dp" />
                 <TextView android:id="@+id/showIntent" style="@style/Yanwai.Body" android:text="意图解析、可能在意、情绪倾向三段固定显示。" />
                 <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="卡片也会显示情绪指标；分析失败时可点击卡片重试。" />
