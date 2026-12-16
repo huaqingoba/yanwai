@@ -32,6 +32,7 @@ object ReplyIdentityProvider {
     @Synchronized fun rolesRevision(context: Context): Long = storage(context).roles.revision()
     @Synchronized fun saveRole(context: Context, id: String?, name: String, background: String, revision: String?): ReplyRole =
         storage(context).roles.save(id, name, background, revision)
+    @Synchronized fun restoreRole(context: Context, role: ReplyRole): ReplyRole = storage(context).roles.restore(role)
     @Synchronized fun deleteRole(context: Context, role: ReplyRole) = storage(context).roles.delete(role.id, role.revision)
 
     @Synchronized fun call(context: Context, caller: Int, method: String, arg: String?, extras: Bundle?): Bundle {
