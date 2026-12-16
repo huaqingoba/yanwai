@@ -4,7 +4,7 @@ import android.content.Context
 import android.view.View
 import android.widget.FrameLayout
 
-internal enum class ReplyPage { HOME, STYLE, PROFILE, REPORT, HISTORY, SEARCH, DETAIL }
+internal enum class ReplyPage { HOME, STYLE, PROFILE, REPORT, HISTORY, SEARCH, GROUP_ROLES, DETAIL }
 
 /** Secondary pages have one return destination; top-bar clicks never grow a back stack. */
 internal class ReplyPageNavigation {

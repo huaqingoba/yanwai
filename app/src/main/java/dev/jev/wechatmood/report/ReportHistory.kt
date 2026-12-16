@@ -1,12 +1,15 @@
 package dev.jev.wechatmood.report
 
 import dev.jev.wechatmood.hook.MessageMetadata
+import dev.jev.wechatmood.group.GroupRoleAccumulator
+import dev.jev.wechatmood.group.GroupRoleMap
 import dev.jev.wechatmood.reply.ChatHistoryUnavailable
 import dev.jev.wechatmood.reply.ReplyHistory
 import dev.jev.wechatmood.reply.ReplyMessage
 import dev.jev.wechatmood.voice.VoiceSource
 import dev.jev.wechatmood.voice.VoiceState
 import java.util.concurrent.CancellationException
+import java.time.ZoneId
 
 /** The count, upper ID and row reader all belong to the same verified open account. */
 internal class ReportHistory(val account: String, val talker: String, val total: Int, private val through: Long,
@@ -36,10 +39,38 @@ internal class ReportHistory(val account: String, val talker: String, val total:
         return ReportSample(talker, range, total, messages, statistics.finish())
     }
 
+    /** Same verified account, frozen upper ID and raw-row window as reports; never invokes a model. */
+    fun groupRoles(range: ReportRange, includeTopics: Boolean = false, zone: ZoneId = ZoneId.systemDefault(),
+        checkActive: () -> Unit = {}): GroupRoleMap {
+        val statistics = GroupRoleAccumulator(talker, zone, includeTopics)
+        val selected = range.actual(total)
+        var rows = 0
+        try {
+            checkActive()
+            scan(GROUP_ROWS_SQL, arrayOf(talker, through.toString(), selected.toString())) { row ->
+                checkActive()
+                check(row.talker == talker && row.messageId <= through)
+                rows++
+                val text = if (includeTopics) row.voiceSource()?.let(transcript) else null
+                statistics.addDescending(row, text)
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { throw ChatHistoryUnavailable.readFailure(e) }
+        if (rows != selected) throw ChatHistoryUnavailable("聊天记录已变化，请重新统计")
+        return statistics.finish(checkActive).copy(available = total)
+    }
+
     private companion object {
         // Apply LIMIT to chat rows before decoding evidence. Avoid materializing unrelated media payloads.
         const val ROWS_SQL = "SELECT msgId, type, isSend, talker, createTime, msgSvrId, " +
             "CASE WHEN type IN (1, 34, 49, 822083633) THEN content END AS content, " +
+            "CASE WHEN type = 34 THEN imgPath END AS imgPath FROM message " +
+            "WHERE talker = ? AND msgId <= ? ORDER BY createTime DESC, msgId DESC LIMIT ?"
+
+        // Media rows need their group sender prefix too. Each body is consumed once and then discarded.
+        const val GROUP_ROWS_SQL = "SELECT msgId, type, isSend, talker, createTime, msgSvrId, " +
+            "CASE WHEN type = 1 THEN content WHEN type IN (49, 822083633) THEN SUBSTR(content, 1, 65666) " +
+            "ELSE SUBSTR(content, 1, 132) END AS content, " +
             "CASE WHEN type = 34 THEN imgPath END AS imgPath FROM message " +
             "WHERE talker = ? AND msgId <= ? ORDER BY createTime DESC, msgId DESC LIMIT ?"
     }
