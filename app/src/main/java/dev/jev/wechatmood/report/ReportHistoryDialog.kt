@@ -220,7 +220,10 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
             isAccessibilityHeading = true
         }
         val save = detailAction("保存", primary = true) {}.apply { isEnabled = false }
-        val skin = detailAction("样式") {}.apply { isEnabled = false }
+        val skin = detailAction("样式") {}.apply {
+            isEnabled = false
+            if (report.wrapped) visibility = View.GONE
+        }
         val fullscreen = detailAction("全屏") {}
         onFullscreenAction(fullscreen)
         var selectedSkin: ReportSkin? = null
@@ -276,6 +279,36 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                 }
             }
         )
+        fun saveSelected(format: ReportSaveFormat, exportedSkin: ReportSkin) {
+            if (web !== currentWeb || !capture.isReady || loadingPage || saving) return
+            saving = true
+            updateSaveActions()
+            scope.launch {
+                try {
+                    val path = when (format) {
+                        ReportSaveFormat.HTML -> withContext(Dispatchers.IO) {
+                            ReportHistoryBridge.export(activity, talker, report.id, fromAll, exportedSkin)
+                        }
+                        ReportSaveFormat.IMAGE -> {
+                            ReportImages.requirePermission(activity)
+                            check(web === currentWeb && capture.isReady && visible()) { "报告页面已关闭，请重新打开后保存" }
+                            val bitmap = capture.capture(imageBackground)
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    ReportImages.save(activity, bitmap, report.contact, report.id.stamp)
+                                }
+                            } finally { bitmap.recycle() }
+                        }
+                    }
+                    if (visible()) showSavedPath(path)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { if (visible()) showError("保存失败：${e.localizedMessage ?: e.javaClass.simpleName}") }
+                finally {
+                    saving = false
+                    updateSaveActions()
+                }
+            }
+        }
         save.setOnClickListener {
             if (savePicker?.isShowing == true || saving) return@setOnClickListener
             savePicker = style.builder().setTitle("保存报告")
@@ -284,33 +317,10 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
                     val exportedSkin = selectedSkin ?: return@setItems
                     if (web !== currentWeb || !capture.isReady || loadingPage || saving) return@setItems
                     val format = ReportSaveFormat.entries[index]
-                    saving = true
-                    updateSaveActions()
-                    scope.launch {
-                        try {
-                            val path = when (format) {
-                                ReportSaveFormat.HTML -> withContext(Dispatchers.IO) {
-                                    ReportHistoryBridge.export(activity, talker, report.id, fromAll, exportedSkin)
-                                }
-                                ReportSaveFormat.IMAGE -> {
-                                    ReportImages.requirePermission(activity)
-                                    check(web === currentWeb && capture.isReady && visible()) { "报告页面已关闭，请重新打开后保存" }
-                                    val bitmap = capture.capture(imageBackground)
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            ReportImages.save(activity, bitmap, report.contact, report.id.stamp)
-                                        }
-                                    } finally { bitmap.recycle() }
-                                }
-                            }
-                            if (visible()) showSavedPath(path)
-                        } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { if (visible()) showError("保存失败：${e.localizedMessage ?: e.javaClass.simpleName}") }
-                        finally {
-                            saving = false
-                            updateSaveActions()
-                        }
-                    }
+                    if (report.wrapped) style.builder().setTitle("保存年度 Wrapped")
+                        .setMessage("导出的 HTML 或图片可能包含联系人姓名和你选择的聊天原文。文件会保存到下载目录或相册，请先检查后再分享。")
+                        .setNegativeButton("取消", null).setPositiveButton("继续保存") { _, _ -> saveSelected(format, exportedSkin) }.show()
+                    else saveSelected(format, exportedSkin)
                 }.show()
         }
         // Only fetch/render the committed report. Switching does not submit a generation request.
@@ -322,7 +332,8 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
             save.isEnabled = false
             pageJob = scope.launch {
                 try {
-                    val selected = requested ?: withContext(Dispatchers.IO) { ReportHistoryBridge.skin(activity, talker) }
+                    val selected = if (report.wrapped) ReportSkin.WRAPPED else requested
+                        ?: withContext(Dispatchers.IO) { ReportHistoryBridge.skin(activity, talker) }
                     if (onlyIfChanged && selectedSkin == selected) return@launch
                     val html = withContext(Dispatchers.IO) {
                         // Bridge 在模块 UID 下已内联图表；微信进程不再跨 UID 读模块 assets。

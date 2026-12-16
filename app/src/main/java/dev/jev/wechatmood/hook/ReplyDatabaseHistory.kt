@@ -15,6 +15,11 @@ import dev.jev.wechatmood.reply.ReplyHistoryReader
 import dev.jev.wechatmood.reply.ChatHistoryUnavailable
 import dev.jev.wechatmood.reply.ReplyAccountIdentity
 import dev.jev.wechatmood.report.ReportHistory
+import dev.jev.wechatmood.report.WrappedContact
+import dev.jev.wechatmood.report.WrappedContactList
+import dev.jev.wechatmood.report.WrappedHistory
+import dev.jev.wechatmood.report.WrappedHistoryBounds
+import dev.jev.wechatmood.report.WrappedTimeRange
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -134,6 +139,80 @@ object ReplyDatabaseHistory {
         return ReportHistory(account, page.talker, Math.toIntExact(total), through, { sql, args, visit ->
             query(db, sql, args).use { cursor -> while (cursor.moveToNext()) visit(metadata(cursor)) }
         }, { voice -> storedTranscript(db, voice) })
+    }
+
+    /** Contacts are listed only from the account verified by a visible message in the current chat. */
+    internal fun wrappedContacts(page: ReplyContext): WrappedContactList {
+        val (account, db) = verifiedDatabase(page)
+            ?: throw ChatHistoryUnavailable("未能核对当前微信账号，请稍后重试")
+        check(scope(db) == account)
+        val contacts = query(db, "SELECT username, conRemark, nickname FROM rcontact WHERE username IS NOT NULL " +
+            "AND username != '' ORDER BY COALESCE(NULLIF(conRemark, ''), NULLIF(nickname, ''), username) COLLATE NOCASE", emptyArray())
+            .use { cursor -> buildList {
+                while (cursor.moveToNext()) {
+                    val talker = cursor.getString(0)?.takeIf(String::isNotBlank) ?: continue
+                    val label = cursor.getString(1)?.takeIf(String::isNotBlank)
+                        ?: cursor.getString(2)?.takeIf(String::isNotBlank) ?: talker
+                    add(WrappedContact(talker, label.take(64)))
+                }
+            } }.distinctBy { it.talker }
+        return WrappedContactList(account, contacts)
+    }
+
+    internal fun wrappedBounds(page: ReplyContext, account: String, talker: String): WrappedHistoryBounds {
+        require(talker.matches(Regex("[A-Za-z0-9_@.\\-]{1,256}")))
+        val (verifiedAccount, db) = verifiedDatabase(page)
+            ?: throw ChatHistoryUnavailable("未能核对当前微信账号，请稍后重试")
+        if (verifiedAccount != account || scope(db) != account)
+            throw ChatHistoryUnavailable("微信账号已变化，请重新选择联系人")
+        val (total, through) = chatBounds(db, talker)
+        val bounds = query(db, "SELECT MIN(createTime), MAX(createTime) FROM message WHERE talker = ? AND msgId <= ? AND createTime > 0",
+            arrayOf(talker, through.toString())).use { cursor ->
+            check(cursor.moveToFirst())
+            val min = if (cursor.isNull(0)) null else cursor.getLong(0)
+            val max = if (cursor.isNull(1)) null else cursor.getLong(1)
+            min to max
+        }
+        val yearCounts = if (bounds.first == null || bounds.second == null) emptyMap() else {
+            val zone = java.time.ZoneId.systemDefault()
+            val firstTime = requireNotNull(bounds.first)
+            val lastTime = requireNotNull(bounds.second)
+            val firstYear = java.time.Instant.ofEpochMilli(firstTime).atZone(zone).year
+            val lastYear = java.time.Instant.ofEpochMilli(lastTime).atZone(zone).year
+            (firstYear..lastYear).associateWith { year ->
+                val range = WrappedTimeRange(year, zone)
+                query(db, "SELECT COUNT(*) FROM message WHERE talker = ? AND msgId <= ? AND createTime >= ? AND createTime < ?",
+                    arrayOf(talker, through.toString(), requireNotNull(range.startAt).toString(), requireNotNull(range.endAt).toString()))
+                    .use { cursor -> check(cursor.moveToFirst()); Math.toIntExact(cursor.getLong(0)) }
+            }
+        }
+        return WrappedHistoryBounds(Math.toIntExact(total), through, bounds.first, bounds.second, yearCounts)
+    }
+
+    /** Read-only, full-row scan for the chosen contact and date range; no message bodies are retained by default. */
+    internal fun wrappedHistory(page: ReplyContext, account: String, talker: String): WrappedHistory {
+        require(talker.matches(Regex("[A-Za-z0-9_@.\\-]{1,256}")))
+        val (verifiedAccount, db) = verifiedDatabase(page)
+            ?: throw ChatHistoryUnavailable("未能核对当前微信账号，请稍后重试")
+        if (verifiedAccount != account || scope(db) != account)
+            throw ChatHistoryUnavailable("微信账号已变化，请重新选择联系人")
+        val (total, through) = chatBounds(db, talker)
+        fun where(range: WrappedTimeRange) = when {
+            range.startAt != null && range.endAt != null -> " AND createTime >= ${range.startAt} AND createTime < ${range.endAt}"
+            else -> ""
+        }
+        fun count(range: WrappedTimeRange): Int = query(db,
+            "SELECT COUNT(*) FROM message WHERE talker = ? AND msgId <= ?${where(range)}",
+            arrayOf(talker, through.toString())).use { cursor -> check(cursor.moveToFirst()); Math.toIntExact(cursor.getLong(0)) }
+        return WrappedHistory(talker, Math.toIntExact(total), through, ::count) { range, visit ->
+            val sql = "SELECT msgId, type, isSend, talker, createTime, msgSvrId, " +
+                "CASE WHEN type IN (1, 34, 49, 822083633) THEN content END AS content, " +
+                "CASE WHEN type = 34 THEN imgPath END AS imgPath FROM message " +
+                "WHERE talker = ? AND msgId <= ?${where(range)} ORDER BY createTime DESC, msgId DESC"
+            query(db, sql, arrayOf(talker, through.toString())).use { cursor ->
+                while (cursor.moveToNext()) visit(metadata(cursor))
+            }
+        }
     }
 
     /**

@@ -507,6 +507,20 @@ object MemoryStorage {
             putStringArrayList("ownSamples", ArrayList(samples))
         }
     }
+
+    /** Read confirmed profile topics for a user-requested local Wrapped card. */
+    @Synchronized internal fun dispatchWrappedFacts(ctx: Context, uid: Int, account: String?, extras: Bundle?): Bundle {
+        if (!enabled(ctx)) return Bundle().apply { putBoolean("enabled", false) }
+        val talker = extras?.getString("talker")?.takeIf(String::isNotBlank)
+            ?: return Bundle().apply { putBoolean("enabled", true); putString("facts", "[]") }
+        val contactKey = runCatching { key(uid, account, talker) }.getOrNull()
+            ?: return Bundle().apply { putBoolean("enabled", true); putString("facts", "[]") }
+        val facts = row(ctx, contactKey)?.let(::book)?.facts?.values.orEmpty()
+        return Bundle().apply {
+            putBoolean("enabled", true)
+            putString("facts", JSONArray(facts.map(MemoryFact::json)).toString())
+        }
+    }
 }
 
 class HostMemory private constructor(val turn: MemoryTurn) {

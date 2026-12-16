@@ -42,7 +42,7 @@ internal data class ReportId(val talkerHash: String, val stamp: Long) {
 }
 
 internal data class StoredReport(val id: ReportId, val html: File, val contact: String, val range: String,
-    val count: Int, val summary: String) {
+    val count: Int, val summary: String, val wrapped: Boolean = false) {
     val title: String get() = title(contact, id.stamp)
 
     companion object {
@@ -83,7 +83,7 @@ internal object ReportStore {
             File(dir, ".pending").writeText(id.stamp.toString())
             val htmlDraft = File(dir, ".html.tmp")
             val jsonDraft = File(dir, ".json.tmp")
-            writeClosed(htmlDraft, ReportHtml.render(data))
+            writeClosed(htmlDraft, ReportRenderer.render(data))
             writeClosed(jsonDraft, encoded)
             Files.move(htmlDraft.toPath(), html.toPath(), ATOMIC_MOVE)
             Files.move(jsonDraft.toPath(), json.toPath(), ATOMIC_MOVE)
@@ -130,7 +130,7 @@ internal object ReportStore {
         val text = summary.trim()
         val boundary = BreakIterator.getSentenceInstance(Locale.CHINA).apply { setText(text) }.next()
         return StoredReport(id, id.file(filesDir, "html"), data.getString("contact"), data.getString("range_label"), data.getInt("actual_count"),
-            if (boundary == BreakIterator.DONE) text else text.substring(0, boundary).trimEnd())
+            if (boundary == BreakIterator.DONE) text else text.substring(0, boundary).trimEnd(), WrappedReportData.isWrapped(data))
     }
 
     fun list(filesDir: File, talker: String? = null): List<StoredReport> {

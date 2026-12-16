@@ -350,6 +350,123 @@ internal object ReportHtmlWrapped {
 
     fun render(report: ReportResult): String = render(report.toJson())
 
+    /** Offline yearly recap that reuses this document's wrapped skin and shared report statistics. */
+    fun renderWrapped(data: JSONObject): String {
+        val contact = escaped(text(data, "contact") ?: "联系人")
+        val range = escaped(WrappedReportData.rangeLabel(data))
+        val stats = data.optJSONObject("local_statistics")?.let { runCatching { ReportStatistics.fromJson(it) }.getOrNull() }
+        val hourly = stats?.hourly.orEmpty()
+        val peak = data.optJSONObject("wrapped_peak_hour")
+        val emoji = data.optJSONObject("wrapped_emoji")
+        val topic = data.optJSONObject("wrapped_first_topic")
+        val latest = data.optJSONObject("wrapped_latest_chat")
+        val created = (data.opt("created_at") as? Number)?.toLong()?.let(Instant::ofEpochMilli)
+        fun timeText(value: Long?): String = value?.let {
+            val instant = Instant.ofEpochMilli(it)
+            timestamp.format(instant.atZone(stats?.zone ?: ZoneId.systemDefault()))
+        } ?: "时间未知"
+        fun timeMarkup(value: Long?): String = value?.let {
+            val instant = Instant.ofEpochMilli(it)
+            """<time datetime="$instant">${escaped(timeText(it))}</time>"""
+        } ?: "时间未知"
+        fun card(label: String, value: String, detail: String) = """
+      <div class="stat-card"><div class="stat-meta">${escaped(label)}</div>
+        <div class="stat-main">$value</div><div class="stat-sub">${escaped(detail)}</div></div>
+"""
+        val messages = if (stats == null) """<p class="wrapped-empty">这份记录没有可用的本地统计。</p>""" else buildString {
+            append(card("保留消息", String.format(Locale.ROOT, "%,d", stats.total),
+                "其中 ${stats.timestamped} 条带有效时间；设备数据库当前可读记录"))
+            val peakValue = peak?.optInt("hour")?.let { "${it} 时" } ?: "数据不足"
+            val peakCount = peak?.optInt("count") ?: 0
+            append(card("最常聊天时段", peakValue, if (peakCount > 0) "$peakCount 条消息 · ${stats.zone.id}" else "没有有效时间记录"))
+            val longest = stats.longestConversationMillis?.let { duration(it.toDouble()) } ?: "未观察到"
+            append(card("最长连续对话", longest, "${stats.longestConversationMessages} 条 · 相邻消息间隔不超过 30 分钟"))
+            val emojiValue = emoji?.optString("value")?.takeIf(String::isNotBlank)?.let(::escaped) ?: "数据不足"
+            val emojiCount = emoji?.optInt("count") ?: 0
+            append(card("最常见表情", emojiValue, if (emojiCount > 0) "聊天中出现 $emojiCount 次" else "没有识别到表情"))
+        }
+        val months = data.optJSONArray("wrapped_monthly")
+        val monthRows = if (months == null || months.length() == 0) "" else {
+            val values = (0 until months.length()).mapNotNull { months.optJSONObject(it) }
+            val max = values.maxOfOrNull { it.optInt("count") }?.coerceAtLeast(1) ?: 1
+            values.joinToString("") { month ->
+                val count = month.optInt("count").coerceAtLeast(0)
+                val width = (count * 100.0 / max).coerceIn(0.0, 100.0)
+                """<div class="wrapped-month"><span>${escaped(month.optString("month"))}</span><i><b style="width:${number(width)}%"></b></i><strong>$count</strong></div>"""
+            }
+        }
+        val hourBars = if (hourly.size != 24 || stats == null || stats.timestamped == 0) "" else {
+            val max = hourly.maxOrNull()?.coerceAtLeast(1) ?: 1
+            hourly.mapIndexed { hour, count ->
+                val height = (count * 100.0 / max).coerceIn(0.0, 100.0)
+                """<div class="wrapped-hour" title="$hour 时：$count 条"><i style="height:${number(height)}%"></i><span>$hour</span></div>"""
+            }.joinToString("")
+        }
+        val topicCard = if (topic == null) """
+      <div class="wrapped-feature"><h3>第一次提到的主题</h3><p class="wrapped-empty">本地已确认档案里没有能与这段聊天记录核对的主题。</p></div>
+""" else buildString {
+            append("""<div class="wrapped-feature"><h3>第一次提到的主题</h3><p class="wrapped-topic">${escaped(topic.optString("topic"))}</p>""")
+            append("""<p class="stat-sub">${escaped(topic.optString("speaker").ifBlank { "发言者未知" })} · ${timeMarkup(topic.optLong("time").takeIf { it > 0 })}</p>""")
+            topic.optString("quote").takeIf(String::isNotBlank)?.let {
+                append("""<blockquote class="wrapped-quote">${escaped(it)}</blockquote>""")
+            }
+            append("</div>")
+        }
+        val emojiQuote = emoji?.optString("quote")?.takeIf(String::isNotBlank)?.let {
+            """<blockquote class="wrapped-quote">${escaped(it)}</blockquote>"""
+        }.orEmpty()
+        val emojiOriginal = if (emoji != null && emojiQuote.isNotBlank()) """
+      <div class="wrapped-feature"><h3>表情出现的原文</h3>$emojiQuote</div>
+""" else ""
+        val lateCard = if (latest == null) "" else """
+      <div class="wrapped-feature"><h3>今年最晚一次聊天</h3><p class="wrapped-topic">${timeMarkup(latest.optLong("time").takeIf { it > 0 })}</p>
+        <p class="stat-sub">${escaped(latest.optString("speaker", "发言者未知"))} · 该时刻之后没有本范围内的保留消息</p></div>
+"""
+        val coverage = if (stats == null || stats.timestamped == 0) "所选历史没有有效时间戳，无法按日期统计。" else {
+            val first = timeText(stats.firstAt)
+            val last = timeText(stats.lastAt)
+            "当前数据库中可读记录覆盖 $first 至 $last；微信清理、迁移或备份缺失会影响结果，这不代表完整全年。"
+        }
+        val rawNotice = when {
+            data.optBoolean("originals_included") -> "本卡片包含选中的原文片段。"
+            data.optBoolean("originals_requested") -> "已选择包含原文，但这段历史没有可核对的文字片段。"
+            else -> "本卡片未保存聊天原文。"
+        }
+        val generated = created?.let { timestamp.format(it.atZone(ZoneId.systemDefault())) }.orEmpty()
+        return """<!DOCTYPE html><html lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' file:; style-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none">
+<title>年度 Wrapped · $contact</title><style>$css</style><style>$mobileSafety
+  .wrapped-hero-label { font-size:13px;letter-spacing:.16em;color:var(--text-muted); }
+  .wrapped-range { margin-top:16px;color:var(--text-muted);font-size:15px; }
+  .wrapped-months { display:flex;flex-direction:column;gap:10px; }
+  .wrapped-month { display:grid;grid-template-columns:86px minmax(0,1fr) 48px;align-items:center;gap:12px;color:var(--text-muted);font-size:12px; }
+  .wrapped-month i { display:block;height:7px;border-radius:99px;background:var(--surface-2);overflow:hidden; }
+  .wrapped-month b { display:block;height:100%;border-radius:99px;background:var(--grad-love); }
+  .wrapped-month strong { text-align:right;color:var(--text); }
+  .wrapped-hours { display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:4px;align-items:end;height:112px;padding-top:12px; }
+  .wrapped-hour { display:flex;flex-direction:column;justify-content:end;align-items:center;height:100%;gap:6px;color:var(--text-subtle);font-size:9px; }
+  .wrapped-hour i { display:block;width:100%;min-height:2px;border-radius:4px 4px 1px 1px;background:var(--grad-love); }
+  .wrapped-feature { background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:22px;margin-bottom:12px; }
+  .wrapped-feature h3 { font-size:12px;letter-spacing:.08em;color:var(--text-subtle);margin-bottom:12px; }
+  .wrapped-topic { font-size:22px;font-weight:800;overflow-wrap:anywhere; }
+  .wrapped-quote { margin-top:14px;padding:12px 14px;border-left:2px solid var(--accent-1);background:var(--surface-2);border-radius:0 10px 10px 0;color:var(--text-muted);font-size:13px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere; }
+  .wrapped-warning { border:1px solid rgba(245,158,11,.22);border-left:3px solid #f59e0b;border-radius:12px;padding:14px 16px;color:#fbbf24;font-size:12px;line-height:1.7;background:rgba(245,158,11,.06); }
+  .wrapped-empty { color:var(--text-muted);font-size:13px;line-height:1.7; }
+  @media(max-width:500px){.wrapped-month{grid-template-columns:72px minmax(0,1fr) 40px;gap:8px}.wrapped-hours{gap:2px}.wrapped-hour{font-size:8px}.wrapped-feature{padding:18px}}
+</style><style>:root{--evidence-bg:#181322;--evidence-ink:var(--text);--evidence-muted:var(--text-muted);--evidence-line:var(--border)}</style></head>
+<body><header class="hero"><p class="wrapped-hero-label">CHAT WRAPPED</p><h1 class="hero-title">这一年</h1>
+<p class="hero-contact">与 <span>$contact</span> 的聊天</p><p class="wrapped-range">$range</p>
+<p class="hero-date">生成于 ${escaped(generated)}</p></header>
+<main class="container"><div class="report-content">
+<section class="section"><p class="section-label">这一年的数字</p><div class="stat-grid">$messages</div></section>
+${if (monthRows.isNotBlank()) """<section class="section"><p class="section-label">每月消息节奏</p><div class="wrapped-feature"><div class="wrapped-months">$monthRows</div></div></section>""" else ""}
+${if (hourBars.isNotBlank()) """<section class="section"><p class="section-label">聊天发生在几点</p><div class="wrapped-feature"><div class="wrapped-hours">$hourBars</div><p class="stat-sub">小时按 ${escaped(stats?.zone?.id.orEmpty())} 本地时区归类。</p></div></section>""" else ""}
+<section class="section"><p class="section-label">聊天彩蛋</p>$topicCard$emojiOriginal$lateCard</section>
+<section class="section"><p class="section-label">统计范围与隐私</p><div class="wrapped-warning">${escaped(coverage)} $rawNotice 分享前请检查联系人姓名和原文；生成结果默认只保存在本机，不会自动上传或发布。</div></section>
+</div></main><footer class="footer">全部统计在本地完成 · 未调用模型 · ${escaped(stats?.zone?.id.orEmpty())} · MIT 开源模板</footer></body></html>"""
+    }
+
     fun render(data: JSONObject): String {
         val contact = escaped(text(data, "contact") ?: "联系人")
         val instant = (data.opt("created_at") as? Number)?.toLong()?.let(Instant::ofEpochMilli)

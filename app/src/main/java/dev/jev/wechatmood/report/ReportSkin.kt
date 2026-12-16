@@ -31,8 +31,9 @@ internal object ReportSkinSettings {
 
 /** The only template dispatch. All inputs are already-saved report data. */
 internal object ReportRenderer {
-    fun render(data: JSONObject, dark: Boolean? = null, skin: ReportSkin = ReportSkin.CLASSIC): String = when (skin) {
-        ReportSkin.CLASSIC -> ReportHtml.render(data, dark)
-        ReportSkin.WRAPPED -> ReportHtmlWrapped.render(data)
-    }
+    fun render(data: JSONObject, dark: Boolean? = null, skin: ReportSkin = ReportSkin.CLASSIC): String =
+        if (WrappedReportData.isWrapped(data)) ReportHtmlWrapped.renderWrapped(data) else when (skin) {
+            ReportSkin.CLASSIC -> ReportHtml.render(data, dark)
+            ReportSkin.WRAPPED -> ReportHtmlWrapped.render(data)
+        }
 }
