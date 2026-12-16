@@ -21,7 +21,9 @@ internal fun filterProfileFacts(
     topic: String? = null,
     freshness: FactFreshness? = null,
     now: Long = System.currentTimeMillis(),
+    member: String? = null,
 ): List<MemoryFact> = sortProfileFacts(facts.filter { fact ->
-    (topic == null || profileFactTopic(fact) == topic) &&
+    (member == null || fact.speaker == member) &&
+        (topic == null || profileFactTopic(fact) == topic) &&
         (freshness == null || MemoryFreshness.info(fact, now).state == freshness)
 })
