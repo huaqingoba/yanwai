@@ -19,7 +19,8 @@ internal class ReportWebSafeArea(private val web: () -> WebView?) {
 
     /** Install before the first paint, including reloads/skin changes during fullscreen. */
     fun prepare(html: String): String {
-        wrapped = html.contains("<header class=\"hero\">")
+        wrapped = html.contains("data-report-skin=\"wrapped\"") ||
+            (html.contains("<header class=\"hero\">") && !html.contains("data-report-skin=\"classic\""))
         val head = Regex("</head>", RegexOption.IGNORE_CASE).find(html) ?: return html
         return html.substring(0, head.range.first) +
             "<style>$css</style><script>${script()}</script>" + html.substring(head.range.first)

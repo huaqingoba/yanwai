@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.report
 
 import dev.jev.wechatmood.hook.MessageMetadata
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -134,6 +135,41 @@ class RelationshipTemperatureTest {
         assertFalse(html.contains("https://"))
         assertFalse(html.contains("body{background:#1e1f22"))
         assertTrue(ReportStore.forDisplay(temp.root, id, true).second.contains("body{background:#1e1f22"))
+    }
+
+    @Test fun temperatureSkinsShareOneCompleteDocumentAndTheReportSkinPreference() {
+        val value = snapshot(rows(10, 2, 14, 4))
+        val json = TemperatureReport(value, RelationshipTemperature.compare(value), "小林", 1_797_000_000_000L,
+            TemperatureHistoryCheck(2)).toJson()
+        json.getJSONObject("temperature_comparison").put("reasons", JSONArray().put("历史样本减少，暂缓判断。"))
+        val hash = dev.jev.wechatmood.core.AnalysisCacheKey.digest(talker)
+        val id = ReportStore.receive(temp.root, hash, json.toString())
+        val settings = mutableMapOf<String, String>()
+        val pages = ReportSkin.entries.associateWith { skin ->
+            ReportSkinSettings.save(skin) { key, selected -> settings[key] = selected }
+            val selected = ReportSkinSettings.load(settings::get)
+            assertEquals(skin, selected)
+            ReportStore.forDisplay(temp.root, id, dark = false, skin = selected).second
+        }
+        fun content(html: String) = html.substringAfter("</head>").substringAfter('>').substringBefore("</body>")
+        assertEquals(content(pages.getValue(ReportSkin.CLASSIC)), content(pages.getValue(ReportSkin.WRAPPED)))
+        val classic = pages.getValue(ReportSkin.CLASSIC)
+        val wrapped = pages.getValue(ReportSkin.WRAPPED)
+        for (html in pages.values) {
+            assertTrue(html.contains("<title>关系温度计 · 小林</title>"))
+            for (section in listOf("比较窗口", "变化点", "暂缓判断的原因", "判定规则", "双方发言日占比", "历史样本减少，暂缓判断。", "未调用模型"))
+                assertTrue(section, html.contains(section))
+            assertTrue(html.endsWith("</body></html>"))
+        }
+        assertTrue(classic.contains("#f5f7f5"))
+        assertTrue(wrapped.contains("--bg: #0a0a0f;"))
+        assertTrue(wrapped.contains("linear-gradient(135deg, #a855f7, #ec4899)"))
+        assertTrue(wrapped.contains("html, body, main.container { width: 100%; max-width: none; margin: 0; padding: 0; background: var(--bg); }"))
+        assertTrue(wrapped.contains("border-radius: var(--radius); background: var(--surface);"))
+        assertFalse(wrapped.contains("#f5f7f5") || wrapped.contains("background:#fff"))
+        val safeArea = ReportWebSafeArea { null }.apply { applyInsets(120, 60) }
+        assertTrue(safeArea.prepare(classic).contains("'classic'"))
+        assertTrue(safeArea.prepare(wrapped).contains("'wrapped'"))
     }
 
     @Test fun tamperedSnapshotDatesAndDailySenderTotalsAreRejected() {

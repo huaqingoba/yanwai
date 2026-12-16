@@ -309,6 +309,10 @@ class ReportSkinTest {
         val toolbar = File("src/main/java/dev/jev/wechatmood/report/ReportDetailToolbar.kt").readText()
         assertTrue(toolbar.contains("listOf(skin, more, save, fullscreen)"))
         assertTrue(drawer.contains("ReportWebContent.load(currentWeb, html, htmlSafeArea)"))
+        assertTrue(drawer.contains("if (report.wrapped) visibility = View.GONE"))
+        assertFalse(drawer.contains("report.wrapped || report.temperature"))
+        val dispatcher = File("src/main/java/dev/jev/wechatmood/report/ReportSkin.kt").readText()
+        assertTrue(dispatcher.contains("TemperatureReportHtml.render(data, dark, skin)"))
         val provider = File("src/main/java/dev/jev/wechatmood/core/SettingsProvider.kt").readText()
         assertTrue(provider.contains("ReportHistoryBridge.SKIN_GET, ReportHistoryBridge.SKIN_PUT, ReportHistoryBridge.TEMPERATURES"))
     }

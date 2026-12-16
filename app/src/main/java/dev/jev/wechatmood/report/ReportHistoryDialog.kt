@@ -222,7 +222,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
         val save = detailAction("保存", primary = true) {}.apply { isEnabled = false }
         val skin = detailAction("样式") {}.apply {
             isEnabled = false
-            if (report.wrapped || report.temperature) visibility = View.GONE
+            if (report.wrapped) visibility = View.GONE
         }
         val fullscreen = detailAction("全屏") {}
         onFullscreenAction(fullscreen)

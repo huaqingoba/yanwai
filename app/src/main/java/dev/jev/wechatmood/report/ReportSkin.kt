@@ -33,7 +33,7 @@ internal object ReportSkinSettings {
 internal object ReportRenderer {
     fun render(data: JSONObject, dark: Boolean? = null, skin: ReportSkin = ReportSkin.CLASSIC): String =
         when {
-            TemperatureReport.isTemperature(data) -> TemperatureReportHtml.render(data, dark)
+            TemperatureReport.isTemperature(data) -> TemperatureReportHtml.render(data, dark, skin)
             WrappedReportData.isWrapped(data) -> ReportHtmlWrapped.renderWrapped(data)
             else -> when (skin) {
                 ReportSkin.CLASSIC -> ReportHtml.render(data, dark)

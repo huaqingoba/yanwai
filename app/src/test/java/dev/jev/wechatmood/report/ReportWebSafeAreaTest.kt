@@ -55,6 +55,14 @@ class ReportWebSafeAreaTest {
         assertEquals("legacy report", safe.prepare("legacy report"))
     }
 
+    @Test fun temperatureClassicHeroKeepsClassicInsetsWhileWrappedHeroUsesWrappedInsets() {
+        val safe = ReportWebSafeArea { null }
+        val classic = safe.prepare("<html><head></head><body data-report-skin=\"classic\"><header class=\"hero\"></header></body></html>")
+        assertTrue(classic.contains("'classic'"))
+        val wrapped = safe.prepare("<html><head></head><body data-report-skin=\"wrapped\"><header class=\"hero\"></header></body></html>")
+        assertTrue(wrapped.contains("'wrapped'"))
+    }
+
     @Test fun bothReadersUseTheSharedHeadInjectionAndReapplyCurrentInsetsBeforeMarkingRenderReady() {
         for ((path, load, ready) in listOf(
             Triple("ui/ReportViewActivity.kt", "ReportWebContent.load(viewer, html, htmlSafeArea)", "imageCapture?.onPageFinished()"),
