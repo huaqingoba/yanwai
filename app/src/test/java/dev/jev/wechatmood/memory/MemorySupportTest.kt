@@ -113,4 +113,22 @@ class MemorySupportTest {
         turn.capture(JSONArray().put(op))
         assertEquals(1, turn.changes.single().fact.support)
     }
+
+    @Test fun evidenceHistoryIsBoundedAndUserPrioritySurvivesAutomaticUpdates() {
+        val evidence = (1L..40L).map { id -> FactEvidenceSource(id, id * 1000, "对方", "来源$id") }
+        val original = old.copy(important = true, longTerm = false, evidenceSources = evidence.take(20))
+        val offered = newer.copy(text = old.text, support = 2, supportIds = setOf(4, 5), important = false, longTerm = true,
+            evidenceSources = evidence.drop(20))
+        val book = MemoryBook(mutableMapOf(original.key to original))
+
+        book.apply(listOf(MemoryChange(offered)), listOf(4, 5), now = 10_000)
+
+        val saved = requireNotNull(book.facts[original.key])
+        assertTrue(saved.important)
+        assertEquals(false, saved.longTerm)
+        assertEquals(FactEvidence.LIMIT, saved.evidenceSources.size)
+        assertEquals(1L, saved.evidenceSources.first().id)
+        assertEquals(40L, saved.evidenceSources.last().id)
+        assertEquals(saved, MemoryBook.read(book.json()).facts[saved.key])
+    }
 }

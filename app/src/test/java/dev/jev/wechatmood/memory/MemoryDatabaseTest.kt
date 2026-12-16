@@ -18,7 +18,7 @@ class MemoryDatabaseTest {
     private val start = 10_000L
     private val key = "book.contact-a"
 
-    private class Jdbc(file: File) : MemorySqlConnection {
+    private class Jdbc(file: File, initialize: Boolean = true) : MemorySqlConnection {
         private val connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}")
         val queries = mutableListOf<String>()
         val writes = mutableListOf<String>()
@@ -28,7 +28,7 @@ class MemoryDatabaseTest {
         init {
             execute("PRAGMA foreign_keys = ON")
             execute("PRAGMA journal_mode = WAL")
-            transaction { MemorySql.create.forEach { execute(it) } }
+            if (initialize) transaction { MemorySql.create.forEach { execute(it) } }
         }
         override fun execute(sql: String, args: List<Any?>) {
             if (reject?.invoke(sql) == true) throw IOException("injected SQL failure")
@@ -184,6 +184,41 @@ class MemoryDatabaseTest {
         assertEquals(original.reviews, restored.reviews)
         assertEquals(FactFreshness.STALE, MemoryFreshness.info(restored, 90_000).state)
         store.close()
+    }
+
+    @Test fun v1SqliteSchemaUpgradeAddsPriorityFieldsAndPreservesExistingFacts() {
+        val db = Jdbc(folder.newFile(), initialize = false)
+        db.execute("""CREATE TABLE fact (
+            contact TEXT NOT NULL, factKey TEXT NOT NULL, topic TEXT NOT NULL, text TEXT NOT NULL,
+            manual INTEGER NOT NULL, time INTEGER NOT NULL, messageId INTEGER NOT NULL,
+            support INTEGER NOT NULL, payload TEXT NOT NULL, position INTEGER NOT NULL,
+            PRIMARY KEY(contact, factKey))""")
+        db.execute("""INSERT INTO fact(contact, factKey, topic, text, manual, time, messageId, support, payload, position)
+            VALUES ('book.1', 'legacy', '饮食', '不吃辣', 0, 1234, 5, 2, '{}', 0)""")
+
+        MemorySql.upgrade(1, MemorySql.VERSION).forEach(db::execute)
+
+        assertEquals(listOf("0", null), db.query("SELECT important, longTerm FROM fact WHERE factKey='legacy'").single())
+        assertEquals(listOf("important", "longTerm"), db.query("PRAGMA table_info(fact)")
+            .mapNotNull { it[1] }.filter { it in setOf("important", "longTerm") })
+        db.close()
+    }
+
+    @Test fun manuallyCreatedPriorityFieldsRoundTripThroughSqliteFactRows() {
+        val id = java.util.UUID.randomUUID().toString()
+        val manual = ManualProfileFact.add(MemoryBook(), id, "边界", "不接语音电话", important = true,
+            longTerm = false, now = start)
+        val row = MemoryStorage.storeBook(JSONObject().put("account", "test").put("profileCaptureSince", 1),
+            MemoryBook(mutableMapOf(manual.key to manual)))
+        val file = folder.newFile()
+        SqliteMemoryStore(Jdbc(file)).use { it.save(key, row, global) }
+        SqliteMemoryStore(Jdbc(file)).use { store ->
+            val restored = MemoryStorage.book(requireNotNull(store.read(key))).facts.getValue(manual.key)
+            assertEquals(manual, restored)
+            assertEquals(listOf("1", "0", "0"), Jdbc(file).use {
+                it.query("SELECT important, longTerm, support FROM fact WHERE factKey=?", listOf(manual.key)).single()
+            })
+        }
     }
 
     @Test fun repeatedMigrationAndReopenNeverImportBackupTwice() {

@@ -23,12 +23,15 @@ internal data class ProfileSource(val id: Long, val speaker: String = "", val ti
     }
 }
 
-internal data class ProfileFactEvidence(val topic: String, val sources: List<ProfileSource>, val reason: String = "") {
+internal data class ProfileFactEvidence(val topic: String, val sources: List<ProfileSource>, val reason: String = "",
+    val supportCount: Int = 0, val evidenceType: String = "", val evidenceIds: Set<Long> = emptySet()) {
     fun json() = JSONObject().put("topic", topic).put("reason", reason).put("sources", JSONArray(sources.map { it.json() }))
+        .put("supportCount", supportCount).put("evidenceType", evidenceType).put("evidenceIds", JSONArray(evidenceIds.sorted()))
 
     companion object {
         fun read(row: JSONObject) = ProfileFactEvidence(row.getString("topic"),
-            row.getJSONArray("sources").objects().map(ProfileSource::read), row.optString("reason"))
+            row.getJSONArray("sources").objects().map(ProfileSource::read), row.optString("reason"),
+            row.optInt("supportCount"), row.optString("evidenceType"), row.optJSONArray("evidenceIds")?.ids()?.toSet().orEmpty())
     }
 }
 
@@ -70,7 +73,10 @@ internal object ProfileFactReview {
                 // Keep the number of distinct candidate references as the evidence strength;
                 // the manual flag records that the user, rather than the batch, published it.
                 support = expected.sourceIds.count { it > 0 }.coerceAtLeast(1),
-                supportIds = expected.sourceIds.filter { it > 0 }.toSet()).also {
+                supportIds = expected.sourceIds.filter { it > 0 }.toSet(),
+                evidenceSources = FactEvidence.bounded(references.map { ProfileSource ->
+                    FactEvidenceSource(ProfileSource.id, ProfileSource.time, ProfileSource.speaker, ProfileSource.quote)
+                })).also {
                 check(it.key !in book.facts) { "这个主题已有档案，请编辑现有条目或忽略候选" }
             }
         } else null
@@ -103,11 +109,27 @@ internal object ProfileFactReview {
         require((fact == null) != (candidate == null))
         val references = linkedMapOf<Long, ProfileSource>()
         fun add(source: ProfileSource) { if (source.id > 0) references.putIfAbsent(source.id, source) }
+        val boundedEvidenceIds = linkedSetOf<Long>()
         if (fact != null) {
-            add(ProfileSource(fact.messageId, fact.speaker, fact.time, quote = fact.quote))
-            fact.supportIds.sorted().forEach { add(ProfileSource(it)) }
+            fact.evidenceSources.forEach { add(ProfileSource(it.id, it.speaker, it.time, quote = it.quote)) }
+            if (fact.messageId > 0) add(ProfileSource(fact.messageId, fact.speaker, FactEvidence.primaryTime(fact), quote = fact.quote))
+            boundedEvidenceIds.addAll(fact.evidenceSources.map { it.id }.filter { it > 0 })
+            boundedEvidenceIds.add(fact.messageId.takeIf { it > 0 } ?: 0L)
+            val knownIds = fact.supportIds.sorted()
+            boundedEvidenceIds.addAll(knownIds.take(1))
+            boundedEvidenceIds.addAll(knownIds.takeLast(FactEvidence.LIMIT))
+            boundedEvidenceIds.remove(0L)
+            while (boundedEvidenceIds.size > FactEvidence.LIMIT) boundedEvidenceIds.remove(boundedEvidenceIds.last())
+            boundedEvidenceIds.forEach { id -> add(ProfileSource(id)) }
+            fact.reviews.filter { it.state == FactReviewState.CONFIRMED }.flatMap { it.sources }
+                .forEach { add(ProfileSource(it.id, it.speaker, it.time, quote = it.text.take(160))) }
             listOfNotNull(fact.proposal, fact.question).forEach { add(ProfileSource(it.id, it.speaker, it.time, quote = it.text)) }
-        } else requireNotNull(candidate).sourceIds.sorted().forEach { add(ProfileSource(it)) }
+        } else {
+            val knownIds = requireNotNull(candidate).sourceIds.filter { it > 0 }.sorted()
+            boundedEvidenceIds.addAll(knownIds.take(1))
+            boundedEvidenceIds.addAll(knownIds.takeLast(FactEvidence.LIMIT))
+            boundedEvidenceIds.forEach { add(ProfileSource(it)) }
+        }
 
         fun message(value: JSONObject) {
             val id = value.optLong("id")
@@ -136,6 +158,13 @@ internal object ProfileFactReview {
         }
         document(row)
         if (ProfileTidyPreview.exists(row)) document(ProfileTidyPreview.working(row))
-        return ProfileFactEvidence(fact?.topic ?: requireNotNull(candidate).topic, references.values.toList(), candidate?.reason.orEmpty())
+        return ProfileFactEvidence(fact?.topic ?: requireNotNull(candidate).topic, references.values.toList(),
+            candidate?.reason.orEmpty(), fact?.support ?: 0,
+            when {
+                fact == null -> "直接陈述"
+                fact.entryId.isNotBlank() -> "用户手动录入"
+                fact.proposal != null -> "双方约定"
+                else -> "直接陈述"
+            }, boundedEvidenceIds)
     }
 }

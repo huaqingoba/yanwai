@@ -19,6 +19,7 @@ import dev.jev.wechatmood.memory.MemoryFact
 import dev.jev.wechatmood.memory.MemoryMessage
 import dev.jev.wechatmood.memory.MemoryFreshness
 import dev.jev.wechatmood.memory.MemoryStorage
+import dev.jev.wechatmood.memory.ManualProfileFact
 import dev.jev.wechatmood.memory.ProfileFactEvidence
 import dev.jev.wechatmood.memory.UnconfirmedProfileFact
 import kotlinx.coroutines.CancellationException
@@ -140,8 +141,10 @@ internal class ContactEditorUi(
         }
     }
 
-    private class FactRow(var fact: MemoryFact, val input: EditText, val view: LinearLayout) {
-        fun changed() = input.text.toString() != fact.text
+    private class FactRow(var fact: MemoryFact, val input: EditText, val important: CheckBox,
+        val longTerm: CheckBox, val header: TextView, val view: LinearLayout, var pinButton: Button? = null) {
+        fun changed() = input.text.toString() != fact.text || important.isChecked != fact.important ||
+            longTerm.isChecked != fact.isLongTerm
     }
 
     private fun profile(editor: Editor, facts: List<MemoryFact>, unconfirmed: List<UnconfirmedProfileFact>) {
@@ -218,6 +221,41 @@ internal class ContactEditorUi(
             editor.style?.bodyText(this, secondary = true)
         }
         editor.body.addView(empty)
+        val addForm = LinearLayout(editor.context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val addTopic = editor.input("", ManualProfileFact.MAX_TOPIC_CHARS, "事实主题").apply {
+            hint = "事实主题"
+        }
+        val addText = editor.input("", FactEdit.MAX_CHARS, "事实内容").apply {
+            hint = "例如：对花生过敏"
+            minLines = 2
+            maxLines = 4
+        }
+        val addImportant = CheckBox(editor.context).apply {
+            text = "重要（优先级标记）"
+            editor.style?.bodyText(this)
+        }
+        val addLongTerm = CheckBox(editor.context).apply {
+            text = "长期有效"
+            editor.style?.bodyText(this)
+        }
+        addForm.addView(TextView(editor.context).apply {
+            text = "新增事实与手写联系人背景分开保存。保存前会再次确认。"
+            editor.style?.bodyText(this, secondary = true)
+        })
+        addForm.addView(addTopic)
+        addForm.addView(addText)
+        addForm.addView(addImportant)
+        addForm.addView(addLongTerm)
+        editor.body.addView(addForm)
+        var saveNew: () -> Unit = {}
+        val addAction = editor.button("新增事实") {
+            addForm.visibility = if (addForm.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            if (addForm.visibility == View.VISIBLE) addTopic.requestFocus()
+        }
+        editor.body.addView(addAction)
         val filteredEmpty = TextView(editor.context).apply {
             text = "当前筛选没有档案。"
             editor.style?.bodyText(this, secondary = true)
@@ -230,6 +268,15 @@ internal class ContactEditorUi(
             filterBar.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
             val filtered = selectedTopic != null || selectedFreshness != null
             editor.setTitle("${editor.heading}（${if (filtered) visibleCount else rows.size} 条）")
+        }
+        fun heading(fact: MemoryFact): String {
+            val topic = if (fact.speaker.startsWith("群成员 · ")) "${profileFactTopic(fact)}（${fact.speaker}）"
+                else profileFactTopic(fact)
+            val labels = listOfNotNull(if (fact.important) "重要" else null,
+                if (fact.entryId.isNotBlank()) "用户新增事实" else null).joinToString(" · ")
+            val freshness = MemoryFreshness.info(fact)
+            val dateKind = if (fact.entryId.isNotBlank()) "录入" else "来源"
+            return "${labels.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()}$topic\n${freshness.label} · $dateKind ${MemoryFreshness.dateLabel(fact.time)}"
         }
         var refreshRows: () -> Unit = {}
         fun filterChip(label: String, selected: Boolean, onClick: () -> Unit) =
@@ -306,7 +353,11 @@ internal class ContactEditorUi(
                         rows.remove(row)
                     } else {
                         row.fact = value
+                        row.header.text = heading(value)
                         row.input.setText(value.text)
+                        row.important.isChecked = value.important
+                        row.longTerm.isChecked = value.isLongTerm
+                        row.pinButton?.text = if (value.important) "取消置顶" else "置顶"
                     }
                 }
                 refreshRows()
@@ -320,23 +371,36 @@ internal class ContactEditorUi(
                 invalid.input.error = "请输入 1～${FactEdit.MAX_CHARS} 字，移除条目请点「删除」"
                 return
             }
-            val edits = changed.map { FactEdit(it.fact, it.input.text.toString()) }
+            val edits = changed.map { FactEdit(it.fact, it.input.text.toString(), it.important.isChecked, it.longTerm.isChecked) }
             editor.confirm("保存 ${edits.size} 条档案", SAVE_MESSAGE, "保存") { commit(edits) }
         }
-        for (fact in sortProfileFacts(facts)) {
+        fun addFactRow(fact: MemoryFact) {
             val view = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
             val topic = if (fact.speaker.startsWith("群成员 · ")) {
                 "${profileFactTopic(fact)}（${fact.speaker}）"
             } else profileFactTopic(fact)
             val freshness = MemoryFreshness.info(fact)
-            view.addView(TextView(editor.context).apply {
-                text = "$topic\n${freshness.label} · 来源 ${MemoryFreshness.dateLabel(fact.time)}"
+            val header = TextView(editor.context).apply {
+                text = heading(fact)
                 editor.style?.bodyText(this, secondary = freshness.requiresConfirmation)
                 if (freshness.requiresConfirmation) setTextColor(0xffb26a00.toInt())
-            })
+            }
+            view.addView(header)
             val input = editor.input(fact.text, FactEdit.MAX_CHARS, topic)
             view.addView(input)
-            val row = FactRow(fact, input, view)
+            val important = CheckBox(editor.context).apply {
+                text = "重要（优先级标记）"
+                isChecked = fact.important
+                editor.style?.bodyText(this)
+            }
+            val longTerm = CheckBox(editor.context).apply {
+                text = "长期有效"
+                isChecked = fact.isLongTerm
+                editor.style?.bodyText(this)
+            }
+            view.addView(important)
+            view.addView(longTerm)
+            val row = FactRow(fact, input, important, longTerm, header, view)
             rows.add(row)
             val actions = LinearLayout(editor.context).apply { gravity = Gravity.END }
             actions.addView(editor.button("查看依据") {
@@ -361,14 +425,60 @@ internal class ContactEditorUi(
                     commit(listOf(FactEdit(row.fact, null)))
                 }
             })
+            row.pinButton = editor.button(if (fact.important) "取消置顶" else "置顶") {
+                row.important.isChecked = !row.important.isChecked
+                save(listOf(row))
+            }
+            actions.addView(requireNotNull(row.pinButton))
             actions.addView(editor.button("保存") { if (row.changed()) save(listOf(row)) })
             view.addView(actions)
             editor.body.addView(view)
         }
+        for (fact in sortProfileFacts(facts)) addFactRow(fact)
+        saveNew = {
+            val topic = addTopic.text.toString().trim()
+            val text = addText.text.toString().trim()
+            if (topic.length !in 1..ManualProfileFact.MAX_TOPIC_CHARS) {
+                addTopic.error = "请输入 1～${ManualProfileFact.MAX_TOPIC_CHARS} 字主题"
+            } else if (text.length !in 1..FactEdit.MAX_CHARS) {
+                addText.error = "请输入 1～${FactEdit.MAX_CHARS} 字事实"
+            } else {
+                editor.confirm("确认新增事实？", "$topic：$text\n\n保存后会作为独立的用户事实使用。", "保存") {
+                    val entryId = java.util.UUID.randomUUID().toString()
+                    editor.write({
+                        val result = request("memory_fact_add", Bundle().apply {
+                            putString("entryId", entryId)
+                            putString("topic", topic)
+                            putString("text", text)
+                            putBoolean("important", addImportant.isChecked)
+                            putBoolean("longTerm", addLongTerm.isChecked)
+                        })
+                        check(result.getBoolean("saved")) { "未收到保存结果" }
+                        MemoryFact.read(JSONObject(requireNotNull(result.getString("fact"))))
+                    }) {
+                        toast("已新增事实")
+                        editor.dismiss()
+                    }
+                }
+            }
+        }
+        addForm.addView(LinearLayout(editor.context).apply {
+            gravity = Gravity.END
+            addView(editor.button("取消") {
+                addTopic.setText("")
+                addText.setText("")
+                addImportant.isChecked = false
+                addLongTerm.isChecked = false
+                addForm.visibility = View.GONE
+            })
+            addView(editor.button("保存新增") { saveNew() })
+        })
         refreshRows()
-        editor.open("保存全部", { rows.any { it.changed() } }) {
+        fun hasNewDraft() = addForm.visibility == View.VISIBLE &&
+            (addTopic.text.isNotBlank() || addText.text.isNotBlank() || addImportant.isChecked || addLongTerm.isChecked)
+        editor.open("保存全部", { rows.any { it.changed() } || hasNewDraft() }) {
             val changed = rows.filter { it.changed() }
-            if (changed.isEmpty()) editor.dismiss() else save(changed)
+            if (changed.isNotEmpty()) save(changed) else if (hasNewDraft()) saveNew() else editor.dismiss()
         }
     }
 
