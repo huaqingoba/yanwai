@@ -8,7 +8,6 @@ import java.util.concurrent.ConcurrentHashMap
 
 object SignalAnalyzer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val client = JevHttpClient()
     private val llmClient = dev.jev.wechatmood.reply.ReplyHttpClient()
     private val sessions = AnalysisSessionStore()
     private class Stage(@Volatile var text: String) {
@@ -26,7 +25,7 @@ object SignalAnalyzer {
         }
     }, onComplete = { mood ->
         MoodLog.i("聊天解读完成：${mood.label}；intentFailed=${mood.intentFailed}")
-        ModulePrefs.report(if (mood.intentFailed) CachedAnalysisResult.RETRY_TEXT else "${ModulePrefs.analysisSettings()?.emotion?.source?.label}分析完成，已缓存 ${MoodStore.size()} 条")
+        ModulePrefs.report(if (mood.intentFailed) CachedAnalysisResult.RETRY_TEXT else "分析完成，已缓存 ${MoodStore.size()} 条")
         scope.launch(Dispatchers.Main) { dev.jev.wechatmood.hook.MessageSniffer.refresh() }
     }, onFailure = { error ->
         MoodLog.e("分析失败：${error.message}")
@@ -111,14 +110,14 @@ object SignalAnalyzer {
         speaker: String = "对方"): Mood {
         val snapshot = requireNotNull(ModulePrefs.analysisSettings()) { "设置尚未连接" }
         return AnalysisRouter.analyze(AnalysisInput(text, "sample", context, speaker = speaker), snapshot,
-            { client.exchangeSuspending(it, snapshot.api) }, { settings, payload -> llmClient.request(settings, payload) { it } })
+            { settings, payload -> llmClient.request(settings, payload) { it } })
     }
 
     private suspend fun analyze(input: AnalysisInput, shouldContinue: () -> Boolean = { true }): Mood = withContext(Dispatchers.IO) {
         val job = currentCoroutineContext()
         // Keep both rounds on the same endpoint and credential, even if settings change mid-request.
         val snapshot = requireNotNull(ModulePrefs.analysisSettings()) { "设置尚未连接" }
-        val settings = snapshot.api
+        val settings = snapshot.intent.llm
         fun active(): Boolean {
             job.ensureActive()
             return shouldContinue() && ModulePrefs.analysisSettings()?.sameAnalysis(snapshot) == true &&
@@ -156,18 +155,13 @@ object SignalAnalyzer {
                 }
             }
             stage.text = "正在分析…"
-            val visual = ModulePrefs.analysisMediaEnabled && prepared.imageKey != null && (snapshot.emotion.source == EmotionSource.LLM ||
-                (snapshot.intent.route == IntentRoute.LLM && snapshot.intent.llm.isConfigured))
+            val visual = ModulePrefs.analysisMediaEnabled && prepared.imageKey != null && snapshot.intent.llm.isConfigured
             val image = if (visual) dev.jev.wechatmood.hook.MessageSniffer.analysisImage(input) else null
             val target = AnalysisMedia.requestInput(prepared.copy(imageDataUri = image), ModulePrefs.analysisMediaEnabled)
             val mood = AnalysisRouter.analyze(target, snapshot,
-                { payload ->
-                    if (!active()) throw CancellationException("分析已关闭或配置已改变")
-                    client.exchangeSuspending(payload, settings)
-                },
                 { config, payload ->
                     sessions.exchange(prepared, config, payload, snapshot.emotion.reuseContext && verifiedAccount && !bypassCache,
-                        snapshot.emotion.source == EmotionSource.LLM, ::active) { request ->
+                        ::active) { request ->
                         llmClient.request(config, request) { it }
                     }
                 }, ::active,

@@ -41,8 +41,7 @@ internal class EncryptedCredentials(
     companion object {
         private const val PREFIX = "encrypted_v1_"
         fun encryptedName(name: String) = PREFIX + name
-        fun isCredential(name: String) = name in setOf("api_key", "reply_api_key", "intent_api_key", "memory_api_key") ||
-            ((name.startsWith("channel_") || name.startsWith("reply_profile_") ||
-                name.startsWith("intent_profile_")) && name.endsWith("_key"))
+        fun isCredential(name: String) = name in setOf("reply_api_key", "intent_api_key", "memory_api_key") ||
+            ((name.startsWith("reply_profile_") || name.startsWith("intent_profile_")) && name.endsWith("_key"))
     }
 }

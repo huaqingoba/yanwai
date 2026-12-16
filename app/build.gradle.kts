@@ -128,17 +128,7 @@ tasks.withType<Test>().configureEach {
         include("**/LiveAnalysisSmokeTest*")
         outputs.upToDateWhen { false }
         testLogging.showStandardStreams = true
-    } else if (providers.gradleProperty("jevQualityTest").orNull == "true") {
-        include("**/LiveJevQualityTest*")
-        outputs.upToDateWhen { false }
-        testLogging.showStandardStreams = true
-    } else if (providers.gradleProperty("jevLiveTest").orNull == "true") {
-        include("**/LiveJevVerificationTest*")
-        outputs.upToDateWhen { false }
-        testLogging.showStandardStreams = true
     } else {
         exclude("**/LiveAnalysisSmokeTest*")
-        exclude("**/LiveJevVerificationTest*")
-        exclude("**/LiveJevQualityTest*")
     }
 }

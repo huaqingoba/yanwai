@@ -16,8 +16,10 @@ class SettingsSnapshotPersistenceTest {
     private fun candidate(revision: Long = 1, generation: String = "a", key: String = "old-key",
         roles: Long = 0, localVariants: Int? = null): SettingsCandidate<Wire> {
         val raw = Wire(generation, revision, roles, key)
-        val settings = RuntimeSettings(revision, false, ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, key),
-            generation, ReplySettings.fromInput("https://api.openai.com/v1", key, "gpt-5"), rolesRevision = roles)
+        val settings = RuntimeSettings(revision, false, generation,
+            ReplySettings.fromInput("https://api.openai.com/v1", "reply-key", "gpt-5"),
+            intent = if (key.isBlank()) IntentSettings() else IntentSettings(
+                ReplySettings.fromInput("https://analysis.test/v1", key, "analysis-model")), rolesRevision = roles)
         return SettingsCandidate(localVariants?.let(settings::withReplyVariants) ?: settings, raw)
     }
 
@@ -66,7 +68,7 @@ class SettingsSnapshotPersistenceTest {
         assertEquals(1, disk.commits)
         assertEquals(1, disk.results.count { it.status == SettingsSnapshotWriteStatus.SAVED })
         assertEquals(SettingsSnapshotWriteStatus.UNCHANGED, disk.writer.lastResult!!.status)
-        assertEquals("old-key", session.current!!.api.apiKey)
+        assertEquals("old-key", session.current!!.intent.llm.apiKey)
     }
 
     @Test fun keyRevocationBroadcastThenLateReadCannotRestoreDiskCredentials() {
@@ -87,7 +89,7 @@ class SettingsSnapshotPersistenceTest {
         disk.drain()
         overlap = true
         bridge.reload(force = true)
-        assertEquals("", session.current!!.api.apiKey)
+        assertEquals("", session.current!!.intent.llm.apiKey)
         response = candidate(2, key = "")
         tasks.removeFirst().invoke()
         disk.drain()

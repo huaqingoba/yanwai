@@ -1,12 +1,11 @@
 package dev.jev.wechatmood.core
 
-import dev.jev.wechatmood.analysis.JevProtocol
 import org.junit.Assert.*
 import org.junit.Test
 
 class EmotionIndicatorTest {
     @Test fun `nonzero emotions retain stable colors and zero probabilities take no space`() {
-        val values = JevProtocol.emotions.values.associateWith { 0.1 }
+        val values = EmotionDistribution.labels.values.associateWith { 0.1 }
         val indicators = EmotionIndicator.from(EmotionDistribution.normalize(values))
         assertEquals(values.keys.toSet(), indicators.map { it.label }.toSet())
         assertEquals(indicators.size, indicators.map { it.color }.toSet().size)

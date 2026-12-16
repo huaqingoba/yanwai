@@ -13,9 +13,9 @@ class PersistentAnalysisCacheTest {
         zoneId = "Asia/Shanghai")
     private val mood = Mood("智能分析", 0.2, 1, "raw", "愿意明天见面", emotions = mapOf("开心" to 0.7))
     private fun settings(key: String = "secret", model: String = "intent-model", revision: Long = 1) =
-        RuntimeSettings(revision, false, ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, key), "install",
-            intent = IntentSettings(IntentRoute.LLM, dev.jev.wechatmood.reply.ReplySettings.fromInput(
-                "https://api.deepseek.com/v1", "llm-secret", model)))
+        RuntimeSettings(revision, false, "install",
+            intent = IntentSettings(dev.jev.wechatmood.reply.ReplySettings.fromInput(
+                "https://api.deepseek.com/v1", key, model)))
 
     internal class Jdbc(file: java.io.File) : AnalysisCacheDatabase {
         private val connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}")
@@ -189,9 +189,11 @@ class PersistentAnalysisCacheTest {
     @Test fun `restored card uses current build version without rerunning analysis`() {
         val record = CachedAnalysisResult(mood.copy(detail = "yanwai 0.0.1\n情绪：开心\n以前的分析结果"), "{}")
         val encoded = record.encode()
-        assertFalse(encoded.contains("0.0.1"))
+        assertTrue("Cached evidence keeps its original historical detail", encoded.contains("0.0.1"))
         val restored = CachedAnalysisResult.decode(encoded)
-        assertEquals(dev.jev.wechatmood.analysis.JevProtocol.header + "\n情绪：开心\n以前的分析结果", restored.mood.detail)
+        assertEquals("yanwai 0.0.1\n情绪：开心\n以前的分析结果", restored.mood.detail)
+        val rendered = dev.jev.wechatmood.hook.AnalysisCardContent.lines(restored.mood, CardDisplaySettings())
+        assertFalse(rendered.joinToString("\n") { it.text }.contains("0.0.1"))
     }
 
     @Test fun `separate queues across restart do not call model for already completed message`() {

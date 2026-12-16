@@ -11,7 +11,9 @@ import java.util.concurrent.TimeUnit
 class SettingsBridgeTest {
     @get:Rule val folder = TemporaryFolder()
     private fun snapshot(revision: Long = 1, generation: String = "a", key: String = "key") =
-        RuntimeSettings(revision, false, ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, key), generation)
+        RuntimeSettings(revision, false, generation,
+            intent = if (key.isBlank()) IntentSettings() else IntentSettings(dev.jev.wechatmood.reply.ReplySettings.fromInput(
+                "https://analysis.test/v1", key, "analysis-model")))
             .let { SettingsCandidate(it, it) }
 
     @Test fun `scan requests are deferred coalesced and rate limited`() {
@@ -113,7 +115,7 @@ class SettingsBridgeTest {
         assertEquals(7L, session.current!!.revision)
         assertFalse(session.current!!.canAnalyze)
         bridge.reload(force = true)
-        assertEquals("", session.current!!.api.apiKey)
+        assertEquals("", session.current!!.intent.llm.apiKey)
         assertFalse(session.current!!.canAnalyze)
     }
 
@@ -136,7 +138,7 @@ class SettingsBridgeTest {
             java.util.Properties().apply {
                 setProperty("revision", value.revision.toString())
                 setProperty("generation", value.generation)
-                setProperty("key", value.api.apiKey)
+                setProperty("key", value.intent.llm.apiKey)
             }.let { values -> disk.outputStream().use { values.store(it, null) } }
         }
         fun restore(): RuntimeSettings = java.util.Properties().apply {

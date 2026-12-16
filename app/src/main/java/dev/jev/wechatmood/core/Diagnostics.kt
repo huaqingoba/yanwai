@@ -41,14 +41,10 @@ object Diagnostics {
         appendLine(environment(context))
         appendLine("verifiedSettings=${ModulePrefs.bridgeAvailable} analysisControl=per_conversation_local")
         ModulePrefs.analysisSettings()?.let {
-            appendLine("emotionSource=${it.emotion.source.label} analysisConfigured=${it.canAnalyze}")
-            if (it.emotion.source == EmotionSource.LLM) {
-                appendLine("analysisModel=${it.emotionLlm.model} config=${if (it.emotion.reuseReply) "复用回复设置" else "分析设置"}")
-                appendLine(dev.jev.wechatmood.analysis.AnalysisThinking.description(it.emotionLlm))
-            } else if (it.intent.route == IntentRoute.LLM) {
-                appendLine("intentModel=${it.intent.llm.model}")
-                appendLine(dev.jev.wechatmood.analysis.AnalysisThinking.description(it.intent.llm))
-            }
+            appendLine("analysisConfigured=${it.canAnalyze} analysisModel=${it.intent.llm.model} analysisEffort=${it.intent.llm.effort.name}")
+            appendLine("replyEffort=${it.reply.effort.name} memoryEffort=${it.memoryEffort.name}")
+            appendLine("档位：回复=${it.reply.effort.label} 分析=${it.intent.llm.effort.label} 整理与报告=${it.memoryEffort.label}")
+            appendLine(dev.jev.wechatmood.analysis.AnalysisThinking.description(it.intent.llm))
         }
         appendLine("replyConfigured=${ModulePrefs.replySettings().isConfigured} manualReplyReady=${ModulePrefs.canGenerateReply}")
         appendLine("回复模型：${dev.jev.wechatmood.analysis.AnalysisThinking.description(ModulePrefs.replySettings())}")

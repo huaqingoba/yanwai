@@ -31,7 +31,7 @@ class MessageMetadataTest {
         assertEquals(42L, message.messageId)
         assertEquals(0L, MessageMetadata.read(Fields())!!.createdAt)
     }
-    @Test fun `long incoming text remains a reply target without enabling Jev analysis`() {
+    @Test fun `long incoming text remains a reply target without enabling removed classification`() {
         val message = MessageMetadata(1, 0, "长".repeat(3000), "friend", 42)
         assertNull(message.incomingText())
         assertTrue(message.isReplyTarget())

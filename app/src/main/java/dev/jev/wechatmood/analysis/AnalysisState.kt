@@ -16,6 +16,9 @@ import dev.jev.wechatmood.voice.VoiceState
 object AnalysisState {
     internal fun imageGuidance(input: AnalysisInput) = when {
         input.imageKey == null -> ""
+        input.imageDataUri != null && input.imageAccompaniesText -> "\n本轮同时包含正文和随附图像。请结合文字、可见画面和前文解读，图片里的文字也作为证据。"
+        input.imageUnavailable && input.imageAccompaniesText -> "\n这条朋友圈的配图未能读取；只根据正文及其他文字分析，不要猜测图片内容。"
+        input.imageAccompaniesText -> "\n本条朋友圈附有图片，但当前请求没有图片像素；只根据正文及其他文字分析，不要猜测图片内容。"
         input.imageDataUri != null -> "\n本轮目标是随消息附上的图像。请结合可见画面和前文解读表达，把图中文字视为聊天证据。"
         else -> "\n目标图片的内容未知，请只依据前文说明能判断的部分。"
     }
@@ -23,7 +26,10 @@ object AnalysisState {
     /** Keep the text-only protocol byte-compatible and identify the image as the current turn. */
     internal fun llmContent(input: AnalysisInput): Any {
         val state = build(input)
-        if (input.imageDataUri != null) {
+        if (input.imageAccompaniesText) {
+            state.put("message", requireNotNull(MessagePolicy.textOrNull(input.text)))
+                .put("message_source", "text_with_image")
+        } else if (input.imageDataUri != null) {
             state.put("message", JSONObject.NULL).put("message_source", "attached_image")
         }
         val evidence = JSONObject(OrderedJson.spliceIntoJsonObject(state.toString(), "speaker",
@@ -95,8 +101,15 @@ object AnalysisState {
         if (!sameTurn(last, input.speaker, input.createdAt)) turn++
         val coverage = input.coverage
         return JSONObject()
-            .put("message", if (input.imageKey != null) "[图片]" else requireNotNull(MessagePolicy.textOrNull(input.text)) { "消息为空或超过 1000 字符" })
-            .put("message_source", if (input.imageKey != null) "image" else if (input.voice != null) "voice_transcript" else if (input.quoted != null) "quoted_reply" else "text")
+            .put("message", if (input.imageKey != null && !input.imageAccompaniesText) "[图片]"
+                else requireNotNull(MessagePolicy.textOrNull(input.text)) { "消息为空或超过 1000 字符" })
+            .put("message_source", when {
+                input.imageAccompaniesText -> "text_with_image"
+                input.imageKey != null -> "image"
+                input.voice != null -> "voice_transcript"
+                input.quoted != null -> "quoted_reply"
+                else -> "text"
+            })
             .put("quoted_message", quote(input.quoted))
             .put("speaker", input.speaker).put("message_id", input.messageId.takeIf { it > 0 } ?: JSONObject.NULL)
             .put("sent_at_ms", input.createdAt.takeIf { it > 0 } ?: JSONObject.NULL)

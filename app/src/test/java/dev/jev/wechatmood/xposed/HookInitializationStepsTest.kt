@@ -66,8 +66,10 @@ class HookInitializationStepsTest {
     @Test fun messageSnifferOnlyMarksInstalledAfterStartingItsWorker() {
         val source = File("src/main/java/dev/jev/wechatmood/hook/MessageSniffer.kt").readText()
         val install = source.substringAfter("fun install(context: Context) {").substringBefore("private val fieldCache")
-        val started = install.indexOf("\"Jev-chat-hook\").start()")
+        val worker = install.indexOf("Thread({")
+        val started = install.indexOf(").start()", worker)
         val installed = install.indexOf("installed = true")
-        assertTrue("Failed context access or thread startup must remain retryable", started >= 0 && started < installed)
+        assertTrue("Failed context access or thread startup must remain retryable",
+            worker >= 0 && started > worker && started < installed)
     }
 }

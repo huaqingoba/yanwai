@@ -9,7 +9,7 @@ object AnalysisMedia {
     fun enabled(read: (String) -> Any?): Boolean = read(KEY) as? Boolean ?: DEFAULT_ENABLED
 
     fun blocked(input: AnalysisInput, enabled: Boolean): Boolean =
-        !enabled && input.imageKey != null && !input.imageHasText
+        !enabled && input.imageKey != null && !input.imageHasText && !input.imageAccompaniesText
 
     /** Guard both pixel access and the encoded result against a live settings change. */
     suspend fun capture(enabled: () -> Boolean, read: suspend () -> String?): String? {
@@ -20,6 +20,7 @@ object AnalysisMedia {
 
     fun requestInput(input: AnalysisInput, enabled: Boolean): AnalysisInput {
         check(!blocked(input, enabled)) { DISABLED_MESSAGE }
-        return if (enabled) input else input.copy(imageKey = null, imageDataUri = null)
+        return if (enabled) input else input.copy(imageKey = null, imageDataUri = null,
+            imageAccompaniesText = false, imageUnavailable = false)
     }
 }

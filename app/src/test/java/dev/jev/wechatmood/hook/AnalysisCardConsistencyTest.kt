@@ -1,17 +1,17 @@
 package dev.jev.wechatmood.hook
 
-import dev.jev.wechatmood.core.ApiSettings
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.RuntimeSettings
 import dev.jev.wechatmood.core.SettingsSession
+import dev.jev.wechatmood.core.IntentSettings
+import dev.jev.wechatmood.reply.ReplySettings
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
 
 class AnalysisCardConsistencyTest {
-    private val api = ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "")
     private fun settings(revision: Long, opacity: Int, palette: CardPalette) =
-        RuntimeSettings(revision, false, api, "install", cardOpacity = opacity, cardPalette = palette)
+        RuntimeSettings(revision, false, "install", intent = IntentSettings(ReplySettings.empty()), cardOpacity = opacity, cardPalette = palette)
 
     @Test fun `two cards read identical global appearance before and after queued invalidation`() {
         val session = SettingsSession()

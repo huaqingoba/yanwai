@@ -42,14 +42,14 @@ class AnalysisQueueTest {
             else try { awaitCancellation() } finally { canceled++ }
         })
         val session = dev.jev.wechatmood.core.SettingsSession(queue::resetSettings)
-        val jev = dev.jev.wechatmood.core.ApiSettings.fromInput(dev.jev.wechatmood.core.ApiSettings.DEFAULT_ENDPOINT, "key")
-        session.accept(dev.jev.wechatmood.core.RuntimeSettings(1, false, jev, "install"))
+        val before = dev.jev.wechatmood.core.RuntimeSettings(1, false, "install",
+            intent = dev.jev.wechatmood.core.IntentSettings(dev.jev.wechatmood.reply.ReplySettings.fromInput("https://example.test/v1", "key", "model")))
         val failed = message.copy(messageId = 3)
         queue.submit(failed)
         assertNotNull(queue.failure(failed.key))
         queue.submit(message); queue.submit(message.copy(messageId = 2))
-        session.accept(dev.jev.wechatmood.core.RuntimeSettings(2, false, jev, "install",
-            intent = dev.jev.wechatmood.core.IntentSettings(dev.jev.wechatmood.core.IntentRoute.LLM)))
+        session.accept(dev.jev.wechatmood.core.RuntimeSettings(2, false, "install",
+            intent = dev.jev.wechatmood.core.IntentSettings(dev.jev.wechatmood.reply.ReplySettings.fromInput("https://example.test/v1", "new-key", "model"))))
         assertEquals(2, canceled)
         assertNull(queue.failure(failed.key))
         old = false

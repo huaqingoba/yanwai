@@ -11,14 +11,8 @@ import org.junit.Test
 class SettingsLayoutTest {
     @Test fun analysisChoicesExposeLabelledNonEditableControls() {
         val page = SettingsResources("intent_settings")
-        listOf("emotionSource", "intentRoute").forEach {
-            assertTrue(page.node(it).label.isNotBlank())
-            assertTrue(page.node(it).enabled)
-            assertFalse(page.node(it).editable)
-        }
-        assertEquals(setOf("jev", "llm"), EmotionSource.entries.map { it.id }.toSet())
-        assertEquals(EmotionSource.entries.size, EmotionSource.entries.map { it.label }.distinct().size)
-        EmotionSource.entries.forEach { assertTrue(it.label.isNotBlank()) }
+        assertNotNull(page.node("thinkingEffort"))
+        assertFalse(page.nodes.any { it.id in setOf("emotionSource", "intentRoute", "reuseReply") })
     }
 
     @Test fun replyPageOffersVisibleRoleManagementAndModelConfiguration() {
@@ -58,14 +52,11 @@ class SettingsLayoutTest {
 
     @Test fun analysisChoicesRemainAccessibleWithoutPinningTheirExactHeight() {
         val page = SettingsResources("intent_settings")
-        listOf("emotionSource", "configSource", "intentRoute").forEach {
-            val field = page.node(it)
-            assertFalse(field.editable)
-            assertFalse(field.savesState)
-            assertTrue("$it needs a usable touch target", field.minimumHeight >= 48)
-            assertEquals("wrap_content", field.attributes["android:layout_height"])
-            assertTrue(field.label.isNotBlank())
-        }
+        val field = page.node("thinkingEffort")
+        assertFalse(field.editable)
+        assertFalse(field.savesState)
+        assertTrue("analysis effort needs a usable touch target", field.minimumHeight >= 48)
+        assertTrue(field.label.isNotBlank())
     }
 
     @Test fun secretsNeverEnterAndroidSavedViewState() {
@@ -167,7 +158,7 @@ class SettingsLayoutTest {
             assertEquals(palette.id, live.values[CardPalette.KEY])
             assertEquals(palette.label, live.binding.cardPalette.text.toString())
             val decoded = CardPalette.load(live.values::get)
-            session.accept(RuntimeSettings(index.toLong(), false, ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, ""), "installation", cardPalette = decoded))
+            session.accept(RuntimeSettings(index.toLong(), false, "installation", cardPalette = decoded))
             assertEquals(palette, session.current!!.cardPalette)
             assertEquals(index + 1, callbacks)
         }

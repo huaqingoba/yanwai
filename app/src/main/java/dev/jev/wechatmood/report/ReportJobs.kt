@@ -58,10 +58,9 @@ internal object ReportJobs {
             .putString(JOB + owner, run.json()).commit()) { "报告任务状态写入失败" }
     }
     internal fun destination(settings: ReplySettings) = settings.connectionFingerprint
-    /** Keep pre-fingerprint reply-model jobs resumable; independent configurations always require a new ticket. */
+    /** A saved report run is reusable only with the exact credentials, model, scope and effort. */
     internal fun destinationMatches(settings: ReplySettings, destination: String) =
-        destination == destination(settings) || (settings.configurationScope == "reply" &&
-            destination == AnalysisCacheKey.digest(settings.endpoint, settings.model))
+        destination == destination(settings)
     private fun settings(ctx: Context) = runCatching { MemorySettings.settings(ctx) }.getOrElse { ReplySettings.empty() }
     private fun changed(ctx: Context) {
         runCatching { ctx.contentResolver.notifyChange(ReportJobBridge.changes, null, 0) }

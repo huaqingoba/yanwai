@@ -4,24 +4,33 @@ import android.content.Context
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import dev.jev.wechatmood.R
-import dev.jev.wechatmood.core.*
-import dev.jev.wechatmood.databinding.IntentSettingsBinding
+import dev.jev.wechatmood.analysis.LlmEmotionProtocol
+import dev.jev.wechatmood.core.AnalysisInput
+import dev.jev.wechatmood.core.IntentProfiles
+import dev.jev.wechatmood.core.IntentSettings
+import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.SettingsProvider
+import dev.jev.wechatmood.core.ThinkingEffortControl
+import dev.jev.wechatmood.core.ContextMessage
 import dev.jev.wechatmood.databinding.AnalysisModelSettingsBinding
+import dev.jev.wechatmood.databinding.IntentSettingsBinding
 import dev.jev.wechatmood.reply.*
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
+/** Analysis options and connection are always the single analysis-model path. */
 class IntentSettingsUi(private val activity: AppCompatActivity, private val binding: IntentSettingsBinding,
-    private val modelBinding: AnalysisModelSettingsBinding,
-    private val scope: CoroutineScope, openUrl: (String) -> Unit, openReplySettings: () -> Unit, openModels: () -> Unit,
-    private val routeChanged: (EmotionSource) -> Unit) {
+    private val modelBinding: AnalysisModelSettingsBinding, private val scope: CoroutineScope,
+    openUrl: (String) -> Unit, private val openModels: () -> Unit) {
     private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
-    private var route = IntentRoute.resolve(prefs.getString(IntentSettings.KEY_ROUTE, null))
-    private var emotion = EmotionSettings.load { prefs.getString(it, null) }
-    private var effort = ReplySettings.readEffort { prefs.getString(it, null) }
-    private var effortDirty = false
+    private var reuseContext = prefs.getString(dev.jev.wechatmood.core.EmotionSettings.KEY_REUSE_CONTEXT, "false") == "true"
     private var busy = false
     private var testedFingerprint: String? = null
+    private val effortControl = ThinkingEffortControl(ModulePrefs::analysisSettings,
+        { ModulePrefs.saveEffort(ModulePrefs.EffortScope.ANALYSIS, it) },
+        effortOf = { it?.intent?.llm?.effort ?: ThinkingEffort.MINIMAL }, labelPrefix = "分析思考")
     private val connection: ModelConnectionForm
 
     init {
@@ -30,69 +39,40 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
             ReplyProvider.resolve(prefs.getString(IntentProfiles.KEY_PROVIDER, null), endpoint)
         connection = ModelConnectionForm(activity, modelBinding.connection, scope, provider,
             prefs.getBoolean(IntentProfiles.KEY_PRESET_SELECTED, false),
-            { IntentProfiles.load(it) { key -> ApiCredentials.getString(prefs, key) } },
-            { effort }, openUrl, ::dirty, ::setBusy, { result(it, true) })
-        binding.emotionSource.setSimpleItems(arrayOf("决策模型（JEV）", "智能模型（LLM）"))
-        binding.configSource.setSimpleItems(arrayOf("独立分析模型", "复用回复模型"))
-        binding.intentRoute.setSimpleItems(arrayOf("决策模型（JEV）", "智能模型（LLM）"))
-        binding.thinkingEffort.setSimpleItems(ThinkingEffort.entries.map {
-            if (it == ThinkingEffort.MINIMAL) "最低（默认）" else it.label
-        }.toTypedArray())
+            { IntentProfiles.load(it) { key -> dev.jev.wechatmood.core.ApiCredentials.getString(prefs, key) } },
+            { ModulePrefs.analysisSettings()?.intent?.llm?.effort ?: ReplySettings.readEffort { prefs.getString(it, null) } },
+            openUrl, ::dirty, ::setBusy, { result(it, true) })
+        binding.thinkingEffort.setSimpleItems(ThinkingEffort.entries.map { it.label }.toTypedArray())
         showEffort()
-        scope.launch {
-            ModulePrefs.settingsSnapshots.collect { snapshot ->
-                if (!effortDirty && snapshot != null) { effort = snapshot.reply.effort; showEffort() }
-            }
-        }
-        binding.reuseContext.isChecked = emotion.reuseContext
+        binding.reuseContext.isChecked = reuseContext
         binding.reuseContext.setOnCheckedChangeListener { _, checked ->
-            emotion = emotion.copy(reuseContext = checked)
+            reuseContext = checked
             status("有未保存修改", R.color.status_warning)
         }
-        binding.emotionSource.setText(if (emotion.source == EmotionSource.LLM) "智能模型（LLM）" else "决策模型（JEV）", false)
-        binding.configSource.setText(if (emotion.reuseReply) "复用回复模型" else "独立分析模型", false)
-        binding.intentRoute.setText(if (route == IntentRoute.LLM) "智能模型（LLM）" else "决策模型（JEV）", false)
-        showRoute()
-        status("已保存的分析方式", R.color.status_neutral)
-        modelStatus("尚未检测", R.color.status_neutral)
-        binding.emotionSource.setOnItemClickListener { _, _, position, _ ->
-            emotion = emotion.copy(source = if (position == 1) EmotionSource.LLM else EmotionSource.JEV)
-            showRoute(); status("有未保存修改", R.color.status_warning)
-        }
-        binding.configSource.setOnItemClickListener { _, _, position, _ ->
-            emotion = emotion.copy(reuseReply = position == 1)
-            showRoute(); status("有未保存修改", R.color.status_warning)
-        }
-        binding.intentRoute.setOnItemClickListener { _, _, position, _ ->
-            route = if (position == 1) IntentRoute.LLM else IntentRoute.JEV
-            showRoute(); status("有未保存修改", R.color.status_warning)
+        binding.saveIntent.setOnClickListener {
+            if (SettingsProvider.save(activity) {
+                    putString(dev.jev.wechatmood.core.EmotionSettings.KEY_REUSE_CONTEXT, reuseContext.toString())
+                }) {
+                ModulePrefs.reload(force = true)
+                status("分析选项已保存", R.color.status_success)
+            } else status("保存失败，请重试", R.color.status_error)
         }
         binding.thinkingEffort.setOnItemClickListener { _, _, position, _ ->
-            effort = ThinkingEffort.entries[position]
-            effortDirty = true
-            dirty(); status("有未保存修改", R.color.status_warning)
-        }
-        binding.saveIntent.setOnClickListener {
-            if (save()) {
-                android.widget.Toast.makeText(activity, "分析设置已保存", android.widget.Toast.LENGTH_SHORT).show()
+            val picked = ThinkingEffort.entries[position]
+            scope.launch {
+                if (!effortControl.select(picked) { showEffort() }) {
+                    android.widget.Toast.makeText(activity, "分析档位保存失败，请重试", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                showEffort()
             }
         }
         modelBinding.testSelected.setOnClickListener { test() }
-        binding.editReplyConfig.setOnClickListener { openReplySettings() }
         binding.openModelSettings.setOnClickListener { openModels() }
-    }
-
-    private fun showRoute() {
-        val pure = emotion.source == EmotionSource.LLM
-        binding.configSourceLayout.visibility = if (pure) View.VISIBLE else View.GONE
-        binding.reusedConfigPanel.visibility = if (pure && emotion.reuseReply) View.VISIBLE else View.GONE
-        renderSharedConfig()
-        binding.intentRouteLayout.visibility = if (pure) View.GONE else View.VISIBLE
-        binding.reuseContext.visibility = if (pure || route == IntentRoute.LLM) View.VISIBLE else View.GONE
-        binding.routeHint.visibility = if (pure) View.GONE else View.VISIBLE
-        binding.emotionHint.text = if (pure) "判断文字表达的情绪，仅供参考。" else "给出情绪概率，仅供参考。"
-        binding.routeHint.text = if (route == IntentRoute.JEV) "从内置选项快速判断，只需要 JEV。" else "JEV 判断情绪，LLM 结合前文补充解读。"
-        routeChanged(emotion.source)
+        status("分析模型只用于意图与情绪分析", R.color.status_neutral)
+        modelStatus("尚未检测", R.color.status_neutral)
+        scope.launch {
+            ModulePrefs.settingsSnapshots.collect { if (!effortControl.saving) showEffort() }
+        }
     }
 
     private fun dirty() {
@@ -101,47 +81,32 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
         modelBinding.intentResult.visibility = View.GONE
     }
 
-    private fun save(): Boolean {
-        if (!SettingsProvider.save(activity) {
-            putString(IntentSettings.KEY_ROUTE, route.id)
-            putString(EmotionSettings.KEY_SOURCE, emotion.source.id)
-            putString(EmotionSettings.KEY_REUSE_REPLY, emotion.reuseReply.toString())
-            putString(EmotionSettings.KEY_REUSE_CONTEXT, emotion.reuseContext.toString())
-            // An untouched page must not overwrite a newer drawer selection with its old field.
-            if (effortDirty) ReplySettings.saveEffort(effort) { key, value -> putString(key, value) }
-        }) { status("保存失败，请重试", R.color.status_error); return false }
-        ModulePrefs.reload(force = true)
-        effortDirty = false
-        effort = ReplySettings.readEffort { prefs.getString(it, null) }
-        showEffort()
-        status("分析方式已保存", R.color.status_success)
-        renderSharedConfig()
-        routeChanged(emotion.source)
-        return true
-    }
-
     private fun saveModel(): ReplySettings? {
         val settings = connection.read() ?: return null
-        val values = IntentProfiles.valuesToSave(connection.provider, settings) { ApiCredentials.getString(prefs, it) }
+        val values = IntentProfiles.valuesToSave(connection.provider, settings) {
+            dev.jev.wechatmood.core.ApiCredentials.getString(prefs, it)
+        }
         if (!SettingsProvider.save(activity) {
-            values.forEach { (key, value) ->
-                if (key != ReplySettings.KEY_THINKING_EFFORT || effortDirty) putString(key, value)
-            }
-            putBoolean(IntentProfiles.KEY_PRESET_SELECTED, connection.presetSelected)
-        }) {
+                values.forEach { (key, value) ->
+                    if (key != ReplySettings.KEY_THINKING_EFFORT && key != IntentSettings.KEY_THINKING_EFFORT)
+                        putString(key, value)
+                }
+                putBoolean(IntentProfiles.KEY_PRESET_SELECTED, connection.presetSelected)
+                putString(dev.jev.wechatmood.core.EmotionSettings.KEY_REUSE_CONTEXT, reuseContext.toString())
+            }) {
             result("保存失败，请重试", true); return null
         }
         ModulePrefs.reload(force = true)
-        effortDirty = false
-        effort = ReplySettings.readEffort { prefs.getString(it, null) }
-        showEffort()
-        renderSharedConfig()
-        return ReplySettings.fromStoredInput(settings.endpoint, settings.apiKey, settings.model, effort, settings.variants)
+        return IntentSettings.load { key ->
+            if (key == IntentSettings.KEY_API_KEY) dev.jev.wechatmood.core.ApiCredentials.getString(prefs, key)
+            else prefs.getString(key, null)
+        }.llm
     }
 
     private fun savedModelFingerprint(): String {
-        val saved = IntentSettings.load { ApiCredentials.getString(prefs, it) }.llm
-        return AnalysisCacheKey.digest("analysis-connection", ModulePrefs.analysisSettings()?.generation.orEmpty(), saved.endpoint, saved.apiKey, saved.model, saved.effort.name)
+        val saved = ModulePrefs.analysisSettings()?.intent?.llm ?: ReplySettings.empty()
+        return dev.jev.wechatmood.core.AnalysisCacheKey.digest("analysis-connection", ModulePrefs.analysisSettings()?.generation.orEmpty(),
+            saved.endpoint, saved.apiKey, saved.model, saved.effort.name)
     }
 
     private fun test() {
@@ -154,17 +119,14 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
         scope.launch {
             try {
                 val input = AnalysisInput("睡吧睡吧", "sample", listOf(ContextMessage("我", "累了一天，终于躺下了。")))
-                val mood = ReplyHttpClient().request(settings,
-                    dev.jev.wechatmood.analysis.LlmEmotionProtocol.payload(input, settings),
-                    dev.jev.wechatmood.analysis.LlmEmotionProtocol::parse)
+                val mood = ReplyHttpClient().request(settings, LlmEmotionProtocol.payload(input, settings), LlmEmotionProtocol::parse)
                 if (savedModelFingerprint() != fingerprint) return@launch
-                testedFingerprint = fingerprint
                 modelStatus("分析模型连接成功", R.color.status_success)
                 result(mood.detail)
+                testedFingerprint = fingerprint
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (savedModelFingerprint() != fingerprint) return@launch
-                testedFingerprint = fingerprint
                 modelStatus("分析模型连接失败", R.color.status_error)
                 result(e.message ?: "检测失败，请重试", true)
             } finally {
@@ -177,12 +139,9 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
             }
         }
     }
+
     fun onShown() {
-        if (!effortDirty) {
-            effort = ReplySettings.readEffort { prefs.getString(it, null) }
-            showEffort()
-        }
-        renderSharedConfig()
+        showEffort()
         if (testedFingerprint != null && testedFingerprint != savedModelFingerprint()) {
             testedFingerprint = null
             modelStatus("配置已变化 · 请重新检测", R.color.status_warning)
@@ -191,23 +150,8 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
     }
 
     private fun showEffort() {
-        binding.thinkingEffort.setText(if (effort == ThinkingEffort.MINIMAL) "最低（默认）" else effort.label, false)
-    }
-
-    private fun renderSharedConfig() {
-        val shared = ModulePrefs.replySettings()
-        val saved = ModulePrefs.analysisSettings()
-        val llmNeeded = emotion.source == EmotionSource.LLM || route == IntentRoute.LLM
-        val llm = if (emotion.source == EmotionSource.LLM && emotion.reuseReply) shared else saved?.intent?.llm
-        val missing = buildList {
-            if (emotion.source == EmotionSource.JEV && saved?.api?.isConfigured != true) add("JEV")
-            if (llmNeeded && llm?.isConfigured != true) add("LLM")
-        }
-        binding.connectionSummary.text = if (missing.isEmpty()) "所需连接已配置，可进入模型页查看或检测。" else "还需配置：" + missing.joinToString("、")
-        binding.connectionSummary.setTextColor(androidx.core.content.ContextCompat.getColor(activity, if (missing.isEmpty()) R.color.text_secondary else R.color.status_warning))
-        SettingsStatus.show(binding.reusedConfigStatus,
-            if (shared.isConfigured) "当前复用：${shared.model}" else "回复模型尚未配置",
-            if (shared.isConfigured) R.color.status_neutral else R.color.status_warning)
+        binding.thinkingEffort.setText(if (effortControl.saving) "正在保存…" else effortControl.effort.label, false)
+        binding.thinkingEffort.isEnabled = !effortControl.saving
     }
 
     private fun setBusy(value: Boolean) {
@@ -216,14 +160,12 @@ class IntentSettingsUi(private val activity: AppCompatActivity, private val bind
         modelBinding.testSelected.isEnabled = !value
         modelBinding.progressIntent.visibility = if (value) View.VISIBLE else View.GONE
     }
-    private fun modelStatus(text: String, color: Int) {
-        SettingsStatus.show(modelBinding.modelStatus, text, color)
-    }
-    private fun status(text: String, color: Int) {
-        SettingsStatus.show(binding.intentStatus, text, color)
-    }
+    private fun status(text: String, color: Int) = SettingsStatus.show(binding.intentStatus, text, color)
+    private fun modelStatus(text: String, color: Int) = SettingsStatus.show(modelBinding.modelStatus, text, color)
     private fun result(text: String, error: Boolean = false) {
-        modelBinding.intentResult.text = text; modelBinding.intentResult.visibility = View.VISIBLE
-        SettingsStatus.show(modelBinding.intentResult, text, if (error) R.color.status_error else R.color.status_neutral)
+        modelBinding.intentResult.text = text
+        modelBinding.intentResult.visibility = View.VISIBLE
+        SettingsStatus.show(modelBinding.intentResult, text,
+            if (error) R.color.status_error else R.color.status_neutral)
     }
 }

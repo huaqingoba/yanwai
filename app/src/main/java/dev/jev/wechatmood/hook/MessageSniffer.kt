@@ -34,7 +34,7 @@ import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-/** Jev uses loaded rows. Manual LLM replies capture live identity here, then read history separately. */
+/** Automatic analysis uses loaded rows. Manual replies capture live identity here, then read history separately. */
 object MessageSniffer {
     private val main = Handler(Looper.getMainLooper())
     private data class BoundMessage(val talker: String, val input: AnalysisInput?,
@@ -100,7 +100,7 @@ object MessageSniffer {
                 BubbleDecorator.clearAll()
                 scanGate.invalidate()
                 report("读取当前页面失败：${it.javaClass.simpleName}")
-                ui?.showStatus("Jev · 页面读取失败，点击查看", emptyList())
+                ui?.showStatus("言外 · 页面读取失败，点击查看", emptyList())
             }
             main.postDelayed(this, 700)
         }
@@ -114,12 +114,14 @@ object MessageSniffer {
             runCatching {
                 System.loadLibrary("dexkit")
                 val menuPoints = mutableListOf<MessageMenu.HookPoints>()
+                val momentsPoints = mutableListOf<MomentsMenu.HookPoint>()
                 val settingsPoints = mutableListOf<HostSettingsEntry.Points>()
                 val methods = paths.flatMap { path ->
                     DexKitBridge.create(path).use { bridge ->
                         NativeVoiceBridge.install(bridge, loader)
                         HostSettingsEntry.locate(bridge, loader)?.let(settingsPoints::add)
                         menuPoints += MessageMenu.locate(bridge, loader)
+                        momentsPoints += MomentsMenu.locate(bridge, loader)
                         runCatching {
                             bridge.findMethod {
                                 matcher { usingStrings("MicroMsg.MvvmChattingItem", "[onBindView]") }
@@ -132,6 +134,7 @@ object MessageSniffer {
                 }.filter { it.parameterCount >= 3 && it.parameterTypes[2] == Int::class.javaPrimitiveType }
                     .distinct()
                 MessageMenu.install(menuPoints)
+                MomentsMenu.install(momentsPoints)
                 HostSettingsEntry.install(settingsPoints)
                 check(methods.isNotEmpty()) { "未找到新版聊天绑定点" }
                 for (method in methods) {
@@ -193,7 +196,7 @@ object MessageSniffer {
                 adapterStatus = "新版聊天未适配（${it.javaClass.simpleName}），可重新进入聊天后查看"
                 MoodLog.e("CHAT_BIND_FAILED 新版聊天连接失败", it)
             }
-        }, "Jev-chat-hook").start()
+        }, "yanwai-chat-hook").start()
         // A failed context lookup or Thread.start must remain retryable by HookEntry.
         installed = true
     }
@@ -351,6 +354,13 @@ object MessageSniffer {
             val bubble = BubbleDecorator.mediaBubble(row, key, view) ?: error("尚未找到这条消息的图片气泡")
             ReplyImage(target.messageId, target.speaker(), target.createdAt, MediaImage.capture(bubble))
         } == true
+    }
+
+    fun suggestMomentsReply(context: dev.jev.wechatmood.reply.ReplyContext,
+        identity: dev.jev.wechatmood.reply.ReplyIdentitySetting, historyLimit: Int): Boolean {
+        val activity = active.get() ?: return false
+        val host = ui ?: HostUi(activity).also { ui = it }
+        return host.suggestMomentsReply(context, identity, historyLimit)
     }
 
     /** Read pixels only on an explicit visual analysis and only after a cache miss. */
@@ -700,7 +710,7 @@ object MessageSniffer {
             SignalAnalyzer.cancelAll()
             clearPendingCards()
             BubbleDecorator.clearAll()
-            ui?.hide()
+            if (settings || ui?.hasExternalReply != true) ui?.hide()
             visibleKeys = emptySet()
             lastInputKeys = emptyList()
             return
@@ -783,7 +793,7 @@ object MessageSniffer {
         }
         val displayStatus = if (unsupported > 0) "$status；$unsupported 条气泡布局暂不支持绘制" else status
         report(displayStatus)
-        panel.showStatus("Jev · $displayStatus", messages, talker)
+        panel.showStatus("言外 · $displayStatus", messages, talker)
     }
 
     private fun report(status: String) {

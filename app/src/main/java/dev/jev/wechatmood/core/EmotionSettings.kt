@@ -1,18 +1,9 @@
 package dev.jev.wechatmood.core
 
-enum class EmotionSource(val id: String, val label: String) {
-    JEV("jev", "JEV 决策模型"), LLM("llm", "LLM 大模型");
-    companion object { fun resolve(value: String?) = entries.firstOrNull { it.id == value } ?: JEV }
-}
-
-/** Explicitly link existing settings; never change the reply model or the saved JEV intent choice. */
-data class EmotionSettings(val source: EmotionSource = EmotionSource.JEV, val reuseReply: Boolean = false,
-    val reuseContext: Boolean = false) {
+/** Emotion analysis always uses IntentSettings.llm; only context reuse remains configurable. */
+data class EmotionSettings(val reuseContext: Boolean = false) {
     companion object {
-        const val KEY_SOURCE = "emotion_source"
-        const val KEY_REUSE_REPLY = "emotion_reuse_reply"
         const val KEY_REUSE_CONTEXT = "analysis_reuse_context"
-        fun load(read: (String) -> String?) = EmotionSettings(EmotionSource.resolve(read(KEY_SOURCE)),
-            read(KEY_REUSE_REPLY) == "true", read(KEY_REUSE_CONTEXT) == "true")
+        fun load(read: (String) -> String?) = EmotionSettings(read(KEY_REUSE_CONTEXT) == "true")
     }
 }

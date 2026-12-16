@@ -128,7 +128,8 @@ internal enum class ReplyHomeControl {
     IDENTITY, THINKING, HISTORY, ROLE_BACKGROUND, INSTRUCTION, SAVE_ROLE, GENERATE_REPLY, FIND_TOPIC,
     CUSTOM_IDENTITY, IDENTITY_BACKGROUND, SAVE_INSTRUCTION, CLEAR_INSTRUCTION,
     RESULTS, COPY_REPLY, SHORTER_REPLY, EXPLANATION, CLEAR_RESULTS, STALE_CONTEXT, PROGRESS,
-    SEARCH, MEMORY_TIMELINE, KNOWLEDGE, VARIANTS, PHRASE_LIBRARY, SAVE_PHRASE, GROUP_ROLES,
+    SEARCH, MEMORY_TIMELINE, KNOWLEDGE, VARIANTS, ANALYSIS_THINKING, MEMORY_THINKING,
+    PHRASE_LIBRARY, SAVE_PHRASE, GROUP_ROLES,
 }
 
 internal object ReplyHomeControlPlacement {
@@ -140,7 +141,7 @@ internal object ReplyHomeControlPlacement {
         ReplyHomeControl.COPY_REPLY, ReplyHomeControl.SHORTER_REPLY, ReplyHomeControl.EXPLANATION,
         ReplyHomeControl.CLEAR_RESULTS, ReplyHomeControl.STALE_CONTEXT, ReplyHomeControl.PROGRESS)
     val tools = setOf(ReplyHomeControl.SEARCH, ReplyHomeControl.MEMORY_TIMELINE, ReplyHomeControl.KNOWLEDGE,
-        ReplyHomeControl.VARIANTS, ReplyHomeControl.PHRASE_LIBRARY, ReplyHomeControl.SAVE_PHRASE,
-        ReplyHomeControl.GROUP_ROLES)
+        ReplyHomeControl.VARIANTS, ReplyHomeControl.ANALYSIS_THINKING, ReplyHomeControl.MEMORY_THINKING,
+        ReplyHomeControl.PHRASE_LIBRARY, ReplyHomeControl.SAVE_PHRASE, ReplyHomeControl.GROUP_ROLES)
     val all = ReplyHomeControl.entries.toSet()
 }

@@ -34,6 +34,7 @@ class HostUi(private val activity: Activity) {
     private var dialog: AlertDialog? = null
     private val menuScope = MainScope()
     private var knowledgeSave: Job? = null
+    val hasExternalReply get() = replyUi.hasExternalReply
     fun showStatus(value: String, current: List<AnalysisInput>, currentTalker: String? = null) {
         if (talker != currentTalker) dialog?.dismiss()
         talker = currentTalker
@@ -165,6 +166,9 @@ class HostUi(private val activity: Activity) {
     private fun openSettings() = HostSettingsEntry.open(activity)
     fun suggestReply(focusMessageId: Long, captureImage: (suspend () -> ReplyImage)? = null) =
         replyUi.open(focusMessageId, captureImage)
+    fun suggestMomentsReply(context: dev.jev.wechatmood.reply.ReplyContext,
+        identity: dev.jev.wechatmood.reply.ReplyIdentitySetting, historyLimit: Int) =
+        replyUi.openMoments(context, identity, historyLimit)
     fun hide() { replyUi.hide(); removeControl(); dialog?.dismiss(); messages = emptyList(); talker = null }
     fun dispose() { hide(); menuScope.cancel(); replyUi.dispose() }
     private fun removeControl() {

@@ -12,8 +12,7 @@ class CardPaletteTest {
             assertEquals(CardPalette.DARK, CardPalette.load { value })
         }
         CardPalette.entries.forEach { assertEquals(it, CardPalette.parse(it.id)) }
-        val api = ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "key")
-        assertEquals(CardPalette.DARK, RuntimeSettings(1, false, api, "install").cardPalette)
+        assertEquals(CardPalette.DARK, RuntimeSettings(1, false, "install").cardPalette)
     }
 
     @Test fun `explicit palettes override uiMode and auto follows it`() {
@@ -25,7 +24,6 @@ class CardPaletteTest {
     }
 
     @Test fun `accepted slider and palette pushes update mounted surfaces through the session callback`() {
-        val api = ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "key")
         var resets = 0
         var updates = 0
         val card = AnalysisCardSurfaceState()
@@ -38,12 +36,12 @@ class CardPaletteTest {
             card.updatePalette(current.cardPalette)
             updates++
         }
-        val before = RuntimeSettings(1, false, api, "install")
+        val before = RuntimeSettings(1, false, "install")
         session.accept(before)
         val bridge = SettingsBridge(session, { it() }, { 0L }, { SettingsCandidate(before, before) }, {})
         for ((index, appearance) in listOf(60 to CardPalette.DARK, 75 to CardPalette.LIGHT,
             100 to CardPalette.LIGHT, 100 to CardPalette.AUTO).withIndex()) {
-            val next = RuntimeSettings(index + 2L, false, api, "install",
+            val next = RuntimeSettings(index + 2L, false, "install",
                 cardOpacity = appearance.first, cardPalette = appearance.second)
             bridge.receive(SettingsCandidate(next, next))
             assertEquals(appearance.first, card.opacity)
@@ -53,8 +51,8 @@ class CardPaletteTest {
         }
         assertEquals(5, updates)
         assertEquals(1, resets)
-        bridge.receive(RuntimeSettings(2, false, api, "install").let { SettingsCandidate(it, it) }) // stale
-        bridge.receive(RuntimeSettings(6, false, api, "install", cardOpacity = 100, cardPalette = CardPalette.AUTO)
+        bridge.receive(RuntimeSettings(2, false, "install").let { SettingsCandidate(it, it) }) // stale
+        bridge.receive(RuntimeSettings(6, false, "install", cardOpacity = 100, cardPalette = CardPalette.AUTO)
             .let { SettingsCandidate(it, it) })
         assertEquals(5, updates)
     }

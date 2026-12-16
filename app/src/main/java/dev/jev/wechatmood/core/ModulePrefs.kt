@@ -11,10 +11,6 @@ import java.util.concurrent.Executors
 object ModulePrefs {
     const val FILE_NAME = "wechatmood_config"
     const val KEY_EXPLORE = "explore_mode"
-    const val KEY_API_KEY = "api_key"
-    const val KEY_API_BASE = "api_base"
-    const val KEY_API_PROVIDER = "api_provider"
-    const val KEY_API_MODEL = "api_model"
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     @Volatile private var context: Context? = null
     @Volatile private var conversations: ConversationSwitches? = null
@@ -163,20 +159,25 @@ object ModulePrefs {
     }.onFailure { failure("BRIDGE_READ_FAILED", it) }.getOrNull()
 
     private fun adopted(snapshot: RuntimeSettings, fromProvider: Boolean) {
-        MoodLog.protect(snapshot.api.apiKey)
         MoodLog.protect(snapshot.reply.apiKey)
         MoodLog.protect(snapshot.intent.llm.apiKey)
         if (fromProvider) connected()
     }
 
+    enum class EffortScope(val key: String, val providerMethod: String) {
+        REPLY(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, SettingsProvider.REPLY_EFFORT_PUT),
+        ANALYSIS(IntentSettings.KEY_THINKING_EFFORT, SettingsProvider.INTENT_EFFORT_PUT),
+        MEMORY(dev.jev.wechatmood.memory.MemorySettings.KEY_THINKING_EFFORT, SettingsProvider.MEMORY_EFFORT_PUT),
+    }
+
     /** Always dispatch before transport; callers display only session.current after completion. */
-    suspend fun saveThinkingEffort(effort: dev.jev.wechatmood.reply.ThinkingEffort): Boolean = withContext(Dispatchers.IO) {
+    suspend fun saveEffort(scope: EffortScope, effort: dev.jev.wechatmood.reply.ThinkingEffort): Boolean = withContext(Dispatchers.IO) {
         var saved = false
         var acknowledged: RuntimeSettings? = null
         runCatching {
             bridge.update {
                 val current = requireNotNull(session.current) { "设置尚未连接" }
-                val response = requireNotNull(SettingsTransport.call(requireNotNull(context), SettingsProvider.REPLY_EFFORT_PUT,
+                val response = requireNotNull(SettingsTransport.call(requireNotNull(context), scope.providerMethod,
                     effort.name, Bundle().apply { putString(SettingsProvider.KEY_GENERATION, current.generation) })) {
                     "思考强度保存服务无响应"
                 }
@@ -185,11 +186,14 @@ object ModulePrefs {
                     "思考强度保存回执不完整"
                 }.also { acknowledged = it.settings }
             }
-        }.onFailure { failure("EFFORT_SAVE_FAILED", it) }.isSuccess && saved &&
+        }.onFailure { failure("EFFORT_SAVE_FAILED scope=${scope.name}", it) }.isSuccess && saved &&
             acknowledged?.let { ack -> session.current?.let {
                 it.generation == ack.generation && it.revision >= ack.revision && it.rolesRevision >= ack.rolesRevision
             } } == true
     }
+
+    suspend fun saveThinkingEffort(effort: dev.jev.wechatmood.reply.ThinkingEffort): Boolean =
+        saveEffort(EffortScope.REPLY, effort)
 
     /**
      * 面板的「生成条数」直接写微信进程本地 prefs（不经过 Provider 快照）。
@@ -242,8 +246,6 @@ object ModulePrefs {
     /** 口吻/档案总开关：没连上设置服务时按关闭处理，宿主因此不采集、不注入。 */
     val conversationLearning get() = session.current?.conversationLearning == true
     val exploreMode get() = session.current?.exploreMode == true
-    val apiKey get() = session.current?.api?.apiKey.orEmpty()
-    fun apiSettings(): ApiSettings = session.current?.api ?: ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "")
     fun isChatEnabled(talker: String?) = conversations?.isEnabled(
         accounts?.analysisAccount(talker), talker) == true
     fun chatNeedsMigration(talker: String?) = conversations?.needsMigration(

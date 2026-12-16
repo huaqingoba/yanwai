@@ -1,8 +1,9 @@
 package dev.jev.wechatmood.support
 
 import dev.jev.wechatmood.core.AesGcmCipher
-import dev.jev.wechatmood.core.ApiSettings
 import dev.jev.wechatmood.core.RuntimeSettings
+import dev.jev.wechatmood.core.IntentSettings
+import dev.jev.wechatmood.reply.ReplySettings
 import dev.jev.wechatmood.core.SettingsConnectionUnavailableException
 import dev.jev.wechatmood.reply.ContactBackground
 import dev.jev.wechatmood.reply.ReplyContactKey
@@ -89,7 +90,8 @@ class ReplyBridgeHarness(directory: File) : AutoCloseable {
     }
     companion object {
         fun settings(revision: Long = 7, roles: Long = 3, generation: String = "install") = RuntimeSettings(
-            revision, false, ApiSettings.fromInput(ApiSettings.DEFAULT_ENDPOINT, "test-key"), generation, rolesRevision = roles)
+            revision, false, generation, intent = IntentSettings(ReplySettings.fromInput(
+                "https://analysis.test/v1", "test-key", "analysis-model")), rolesRevision = roles)
     }
 }
 

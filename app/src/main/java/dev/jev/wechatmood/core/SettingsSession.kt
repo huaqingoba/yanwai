@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 // Transport values stay in memory; only adopted raw snapshots may enter the encrypted cache.
 class RuntimeSettings(val revision: Long,
-    val exploreMode: Boolean, val api: ApiSettings, val generation: String,
+    val exploreMode: Boolean, val generation: String,
     val reply: dev.jev.wechatmood.reply.ReplySettings = dev.jev.wechatmood.reply.ReplySettings.empty(),
     val replyConsent: Boolean = false, // Legacy wire field; manual generation no longer depends on it.
     val intent: IntentSettings = IntentSettings(),
@@ -15,10 +15,11 @@ class RuntimeSettings(val revision: Long,
     val cardPalette: CardPalette = CardPalette.DEFAULT,
     /** 「口吻与档案」总开关（MemoryStorage.enabled）；关闭时宿主不采集、不读取口吻。 */
     val conversationLearning: Boolean = false,
-    val analysisMediaEnabled: Boolean = AnalysisMedia.DEFAULT_ENABLED) {
+    val analysisMediaEnabled: Boolean = AnalysisMedia.DEFAULT_ENABLED,
+    val memoryEffort: dev.jev.wechatmood.reply.ThinkingEffort = dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL) {
 
     val cardOpacity = CardOpacity.normalize(cardOpacity)
-    val emotionLlm get() = if (emotion.reuseReply) reply else intent.llm
+    val emotionLlm get() = intent.llm
     val canGenerateReply get() = reply.isConfigured
     /**
      * 面板里的「条数」直接写在微信进程的本地 prefs 上，不经过 Provider 快照，
@@ -27,24 +28,23 @@ class RuntimeSettings(val revision: Long,
     fun withReplyVariants(variants: Int): RuntimeSettings {
         val normalized = dev.jev.wechatmood.reply.ReplySettings.variantsOf(variants)
         if (normalized == reply.variants) return this
-        return RuntimeSettings(revision, exploreMode, api, generation, reply.withVariants(normalized), replyConsent,
-            intent, cardDisplay, emotion, rolesRevision, cardOpacity, cardPalette, conversationLearning, analysisMediaEnabled)
+        return RuntimeSettings(revision, exploreMode, generation, reply.withVariants(normalized), replyConsent,
+            intent, cardDisplay, emotion, rolesRevision, cardOpacity, cardPalette, conversationLearning, analysisMediaEnabled,
+            memoryEffort)
     }
-    val canAnalyze get() = if (emotion.source == EmotionSource.LLM) emotionLlm.isConfigured else api.isConfigured
+    val canAnalyze get() = intent.llm.isConfigured
     // Media permission affects new requests, never invalidates or re-analyzes completed results.
-    private val fingerprint: String by lazy { if (emotion.source == EmotionSource.LLM)
-        AnalysisCacheKey.digest("llm-emotion-v1", generation, emotionLlm.endpoint, emotionLlm.apiKey, emotionLlm.model, emotionLlm.effort.name)
-        else AnalysisCacheKey.digest("jev-intent-v2", generation, api.endpoint, api.apiKey, api.model, intent.route.id,
-            intent.llm.endpoint, intent.llm.apiKey, intent.llm.model, intent.llm.effort.name) }
+    private val fingerprint: String by lazy {
+        AnalysisCacheKey.digest("analysis-llm-v3", generation, intent.llm.endpoint, intent.llm.apiKey,
+            intent.llm.model, intent.llm.effort.name)
+    }
     private val scopedFingerprint by lazy { AnalysisCacheKey.digest(fingerprint, rolesRevision.toString()) }
     fun analysisFingerprint(): String = scopedFingerprint
     /** Before thinking controls existed, the default fingerprint did not contain an effort. */
     internal fun legacyAnalysisFingerprint(): String? {
-        val effort = if (emotion.source == EmotionSource.LLM) emotionLlm.effort else intent.llm.effort
+        val effort = intent.llm.effort
         if (effort != dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL) return null
-        val old = if (emotion.source == EmotionSource.LLM)
-            AnalysisCacheKey.digest("llm-emotion-v1", generation, emotionLlm.endpoint, emotionLlm.apiKey, emotionLlm.model)
-        else AnalysisCacheKey.digest("jev-intent-v2", generation, api.endpoint, api.apiKey, api.model, intent.route.id,
+        val old = AnalysisCacheKey.digest("analysis-llm-v2", generation,
             intent.llm.endpoint, intent.llm.apiKey, intent.llm.model)
         return AnalysisCacheKey.digest(old, rolesRevision.toString())
     }

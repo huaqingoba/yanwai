@@ -9,6 +9,7 @@ import dev.jev.wechatmood.core.ApiCredentials
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.SettingsProvider
+import dev.jev.wechatmood.core.ThinkingEffortControl
 import dev.jev.wechatmood.databinding.MemoryModelSettingsBinding
 import dev.jev.wechatmood.memory.MemoryModelProbe
 import dev.jev.wechatmood.memory.MemorySettings
@@ -17,30 +18,45 @@ import dev.jev.wechatmood.reply.ThinkingEffort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 
 internal class MemorySettingsUi(private val activity: AppCompatActivity,
     private val binding: MemoryModelSettingsBinding, private val scope: CoroutineScope) {
     private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
     private var checking = false
     private var rendering = false
-    private var effort = ThinkingEffort.resolve(prefs.getString(MemorySettings.KEY_THINKING_EFFORT, null))
+    private val effortControl = ThinkingEffortControl(ModulePrefs::analysisSettings,
+        { ModulePrefs.saveEffort(ModulePrefs.EffortScope.MEMORY, it) },
+        effortOf = { it?.memoryEffort ?: ThinkingEffort.MINIMAL }, labelPrefix = "整理思考")
 
     init {
         binding.endpoint.setText(prefs.getString(MemorySettings.KEY_ENDPOINT, ""))
         binding.apiKey.setText(ApiCredentials.getString(prefs, MemorySettings.KEY_API_KEY, ""))
         binding.model.setText(prefs.getString(MemorySettings.KEY_MODEL, ""))
         binding.effort.setSimpleItems(ThinkingEffort.entries.map { it.label }.toTypedArray())
-        binding.effort.setText(effort.label, false)
+        showEffort()
         binding.effort.setOnItemClickListener { _, _, position, _ ->
-            effort = ThinkingEffort.entries[position]
-            markDirty()
+            scope.launch {
+                if (!effortControl.select(ThinkingEffort.entries[position]) { showEffort() })
+                    result("整理档位保存失败，请重试", true)
+                showEffort()
+            }
         }
         binding.reuseReply.isChecked = prefs.getBoolean(MemorySettings.KEY_REUSE_REPLY, MemorySettings.DEFAULT_REUSE_REPLY)
         renderSelection()
         binding.reuseReply.setOnCheckedChangeListener { _, reuse ->
             if (rendering) return@setOnCheckedChangeListener
             val previous = !reuse
-            if (!SettingsProvider.save(activity) { putBoolean(MemorySettings.KEY_REUSE_REPLY, reuse) }) {
+            val migrateEffort = !prefs.contains(MemorySettings.KEY_THINKING_EFFORT)
+            val selectedLegacyEffort = MemorySettings.effort(reuse) { key ->
+                if (key == MemorySettings.KEY_API_KEY || key == ReplySettings.KEY_API_KEY)
+                    ApiCredentials.getString(prefs, key, "")
+                else prefs.getString(key, null)
+            }
+            if (!SettingsProvider.save(activity) {
+                putBoolean(MemorySettings.KEY_REUSE_REPLY, reuse)
+                if (migrateEffort) putString(MemorySettings.KEY_THINKING_EFFORT, selectedLegacyEffort.name)
+            }) {
                 rendering = true
                 binding.reuseReply.isChecked = previous
                 rendering = false
@@ -56,6 +72,7 @@ internal class MemorySettingsUi(private val activity: AppCompatActivity,
         }
         binding.saveMemory.setOnClickListener { save() }
         binding.testMemory.setOnClickListener { test() }
+        scope.launch { ModulePrefs.settingsSnapshots.collect { if (!effortControl.saving) showEffort() } }
     }
 
     private fun renderSelection() {
@@ -94,14 +111,14 @@ internal class MemorySettingsUi(private val activity: AppCompatActivity,
             return null
         }
         MoodLog.protect(key)
-        val settings = try { ReplySettings.fromInput(endpoint, key, model, effort) }
+        val settings = try { ReplySettings.fromInput(endpoint, key, model, effortControl.effort) }
         catch (e: IllegalArgumentException) { result(e.message ?: "配置无效，请检查填写内容", true); return null }
         if (!SettingsProvider.save(activity) {
             putBoolean(MemorySettings.KEY_REUSE_REPLY, false)
             putString(MemorySettings.KEY_ENDPOINT, settings.endpoint)
             putString(MemorySettings.KEY_API_KEY, settings.apiKey)
             putString(MemorySettings.KEY_MODEL, settings.model)
-            putString(MemorySettings.KEY_THINKING_EFFORT, settings.effort.name)
+            putString(MemorySettings.KEY_THINKING_EFFORT, effortControl.effort.name)
         }) {
             result("配置保存失败，请重试", true)
             return null
@@ -136,9 +153,17 @@ internal class MemorySettingsUi(private val activity: AppCompatActivity,
     private fun setBusy(busy: Boolean) {
         checking = busy
         binding.reuseReply.isEnabled = !busy
-        listOf(binding.endpointLayout, binding.keyLayout, binding.modelLayout, binding.effortLayout,
+        listOf(binding.endpointLayout, binding.keyLayout, binding.modelLayout,
             binding.saveMemory, binding.testMemory).forEach { it.isEnabled = !busy }
+        binding.effortLayout.isEnabled = !busy && !effortControl.saving
         binding.progressMemory.visibility = if (busy) View.VISIBLE else View.GONE
+        showEffort()
+    }
+
+    private fun showEffort() {
+        binding.effort.setSimpleItems(ThinkingEffort.entries.map { it.label }.toTypedArray())
+        binding.effort.setText(if (effortControl.saving) "正在保存…" else effortControl.effort.label, false)
+        binding.effort.isEnabled = !checking && !effortControl.saving
     }
 
     private fun status(text: String, color: Int) = SettingsStatus.show(binding.memoryStatus, text, color)

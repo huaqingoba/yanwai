@@ -1,6 +1,5 @@
 package dev.jev.wechatmood.memory
 
-import dev.jev.wechatmood.analysis.JevProtocol
 import dev.jev.wechatmood.analysis.LlmEmotionProtocol
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.reply.ReplyContactKey
@@ -156,15 +155,6 @@ class ConversationMemoryTest {
         assertTrue(restored.facts.isEmpty())
         assertFalse(book.json().contains(msg.text))
         assertFalse(book.json().contains("杭州"))
-    }
-
-    @Test fun nativeAnalysisReadsExistingFactsWithoutAddingClassificationQuestions() {
-        val input = AnalysisInput("今天住哪儿？", "friend")
-        val turn = MemoryTurn(listOf(fact), emptyList())
-        val native = JevProtocol.payload(input, "model")
-        turn.addContext(native.getJSONObject("state"))
-        assertEquals(fact.text, native.getJSONObject("state").getJSONArray("contact_memory").getJSONObject(0).getString("text"))
-        assertFalse(native.getJSONObject("questions").has("memory_change"))
     }
 
     @Test fun anOrdinaryAnalysisNeverRequestsExtractionEvenWithMessageEvidence() {

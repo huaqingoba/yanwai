@@ -1,59 +1,61 @@
 package dev.jev.wechatmood.analysis
 
-import dev.jev.wechatmood.core.*
-import dev.jev.wechatmood.reply.ReplySettings
+import dev.jev.wechatmood.core.AnalysisInput
+import dev.jev.wechatmood.core.AnalysisMedia
+import dev.jev.wechatmood.core.Mood
+import dev.jev.wechatmood.core.RuntimeSettings
 import dev.jev.wechatmood.reply.ReplyFailureKind
 import dev.jev.wechatmood.reply.ReplyRequestFailure
-import org.json.JSONObject
+import dev.jev.wechatmood.reply.ReplySettings
 import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
 
-/** Every entry uses the configured models. Only an explicit image capability rejection retries as text. */
+/** Emotion, intent, concern and tone all come from the configured analysis model. */
 object AnalysisRouter {
     suspend fun analyze(input: AnalysisInput, settings: RuntimeSettings,
-        exchangeJev: suspend (JSONObject) -> String, exchangeLlm: suspend (ReplySettings, JSONObject) -> String,
+        exchangeLlm: suspend (ReplySettings, JSONObject) -> String,
         shouldContinue: () -> Boolean = { true }, onEmotion: (Mood) -> Unit = {},
         mediaEnabled: () -> Boolean = { settings.analysisMediaEnabled }): Mood {
         fun active() { if (!shouldContinue()) throw CancellationException("分析已停止或输入已改变") }
         active()
-        fun requestInput() = AnalysisMedia.requestInput(input, settings.analysisMediaEnabled && mediaEnabled())
+        check(settings.canAnalyze) { "请先配置分析模型" }
+        val config = settings.intent.llm
+        val containsImage = input.imageKey != null
+        var mediaDisabled = false
+        fun requestInput(): AnalysisInput {
+            val enabled = settings.analysisMediaEnabled && mediaEnabled()
+            if (!enabled && input.imageAccompaniesText && containsImage) mediaDisabled = true
+            return AnalysisMedia.requestInput(input, enabled)
+        }
         val target = requestInput()
-        check(settings.canAnalyze) { if (settings.emotion.source == EmotionSource.LLM) "请配置所选 LLM 模型" else "请配置 JEV API Key" }
-        val llmEmotion = settings.emotion.source == EmotionSource.LLM
-        var skippedImage = false
         var sentInput = target
-        suspend fun send(config: ReplySettings, payload: JSONObject): String {
+        var skippedImage = false
+        val exchange: suspend (ReplySettings, JSONObject) -> String = exchange@{ _, _ ->
             active()
             val current = requestInput()
-            val request = if (current == target) payload else if (llmEmotion) LlmEmotionProtocol.payload(current, config)
-                else IntentProtocol.payload(current, config)
             sentInput = current
-            return try { exchangeLlm(config, request) } catch (error: ReplyRequestFailure) {
+            try { exchangeLlm(config, LlmEmotionProtocol.payload(current, config)) }
+            catch (error: ReplyRequestFailure) {
                 if (current.imageDataUri == null || error.kind != ReplyFailureKind.IMAGE_UNSUPPORTED) throw error
                 active()
                 skippedImage = true
                 val textOnly = requestInput().copy(imageDataUri = null)
-                exchangeLlm(config, if (llmEmotion) LlmEmotionProtocol.payload(textOnly, config)
-                    else IntentProtocol.payload(textOnly, config))
+                sentInput = textOnly
+                exchangeLlm(config, LlmEmotionProtocol.payload(textOnly, config))
             }
         }
-        val mood = if (llmEmotion) {
-            val config = settings.emotionLlm
-            val body = send(config, LlmEmotionProtocol.payload(target, config))
-            active()
-            LlmEmotionProtocol.parse(body)
-        } else IntentAnalysis.analyze(target, settings.api, settings.intent, { payload ->
-            active()
-            requestInput() // Reject a newly disabled image before even the text-only JEV stage.
-            exchangeJev(payload)
-        },
-            { IntentProtocol.parse(send(settings.intent.llm, it)) }, shouldContinue, onEmotion)
-        val note = when {
-            sentInput.imageKey == null -> return mood
-            skippedImage || sentInput.imageDataUri == null || (!llmEmotion && settings.intent.route == IntentRoute.JEV) ->
-                "图像依据：当前模型仅收到文字上下文和「[图片]」。"
-            !llmEmotion && !mood.intentFailed -> "图像依据：情绪概率仅参考文字，意图分析使用所附图片。"
-            else -> return mood
+        val mood = IntentAnalysis.analyze(target, settings.intent, exchange, { shouldContinue() })
+        active()
+        onEmotion(mood)
+        val imageNote = when {
+            !containsImage -> ""
+            input.imageUnavailable && input.imageAccompaniesText -> "\n图片未能读取，已改用纯文字分析。"
+            skippedImage -> "\n模型不支持图片，已改用纯文字分析。"
+            mediaDisabled && input.imageAccompaniesText -> "\n图片分析已关闭，仅分析文字。"
+            sentInput.imageDataUri == null && sentInput.imageAccompaniesText -> "\n图片未能读取，已改用纯文字分析。"
+            sentInput.imageDataUri == null -> "\n图像依据：当前请求只包含文字上下文和「[图片]」。"
+            else -> ""
         }
-        return mood.copy(detail = mood.detail + "\n" + note)
+        return mood.copy(detail = mood.detail + imageNote)
     }
 }

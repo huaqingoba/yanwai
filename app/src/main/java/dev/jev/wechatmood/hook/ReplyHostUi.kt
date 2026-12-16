@@ -25,6 +25,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
     private var talker: String? = null
     private var drawer: ReplyDrawerController? = null
     private var removeDraftWatcher: (() -> Unit)? = null
+    val hasExternalReply get() = drawer?.let { it.isShowing && it.externalContext } == true
 
     fun update(currentTalker: String?) {
         val mounted = drawer
@@ -96,10 +97,34 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         return true
     }
 
+    /** Open the same generator with one frozen Moments post and no chat-history lookup. */
+    fun openMoments(live: ReplyContext, identity: ReplyIdentitySetting, preferredLimit: Int): Boolean {
+        if (drawer?.isShowing == true || openingJob?.isActive == true) return true
+        if (live.messages.isEmpty() || !ReplyHistoryLimit.valid(preferredLimit)) return false
+        val epoch = ReplyDatabaseHistory.pendingAccountScope()
+        ownerEpoch = epoch
+        openingJob = scope.launch {
+            try {
+                if (!ModulePrefs.bridgeAvailable) withContext(Dispatchers.IO) { ModulePrefs.reload(force = true) }
+                ensureActive()
+                val generation = ModulePrefs.analysisSettings()?.generation
+                check(generation != null) { "设置尚未连接" }
+                val owner = ReplyIdentityOwner(epoch, null, live.talker)
+                openResolved(null, live, owner, identity, preferredLimit, live.background, externalContext = true)
+            } catch (error: CancellationException) { throw error }
+            catch (error: Exception) {
+                MoodLog.e("MOMENTS_REPLY_OPEN_FAILED", error)
+                toast(error.message ?: "朋友圈回复面板暂不可用")
+            }
+        }
+        return true
+    }
+
     private fun openResolved(focusMessageId: Long?, live: ReplyContext, owner: ReplyIdentityOwner,
-        identity: ReplyIdentitySetting, preferredLimit: Int, contactBackground: ContactBackground): Boolean {
+        identity: ReplyIdentitySetting, preferredLimit: Int, contactBackground: ContactBackground,
+        externalContext: Boolean = false): Boolean {
         val next = ReplyDrawerController(activity, scope, live, owner, identity, preferredLimit, contactBackground,
-            focusMessageId, { drawer }, ::editor, ::openSettings, ::configure, ::showEvidence,
+            focusMessageId, externalContext, { drawer }, ::editor, ::openSettings, ::configure, ::showEvidence,
             { reportScope, owns, visible, navigate -> ReplyDrawerReportNavigation(activity, owner, reportScope, owns, visible, navigate) },
             ::clearDraftWatcher, { removeDraftWatcher = it }, ::hide) { closed -> if (drawer === closed) drawer = null }
         drawer = next
