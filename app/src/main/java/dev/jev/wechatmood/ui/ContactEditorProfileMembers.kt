@@ -8,6 +8,10 @@ private const val PROFILE_MEMBER_PREFIX = "群成员 · "
 
 internal data class ProfileFactMember(val speaker: String, val name: String, val count: Int)
 
+/** Exact captured speaker key, shared by profile facts and the local group role map. */
+internal fun profileMemberMatches(speaker: String, selectedMember: String?): Boolean =
+    selectedMember == null || speaker == selectedMember
+
 internal fun profileMemberName(speaker: String): String? =
     if (speaker.startsWith(PROFILE_MEMBER_PREFIX)) {
         speaker.removePrefix(PROFILE_MEMBER_PREFIX).trim().ifBlank { "未知成员" }

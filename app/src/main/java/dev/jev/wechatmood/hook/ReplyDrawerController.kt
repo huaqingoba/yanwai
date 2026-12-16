@@ -33,6 +33,8 @@ import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.search.*
 import dev.jev.wechatmood.ui.messageCountDialog
+import dev.jev.wechatmood.ui.GroupRolesView
+import dev.jev.wechatmood.report.ReportRange
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 
@@ -52,6 +54,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var historyJob: Job? = null
     private var searchJob: Job? = null
     private var searchAnswerJob: Job? = null
+    private var groupRolesJob: Job? = null
     private var searchReader: ConversationSearchReader? = null
     private var searchRequest: SearchRequest? = null
     private var snapshot: ReplyContext? = null
@@ -99,6 +102,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen)
     private val searchView = ConversationSearchView(activity, drawer.theme, group, ::searchMessages,
         ::confirmSearchAnswer, ::showSearchOriginal, ::jumpToSearchHit)
+    private val groupRolesView = GroupRolesView(activity, drawer.theme)
     private var limitDialog: AlertDialog? = null
     private var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
     private var instructionExpanded = false
@@ -629,10 +633,22 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             drawerScope.launch { ModulePrefs.settingsSnapshots.collect { if (ownsDrawer()) showEffort() } }
             pageHost.addPage(ReplyPage.HOME, home)
             pageHost.addPage(ReplyPage.SEARCH, secondaryPage("对话搜索", searchView.root))
+            pageHost.addPage(ReplyPage.GROUP_ROLES, secondaryPage("群聊分工图", groupRolesView.root))
             reports.mountPages(drawer, prefs)
             mountHeading(reportHeading)
             conversationSearch.setOnClickListener {
                 if (ownsDrawer() && !busy) showPage(ReplyPage.SEARCH)
+            }
+            groupRolesView.setReader { range, topics ->
+                if (ownsDrawer() && pageHost.navigation.current == ReplyPage.GROUP_ROLES)
+                    readGroupRoles(range, topics)
+            }
+            groupRolesEntry.visibility = if (group) View.VISIBLE else View.GONE
+            groupRolesEntry.setOnClickListener {
+                if (group && ownsDrawer() && !busy) {
+                    showPage(ReplyPage.GROUP_ROLES)
+                    readGroupRoles(groupRolesView.selectedRange(), groupRolesView.includesTopics())
+                }
             }
             knowledgePicker.button.setOnClickListener {
                 if (!ownsDrawer()) return@setOnClickListener
@@ -895,6 +911,34 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         }
     }
 
+    private fun readGroupRoles(range: ReportRange, includeTopics: Boolean) {
+        if (!group || busy || !ownsDrawer() || drawer.pageHost.navigation.current != ReplyPage.GROUP_ROLES) return
+        val anchor = runCatching { MessageSniffer.reportAnchor(selectedTalker) }.getOrElse {
+            groupRolesView.fail(it.message ?: "无法确认当前群聊")
+            return
+        }
+        groupRolesJob?.cancel()
+        groupRolesView.loading()
+        groupRolesJob = drawerScope.launch {
+            try {
+                if (!verifyAccount()) { window.dismiss(); return@launch }
+                val history = withContext(Dispatchers.IO) { ReplyDatabaseHistory.reportHistory(anchor) }
+                check(history.account == owner.account && history.talker == selectedTalker) {
+                    "账号或群聊已变化，请重新打开分工图"
+                }
+                val active = coroutineContext
+                val roles = withContext(Dispatchers.IO) {
+                    history.groupRoles(range, includeTopics) { active.ensureActive() }
+                }
+                if (!ownsDrawer() || !verifyAccount()) { window.dismiss(); return@launch }
+                groupRolesView.show(roles)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (ownsDrawer()) groupRolesView.fail(e.message ?: "读取群聊记录失败，请重试")
+            }
+        }
+    }
+
     private fun confirmSearchAnswer(form: SearchForm, hits: List<SearchHit>) {
         if (!ownsDrawer()) { window.dismiss(); return }
         val request = searchRequest
@@ -988,6 +1032,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         searchRequest = null
         searchJob = null
         searchAnswerJob = null
+        groupRolesJob?.cancel(); groupRolesJob = null
         job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()
         reports.close()
         limitDialog?.dismiss(); instructionClearDialog?.dismiss(); learning.close()

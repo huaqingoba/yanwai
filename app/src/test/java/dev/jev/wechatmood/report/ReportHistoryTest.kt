@@ -140,6 +140,35 @@ class ReportHistoryTest {
         }
     }
 
+    @Test fun groupRoleScanUsesTheVerifiedSnapshotAndKeepsRepliesConservative() {
+        val quote = "<msg><appmsg><title>周末聚餐</title><type>57</type><refermsg><type>1</type>" +
+            "<content>今晚去哪儿吃饭？</content><displayname>陈</displayname><svrid>104</svrid></refermsg></appmsg></msg>"
+        val share = "<msg><appmsg><title>文件</title><type>5</type></appmsg></msg>"
+        val rows = listOf(
+            row(6).copy(content = "林:\n项目上线", createdAt = 4_000_000),
+            row(5).copy(content = "周:\n$quote", createdAt = 3_900_000, type = 49, serverId = 105),
+            row(4).copy(content = "陈:\n$share", createdAt = 3_800_000, type = 49, serverId = 104),
+            row(3).copy(content = "林:\n周末去聚餐", createdAt = 700_000),
+            row(2).copy(content = "周:\n我可以", createdAt = 600_000),
+            row(1).copy(content = "戴:\n好", createdAt = 500_000),
+        )
+        withReportHistory(talker, rows) { history, db ->
+            val roles = history.groupRoles(requireNotNull(ReportRange.custom("6")), includeTopics = true,
+                zone = java.time.ZoneId.of("UTC"))
+            assertEquals(6, roles.rows)
+            assertEquals(6, roles.messages)
+            assertEquals(1, roles.members.single { it.speaker == "群成员 · 周" }.quotedReplies)
+            assertEquals(1, roles.members.single { it.speaker == "群成员 · 陈" }.starts)
+            assertTrue(roles.toString().isNotEmpty())
+
+            db.createStatement().use { it.execute("DELETE FROM message WHERE msgId = 1") }
+            val changed = assertThrows(ChatHistoryUnavailable::class.java) {
+                history.groupRoles(ReportRange.fixed.last())
+            }
+            assertTrue(changed.message.orEmpty().contains("已变化"))
+        }
+    }
+
     @Test fun emptyHistoryPermissionFailureAndChangedSnapshotStayDistinct() {
         val all = ReportRange.fixed.last()
         withReportHistory(talker, emptyList()) { history, _ -> assertTrue(history.read(all).messages.isEmpty()) }

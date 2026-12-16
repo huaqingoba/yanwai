@@ -21,7 +21,8 @@ class ReplyPageNavigationTest {
     @Test fun repeatedTopBarAndDetailNavigationNeverAccumulatesAStack() {
         val navigation = ReplyPageNavigation()
         repeat(50) {
-            for (page in listOf(ReplyPage.STYLE, ReplyPage.PROFILE, ReplyPage.REPORT, ReplyPage.HISTORY, ReplyPage.DETAIL)) {
+            for (page in listOf(ReplyPage.STYLE, ReplyPage.PROFILE, ReplyPage.REPORT, ReplyPage.HISTORY,
+                ReplyPage.SEARCH, ReplyPage.GROUP_ROLES, ReplyPage.DETAIL)) {
                 navigation.open(page)
                 navigation.open(page)
             }
@@ -39,6 +40,9 @@ class ReplyPageNavigationTest {
         assertTrue(navigation.contains("pageHost.show(page) {"))
         assertTrue(navigation.contains("fitWindow()"))
         assertTrue(host.contains("override fun onBackPressed() { if (!pageBack()) super.onBackPressed() }"))
+        assertTrue(host.contains("ReplyPage.GROUP_ROLES, secondaryPage(\"群聊分工图\", groupRolesView.root)"))
+        assertTrue(host.contains("groupRolesEntry.visibility = if (group) View.VISIBLE else View.GONE"))
+        assertTrue(host.contains("history.groupRoles(range, includeTopics)"))
         val pages = source("hook/ReplyPageHost.kt")
         assertTrue(pages.contains("view.visibility = if (key == page)"))
         assertFalse(pages.substringAfter("fun show(").substringBefore("override fun onMeasure(").contains("removeView"))
