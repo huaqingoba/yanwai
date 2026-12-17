@@ -42,6 +42,26 @@ class MomentsMenuLocatorTest {
         )
     }
 
+    @Test fun popupResolverKeepsObfuscatedFieldAndWindowManagerFallback() {
+        assertEquals(
+            listOf(
+                "com.tencent.mm.plugin.sns.ui.improve.util.ImproveInteractionUtil",
+                "mk4.w",
+            ),
+            MomentsMenu.IMPROVE_POPUP_CLASS_CANDIDATES,
+        )
+        assertEquals("d", MomentsMenu.IMPROVE_POPUP_FIELD_NAME)
+        assertEquals("android.view.WindowManagerGlobal", MomentsMenu.WINDOW_MANAGER_GLOBAL_CLASS)
+        assertEquals("mViews", MomentsMenu.WINDOW_MANAGER_GLOBAL_VIEWS_FIELD)
+        assertEquals(listOf("utilityField", "windowManagerGlobal"), MomentsMenu.IMPROVE_PANEL_RESOLUTION_SOURCES)
+    }
+
+    @Test fun popupResolverRequiresAllNativeMarkersBeforeAppendingActions() {
+        assertEquals(listOf(0x7f0a02e9, 0x7f0a031f, 0x7f0a02f9), MomentsMenu.IMPROVE_PANEL_MARKER_IDS)
+        assertTrue(MomentsMenu.isNativeActionLabels("Like", "Comment"))
+        assertFalse(MomentsMenu.isNativeActionLabels("Like", null))
+    }
+
     @Test fun targetFilterRequiresTheViewToBooleanSnsUiMethod() {
         val fixture = MomentsMenuLocatorFixture::class.java
         assertTrue(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("a", View::class.java), MomentsMenu.HookKind.LEGACY))
