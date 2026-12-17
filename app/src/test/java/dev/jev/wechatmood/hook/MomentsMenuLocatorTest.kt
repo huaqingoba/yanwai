@@ -2,37 +2,71 @@ package dev.jev.wechatmood.hook
 
 import android.view.View
 import com.tencent.mm.plugin.sns.ui.MomentsMenuLocatorFixture
+import com.tencent.mm.plugin.sns.ui.improve.item.click.ImproveInteractionClickFixture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MomentsMenuLocatorTest {
-    @Test fun locatorMarkersAreMethodStringsAndKeepAWeakFallback() {
+    @Test fun legacyLocatorKeepsCompatibilityMarkers() {
         val methodStrings = setOf(
             "com.tencent.mm.plugin.sns.ui.TimeLineCommentHelper",
             "addCommentView",
             "snsCommentFix addView(commentView, apar).",
         )
 
-        assertEquals(methodStrings, MomentsMenu.LOCATE_STRING_CANDIDATES.first().toSet())
+        assertEquals(methodStrings, MomentsMenu.LEGACY_LOCATE_STRING_CANDIDATES.first().toSet())
         assertEquals(
             listOf("com.tencent.mm.plugin.sns.ui.TimeLineCommentHelper", "addCommentView"),
-            MomentsMenu.LOCATE_STRING_CANDIDATES.last(),
+            MomentsMenu.LEGACY_LOCATE_STRING_CANDIDATES.last(),
         )
-        assertTrue(MomentsMenu.LOCATE_STRING_CANDIDATES.flatten().all { it in methodStrings })
-        assertFalse(MomentsMenu.LOCATE_STRING_CANDIDATES.flatten()
+        assertTrue(MomentsMenu.LEGACY_LOCATE_STRING_CANDIDATES.flatten().all { it in methodStrings })
+        assertFalse(MomentsMenu.LEGACY_LOCATE_STRING_CANDIDATES.flatten()
             .contains("com.tencent.mm.plugin.sns.ui.SnsCommentShowAbLayout"))
+    }
+
+    @Test fun improveLocatorUsesClickOwnerLoggerAndPopupMarker() {
+        val combined = MomentsMenu.IMPROVE_LOCATE_STRING_CANDIDATES.first()
+        assertEquals(3, combined.size)
+        assertTrue(combined.contains("com.tencent.mm.plugin.sns.ui.improve.item.click.ImproveInteractionClick"))
+        assertTrue(combined.contains("MicroMsg.Improve.CommentClick"))
+        assertTrue(combined.contains("start popLikeCommentMenuWindow view:"))
+        assertEquals(listOf(combined[0], combined[1]), MomentsMenu.IMPROVE_LOCATE_STRING_CANDIDATES.last())
+    }
+
+    @Test fun popupUtilityLocatorUsesStringsOwnedByTheUtilityClass() {
+        assertEquals(
+            listOf("com.tencent.mm.plugin.sns.ui.improve.util.ImproveInteractionUtil", "doWhileSendLiked"),
+            MomentsMenu.IMPROVE_POPUP_UTILITY_LOCATE_STRINGS,
+        )
     }
 
     @Test fun targetFilterRequiresTheViewToBooleanSnsUiMethod() {
         val fixture = MomentsMenuLocatorFixture::class.java
-        assertTrue(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("a", View::class.java)))
-        assertFalse(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("b", View::class.java)))
-        assertFalse(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("a", String::class.java)))
+        assertTrue(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("a", View::class.java), MomentsMenu.HookKind.LEGACY))
+        assertFalse(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("b", View::class.java), MomentsMenu.HookKind.LEGACY))
+        assertFalse(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("a", String::class.java), MomentsMenu.HookKind.LEGACY))
         assertFalse(MomentsMenu.isTargetMethod(
             MomentsMenuLocatorTest::class.java.getDeclaredMethod("a", View::class.java),
+            MomentsMenu.HookKind.LEGACY,
         ))
+    }
+
+    @Test fun improveTargetFilterRequiresTheViewToVoidMethod() {
+        val fixture = ImproveInteractionClickFixture::class.java
+        assertTrue(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("a", View::class.java), MomentsMenu.HookKind.IMPROVE))
+        assertFalse(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("b", View::class.java), MomentsMenu.HookKind.IMPROVE))
+        assertFalse(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("a", String::class.java), MomentsMenu.HookKind.IMPROVE))
+        assertFalse(MomentsMenu.isTargetMethod(
+            MomentsMenuLocatorFixture::class.java.getDeclaredMethod("a", View::class.java),
+            MomentsMenu.HookKind.IMPROVE,
+        ))
+    }
+
+    @Test fun improveClickTreatsAnyVisiblePopupAsDismissal() {
+        assertTrue(MomentsMenu.improvePopupClosesCurrent(true))
+        assertFalse(MomentsMenu.improvePopupClosesCurrent(false))
     }
 
     @Suppress("unused")

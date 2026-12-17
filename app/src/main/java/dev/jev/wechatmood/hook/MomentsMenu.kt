@@ -31,7 +31,8 @@ import java.util.WeakHashMap
 
 /** Add target-bound Yanwai actions to WeChat's native Moments Like/Comment pop-up. */
 internal object MomentsMenu {
-    internal data class HookPoint(val method: java.lang.reflect.Method)
+    internal enum class HookKind { LEGACY, IMPROVE }
+    internal data class HookPoint(val method: Method, val kind: HookKind)
     internal data class BoundTarget(val activity: Activity, val anchor: View, val row: View,
         val image: View?, val post: MomentsContext)
     private val attached = Collections.synchronizedMap(WeakHashMap<ViewGroup, MomentsActionCard>())
@@ -41,32 +42,89 @@ internal object MomentsMenu {
     private const val MENU_ROOT_ID = 0x7f0a02e9
     private const val LIKE_LABEL_ID = 0x7f0a031f
     private const val COMMENT_LABEL_ID = 0x7f0a02f9
+    private const val IMPROVE_UTIL_CLASS = "com.tencent.mm.plugin.sns.ui.improve.util.ImproveInteractionUtil"
 
-    /** All entries are string constants in WeChat 8.0.78's az.a(View):boolean. */
-    internal val LOCATE_STRING_CANDIDATES = listOf(
+    @Volatile private var improvePopupField: Field? = null
+
+    /** All entries are strings in WeChat 8.0.78's legacy and ImproveInteractionClick paths. */
+    internal val LEGACY_LOCATE_STRING_CANDIDATES = listOf(
         listOf("com.tencent.mm.plugin.sns.ui.TimeLineCommentHelper", "addCommentView",
             "snsCommentFix addView(commentView, apar)."),
         listOf("com.tencent.mm.plugin.sns.ui.TimeLineCommentHelper", "addCommentView"),
     )
+    internal val IMPROVE_LOCATE_STRING_CANDIDATES = listOf(
+        listOf("com.tencent.mm.plugin.sns.ui.improve.item.click.ImproveInteractionClick",
+            "MicroMsg.Improve.CommentClick", "start popLikeCommentMenuWindow view:"),
+        listOf("com.tencent.mm.plugin.sns.ui.improve.item.click.ImproveInteractionClick",
+            "MicroMsg.Improve.CommentClick"),
+    )
+    internal val IMPROVE_POPUP_UTILITY_LOCATE_STRINGS = listOf(IMPROVE_UTIL_CLASS, "doWhileSendLiked")
 
     fun locate(bridge: DexKitBridge, loader: ClassLoader): List<HookPoint> = runCatching {
-        val methods = LOCATE_STRING_CANDIDATES.flatMap { strings ->
-            runCatching {
-                bridge.findMethod { matcher { usingStrings(*strings.toTypedArray()) } }
-            }.onFailure { MoodLog.w("MOMENTS_LOCATE_CANDIDATE_FAILED ${it.javaClass.simpleName}") }
-                .getOrElse { emptyList() }
-        }.mapNotNull { data -> runCatching { data.getMethodInstance(loader) }.getOrNull() }
-            .filter(::isTargetMethod)
-            .distinct()
-        methods.forEach { MoodLog.i("MOMENTS_LOCATE_MATCH ${it.toGenericString()}") }
-        methods.map(::HookPoint)
+        val points = buildList {
+            fun find(candidates: List<List<String>>, kind: HookKind) {
+                candidates.forEachIndexed { index, strings ->
+                    val methods = runCatching {
+                        bridge.findMethod { matcher { usingStrings(*strings.toTypedArray()) } }
+                    }.onFailure {
+                        MoodLog.w("MOMENTS_LOCATE_CANDIDATE_FAILED kind=$kind index=$index ${it.javaClass.simpleName}")
+                    }.getOrElse { emptyList() }
+                    methods.mapNotNull { data ->
+                        runCatching { data.getMethodInstance(loader) }.onFailure {
+                            MoodLog.w("MOMENTS_LOCATE_METHOD_RESOLVE_FAILED kind=$kind ${it.javaClass.simpleName}")
+                        }.getOrNull()
+                    }.filter { isTargetMethod(it, kind) }.forEach { method ->
+                        MoodLog.i("MOMENTS_LOCATE_MATCH kind=$kind ${method.toGenericString()}")
+                        add(HookPoint(method, kind))
+                    }
+                }
+            }
+            find(LEGACY_LOCATE_STRING_CANDIDATES, HookKind.LEGACY)
+            find(IMPROVE_LOCATE_STRING_CANDIDATES, HookKind.IMPROVE)
+        }.distinctBy { it.method }
+        if (points.none { it.kind == HookKind.IMPROVE }) {
+            MoodLog.w("MOMENTS_LOCATE_IMPROVE_UNAVAILABLE ImproveInteractionClick.click(View) 未定位")
+        }
+        resolveImprovePopupField(bridge, loader)
+        if (points.isEmpty()) MoodLog.w("MOMENTS_LOCATE_NO_MATCH 微信朋友圈赞/评论浮条入口无匹配")
+        points
     }.onFailure { MoodLog.w("MOMENTS_LOCATE_FAILED ${it.javaClass.simpleName}") }
         .getOrDefault(emptyList())
 
-    internal fun isTargetMethod(method: Method): Boolean = method.name == "a" &&
-        method.parameterTypes.contentEquals(arrayOf(View::class.java)) &&
-        method.returnType == Boolean::class.javaPrimitiveType &&
-        method.declaringClass.name.startsWith("com.tencent.mm.plugin.sns.ui.")
+    internal fun isTargetMethod(method: Method, kind: HookKind): Boolean {
+        if (method.name != "a" || !method.parameterTypes.contentEquals(arrayOf(View::class.java))) return false
+        return when (kind) {
+            HookKind.LEGACY -> method.returnType == Boolean::class.javaPrimitiveType &&
+                method.declaringClass.name.startsWith("com.tencent.mm.plugin.sns.ui.")
+            // The Improve method is found with all three identifying DexKit strings above.
+            HookKind.IMPROVE -> method.returnType == Void.TYPE
+        }
+    }
+
+    internal fun improvePopupClosesCurrent(isShowing: Boolean): Boolean = isShowing
+
+    private fun resolveImprovePopupField(bridge: DexKitBridge, loader: ClassLoader) {
+        runCatching {
+            val utilityClass = bridge.findClass {
+                matcher { usingStrings(*IMPROVE_POPUP_UTILITY_LOCATE_STRINGS.toTypedArray()) }
+            }.mapNotNull { data -> runCatching { data.getInstance(loader) }.getOrNull() }
+                .firstOrNull { type -> type.name == IMPROVE_UTIL_CLASS }
+            if (utilityClass == null) {
+                MoodLog.w("MOMENTS_POPUP_CLASS_UNRESOLVED ImproveInteractionUtil 未定位")
+                return
+            }
+            val field = generateSequence(utilityClass) { it.superclass }
+                .flatMap { it.declaredFields.asSequence() }
+                .firstOrNull { Modifier.isStatic(it.modifiers) && PopupWindow::class.java.isAssignableFrom(it.type) }
+            if (field == null) {
+                MoodLog.w("MOMENTS_POPUP_FIELD_UNRESOLVED class=${utilityClass.name} type=PopupWindow")
+                return
+            }
+            field.isAccessible = true
+            improvePopupField = field
+            MoodLog.i("MOMENTS_POPUP_FIELD_READY class=${utilityClass.name} field=${field.name}")
+        }.onFailure { MoodLog.w("MOMENTS_POPUP_FIELD_LOCATE_FAILED ${it.javaClass.simpleName}") }
+    }
 
     fun install(points: List<HookPoint>) {
         if (points.isEmpty()) {
@@ -74,64 +132,155 @@ internal object MomentsMenu {
             return
         }
         var installed = 0
-        points.map { it.method }.distinct().forEach { method ->
+        points.distinctBy { it.method }.forEach { point ->
+            val method = point.method
             runCatching {
                 XposedBridge.hookMethod(method, object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         try {
-                            val anchor = param.args.firstOrNull() as? View ?: return
-                            val activity = runCatching { anchor.context.activityOrNull() }.getOrNull() ?: return
-                            if (!activity.javaClass.name.contains("plugin.sns.ui")) return
-                            val bound = runCatching { bindTarget(activity, param.thisObject, anchor) }.getOrNull()
-                            if (bound == null) {
-                                MoodLog.w("MOMENTS_TARGET_UNRESOLVED 朋友圈浮条没有绑定到SnsInfo，保留微信原生赞/评论")
+                            MoodLog.i("MOMENTS_CLICK_ENTER kind=${point.kind} owner=${method.declaringClass.name}")
+                            val anchor = param.args.firstOrNull() as? View
+                            if (anchor == null) {
+                                MoodLog.w("MOMENTS_ANCHOR_UNRESOLVED kind=${point.kind} expected=View")
                                 return
                             }
-                            val popup = commentPopup(param.thisObject)
-                            val activeId = popup?.tag?.let { readString(it, "a") }
-                            val holderId = runCatching { readString(anchor.tag ?: return, "f") }.getOrNull()
-                            val closesCurrentPopup = !activeId.isNullOrBlank() &&
-                                !holderId.isNullOrBlank() && activeId == holderId
+                            val currentPopup = popupWindow(param.thisObject, point.kind)
+                            val isShowing = runCatching { currentPopup?.isShowing == true }.getOrDefault(false)
+                            if (point.kind == HookKind.IMPROVE && improvePopupClosesCurrent(isShowing)) {
+                                param.setObjectExtra(CLOSE_EXTRA, true)
+                                MoodLog.i("MOMENTS_IMPROVE_DISMISS_REQUEST popupShowing=true anchor=${anchor.javaClass.name}")
+                                return
+                            }
+                            val activity = runCatching { anchor.context.activityOrNull() }.getOrNull()
+                            if (activity == null) {
+                                MoodLog.w("MOMENTS_ACTIVITY_UNRESOLVED kind=${point.kind} context=${anchor.context.javaClass.name}")
+                                return
+                            }
+                            val snsActivity = activity.javaClass.name.contains("plugin.sns.ui")
+                            MoodLog.i("MOMENTS_ACTIVITY kind=${point.kind} class=${activity.javaClass.name} pluginSnsUi=$snsActivity")
+                            val preferredInfo = if (point.kind == HookKind.IMPROVE) improveSnsInfo(param.thisObject) else null
+                            if (point.kind == HookKind.IMPROVE && preferredInfo == null) {
+                                MoodLog.w("MOMENTS_IMPROVE_SNSINFO_UNRESOLVED click=${param.thisObject.javaClass.name} tryingAnchorTags=true")
+                            }
+                            val bound = runCatching { bindTarget(activity, param.thisObject, anchor, preferredInfo) }
+                                .onFailure { MoodLog.w("MOMENTS_BIND_FAILED kind=${point.kind} ${it.javaClass.simpleName}") }
+                                .getOrNull()
+                            if (bound == null) {
+                                MoodLog.w("MOMENTS_TARGET_UNRESOLVED kind=${point.kind} 朋友圈浮条没有绑定到SnsInfo，保留微信原生赞/评论")
+                                return
+                            }
+                            if (point.kind == HookKind.LEGACY) {
+                                val popup = commentPopup(param.thisObject)
+                                val activeId = popup?.tag?.let { readString(it, "a") }
+                                val holderId = anchor.tag?.let { readString(it, "f") }
+                                val closesCurrentPopup = !activeId.isNullOrBlank() &&
+                                    !holderId.isNullOrBlank() && activeId == holderId
+                                param.setObjectExtra(CLOSE_EXTRA, closesCurrentPopup)
+                            }
                             param.setObjectExtra(TARGET_EXTRA, bound)
-                            param.setObjectExtra(CLOSE_EXTRA, closesCurrentPopup)
+                            MoodLog.i("MOMENTS_TARGET_BOUND kind=${point.kind} snsId=${bound.post.snsId} anchor=${anchor.javaClass.name}")
                         } catch (error: Throwable) {
-                            runCatching { MoodLog.e("MOMENTS_HOOK_CALLBACK_FAILED 已保留微信原生赞/评论", error) }
+                            runCatching { MoodLog.e("MOMENTS_HOOK_CALLBACK_FAILED kind=${point.kind} 已保留微信原生赞/评论", error) }
                         }
                     }
 
                     override fun afterHookedMethod(param: MethodHookParam) {
                         try {
-                            if (param.throwable != null || param.result != true || param.getObjectExtra(CLOSE_EXTRA) == true) return
-                            val bound = param.getObjectExtra(TARGET_EXTRA) as? BoundTarget ?: return
-                            val popup = commentPopup(param.thisObject)
-                            if (popup == null) {
-                                MoodLog.w("MOMENTS_PANEL_UNRESOLVED 原生赞/评论背板未识别，保留微信原生行为")
+                            if (param.throwable != null) {
+                                MoodLog.w("MOMENTS_AFTER_THROWABLE kind=${point.kind} ${param.throwable.javaClass.simpleName}")
                                 return
                             }
-                            val menu = nativeMenuRoot(popup)
+                            if (param.getObjectExtra(CLOSE_EXTRA) == true) {
+                                clearCurrentCard(param.thisObject, point.kind)
+                                return
+                            }
+                            if (point.kind == HookKind.LEGACY && param.result != true) {
+                                MoodLog.i("MOMENTS_LEGACY_NOT_OPENED result=${param.result}")
+                                return
+                            }
+                            val bound = param.getObjectExtra(TARGET_EXTRA) as? BoundTarget
+                            if (bound == null) {
+                                MoodLog.w("MOMENTS_AFTER_TARGET_MISSING kind=${point.kind} 原生赞/评论保持不变")
+                                return
+                            }
+                            val popup = if (point.kind == HookKind.IMPROVE) popupWindow(param.thisObject, point.kind) else null
+                            if (point.kind == HookKind.IMPROVE && popup == null) {
+                                MoodLog.w("MOMENTS_PANEL_UNRESOLVED kind=${point.kind} PopupWindow 未识别，保留微信原生行为")
+                                return
+                            }
+                            if (point.kind == HookKind.IMPROVE && !runCatching { popup?.isShowing == true }.getOrDefault(false)) {
+                                MoodLog.w("MOMENTS_POPUP_NOT_SHOWING ImproveInteractionClick 返回后静态 PopupWindow 未显示")
+                                return
+                            }
+                            val content = if (point.kind == HookKind.IMPROVE) {
+                                runCatching { popup?.contentView as? ViewGroup }.getOrNull()
+                            } else commentPopup(param.thisObject)
+                            if (content == null) {
+                                MoodLog.w("MOMENTS_POPUP_CONTENT_UNRESOLVED kind=${point.kind} nativePopupOrContent=null")
+                                return
+                            }
+                            val menu = nativeMenuRoot(content)
                             if (menu == null) {
-                                MoodLog.w("MOMENTS_ACTION_ROOT_UNRESOLVED 原生赞/评论条目未识别，保留微信原生行为")
+                                MoodLog.w("MOMENTS_ACTION_ROOT_UNRESOLVED kind=${point.kind} 原生赞/评论条目未识别，保留微信原生行为")
                                 return
                             }
                             attached[menu]?.let { existing ->
-                                if (existing.postId == bound.post.snsId) return
+                                if (existing.postId == bound.post.snsId) {
+                                    MoodLog.i("MOMENTS_CARD_ALREADY_ATTACHED snsId=${bound.post.snsId}")
+                                    return
+                                }
                                 existing.dismiss()
                             }
                             val card = MomentsActionCard(bound.activity, bound, menu)
                             attached[menu] = card
                             runCatching { card.show() }.onFailure {
                                 card.dismiss()
-                                MoodLog.e("MOMENTS_CARD_FAILED 原生赞/评论背板扩展失败，原生选项未拦截", it)
+                                MoodLog.e("MOMENTS_CARD_FAILED kind=${point.kind} 原生赞/评论背板扩展失败，原生选项未拦截", it)
+                                return
                             }
+                            if (point.kind == HookKind.IMPROVE) {
+                                runCatching { resizeImprovePopup(requireNotNull(popup), bound.anchor, menu) }.onFailure {
+                                    MoodLog.w("MOMENTS_POPUP_RESIZE_FAILED ${it.javaClass.simpleName}")
+                                }
+                            }
+                            MoodLog.i("MOMENTS_ACTIONS_ATTACHED kind=${point.kind} snsId=${bound.post.snsId} nativeActions=2 extensionActions=${MOMENTS_ACTION_OPTIONS.size}")
                         } catch (error: Throwable) {
-                            runCatching { MoodLog.e("MOMENTS_HOOK_CALLBACK_FAILED 已保留微信原生赞/评论", error) }
+                            runCatching { MoodLog.e("MOMENTS_HOOK_CALLBACK_FAILED_AFTER kind=${point.kind} 已保留微信原生赞/评论", error) }
                         }
                     }
                 })
                 installed++
-            }.onFailure { MoodLog.w("MOMENTS_HOOK_SKIPPED ${it.javaClass.simpleName}") }
+            }.onFailure { MoodLog.w("MOMENTS_HOOK_SKIPPED kind=${point.kind} ${it.javaClass.simpleName}") }
         }
         if (installed > 0) MoodLog.i("MOMENTS_HOOK_READY 朋友圈原生赞/评论浮条已连接 methods=$installed")
+    }
+
+    private fun clearCurrentCard(listener: Any, kind: HookKind) {
+        val popup = popupWindow(listener, kind)
+        val content = if (kind == HookKind.IMPROVE) {
+            runCatching { popup?.contentView as? ViewGroup }.getOrNull()
+        } else commentPopup(listener)
+        val menu = content?.let(::nativeMenuRoot)
+        val card = menu?.let { attached[it] }
+        if (menu == null || card == null) {
+            MoodLog.i("MOMENTS_DISMISS_CLEANUP_EMPTY kind=$kind popupResolved=${popup != null} rootResolved=${menu != null}")
+            return
+        }
+        card.dismiss()
+        MoodLog.i("MOMENTS_DISMISS_CLEANUP_DONE kind=$kind snsId=${card.postId} nativeActionsPreserved=true")
+    }
+
+    private fun resizeImprovePopup(popup: PopupWindow, anchor: View, menu: ViewGroup) {
+        val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        menu.measure(unspecified, unspecified)
+        val density = menu.resources.displayMetrics.density
+        val popupHeight = menu.measuredHeight
+        val anchorHeight = anchor.height
+        val xOffset = -menu.measuredWidth - (4 * density).toInt()
+        val yOffset = -(popupHeight + anchorHeight) / 2
+        popup.update(anchor, xOffset, yOffset, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT)
+        MoodLog.i("MOMENTS_POPUP_RESIZED width=${menu.measuredWidth} height=$popupHeight anchorHeight=$anchorHeight")
     }
 
     fun onDismiss(menu: ViewGroup, card: MomentsActionCard) {
@@ -143,6 +292,18 @@ internal object MomentsMenu {
             it.type.name == "com.tencent.mm.plugin.sns.ui.SnsCommentShowAbLayout"
         }?.get(listener) as? ViewGroup
     }.getOrNull()
+
+    private fun popupWindow(listener: Any, kind: HookKind): PopupWindow? = when (kind) {
+        HookKind.LEGACY -> null
+        HookKind.IMPROVE -> runCatching { improvePopupField?.get(null) as? PopupWindow }.getOrNull()
+    }
+
+    private fun improveSnsInfo(click: Any): Any? {
+        val model = invokeNoArg(click, "c") ?: return null
+        return invokeNoArg(model, "Z0")?.takeIf {
+            it.javaClass.name == "com.tencent.mm.plugin.sns.storage.SnsInfo"
+        }
+    }
 
     private fun nativeMenuRoot(popup: ViewGroup): LinearLayout? {
         val byId = runCatching { popup.findViewById<View>(MENU_ROOT_ID) as? LinearLayout }.getOrNull()
@@ -158,11 +319,14 @@ internal object MomentsMenu {
     private fun hasNativeActions(root: ViewGroup): Boolean {
         val like = runCatching { (root.findViewById<View>(LIKE_LABEL_ID) as? TextView)?.text?.toString() }.getOrNull()
         val comment = runCatching { (root.findViewById<View>(COMMENT_LABEL_ID) as? TextView)?.text?.toString() }.getOrNull()
-        return like in setOf("赞", "Like") && comment in setOf("评论", "Comment")
+        return isNativeActionLabels(like, comment)
     }
 
-    private fun bindTarget(activity: Activity, listener: Any, anchor: View): BoundTarget? {
-        val snsInfo = findSnsInfo(listener, anchor) ?: return null
+    internal fun isNativeActionLabels(like: String?, comment: String?): Boolean =
+        like in setOf("赞", "取消", "Like", "Unlike") && comment in setOf("评论", "Comment")
+
+    private fun bindTarget(activity: Activity, listener: Any, anchor: View, preferredSnsInfo: Any? = null): BoundTarget? {
+        val snsInfo = preferredSnsInfo ?: findSnsInfo(listener, anchor) ?: return null
         val timeline = invokeNoArg(snsInfo, "getTimeLine") ?: return null
         val snsId = invokeNoArg(snsInfo, "getSnsId")?.toString().orEmpty()
             .ifBlank { readString(timeline, "Id").orEmpty() }.takeIf(String::isNotBlank) ?: return null
