@@ -27,6 +27,9 @@ class SettingsLayoutTest {
         val page = SettingsResources("activity_main", "archivePanel")
         assertEquals("档案", page.nodes.first { it.type == "TextView" }.label)
         assertNotNull(page.node("archiveSearch"))
+        assertNotNull(page.node("archiveSortButton"))
+        assertNotNull(page.node("archiveRefreshButton"))
+        assertNotNull(page.node("archiveCategoryChips"))
         assertNotNull(page.node("archiveContactsList"))
         assertNotNull(page.node("voiceProfile"))
         listOf("voiceLearningSwitch", "voiceStyleEntry", "voiceProfileEntry", "voiceThreshold",
@@ -41,6 +44,16 @@ class SettingsLayoutTest {
         assertTrue(home.node("entryArchive").label.contains("档案"))
     }
 
+    @Test fun archiveSearchRetainsOneTapClearAndTheFiveTabNavigationLabelsStayPresent() {
+        val archive = java.io.File("src/main/res/layout/archive_contacts.xml").readText()
+        assertTrue(archive.contains("app:endIconMode=\"clear_text\""))
+        assertTrue(archive.contains("android:id=\"@+id/archiveSortButton\""))
+        assertTrue(archive.contains("android:id=\"@+id/archiveCategoryChips\""))
+        val menu = java.io.File("src/main/res/menu/settings_navigation.xml").readText()
+        assertEquals(listOf("首页", "分析", "回复", "档案", "更多"),
+            Regex("android:title=\"([^\"]+)\"").findAll(menu).map { it.groupValues[1] }.toList())
+    }
+
     @Test fun fiveBottomTabsKeepShortLabelsAndExistingResponsiveNavigationStyle() {
         val menu = java.io.File("src/main/res/menu/settings_navigation.xml").readText()
         val titles = Regex("android:title=\"([^\"]+)\"").findAll(menu).map { it.groupValues[1] }.toList()
@@ -51,11 +64,16 @@ class SettingsLayoutTest {
         assertTrue(navigation.contains("app:labelVisibilityMode=\"labeled\""))
         assertTrue(navigation.contains("app:itemHorizontalTranslationEnabled=\"false\""))
         assertTrue(navigation.contains("@style/Yanwai.NavigationLabel"))
-        assertTrue(navigation.contains("app:itemIconSize=\"24dp\""))
+        assertTrue(navigation.contains("app:itemIconSize=\"22dp\""))
+        assertTrue(navigation.contains("app:itemPaddingTop=\"8dp\""))
+        assertTrue(navigation.contains("app:itemPaddingBottom=\"8dp\""))
+        assertTrue(navigation.contains("android:minHeight=\"72dp\""))
         val styles = java.io.File("src/main/res/values/styles.xml").readText()
         assertTrue(styles.contains("<style name=\"Yanwai.NavigationLabel\""))
-        assertTrue(styles.substringAfter("<style name=\"Yanwai.NavigationLabel\"")
-            .substringBefore("</style>").contains("<item name=\"android:textSize\">12sp</item>"))
+        val labelStyle = styles.substringAfter("<style name=\"Yanwai.NavigationLabel\"")
+            .substringBefore("</style>")
+        assertTrue(labelStyle.contains("<item name=\"android:textSize\">11sp</item>"))
+        assertTrue(labelStyle.contains("<item name=\"android:includeFontPadding\">false</item>"))
     }
 
     @Test fun memoryModelHasAnOptOutSwitchEncryptedKeyFieldAndSyntheticTestAction() {
