@@ -66,6 +66,64 @@ internal object MediaImage {
             .thenBy { IntArray(2).also(it::getLocationOnScreen)[0] })
     }
 
+    /** Restrict Moments to photograph-sized host media controls; emoji and decorations are not photos. */
+    fun momentsImageViewsIn(root: View): List<View> {
+        val density = root.resources.displayMetrics.density.coerceAtLeast(1f)
+        val found = mutableListOf<View>()
+        fun visit(view: View) {
+            if (!view.isShown || view.alpha <= 0f || view is FrostedAnalysisView) return
+            val resource = if (view.id == View.NO_ID) "" else
+                runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
+            val description = view.contentDescription?.toString().orEmpty()
+            val label = "$resource $description ${view.javaClass.simpleName}"
+            if (MomentsImageCandidatePolicy.isExcluded(label)) return
+            val customMedia = listOf("QImageView", "QFadeImageView", "QPictureView", "WeImageView")
+                .any(view.javaClass.name::contains)
+            val imageLike = view is ImageView || customMedia
+            if (imageLike && view.width > 0 && view.height > 0 &&
+                MomentsImageCandidatePolicy.accepts(view.javaClass.simpleName, resource, description,
+                    view.width / density, view.height / density)) found += view
+            if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
+        }
+        visit(root)
+        val unique = mutableListOf<View>()
+        found.distinctBy { System.identityHashCode(it) }
+            .sortedByDescending { it.width.toLong() * it.height }
+            .forEach { candidate ->
+                val position = IntArray(2).also(candidate::getLocationOnScreen)
+                val right = position[0] + candidate.width
+                val bottom = position[1] + candidate.height
+                val duplicate = unique.any { prior ->
+                    val other = IntArray(2).also(prior::getLocationOnScreen)
+                    val overlapWidth = (minOf(right, other[0] + prior.width) - maxOf(position[0], other[0])).coerceAtLeast(0)
+                    val overlapHeight = (minOf(bottom, other[1] + prior.height) - maxOf(position[1], other[1])).coerceAtLeast(0)
+                    overlapWidth.toLong() * overlapHeight >= minOf(candidate.width.toLong() * candidate.height,
+                        prior.width.toLong() * prior.height) * 8 / 10
+                }
+                if (!duplicate) unique += candidate
+            }
+        return unique.sortedWith(compareBy<View> { IntArray(2).also(it::getLocationOnScreen)[1] }
+            .thenBy { IntArray(2).also(it::getLocationOnScreen)[0] }).take(MAX_MOMENTS_IMAGES)
+    }
+
+    /** Small owned preview snapshot for the nine-cell range picker. */
+    fun thumbnail(source: View, edge: Int): Bitmap? = runCatching {
+        if (source.width <= 0 || source.height <= 0 || edge <= 0) return null
+        val scale = minOf(1f, edge.toFloat() / maxOf(source.width, source.height))
+        val width = (source.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (source.height * scale).roundToInt().coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.scale(width.toFloat() / source.width, height.toFloat() / source.height)
+            source.draw(canvas)
+            bitmap
+        } catch (error: Throwable) {
+            bitmap.recycle()
+            throw error
+        }
+    }.onFailure { MoodLog.w("MOMENTS_THUMBNAIL_FAILED ${it.javaClass.simpleName}") }.getOrNull()
+
     private val avatarLabels = listOf("avatar", "headimg", "head_img", "portrait", "头像")
     private val mediaLabels = listOf("emoji", "sticker", "thumb", "表情", "图片")
 

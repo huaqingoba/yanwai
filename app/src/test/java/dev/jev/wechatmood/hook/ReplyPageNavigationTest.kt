@@ -119,5 +119,22 @@ class ReplyPageNavigationTest {
         assertTrue(picker.contains("fits(full, 12f)"))
     }
 
+    @Test fun momentsHomeKeepsKnowledgeAndVariantControlsAndAuthorPagesVisible() {
+        val view = source("hook/ReplyDrawerView.kt")
+        val controller = source("hook/ReplyDrawerController.kt")
+        val heading = source("hook/ReplyReportHeading.kt")
+        assertTrue(view.contains("if (momentsOnly) results.addView(toolRow(knowledgePicker, variantButton), spacedRow())"))
+        assertTrue(view.contains("if (!momentsOnly) toolsResults.addView(toolRow(knowledgePicker, variantButton), spacedRow(toolGap))"))
+        assertTrue(view.contains("if (!momentsOnly) homePager.addPage(toolsPage)"))
+        assertTrue(controller.contains("historyPicker.visibility = if (momentsOnly) View.GONE else View.VISIBLE"))
+        assertTrue(controller.contains("reports.mountPages(drawer, prefs)"))
+        assertTrue(controller.contains("reports.watch(reportHeading)"))
+        assertTrue(controller.contains("learning.bind()"))
+        assertTrue(controller.contains("ReplyKnowledge.forChat(activity, current)"))
+        assertTrue(heading.contains("title.text = \"帮我评论\""))
+        assertFalse(heading.substringAfter("fun setMomentsOnly(").substringBefore("private fun button(").contains("View.GONE"))
+        assertTrue(controller.contains("owner.talker"))
+    }
+
     private fun source(path: String) = File("src/main/java/dev/jev/wechatmood/$path").readText()
 }

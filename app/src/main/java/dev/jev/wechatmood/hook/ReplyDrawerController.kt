@@ -763,7 +763,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         job = drawerScope.launch {
             try {
                 if (!verifyAccount()) { window.dismiss(); return@launch }
-                val knowledge = withContext(Dispatchers.IO) { if (momentsOnly) "" else ReplyKnowledge.forChat(activity, current) }
+                val knowledge = withContext(Dispatchers.IO) { ReplyKnowledge.forChat(activity, current) }
                 // Upload only the prepared evidence, after rechecking configuration, conversation and settings.
                 ensureActive()
                 if (!session.accepts(ticket, ownerTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply || current.background != composition.background) return@launch
@@ -864,8 +864,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             if (!momentsOnly) {
                 pageHost.addPage(ReplyPage.SEARCH, secondaryPage("对话搜索", searchView.root))
                 pageHost.addPage(ReplyPage.GROUP_ROLES, secondaryPage("群聊分工图", groupRolesView.root))
-                reports.mountPages(drawer, prefs)
             }
+            reports.mountPages(drawer, prefs)
             if (momentsOnly) reportHeading.setMomentsOnly(true)
             mountHeading(reportHeading)
             conversationSearch.setOnClickListener {
@@ -1090,12 +1090,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             fitWindow()
             window.show()
             ViewCompat.requestApplyInsets(body)
-            if (!momentsOnly) reports.watch(reportHeading)
+            reports.watch(reportHeading)
             fitWindow()
             loadKnowledge()
             body.requestFocus(); updateNotice()
             if (reference.context == null && canGenerate()) prepareHistory(composition.historyLimit)
-            if (!momentsOnly) learning.bind()
+            learning.bind()
         }
         return true
     }

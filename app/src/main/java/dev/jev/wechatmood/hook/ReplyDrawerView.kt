@@ -244,6 +244,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     init { analysisEffortButton.tag = "reply_analysis_effort" }
     init { memoryEffortButton.tag = "reply_memory_effort" }
     val knowledgePicker = ReplyKnowledgePicker(activity, theme) {}
+    init {
+        // These two reply settings remain on the Moments home page; chat keeps them on its tools page.
+        if (momentsOnly) results.addView(toolRow(knowledgePicker, variantButton), spacedRow())
+    }
     val styleCapture = action("读取中…").apply { isEnabled = false }
     val styleTidy = action("整理", chevron = true)
     val styleClear = action("清空")
@@ -524,7 +528,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         toolsResults.addView(toolSection("找聊天内容"), spacedRow(toolGap))
         toolsResults.addView(toolRow(conversationSearch, memoryTimeline), spacedRow(toolGap))
         toolsResults.addView(toolSection("回复设置"), spacedRow(dp(8)))
-        toolsResults.addView(toolRow(knowledgePicker, variantButton), spacedRow(toolGap))
+        if (!momentsOnly) toolsResults.addView(toolRow(knowledgePicker, variantButton), spacedRow(toolGap))
         toolsResults.addView(toolRow(analysisEffortButton, memoryEffortButton), spacedRow(toolGap))
         toolsResults.addView(toolSection("话术库"), spacedRow(dp(8)))
         toolsResults.addView(phraseActions, spacedRow(toolGap))

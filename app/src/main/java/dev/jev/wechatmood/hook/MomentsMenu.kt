@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
@@ -295,13 +296,19 @@ internal object MomentsMenu {
                                 return
                             }
                             attached[menu]?.let { existing ->
-                                if (existing.postId == bound.post.snsId) {
-                                    MoodLog.i("MOMENTS_CARD_ALREADY_ATTACHED snsId=${bound.post.snsId}")
+                                if (existing.postId == bound.post.snsId && existing.isAttached()) {
+                                    existing.refresh(bound)
+                                    existing.show() // Recheck/reposition on every host show, even for a reused root.
+                                    if (point.kind == HookKind.IMPROVE) runCatching {
+                                        resizeImprovePanel(requireNotNull(panel), bound.anchor, menu)
+                                    }
+                                    MoodLog.i("MOMENTS_ACTIONS_ATTACHED kind=${point.kind} snsId=${bound.post.snsId} " +
+                                        "nativeActions=2 extensionActions=${MOMENTS_ACTION_OPTIONS.size} reused=true")
                                     return
                                 }
                                 existing.dismiss()
                             }
-                            val card = MomentsActionCard(bound.activity, bound, menu)
+                            val card = MomentsActionCard(bound.activity, bound, menu, content)
                             attached[menu] = card
                             runCatching { card.show() }.onFailure {
                                 card.dismiss()
@@ -352,8 +359,10 @@ internal object MomentsMenu {
                 (panel.popup != null && !runCatching { panel.popup.isShowing }.getOrDefault(false))) return
             val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
             menu.measure(unspecified, unspecified)
+            panel.root.measure(unspecified, unspecified)
             val density = menu.resources.displayMetrics.density
-            val popupHeight = menu.measuredHeight
+            val popupHeight = maxOf(panel.root.measuredHeight, menu.measuredHeight)
+            val popupWidth = maxOf(panel.root.measuredWidth, menu.measuredWidth)
             val anchorHeight = anchor.height
             val xOffset = -menu.measuredWidth - (4 * density).toInt()
             val location = IntArray(2)
@@ -369,17 +378,17 @@ internal object MomentsMenu {
             panel.root.requestLayout()
             val popup = panel.popup
             if (popup != null) {
-                popup.update(anchor, xOffset, yOffset, ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT)
+                popup.update(anchor, xOffset, yOffset, popupWidth,
+                    popupHeight)
                 MoodLog.i(
-                    "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=${menu.measuredWidth} " +
+                    "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=$popupWidth " +
                         "height=$popupHeight anchorHeight=$anchorHeight yOffset=$yOffset " +
                         "visibleTop=${visibleFrame.top} visibleBottom=${visibleFrame.bottom} popup=true",
                 )
             } else {
                 panel.root.invalidate()
                 MoodLog.i(
-                    "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=${menu.measuredWidth} " +
+                    "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=$popupWidth " +
                         "height=$popupHeight anchorHeight=$anchorHeight yOffset=$yOffset popup=false requestLayout=true",
                 )
             }
@@ -516,7 +525,8 @@ internal object MomentsMenu {
         }
 
         val bodyView = if (target.post.text.isBlank()) null else bodyTextView(target.row, target.post.text)
-        val placement = bodyView?.let { body -> verticalPlacement(target.row, body) }
+        val timeView = timeTextView(target.row)
+        val placement = timeView?.let { time -> verticalPlacement(target.row, time) }
         val fallback = placement == null
         val parent = placement?.first ?: target.row as? ViewGroup
         if (parent == null) {
@@ -525,12 +535,12 @@ internal object MomentsMenu {
         }
         val index = placement?.second ?: parent.childCount
         val state = MomentsInlineAnalysisCard(activity, target, bodyView)
-        val params = inlineLayoutParams(parent, bodyView, fallback, activity)
+        val params = inlineLayoutParams(parent, timeView ?: bodyView, fallback, activity)
         return runCatching {
             parent.addView(state.root, index.coerceIn(0, parent.childCount), params)
             MoodLog.i(
-                "MOMENTS_INLINE_ATTACHED snsId=${target.post.snsId} placement=${if (fallback) "rowBottom" else "afterBody"} " +
-                    "bodyFound=${bodyView != null} parent=${parent.javaClass.name} index=$index",
+                "MOMENTS_INLINE_ATTACHED snsId=${target.post.snsId} placement=${if (fallback) "itemBottom" else "afterTime"} " +
+                    "timeFound=${timeView != null} bodyFound=${bodyView != null} parent=${parent.javaClass.name} index=$index",
             )
             state
         }.onFailure {
@@ -563,6 +573,22 @@ internal object MomentsMenu {
         }
         visit(row, 0)
         return candidates.minByOrNull { it.text?.toString()?.trim()?.length ?: Int.MAX_VALUE }
+    }
+
+    private fun timeTextView(row: View): TextView? {
+        val candidates = mutableListOf<TextView>()
+        val timePattern = Regex("""^(?:(?:\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)(?:[ T]\d{1,2}:\d{2})?|(?:今天|昨天|前天)?\s*\d{1,2}:\d{2}|刚刚|\d+\s*(?:秒|分钟|小时|天)前|星期[一二三四五六日天])$""")
+        fun visit(view: View, depth: Int) {
+            if (depth > 24 || candidates.size > 1000 || !view.isShown) return
+            val text = (view as? TextView)?.text?.toString()?.trim().orEmpty()
+            if (text.isNotBlank() && timePattern.matches(text)) (view as? TextView)?.let(candidates::add)
+            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index), depth + 1)
+        }
+        visit(row, 0)
+        return candidates.maxByOrNull { view ->
+            val text = view.text?.toString().orEmpty()
+            if (text.matches(Regex(".*\\d{4}.*"))) 3 else if (text.contains(':')) 2 else 1
+        }
     }
 
     private fun verticalPlacement(row: View, body: TextView): Pair<ViewGroup, Int>? {
@@ -612,12 +638,11 @@ internal object MomentsMenu {
         val body = readString(timeline, "ContentDesc").orEmpty().trim()
         val author = name.ifBlank { visibleAuthor(anchor, authorId, body) }.ifBlank { authorId.ifBlank { "朋友圈作者" } }
         val row = rowFor(anchor)
-        val candidates = MediaImage.imageViewsIn(row, wholeRow = true)
-        val anchorImage = anchor.takeIf { it is android.widget.ImageView || MediaImage.drawableOf(it) != null }
-        val images = (candidates + listOfNotNull(anchorImage)).distinctBy { System.identityHashCode(it) }.take(9)
+        val images = MediaImage.momentsImageViewsIn(row)
         val image = images.firstOrNull()
         val type = (invokeNoArg(snsInfo, "getTypeFlag") as? Number)?.toInt()
-        val hasPhoto = images.isNotEmpty() || image != null || type == 2
+        // The host type flag is only a hint. Count/render only photo views found inside this post row.
+        val hasPhoto = images.isNotEmpty()
         val time = ((invokeNoArg(snsInfo, "getCreateTime") as? Number)?.toLong() ?: 0L) * 1000L
         val comments = visibleComments(row, author, body)
         MoodLog.i("MOMENTS_IMAGE_DETECT snsId=$snsId hasPhoto=$hasPhoto candidates=${images.size} " +
@@ -625,9 +650,9 @@ internal object MomentsMenu {
                 val resource = if (view.id == View.NO_ID) "" else runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
                 "${view.javaClass.simpleName}[${view.width}x${view.height},id=$resource,desc=${view.contentDescription?.toString()?.take(32).orEmpty()},drawable=${MediaImage.drawableOf(view)?.javaClass?.simpleName}]"
             }}")
-        if (hasPhoto && images.isEmpty()) MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=$snsId index=all reason=no_visible_candidate")
+        if (type == 2 && images.isEmpty()) MoodLog.w("MOMENTS_IMAGE_DETECT_EMPTY snsId=$snsId typeFlag=2 reason=no_post_media_view")
         val post = MomentsContext(snsId, author, body, comments, time, hasPhoto, authorId,
-            if (hasPhoto && images.isEmpty()) 1 else images.size)
+            images.size)
         if (authorId.isBlank()) MoodLog.w("MOMENTS_PROFILE_BOUND snsId=$snsId author=empty talker=${post.talker} hasProfile=false hasVoiceStyle=false")
         return BoundTarget(activity, anchor, row, image, images, post)
     }
@@ -733,21 +758,25 @@ internal class MomentsInlineAnalysisCard(
         gravity = Gravity.TOP or Gravity.START
         setLineSpacing(theme.dp(1).toFloat(), 1f)
         setTextIsSelectable(true)
-        setOnClickListener { requestAnalysis?.invoke() }
+        setOnClickListener { if (failureVisible) requestAnalysis?.invoke() }
         setOnLongClickListener {
-            remove("longPress")
-            Toast.makeText(activity, "已收起朋友圈分析卡", Toast.LENGTH_SHORT).show()
-            true
+            MessageMenu.showCardMenu(this,
+                reanalyze = { requestAnalysis?.invoke() },
+                close = { remove("closeMenu") })
         }
     }
-    private val scopePicker = theme.action("文字 + 全部图片", quiet = true, onClick = {}).apply {
+    private val scopePicker = theme.action("仅文字", quiet = true, onClick = {}).apply {
         textSize = 12f; minHeight = theme.dp(34); gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        maxWidth = theme.dp(220); ellipsize = android.text.TextUtils.TruncateAt.END
+        setAutoSizeTextTypeUniformWithConfiguration(10, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
     }
     private val sourceParent = sourceText?.parent
+    private val analysisScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var generation = 0L
     private var analysisJob: Job? = null
     private var removed = false
     private var lastMood: Mood? = null
+    private var failureVisible = false
     private var profileBound = false
     var scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT
         private set
@@ -769,13 +798,13 @@ internal class MomentsInlineAnalysisCard(
         }
         root.addView(heading, LinearLayout.LayoutParams(-1, -2))
         root.addView(result, LinearLayout.LayoutParams(-1, -2))
-        if (!target.post.hasPhoto) scopePicker.visibility = View.GONE
         scopePicker.setOnClickListener { chooseScope(activity) }
+        scopePicker.text = scopeLabel()
     }
 
     fun begin(): Long {
         analysisJob?.cancel(); analysisJob = null; generation++
-        lastMood = null
+        lastMood = null; failureVisible = false
         result.render(AnalysisCardText.content(Mood("不明确", 0.0, 0, "", ""),
             ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings(), loading = true), AnalysisCardMotion.Change.ENTER)
         scopePicker.text = scopeLabel()
@@ -785,11 +814,18 @@ internal class MomentsInlineAnalysisCard(
     fun update(token: Long, value: String): Boolean {
         if (token != generation) { MoodLog.i("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=superseded"); return false }
         if (!isCurrent()) { MoodLog.i("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=removedOrRecycled"); remove("recycled"); return false }
-        analysisJob = null; result.text = value; return true
+        analysisJob = null; failureVisible = true
+        val current = lastMood ?: Mood("不明确", 0.0, 0, "", "")
+        val failed = current.copy(detail = "分析失败：${value.substringAfter('：', value)}\n点击此卡重试", intentFailed = true)
+        lastMood = failed
+        result.render(AnalysisCardText.content(failed, ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings()),
+            AnalysisCardMotion.Change.CONTENT)
+        return true
     }
     fun updateMood(token: Long, mood: Mood): Boolean {
         if (token != generation || !isCurrent()) return false
         lastMood = mood
+        failureVisible = mood.intentFailed || mood.detail.contains("分析失败")
         result.updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
             ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
         result.render(AnalysisCardText.content(mood, ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings()), AnalysisCardMotion.Change.CONTENT)
@@ -797,212 +833,227 @@ internal class MomentsInlineAnalysisCard(
         return true
     }
     fun setProfileBound(value: Boolean) { profileBound = value; scopePicker.text = scopeLabel() }
-    private fun scopeLabel() = scope.label(target.post.imageCount) + if (profileBound) " · 已结合联系人档案" else ""
+    private fun scopeLabel() = buildString {
+        append(scope.label(target.images.size))
+        if (target.images.isNotEmpty()) append(" · 已选${scope.selectedIndices(target.images.size).size}图")
+        if (profileBound) append(" · 已结合联系人档案")
+    }
+
     private fun chooseScope(activity: Activity) {
-        val items = mutableListOf<Pair<String, MomentsAnalysisScope>>()
-        if (target.post.hasPhoto) {
-            items += "仅文字" to MomentsAnalysisScope(text = true, allImages = false)
-            items += "仅图片" to MomentsAnalysisScope(text = false)
-            if (target.images.size > 1) target.images.indices.forEach { i ->
-                items += "文字 + 图${i + 1}" to MomentsAnalysisScope(text = true, imageIndex = i, allImages = false)
-                items += "仅图${i + 1}" to MomentsAnalysisScope(text = false, imageIndex = i, allImages = false)
+        val images = target.images.take(MAX_MOMENTS_IMAGES)
+        var draft = scope
+        val dialogStyle = AppDialog(activity)
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dialogStyle.theme.dp(4))
+        }
+        val description = dialogStyle.theme.label("选择正文和配图范围；可先点快捷范围，再逐张微调。", 12f, dialogStyle.theme.muted)
+        content.addView(description, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dialogStyle.theme.dp(8) })
+        val textToggle = android.widget.Switch(activity).apply {
+            text = "包含正文和可见评论"
+            textSize = 13f
+            setTextColor(dialogStyle.theme.ink)
+            isChecked = draft.text
+        }
+        content.addView(textToggle, LinearLayout.LayoutParams(-1, dialogStyle.theme.dp(48)))
+
+        val selected = { draft.selectedIndices(images.size).toMutableSet() }
+        val tiles = mutableListOf<Triple<android.widget.ImageView, TextView, Bitmap?>>()
+        val tileViews = mutableListOf<FrameLayout>()
+        val quickChips = mutableListOf<TextView>()
+        val updateSelection = {
+            tiles.forEachIndexed { index, (image, check, _) ->
+                val checked = index in draft.selectedIndices(images.size)
+                check.visibility = if (checked) View.VISIBLE else View.GONE
+                image.contentDescription = "图片 ${index + 1}${if (checked) "，已选择" else "，未选择"}"
+                tileViews[index].contentDescription = image.contentDescription
+            }
+            textToggle.setOnCheckedChangeListener(null)
+            textToggle.isChecked = draft.text
+            textToggle.setOnCheckedChangeListener { _, checked -> draft = draft.copy(text = checked) }
+            if (quickChips.size == 3) {
+                val picked = draft.selectedIndices(images.size)
+                val states = listOf(draft.text && picked.size == images.size,
+                    draft.text && picked.isEmpty(), !draft.text)
+                quickChips.forEachIndexed { index, button ->
+                    button.isSelected = states[index]
+                    button.setTextColor(if (states[index]) dialogStyle.theme.accent else dialogStyle.theme.muted)
+                    button.background = dialogStyle.theme.shape(
+                        if (states[index]) dialogStyle.theme.soft else dialogStyle.theme.card, 18,
+                        if (states[index]) dialogStyle.theme.accent else dialogStyle.theme.border)
+                }
             }
         }
-        if (target.post.hasPhoto) items.add(0, scope.label(target.post.imageCount) to MomentsAnalysisScope.DEFAULT)
-        AppDialog.builder(activity).setTitle("分析范围").setItems(items.map { it.first }.toTypedArray()) { _, index ->
-            scope = items[index].second; requestAnalysis?.invoke()
-        }.setNegativeButton("取消", null).show()
+        fun chip(label: String, onClick: () -> Unit) = TextView(activity).apply {
+            text = label; textSize = 12f; gravity = Gravity.CENTER; includeFontPadding = false
+            setTextColor(dialogStyle.theme.accent); minHeight = dialogStyle.theme.dp(38)
+            setPadding(dialogStyle.theme.dp(6), dialogStyle.theme.dp(4), dialogStyle.theme.dp(6), dialogStyle.theme.dp(4))
+            background = dialogStyle.theme.shape(dialogStyle.theme.soft, 18, dialogStyle.theme.border)
+            isClickable = true; isFocusable = true; setOnClickListener { onClick(); updateSelection() }
+        }
+        if (images.isNotEmpty()) {
+            content.addView(dialogStyle.theme.label("快捷范围", 12f, dialogStyle.theme.muted, bold = true),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialogStyle.theme.dp(4); bottomMargin = dialogStyle.theme.dp(4) })
+            val quick = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            val allChip = chip("全部", { draft = MomentsAnalysisScope(text = true) }).apply {
+                contentDescription = "全部（正文和所有 ${images.size} 张配图）"
+            }
+            val textChip = chip("仅文字", { draft = MomentsAnalysisScope(text = true, imageIndices = emptySet()) }).apply {
+                contentDescription = "仅文字（正文和可见评论）"
+            }
+            val imagesChip = chip("仅图片", {
+                    val current = selected().ifEmpty { images.indices.toSet() }
+                    draft = MomentsAnalysisScope(text = false, imageIndices = current)
+                }).apply { contentDescription = "仅图片（当前已选配图）" }
+            quickChips += listOf(allChip, textChip, imagesChip)
+            quickChips.forEachIndexed { index, button ->
+                quick.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (index > 0) marginStart = dialogStyle.theme.dp(5)
+                })
+            }
+            content.addView(quick, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dialogStyle.theme.dp(8) })
+            content.addView(dialogStyle.theme.label("配图 · ${images.size} 张（最多 9 张）", 12f, dialogStyle.theme.muted, bold = true),
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dialogStyle.theme.dp(5) })
+
+            class SquareTile(context: android.content.Context) : FrameLayout(context) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val measuredWidth = View.MeasureSpec.getSize(widthMeasureSpec)
+                    val measuredHeight = View.MeasureSpec.getSize(heightMeasureSpec)
+                    val side = (measuredWidth.takeIf { it > 0 } ?: measuredHeight)
+                        .coerceAtLeast(dialogStyle.theme.dp(60))
+                    val exact = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY)
+                    super.onMeasure(exact, exact)
+                    setMeasuredDimension(side, side)
+                }
+            }
+            val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            images.indices.chunked(3).forEachIndexed { rowIndex, rowImages ->
+                val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
+                rowImages.forEachIndexed { columnIndex, imageIndex ->
+                    val source = images[imageIndex]
+                    val bitmap = MediaImage.thumbnail(source, dialogStyle.theme.dp(108))
+                    val tile = SquareTile(activity).apply {
+                        clipToOutline = true
+                        background = dialogStyle.theme.shape(dialogStyle.theme.card, 10, dialogStyle.theme.border)
+                        isClickable = true; isFocusable = true
+                    }
+                    val preview = android.widget.ImageView(activity).apply {
+                        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                        if (bitmap != null) setImageBitmap(bitmap)
+                        else setImageBitmap(MediaImage.drawableOf(source))
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                    tile.addView(preview, FrameLayout.LayoutParams(-1, -1))
+                    val check = TextView(activity).apply {
+                        text = "✓"; textSize = 14f; gravity = Gravity.CENTER; setTextColor(dialogStyle.theme.onAccent)
+                        background = dialogStyle.theme.shape(dialogStyle.theme.accent, 20)
+                        visibility = View.GONE
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                    tile.addView(check, FrameLayout.LayoutParams(dialogStyle.theme.dp(24), dialogStyle.theme.dp(24), Gravity.TOP or Gravity.END)
+                        .apply { topMargin = dialogStyle.theme.dp(5); marginEnd = dialogStyle.theme.dp(5) })
+                    tile.contentDescription = "图片 ${imageIndex + 1}"
+                    tileViews += tile
+                    tile.setOnClickListener {
+                        val next = selected()
+                        if (imageIndex in next) next.remove(imageIndex) else next.add(imageIndex)
+                        draft = draft.copy(imageIndices = next)
+                        updateSelection()
+                    }
+                    tiles += Triple(preview, check, bitmap)
+                    row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        val side = dialogStyle.theme.dp(3)
+                        setMargins(if (columnIndex == 0) 0 else side, 0,
+                            if (columnIndex == rowImages.lastIndex) 0 else side, side)
+                    })
+                }
+                repeat(3 - rowImages.size) { row.addView(Space(activity), LinearLayout.LayoutParams(0, 1, 1f)) }
+                grid.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                    if (rowIndex > 0) topMargin = dialogStyle.theme.dp(3)
+                })
+            }
+            content.addView(grid, LinearLayout.LayoutParams(-1, -2))
+        } else {
+            content.addView(chip("仅文字", { draft = MomentsAnalysisScope(text = true, imageIndices = emptySet()) }),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialogStyle.theme.dp(8) })
+        }
+
+        val maxDialogHeight = (activity.resources.displayMetrics.heightPixels * 0.58f).toInt()
+            .coerceAtLeast(dialogStyle.theme.dp(220))
+        val scroll = object : ScrollView(activity) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val limit = minOf(View.MeasureSpec.getSize(heightMeasureSpec).takeIf { it > 0 } ?: maxDialogHeight,
+                    maxDialogHeight)
+                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
+            }
+        }.apply { isFillViewport = false; addView(content) }
+        val dialog = AppDialog.builder(activity).setTitle("分析范围")
+            .setView(scroll)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("开始分析", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val chosen = draft.selectedIndices(images.size)
+                if (!draft.text && chosen.isEmpty()) {
+                    Toast.makeText(activity, "请至少选择正文或一张图片", Toast.LENGTH_SHORT).show()
+                } else {
+                    scope = draft
+                    scopePicker.text = scopeLabel()
+                    dialog.dismiss()
+                    requestAnalysis?.invoke()
+                }
+            }
+        }
+        dialog.setOnDismissListener {
+            tiles.forEach { (_, _, bitmap) -> if (bitmap?.isRecycled == false) bitmap.recycle() }
+        }
+        dialog.show()
+        updateSelection()
     }
     fun isCurrent(): Boolean = !removed && root.tag === this && root.parent != null &&
         (sourceText == null || (sourceText.parent === sourceParent && sourceText.text?.toString()?.trim()?.contains(target.post.text) == true))
     fun remove(reason: String) {
         if (removed) return
-        removed = true; generation++; analysisJob?.cancel(); analysisJob = null
+        removed = true; generation++; analysisJob?.cancel(); analysisJob = null; analysisScope.cancel()
         sourceText?.removeTextChangedListener(sourceWatcher); root.tag = null
         (root.parent as? ViewGroup)?.removeView(root)
         MoodLog.i("MOMENTS_INLINE_REMOVED snsId=$postId reason=$reason")
     }
-}
 
-internal class MomentsActionCard(
-    private val activity: Activity,
-    private val target: MomentsMenu.BoundTarget,
-    private val menuRoot: LinearLayout,
-) {
-    private val density = activity.resources.displayMetrics.density
-    private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val extensionViews = mutableListOf<View>()
-    private val originalOrientation = menuRoot.orientation
-    private val originalMinimumWidth = menuRoot.minimumWidth
-    private val originalMenuHeight = menuRoot.layoutParams?.height
-    private var originalChildren = emptyList<Pair<View, ViewGroup.LayoutParams>>()
-    private var nativeRow: LinearLayout? = null
-    private var extensionRow: LinearLayout? = null
-    private var analysisJob: Job? = null
-    private var dismissed = false
-    private var identity = ReplyIdentitySetting()
-    private var historyLimit = ReplyHistoryLimit.DEFAULT
-    private var knowledgeLabel = "知识库：读取中…"
-    val postId: String get() = target.post.snsId
-
-    private val detachListener = object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(view: View) = Unit
-        override fun onViewDetachedFromWindow(view: View) = dismiss()
-    }
-
-    private val analysisEffort = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
-        { ModulePrefs.saveEffort(ModulePrefs.EffortScope.ANALYSIS, it) },
-        effortOf = { it?.intent?.llm?.effort ?: ThinkingEffort.MINIMAL }, labelPrefix = "分析思考")
-    private val replyEffort = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
-        ModulePrefs::saveThinkingEffort, labelPrefix = "思考")
-    private val memoryEffort = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
-        { ModulePrefs.saveEffort(ModulePrefs.EffortScope.MEMORY, it) },
-        effortOf = { it?.memoryEffort ?: ThinkingEffort.MINIMAL }, labelPrefix = "整理思考")
-
-    fun show() {
-        originalChildren = (0 until menuRoot.childCount).map { child ->
-            menuRoot.getChildAt(child) to menuRoot.getChildAt(child).layoutParams
-        }
-        val commentCell = menuRoot.findViewById<View>(0x7f0a02f8)
-        val commentLabel = menuRoot.findViewById<TextView>(0x7f0a02f9)
-        val dividerTemplate = menuRoot.findViewById<View>(0x7f0a1a47)
-        val height = commentCell?.layoutParams?.height?.takeIf { it > 0 } ?: dp(42)
-        val dividerWidth = dividerTemplate?.layoutParams?.width?.takeIf { it > 0 } ?: dp(1)
-        val dividerHeight = dividerTemplate?.layoutParams?.height?.takeIf { it > 0 } ?: dp(18)
-        val textColor = commentLabel?.currentTextColor ?: if (dark) Color.WHITE else 0xFF343A40.toInt()
-
-        val nativeRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        this.nativeRow = nativeRow
-        menuRoot.removeAllViews()
-        menuRoot.orientation = LinearLayout.VERTICAL
-        menuRoot.minimumWidth = maxOf(menuRoot.minimumWidth, dp(220))
-        originalChildren.forEach { (child, params) ->
-            (child.parent as? ViewGroup)?.removeView(child)
-            nativeRow.addView(child, params)
-        }
-        menuRoot.addView(nativeRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        val extensionRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        this.extensionRow = extensionRow
-        MOMENTS_ACTION_OPTIONS.forEachIndexed { index, option ->
-            if (index > 0) {
-                val divider = View(activity).apply {
-                    background = cloneBackground(dividerTemplate) ?: ColorDrawable(if (dark) 0x557A8588 else 0x44384044)
-                    isClickable = false
-                    isFocusable = false
-                }
-                extensionRow.addView(divider, LinearLayout.LayoutParams(dividerWidth, dividerHeight).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                })
-                extensionViews += divider
-            }
-
-            val button = TextView(activity).apply {
-                text = option.label
-                textSize = 13f
-                gravity = Gravity.CENTER
-                includeFontPadding = false
-                maxLines = 1
-                setTextColor(textColor)
-                minWidth = dp(44)
-                setPadding(dp(2), 0, dp(2), 0)
-                background = cloneBackground(commentCell)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { dispatch(option.action) }
-            }
-            extensionRow.addView(button, LinearLayout.LayoutParams(0, height, 1f))
-            extensionViews += button
-        }
-        menuRoot.addView(extensionRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        menuRoot.layoutParams?.let { params ->
-            if (params.height > 0) {
-                params.height = ViewGroup.LayoutParams.WRAP_CONTENT
-                menuRoot.layoutParams = params
-            }
-        }
-        menuRoot.addOnAttachStateChangeListener(detachListener)
-    }
-
-    fun dismiss() {
-        if (dismissed) return
-        dismissed = true
-        menuRoot.removeOnAttachStateChangeListener(detachListener)
-        extensionViews.forEach { view -> (view.parent as? ViewGroup)?.removeView(view) }
-        extensionViews.clear()
-        extensionRow?.let { (it.parent as? ViewGroup)?.removeView(it) }
-        nativeRow?.let { row ->
-            if (row.parent === menuRoot) {
-                originalChildren.forEach { (child, params) ->
-                    (child.parent as? ViewGroup)?.removeView(child)
-                    menuRoot.addView(child, params)
-                }
-                menuRoot.removeView(row)
-                menuRoot.orientation = originalOrientation
-                menuRoot.minimumWidth = originalMinimumWidth
-                originalMenuHeight?.let { height ->
-                    menuRoot.layoutParams?.let { params ->
-                        params.height = height
-                        menuRoot.layoutParams = params
-                    }
-                }
-            }
-        }
-        nativeRow = null
-        extensionRow = null
-        if (analysisJob?.isActive != true) scope.cancel()
-        MomentsMenu.onDismiss(menuRoot, this)
-    }
-
-    private fun dispatch(action: MomentsAction) {
-        when (action) {
-            MomentsAction.ANALYZE -> analyze()
-            MomentsAction.REPLY -> launchReply()
-        }
-    }
-
-    private fun cloneBackground(source: View?): android.graphics.drawable.Drawable? = runCatching {
-        source?.background?.constantState?.newDrawable(activity.resources)?.mutate()
-    }.getOrNull()
-
-    private fun analyze() {
-        if (dismissed) return
-        val card = MomentsMenu.findOrAttachInlineCard(activity, target) ?: run {
-            Toast.makeText(activity, "无法在朋友圈正文下方显示分析卡", Toast.LENGTH_LONG).show()
-            return
-        }
-        card.requestAnalysis = { analyze() }
-        val token = card.begin()
-        val job = scope.launch {
+    fun analyze(activity: Activity) {
+        if (removed || !isCurrent()) return
+        val token = begin()
+        val job = analysisScope.launch {
             try {
                 val settings = withContext(Dispatchers.IO) {
                     if (ModulePrefs.analysisSettings() == null) ModulePrefs.reload(force = true)
                     ModulePrefs.analysisSettings()
                 } ?: error("言外设置尚未连接")
                 val mediaEnabled = settings.analysisMediaEnabled && ModulePrefs.analysisMediaEnabled
-                val captures = if (target.post.hasPhoto && mediaEnabled) target.images.take(9).mapIndexed { index, image ->
-                    runCatching { MediaImage.capture(image) }.onSuccess { uri ->
-                        MoodLog.i("MOMENTS_IMAGE_CAPTURED snsId=${target.post.snsId} index=$index bytes=${MediaImage.dataUriBytes(uri)}")
-                    }.onFailure { error ->
-                        MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=${target.post.snsId} index=$index reason=${error.javaClass.simpleName}")
-                    }.getOrNull()
-                } else emptyList()
-                val unavailable = target.post.hasPhoto && mediaEnabled && captures.count { it != null } < target.post.imageCount
-                var input = target.post.analysisInput(captures.firstOrNull(), unavailable, captures, card.scope)
+                val selected = scope.selectedIndices(target.images.size)
+                val captures = MutableList<String?>(target.images.size) { null }
+                if (mediaEnabled) selected.forEach { index ->
+                    val image = target.images[index]
+                    captures[index] = runCatching { MediaImage.capture(image) }
+                        .onSuccess { uri -> MoodLog.i("MOMENTS_IMAGE_CAPTURED snsId=$postId index=$index bytes=${MediaImage.dataUriBytes(uri)}") }
+                        .onFailure { error -> MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=$postId index=$index reason=${error.javaClass.simpleName}") }
+                        .getOrNull()
+                }
+                val unavailable = mediaEnabled && selected.any { captures[it] == null }
+                var input = target.post.analysisInput(imageDataUris = captures, imageUnavailable = unavailable, scope = scope)
+                if (!mediaEnabled && !scope.text && selected.isNotEmpty()) {
+                    update(token, "图片分析已关闭；请先开启图片分析再试")
+                    return@launch
+                }
                 val account = withContext(Dispatchers.IO) { ReplyDatabaseHistory.latestKnownAccount() }
                 val key = ReplyContactKey.of(account, target.post.authorUsername)
                 if (key != null) {
                     val profile = withContext(Dispatchers.IO) {
                         val background = runCatching { ReplyIdentityBridge.loadBackground(activity, key) }.getOrDefault(ContactBackground())
-                        val page = target.post.replyContext(1)
+                        val page = target.post.replyContext(1).let { current ->
+                            if (scope.text) current else current.copy(messages = emptyList())
+                        }
                         val facts = HostMemory.reply(activity, account, page)?.turn?.forReply()?.contextPrefixJson(includeStyle = false)
                             ?.let { raw ->
                                 val source = org.json.JSONObject(raw.toString()).optJSONArray("contact_memory") ?: return@let ""
@@ -1018,43 +1069,266 @@ internal class MomentsActionCard(
                         Triple(background, facts, voiceStyle)
                     }
                     input = input.copy(background = profile.first, contactProfile = profile.second)
-                    card.setProfileBound(profile.first.text.isNotBlank() || profile.second.isNotBlank())
-                    MoodLog.i("MOMENTS_PROFILE_BOUND snsId=${target.post.snsId} author=${target.post.authorUsername} " +
+                    setProfileBound(profile.first.text.isNotBlank() || profile.second.isNotBlank())
+                    MoodLog.i("MOMENTS_PROFILE_BOUND snsId=$postId author=${target.post.authorUsername} " +
                         "talker=${target.post.talker} hasProfile=${profile.first.text.isNotBlank() || profile.second.isNotBlank()} hasVoiceStyle=${profile.third}")
-                } else card.setProfileBound(false)
-                val result = withContext(Dispatchers.IO) {
+                } else setProfileBound(false)
+                val resultMood = withContext(Dispatchers.IO) {
                     AnalysisRouter.analyze(input, settings,
                         exchangeLlm = { config, payload -> ReplyHttpClient().request(config, payload) { it } },
                         mediaEnabled = { ModulePrefs.analysisMediaEnabled })
                 }
-                if (card.updateMood(token, result)) MoodLog.i("MOMENTS_INLINE_RESULT_READY snsId=${target.post.snsId}")
+                if (updateMood(token, resultMood)) MoodLog.i("MOMENTS_INLINE_RESULT_READY snsId=$postId")
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 MoodLog.w("MOMENTS_ANALYSIS_FAILED ${error.javaClass.simpleName}")
-                if (card.update(token, "朋友圈分析失败：${error.message ?: "请检查分析模型设置后重试"}")) {
-                    MoodLog.i("MOMENTS_INLINE_RESULT_FAILED snsId=${target.post.snsId}")
-                }
+                if (update(token, "分析失败：${error.message ?: "请检查分析模型设置后重试"}"))
+                    MoodLog.i("MOMENTS_INLINE_RESULT_FAILED snsId=$postId")
             }
         }
-        analysisJob = job
-        card.track(token, job)
-        job.invokeOnCompletion { if (dismissed) scope.cancel() }
+        track(token, job)
+    }
+}
+
+internal class MomentsActionCard(
+    private val activity: Activity,
+    private var target: MomentsMenu.BoundTarget,
+    private val menuRoot: LinearLayout,
+    private val popupRoot: ViewGroup,
+) {
+    private val density = activity.resources.displayMetrics.density
+    private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val extensionHost = findExtensionHost(menuRoot, popupRoot)
+    private var extensionRow: LinearLayout? = null
+    private var replyJob: Job? = null
+    private var dismissed = false
+    private var identity = ReplyIdentitySetting()
+    private var historyLimit = ReplyHistoryLimit.DEFAULT
+    private var knowledgeLabel = "知识库：读取中…"
+    val postId: String get() = target.post.snsId
+
+    private val detachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) = Unit
+        override fun onViewDetachedFromWindow(view: View) = dismiss()
+    }
+    private val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionExtension() }
+
+    private val analysisEffort = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
+        { ModulePrefs.saveEffort(ModulePrefs.EffortScope.ANALYSIS, it) },
+        effortOf = { it?.intent?.llm?.effort ?: ThinkingEffort.MINIMAL }, labelPrefix = "分析思考")
+    private val replyEffort = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
+        ModulePrefs::saveThinkingEffort, labelPrefix = "思考")
+    private val memoryEffort = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
+        { ModulePrefs.saveEffort(ModulePrefs.EffortScope.MEMORY, it) },
+        effortOf = { it?.memoryEffort ?: ThinkingEffort.MINIMAL }, labelPrefix = "整理思考")
+
+    fun show() {
+        dismissed = false
+        val commentCell = menuRoot.findViewById<View>(0x7f0a02f8)
+        val commentLabel = menuRoot.findViewById<TextView>(0x7f0a02f9)
+        val dividerTemplate = menuRoot.findViewById<View>(0x7f0a1a47)
+        val height = commentCell?.height?.takeIf { it > 0 }
+            ?: commentCell?.layoutParams?.height?.takeIf { it > 0 } ?: dp(42)
+        val textColor = commentLabel?.currentTextColor ?: if (dark) Color.WHITE else 0xFF343A40.toInt()
+        extensionRow?.let { existing ->
+            if (existing.parent === extensionHost) {
+                existing.setTextColorForButtons(textColor)
+                positionExtension()
+                return
+            }
+        }
+        val bar = MomentsGlassBar(activity, activity.window.decorView).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            setPadding(0, 0, 0, 0)
+        }
+        val divider = View(activity).apply {
+            background = ColorDrawable(if (dark) 0x66FFFFFF else 0x55767E82)
+            isClickable = false
+            isFocusable = false
+        }
+        val buttons = MOMENTS_ACTION_OPTIONS.map { option ->
+            TextView(activity).apply {
+                text = option.label
+                textSize = 13f
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                setTextColor(textColor)
+                minWidth = dp(44)
+                setPadding(dp(3), 0, dp(3), 0)
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(if (dark) 0x33FFFFFF else 0x22000000),
+                    ColorDrawable(Color.TRANSPARENT), ReplyTheme(activity).shape(Color.WHITE, 10))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { dispatch(option.action) }
+            }
+        }
+        bar.addView(buttons[0], LinearLayout.LayoutParams(0, height, 1f))
+        bar.addView(divider, LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), (height * 0.48f).toInt().coerceAtLeast(dp(12))))
+        bar.addView(buttons[1], LinearLayout.LayoutParams(0, height, 1f))
+        bar.tag = buttons
+        extensionRow = bar
+        popupRoot.addOnAttachStateChangeListener(detachListener)
+        menuRoot.addOnAttachStateChangeListener(detachListener)
+        menuRoot.addOnLayoutChangeListener(geometryListener)
+        attachExtension(bar, dividerTemplate)
+        positionExtension()
     }
 
-    private fun render(mood: Mood): String = buildString {
-        when {
-            target.post.hasPhoto && mood.detail.contains("图片未能读取") -> appendLine("图片未能读取，已改用纯文字分析。")
-            target.post.hasPhoto && mood.detail.contains("模型不支持图片") -> appendLine("模型不支持图片，已改用纯文字分析。")
-            target.post.hasPhoto && mood.detail.contains("图片分析已关闭") -> appendLine("图片分析已关闭，仅分析文字。")
+    fun dismiss() {
+        if (dismissed) return
+        dismissed = true
+        popupRoot.removeOnAttachStateChangeListener(detachListener)
+        menuRoot.removeOnAttachStateChangeListener(detachListener)
+        menuRoot.removeOnLayoutChangeListener(geometryListener)
+        extensionRow?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        extensionRow = null
+        if (replyJob?.isActive != true) scope.cancel()
+        MomentsMenu.onDismiss(menuRoot, this)
+    }
+
+    fun refresh(bound: MomentsMenu.BoundTarget) { if (bound.post.snsId == postId) target = bound }
+    fun isAttached() = !dismissed && extensionRow?.parent === extensionHost &&
+        popupRoot.isAttachedToWindow && popupRoot.isShown && menuRoot.isAttachedToWindow && menuRoot.isShown
+
+    private fun LinearLayout.setTextColorForButtons(color: Int) {
+        (tag as? List<*>)?.filterIsInstance<TextView>()?.forEach { it.setTextColor(color) }
+    }
+
+    private fun attachExtension(bar: LinearLayout, dividerTemplate: View?) {
+        val cellHeight = menuRoot.findViewById<View>(0x7f0a02f8)?.height?.takeIf { it > 0 } ?: dp(42)
+        val dividerWidth = dividerTemplate?.layoutParams?.width?.takeIf { it > 0 } ?: dp(1)
+        (bar.getChildAt(0).layoutParams as LinearLayout.LayoutParams).height = cellHeight
+        (bar.getChildAt(1).layoutParams as LinearLayout.LayoutParams).width = dividerWidth.coerceAtLeast(dp(1))
+        (bar.getChildAt(1).layoutParams as LinearLayout.LayoutParams).height = (cellHeight * 0.48f).toInt().coerceAtLeast(dp(12))
+        (bar.getChildAt(2).layoutParams as LinearLayout.LayoutParams).height = cellHeight
+        val params = when (val host = extensionHost) {
+            is LinearLayout -> LinearLayout.LayoutParams(menuRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+            is FrameLayout -> FrameLayout.LayoutParams(menuRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+            is android.widget.RelativeLayout -> android.widget.RelativeLayout.LayoutParams(
+                menuRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT)
+            else -> ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        appendLine("情绪：${mood.distribution.joinToString("、") { "${it.label} ${it.percent}%" }}")
-        AnalysisCardContent.lines(mood, ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings())
-            .filterNot { it.emotion || it.label == "智能分析" }
-            .forEach { appendLine(it.text) }
-    }.trim()
+        extensionHost.addView(bar, params)
+    }
+
+    private fun positionExtension() {
+        val bar = extensionRow ?: return
+        if (bar.parent !== extensionHost || menuRoot.width <= 0 || menuRoot.height <= 0) return
+        val branch = branchWithinHost(menuRoot, extensionHost)
+        val menuLocation = IntArray(2).also(menuRoot::getLocationOnScreen)
+        val hostLocation = IntArray(2).also(extensionHost::getLocationOnScreen)
+        val left = (menuLocation[0] - hostLocation[0]).coerceAtLeast(0)
+        val top = menuLocation[1] - hostLocation[1] + menuRoot.height + dp(4)
+        val width = menuRoot.width
+        val params = bar.layoutParams
+        when {
+            extensionHost is LinearLayout && extensionHost.orientation == LinearLayout.VERTICAL -> {
+                val index = extensionHost.indexOfChild(branch)
+                if (index >= 0 && extensionHost.indexOfChild(bar) != index + 1) {
+                    (bar.parent as? ViewGroup)?.removeView(bar)
+                    extensionHost.addView(bar, index + 1, LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+                        .apply { topMargin = dp(4) })
+                } else if (params is LinearLayout.LayoutParams && params.width != width) {
+                    params.width = width; bar.layoutParams = params
+                }
+            }
+            params is FrameLayout.LayoutParams -> {
+                params.width = width
+                params.leftMargin = left
+                params.topMargin = top
+                bar.layoutParams = params
+            }
+            params is android.widget.RelativeLayout.LayoutParams -> {
+                params.width = width
+                if (branch.id != View.NO_ID && extensionHost.indexOfChild(branch) >= 0) {
+                    params.addRule(android.widget.RelativeLayout.BELOW, branch.id)
+                    params.addRule(android.widget.RelativeLayout.ALIGN_START, branch.id)
+                } else { params.leftMargin = left; params.topMargin = top }
+                params.topMargin = dp(4)
+                bar.layoutParams = params
+            }
+            params is ViewGroup.MarginLayoutParams -> {
+                params.width = width; params.topMargin = top; params.leftMargin = left
+                bar.layoutParams = params
+            }
+        }
+        bar.setColumnWidths(width, nativeDividerCenter(width))
+        bar.requestLayout()
+        extensionHost.requestLayout()
+    }
+
+    private fun nativeDividerCenter(width: Int): Int {
+        if (width < 2) return width / 2
+        val divider = menuRoot.findViewById<View>(0x7f0a1a47)
+        if (divider != null && divider.width > 0) {
+            val rootLocation = IntArray(2).also(menuRoot::getLocationOnScreen)
+            val dividerLocation = IntArray(2).also(divider::getLocationOnScreen)
+            return (dividerLocation[0] - rootLocation[0] + divider.width / 2).coerceIn(1, width - 1)
+        }
+        return width / 2
+    }
+
+    private fun LinearLayout.setColumnWidths(width: Int, center: Int) {
+        if (width <= 0) return
+        val split = center.coerceIn(1, width - 1)
+        val dividerWidth = (getChildAt(1).layoutParams as LinearLayout.LayoutParams).width.coerceAtLeast(1)
+        val leftWidth = (split - dividerWidth / 2).coerceAtLeast(1)
+        val rightWidth = (width - leftWidth - dividerWidth).coerceAtLeast(1)
+        (getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply { this.width = leftWidth; weight = 0f }
+        (getChildAt(1).layoutParams as LinearLayout.LayoutParams).apply { this.width = dividerWidth; weight = 0f }
+        (getChildAt(2).layoutParams as LinearLayout.LayoutParams).apply { this.width = rightWidth; weight = 0f }
+    }
+
+    private fun branchWithinHost(view: View, host: ViewGroup): View {
+        var branch = view
+        while (branch.parent !== host) branch = branch.parent as? View ?: return view
+        return branch
+    }
+
+    private fun findExtensionHost(menu: View, popupRoot: ViewGroup): ViewGroup {
+        var parent = menu.parent as? ViewGroup
+        var fallback = parent ?: popupRoot
+        while (parent != null) {
+            fallback = parent
+            if (parent is FrameLayout || parent is android.widget.RelativeLayout ||
+                parent is LinearLayout && parent.orientation == LinearLayout.VERTICAL) return parent
+            if (parent === popupRoot) break
+            parent = parent.parent as? ViewGroup
+        }
+        if (popupRoot !== menu && (popupRoot is FrameLayout || popupRoot is android.widget.RelativeLayout ||
+                popupRoot is LinearLayout && popupRoot.orientation == LinearLayout.VERTICAL)) return popupRoot
+        return fallback
+    }
+
+    private fun dispatch(action: MomentsAction) {
+        when (action) {
+            MomentsAction.ANALYZE -> analyze()
+            MomentsAction.REPLY -> launchReply()
+        }
+    }
+
+    private fun analyze() {
+        val card = MomentsMenu.findOrAttachInlineCard(activity, target) ?: run {
+            Toast.makeText(activity, "无法在朋友圈日期下方显示分析卡", Toast.LENGTH_LONG).show()
+            return
+        }
+        card.requestAnalysis = { card.analyze(activity) }
+        card.requestAnalysis?.invoke()
+    }
 
     private fun launchReply() {
-        scope.launch {
+        replyJob = scope.launch {
             val captures = if (target.post.hasPhoto) target.images.take(9).mapIndexed { index, image ->
                 runCatching { MediaImage.capture(image) }.onSuccess { uri ->
                     MoodLog.i("MOMENTS_IMAGE_CAPTURED snsId=${target.post.snsId} index=$index bytes=${MediaImage.dataUriBytes(uri)}")
@@ -1069,9 +1343,10 @@ internal class MomentsActionCard(
             }
             if (host) dismiss()
             else if (!dismissed) {
-                Toast.makeText(activity, "帮我回面板暂不可用，请在微信中重试。", Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, "帮我评论面板暂不可用，请在微信中重试。", Toast.LENGTH_LONG).show()
             }
         }
+        replyJob?.invokeOnCompletion { if (dismissed) scope.cancel() }
     }
 
     private fun showParameters() {

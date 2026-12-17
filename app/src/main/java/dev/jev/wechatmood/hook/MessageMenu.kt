@@ -52,6 +52,25 @@ object MessageMenu {
         true
     }.onFailure { MoodLog.e("CARD_MENU_FAILED 无法打开分析卡菜单", it) }.getOrDefault(false)
 
+    /** Same compact two-action menu for an analysis card owned by a non-chat surface. */
+    fun showCardMenu(view: View, reanalyze: () -> Unit, close: () -> Unit): Boolean = runCatching {
+        PopupMenu(view.context, view).apply {
+            menu.add(0, ITEM_ID, 0, REANALYZE)
+            menu.add(0, CLOSE_ITEM_ID, 1, CLOSE)
+            setOnMenuItemClickListener { item ->
+                runCatching {
+                    when (item.itemId) {
+                        ITEM_ID -> reanalyze()
+                        CLOSE_ITEM_ID -> close()
+                    }
+                }.onFailure { MoodLog.e("CARD_MENU_ACTION_FAILED 分析卡菜单操作失败", it) }
+                item.itemId == ITEM_ID || item.itemId == CLOSE_ITEM_ID
+            }
+            show()
+        }
+        true
+    }.onFailure { MoodLog.e("CARD_MENU_FAILED 无法打开分析卡菜单", it) }.getOrDefault(false)
+
     private fun select(id: Int, target: Target) {
         val view = target.view.get() ?: return
         runCatching {

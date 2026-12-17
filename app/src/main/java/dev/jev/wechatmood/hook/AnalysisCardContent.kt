@@ -35,6 +35,9 @@ object AnalysisCardContent {
             // Structural row, even when the backend supplied neither a distribution nor an emotion text node.
             add(Line("", emotion = true))
             add(Line("智能分析", label = "智能分析"))
+            analysis.filter { it.startsWith("图片未能读取") || it.startsWith("部分配图未能读取") ||
+                it.startsWith("模型不支持图片") || it.startsWith("图片分析已关闭") }
+                .distinct().forEach { add(Line(it)) }
             sections.forEach { (label, content) -> add(Line(label + content.replace(Regex("\\s+"), " "), label = label)) }
             if (mood.intentFailed && dev.jev.wechatmood.core.CachedAnalysisResult.RETRY_TEXT !in analysis)
                 add(Line(dev.jev.wechatmood.core.CachedAnalysisResult.RETRY_TEXT))

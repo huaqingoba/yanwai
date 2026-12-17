@@ -10,7 +10,7 @@ class MomentsActionOptionsTest {
         assertEquals(
             listOf(
                 MomentsActionOption(MomentsAction.ANALYZE, "分析意图"),
-                MomentsActionOption(MomentsAction.REPLY, "帮我回"),
+                MomentsActionOption(MomentsAction.REPLY, "帮我评论"),
             ),
             MOMENTS_ACTION_OPTIONS,
         )
@@ -20,7 +20,7 @@ class MomentsActionOptionsTest {
         assertTrue(MomentsMenu.isNativeActionLabels("赞", "评论"))
         assertTrue(MomentsMenu.isNativeActionLabels("取消", "评论"))
         assertTrue(MomentsMenu.isNativeActionLabels("Unlike", "Comment"))
-        assertFalse(MomentsMenu.isNativeActionLabels("分析意图", "帮我回"))
+        assertFalse(MomentsMenu.isNativeActionLabels("分析意图", "帮我评论"))
         assertFalse(MOMENTS_ACTION_OPTIONS.any { it.label in setOf("赞", "评论", "取消", "Like", "Unlike", "Comment") })
         assertFalse(MOMENTS_ACTION_OPTIONS.any { it.action.name in setOf("PARAMETERS", "CLOSE") })
     }
