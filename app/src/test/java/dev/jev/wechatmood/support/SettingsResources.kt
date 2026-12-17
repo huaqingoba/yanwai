@@ -38,7 +38,7 @@ class SettingsResources(layout: String, panel: String? = null, private val inclu
         }
 
     val nodes: List<Node> = buildList {
-        val pages = setOf("homePanel", "emotionPanel", "replyPanel", "modelsPanel", "aboutPanel")
+        val pages = setOf("homePanel", "emotionPanel", "replyPanel", "archivePanel", "modelsPanel", "aboutPanel")
         fun visit(element: Element, group: String = "", overrides: Map<String, String> = emptyMap()) {
             val attrs = attributes(element) + overrides
             val id = attrs["android:id"].orEmpty().substringAfterLast('/')

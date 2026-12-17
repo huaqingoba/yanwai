@@ -55,6 +55,14 @@
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
                 </LinearLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
+                <LinearLayout android:id="@+id/entryArchive" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="档案，联系人口吻与档案 · 搜索名字" android:importantForAccessibility="yes">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
+                        <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="档案" />
+                        <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="联系人口吻与档案 · 搜索名字" />
+                    </LinearLayout>
+                    <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
+                </LinearLayout>
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
             </LinearLayout>
             <LinearLayout android:id="@+id/emotionPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                 <TextView style="@style/Yanwai.PageTitle" android:text="聊天分析" />
@@ -84,6 +92,11 @@
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
                 <include android:id="@+id/roleManager" layout="@layout/role_manager" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/archivePanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+                <TextView style="@style/Yanwai.PageTitle" android:text="档案" />
+                <TextView style="@style/Yanwai.Body" android:text="按名字查找联系人的档案与口吻。" />
+                <include android:id="@+id/archiveContacts" layout="@layout/archive_contacts" />
                 <include android:id="@+id/voiceProfile" layout="@layout/voice_profile" />
             </LinearLayout>
             <LinearLayout android:id="@+id/modelsPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">

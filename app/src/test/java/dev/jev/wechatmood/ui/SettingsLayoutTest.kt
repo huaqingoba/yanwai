@@ -18,8 +18,44 @@ class SettingsLayoutTest {
     @Test fun replyPageOffersVisibleRoleManagementAndModelConfiguration() {
         val page = SettingsResources("activity_main", "replyPanel")
         assertNotNull(page.node("roleManager"))
+        assertFalse(page.nodes.any { it.id == "voiceProfile" })
         assertTrue(page.node("openReplyModel").enabled)
         assertTrue(page.node("openReplyModel").label.isNotBlank())
+    }
+
+    @Test fun archivePageHasItsOwnSearchAndContainsTheExistingVoiceProfileControls() {
+        val page = SettingsResources("activity_main", "archivePanel")
+        assertEquals("档案", page.nodes.first { it.type == "TextView" }.label)
+        assertNotNull(page.node("archiveSearch"))
+        assertNotNull(page.node("archiveContactsList"))
+        assertNotNull(page.node("voiceProfile"))
+        listOf("voiceLearningSwitch", "voiceStyleEntry", "voiceProfileEntry", "voiceThreshold",
+            "voicePreviewSwitch", "voiceGeneralStyle", "voiceList", "voiceRefresh", "voiceClearAll").forEach {
+            assertNotNull("existing voice/profile control $it remains on the archive page", page.node(it))
+        }
+        val menu = java.io.File("src/main/res/menu/settings_navigation.xml").readText()
+        assertTrue(menu.contains("@+id/tabArchive"))
+        assertTrue(menu.contains("android:title=\"档案\""))
+        val home = SettingsResources("activity_main", "homePanel")
+        assertNotNull(home.node("entryArchive"))
+        assertTrue(home.node("entryArchive").label.contains("档案"))
+    }
+
+    @Test fun fiveBottomTabsKeepShortLabelsAndExistingResponsiveNavigationStyle() {
+        val menu = java.io.File("src/main/res/menu/settings_navigation.xml").readText()
+        val titles = Regex("android:title=\"([^\"]+)\"").findAll(menu).map { it.groupValues[1] }.toList()
+        assertEquals(listOf("首页", "分析", "回复", "档案", "更多"), titles)
+        assertTrue(titles.all { it.length <= 2 })
+        val main = java.io.File("src/main/res/layout/activity_main.xml").readText()
+        val navigation = main.substringAfter("@+id/navigation").substringBefore(" />")
+        assertTrue(navigation.contains("app:labelVisibilityMode=\"labeled\""))
+        assertTrue(navigation.contains("app:itemHorizontalTranslationEnabled=\"false\""))
+        assertTrue(navigation.contains("@style/Yanwai.NavigationLabel"))
+        assertTrue(navigation.contains("app:itemIconSize=\"24dp\""))
+        val styles = java.io.File("src/main/res/values/styles.xml").readText()
+        assertTrue(styles.contains("<style name=\"Yanwai.NavigationLabel\""))
+        assertTrue(styles.substringAfter("<style name=\"Yanwai.NavigationLabel\"")
+            .substringBefore("</style>").contains("<item name=\"android:textSize\">12sp</item>"))
     }
 
     @Test fun memoryModelHasAnOptOutSwitchEncryptedKeyFieldAndSyntheticTestAction() {

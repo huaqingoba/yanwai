@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
     private var modelsReturnPage = R.id.tabEmotion
     private var roleManagerUi: dev.jev.wechatmood.ui.ReplyRoleManagerUi? = null
     private var voiceProfileUi: dev.jev.wechatmood.ui.VoiceProfileUi? = null
+    private var archiveContactsUi: dev.jev.wechatmood.ui.ArchiveContactsUi? = null
     private var intentSettingsUi: dev.jev.wechatmood.ui.IntentSettingsUi? = null
     private var usageStatsUi: dev.jev.wechatmood.ui.UsageStatsUi? = null
     private var opacityEdit: CardOpacityEdit? = null
@@ -138,11 +139,12 @@ class MainActivity : AppCompatActivity() {
             true
         }
         val selectedTab = savedInstanceState?.getInt("selected_tab")
-            ?.takeIf { it in listOf(R.id.tabHome, R.id.tabEmotion, R.id.tabReply, R.id.tabAbout) }
+            ?.takeIf { it in listOf(R.id.tabHome, R.id.tabEmotion, R.id.tabReply, R.id.tabArchive, R.id.tabAbout) }
             ?: if (intent.getBooleanExtra("reply_tab", false)) R.id.tabReply else R.id.tabHome
         binding.navigation.selectedItemId = selectedTab
         binding.entryAnalysis.setOnClickListener { binding.navigation.selectedItemId = R.id.tabEmotion }
         binding.entryReply.setOnClickListener { binding.navigation.selectedItemId = R.id.tabReply }
+        binding.entryArchive.setOnClickListener { binding.navigation.selectedItemId = R.id.tabArchive }
         binding.entryDisplay.setOnClickListener {
             binding.navigation.selectedItemId = R.id.tabAbout
             scrollTo(binding.showIntent)
@@ -185,7 +187,9 @@ class MainActivity : AppCompatActivity() {
         SettingsProvider.publish(this)
         roleManagerUi = dev.jev.wechatmood.ui.ReplyRoleManagerUi(this, binding.roleManager, uiScope, ::scrollTo)
         voiceProfileUi = dev.jev.wechatmood.ui.VoiceProfileUi(this, binding.voiceProfile, uiScope, ::scrollTo)
-        if (currentPage == R.id.tabReply) { roleManagerUi?.onShown(); voiceProfileUi?.onShown() }
+        archiveContactsUi = dev.jev.wechatmood.ui.ArchiveContactsUi(this, binding.archiveContacts, uiScope)
+        if (currentPage == R.id.tabReply) roleManagerUi?.onShown()
+        if (currentPage == R.id.tabArchive) { archiveContactsUi?.onShown(); voiceProfileUi?.onShown() }
         intentSettingsUi = dev.jev.wechatmood.ui.IntentSettingsUi(this, binding.intentSettings,
             binding.analysisModelSettings, uiScope, ::openHelp,
             { openModels(R.id.modelAnalysis) })
@@ -385,7 +389,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
-        if (currentPage == R.id.tabReply) { roleManagerUi?.onShown(); voiceProfileUi?.onShown() }
+        if (currentPage == R.id.tabReply) roleManagerUi?.onShown()
+        if (currentPage == R.id.tabArchive) { archiveContactsUi?.onShown(); voiceProfileUi?.onShown() }
     }
 
     override fun onStart() {
@@ -450,10 +455,12 @@ class MainActivity : AppCompatActivity() {
         val fullScreen = id == R.id.modelsPanel || id == R.id.usageStats
         backToHome.isEnabled = id != R.id.tabHome
         if (id == R.id.tabEmotion) intentSettingsUi?.onShown()
-        if (id == R.id.tabReply) { roleManagerUi?.onShown(); voiceProfileUi?.onShown() }
+        if (id == R.id.tabReply) roleManagerUi?.onShown()
+        if (id == R.id.tabArchive) { archiveContactsUi?.onShown(); voiceProfileUi?.onShown() }
         binding.homePanel.visibility = if (id == R.id.tabHome) View.VISIBLE else View.GONE
         binding.emotionPanel.visibility = if (id == R.id.tabEmotion) View.VISIBLE else View.GONE
         binding.replyPanel.visibility = if (id == R.id.tabReply) View.VISIBLE else View.GONE
+        binding.archivePanel.visibility = if (id == R.id.tabArchive) View.VISIBLE else View.GONE
         if (id == R.id.tabReply) renderWeather()
         binding.modelsPanel.visibility = if (id == R.id.modelsPanel) View.VISIBLE else View.GONE
         binding.usageStats.root.visibility = if (id == R.id.usageStats) View.VISIBLE else View.GONE
