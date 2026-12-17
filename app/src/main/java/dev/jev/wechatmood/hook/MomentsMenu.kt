@@ -43,6 +43,34 @@ internal object MomentsMenu {
     private const val LIKE_LABEL_ID = 0x7f0a031f
     private const val COMMENT_LABEL_ID = 0x7f0a02f9
     private const val IMPROVE_UTIL_CLASS = "com.tencent.mm.plugin.sns.ui.improve.util.ImproveInteractionUtil"
+    private const val IMPROVE_OBFUSCATED_UTIL_CLASS = "mk4.w"
+    internal const val IMPROVE_POPUP_FIELD_NAME = "d"
+    internal const val WINDOW_MANAGER_GLOBAL_CLASS = "android.view.WindowManagerGlobal"
+    internal const val WINDOW_MANAGER_GLOBAL_VIEWS_FIELD = "mViews"
+    internal val IMPROVE_POPUP_CLASS_CANDIDATES = listOf(IMPROVE_UTIL_CLASS, IMPROVE_OBFUSCATED_UTIL_CLASS)
+    internal val IMPROVE_PANEL_RESOLUTION_SOURCES = listOf("utilityField", "windowManagerGlobal")
+    internal val IMPROVE_PANEL_MARKER_IDS = listOf(MENU_ROOT_ID, LIKE_LABEL_ID, COMMENT_LABEL_ID)
+
+    private enum class ImprovePanelSource(val logName: String) {
+        UTILITY_FIELD("utilityField"),
+        WINDOW_MANAGER_GLOBAL("windowManagerGlobal"),
+    }
+
+    private data class ImprovePanel(
+        val popup: PopupWindow?,
+        val root: ViewGroup,
+        val source: ImprovePanelSource,
+    )
+
+    private data class ImprovePanelLookup(
+        val panel: ImprovePanel?,
+        val failure: String,
+    )
+
+    private data class WindowManagerPanelLookup(
+        val root: ViewGroup?,
+        val failure: String,
+    )
 
     @Volatile private var improvePopupField: Field? = null
 
@@ -104,26 +132,56 @@ internal object MomentsMenu {
     internal fun improvePopupClosesCurrent(isShowing: Boolean): Boolean = isShowing
 
     private fun resolveImprovePopupField(bridge: DexKitBridge, loader: ClassLoader) {
+        if (improvePopupField != null) return
+        val classes = buildList {
+            runCatching {
+                bridge.findClass {
+                    matcher { usingStrings(*IMPROVE_POPUP_UTILITY_LOCATE_STRINGS.toTypedArray()) }
+                }.mapNotNull { data -> runCatching { data.getInstance(loader) }.getOrNull() }
+            }.onFailure {
+                MoodLog.w("MOMENTS_POPUP_DEXKIT_LOOKUP_FAILED ${it.javaClass.simpleName}")
+            }.getOrDefault(emptyList()).forEach { add(it) }
+            IMPROVE_POPUP_CLASS_CANDIDATES.forEach { name ->
+                runCatching { Class.forName(name, false, loader) }
+                    .onSuccess { add(it) }
+            }
+        }.distinctBy { it.name }
+        val utilityAndField = classes.asSequence()
+            .filter { it.name in IMPROVE_POPUP_CLASS_CANDIDATES }
+            .mapNotNull { type ->
+                val declaredFields = generateSequence(type) { it.superclass }
+                    .flatMap { it.declaredFields.asSequence() }.toList()
+                val field = declaredFields.firstOrNull {
+                    it.name == IMPROVE_POPUP_FIELD_NAME &&
+                        Modifier.isStatic(it.modifiers) && PopupWindow::class.java.isAssignableFrom(it.type)
+                } ?: declaredFields.firstOrNull {
+                    Modifier.isStatic(it.modifiers) && PopupWindow::class.java.isAssignableFrom(it.type)
+                }
+                field?.let { type to it }
+            }
+            .firstOrNull()
+        if (utilityAndField == null) {
+            val classNames = classes.filter { it.name in IMPROVE_POPUP_CLASS_CANDIDATES }
+                .joinToString(",") { it.name }
+            MoodLog.w(
+                if (classNames.isBlank()) {
+                    "MOMENTS_POPUP_CLASS_UNRESOLVED candidates=${IMPROVE_POPUP_CLASS_CANDIDATES.joinToString(",")} " +
+                        "fallback=WindowManagerGlobal"
+                } else {
+                    "MOMENTS_POPUP_FIELD_UNRESOLVED class=$classNames type=PopupWindow " +
+                        "fallback=WindowManagerGlobal"
+                },
+            )
+            return
+        }
+        val (utilityClass, field) = utilityAndField
         runCatching {
-            val utilityClass = bridge.findClass {
-                matcher { usingStrings(*IMPROVE_POPUP_UTILITY_LOCATE_STRINGS.toTypedArray()) }
-            }.mapNotNull { data -> runCatching { data.getInstance(loader) }.getOrNull() }
-                .firstOrNull { type -> type.name == IMPROVE_UTIL_CLASS }
-            if (utilityClass == null) {
-                MoodLog.w("MOMENTS_POPUP_CLASS_UNRESOLVED ImproveInteractionUtil 未定位")
-                return
-            }
-            val field = generateSequence(utilityClass) { it.superclass }
-                .flatMap { it.declaredFields.asSequence() }
-                .firstOrNull { Modifier.isStatic(it.modifiers) && PopupWindow::class.java.isAssignableFrom(it.type) }
-            if (field == null) {
-                MoodLog.w("MOMENTS_POPUP_FIELD_UNRESOLVED class=${utilityClass.name} type=PopupWindow")
-                return
-            }
             field.isAccessible = true
             improvePopupField = field
-            MoodLog.i("MOMENTS_POPUP_FIELD_READY class=${utilityClass.name} field=${field.name}")
-        }.onFailure { MoodLog.w("MOMENTS_POPUP_FIELD_LOCATE_FAILED ${it.javaClass.simpleName}") }
+            MoodLog.i("MOMENTS_POPUP_FIELD_READY source=classLoader class=${utilityClass.name} field=${field.name}")
+        }.onFailure {
+            MoodLog.w("MOMENTS_POPUP_FIELD_LOCATE_FAILED class=${utilityClass.name} ${it.javaClass.simpleName}")
+        }
     }
 
     fun install(points: List<HookPoint>) {
@@ -145,7 +203,12 @@ internal object MomentsMenu {
                                 return
                             }
                             val currentPopup = popupWindow(param.thisObject, point.kind)
-                            val isShowing = runCatching { currentPopup?.isShowing == true }.getOrDefault(false)
+                            val currentPanel = if (point.kind == HookKind.IMPROVE) {
+                                lookupImprovePanel(anchor).panel
+                            } else null
+                            val isShowing = runCatching {
+                                currentPopup?.isShowing == true || currentPanel?.root?.isShown == true
+                            }.getOrDefault(false)
                             if (point.kind == HookKind.IMPROVE && improvePopupClosesCurrent(isShowing)) {
                                 param.setObjectExtra(CLOSE_EXTRA, true)
                                 MoodLog.i("MOMENTS_IMPROVE_DISMISS_REQUEST popupShowing=true anchor=${anchor.javaClass.name}")
@@ -203,17 +266,26 @@ internal object MomentsMenu {
                                 MoodLog.w("MOMENTS_AFTER_TARGET_MISSING kind=${point.kind} 原生赞/评论保持不变")
                                 return
                             }
-                            val popup = if (point.kind == HookKind.IMPROVE) popupWindow(param.thisObject, point.kind) else null
-                            if (point.kind == HookKind.IMPROVE && popup == null) {
-                                MoodLog.w("MOMENTS_PANEL_UNRESOLVED kind=${point.kind} PopupWindow 未识别，保留微信原生行为")
+                            val panelLookup = if (point.kind == HookKind.IMPROVE) {
+                                lookupImprovePanel(bound.anchor)
+                            } else null
+                            val panel = panelLookup?.panel
+                            if (point.kind == HookKind.IMPROVE && panel == null) {
+                                MoodLog.w(
+                                    "MOMENTS_PANEL_UNRESOLVED kind=${point.kind} " +
+                                        "sources=${IMPROVE_PANEL_RESOLUTION_SOURCES.joinToString(",")} " +
+                                        "reason=${panelLookup?.failure ?: "notRequested"}，保留微信原生行为",
+                                )
                                 return
                             }
-                            if (point.kind == HookKind.IMPROVE && !runCatching { popup?.isShowing == true }.getOrDefault(false)) {
-                                MoodLog.w("MOMENTS_POPUP_NOT_SHOWING ImproveInteractionClick 返回后静态 PopupWindow 未显示")
-                                return
+                            if (point.kind == HookKind.IMPROVE) {
+                                MoodLog.i(
+                                    "MOMENTS_PANEL_RESOLVED kind=${point.kind} " +
+                                        "source=${panel?.source?.logName} popup=${panel?.popup != null}",
+                                )
                             }
                             val content = if (point.kind == HookKind.IMPROVE) {
-                                runCatching { popup?.contentView as? ViewGroup }.getOrNull()
+                                panel?.root
                             } else commentPopup(param.thisObject)
                             if (content == null) {
                                 MoodLog.w("MOMENTS_POPUP_CONTENT_UNRESOLVED kind=${point.kind} nativePopupOrContent=null")
@@ -239,8 +311,10 @@ internal object MomentsMenu {
                                 return
                             }
                             if (point.kind == HookKind.IMPROVE) {
-                                runCatching { resizeImprovePopup(requireNotNull(popup), bound.anchor, menu) }.onFailure {
-                                    MoodLog.w("MOMENTS_POPUP_RESIZE_FAILED ${it.javaClass.simpleName}")
+                                runCatching {
+                                    resizeImprovePanel(requireNotNull(panel), bound.anchor, menu)
+                                }.onFailure {
+                                    MoodLog.w("MOMENTS_POPUP_RESIZE_FAILED source=${panel?.source?.logName} ${it.javaClass.simpleName}")
                                 }
                             }
                             MoodLog.i("MOMENTS_ACTIONS_ATTACHED kind=${point.kind} snsId=${bound.post.snsId} nativeActions=2 extensionActions=${MOMENTS_ACTION_OPTIONS.size}")
@@ -256,21 +330,25 @@ internal object MomentsMenu {
     }
 
     private fun clearCurrentCard(listener: Any, kind: HookKind) {
-        val popup = popupWindow(listener, kind)
-        val content = if (kind == HookKind.IMPROVE) {
-            runCatching { popup?.contentView as? ViewGroup }.getOrNull()
-        } else commentPopup(listener)
+        val panelLookup = if (kind == HookKind.IMPROVE) lookupImprovePanel() else null
+        val panel = panelLookup?.panel
+        val popup = panel?.popup ?: popupWindow(listener, kind)
+        val content = if (kind == HookKind.IMPROVE) panel?.root else commentPopup(listener)
         val menu = content?.let(::nativeMenuRoot)
         val card = menu?.let { attached[it] }
         if (menu == null || card == null) {
-            MoodLog.i("MOMENTS_DISMISS_CLEANUP_EMPTY kind=$kind popupResolved=${popup != null} rootResolved=${menu != null}")
+            MoodLog.i(
+                "MOMENTS_DISMISS_CLEANUP_EMPTY kind=$kind popupResolved=${popup != null} " +
+                    "rootResolved=${menu != null} source=${panel?.source?.logName ?: "none"} " +
+                    "reason=${panelLookup?.failure ?: "notRequested"}",
+            )
             return
         }
         card.dismiss()
         MoodLog.i("MOMENTS_DISMISS_CLEANUP_DONE kind=$kind snsId=${card.postId} nativeActionsPreserved=true")
     }
 
-    private fun resizeImprovePopup(popup: PopupWindow, anchor: View, menu: ViewGroup) {
+    private fun resizeImprovePanel(panel: ImprovePanel, anchor: View, menu: ViewGroup) {
         val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         menu.measure(unspecified, unspecified)
         val density = menu.resources.displayMetrics.density
@@ -278,14 +356,99 @@ internal object MomentsMenu {
         val anchorHeight = anchor.height
         val xOffset = -menu.measuredWidth - (4 * density).toInt()
         val yOffset = -(popupHeight + anchorHeight) / 2
-        popup.update(anchor, xOffset, yOffset, ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT)
-        MoodLog.i("MOMENTS_POPUP_RESIZED width=${menu.measuredWidth} height=$popupHeight anchorHeight=$anchorHeight")
+        val popup = panel.popup
+        menu.requestLayout()
+        panel.root.requestLayout()
+        if (popup != null) {
+            popup.update(anchor, xOffset, yOffset, ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT)
+            MoodLog.i(
+                "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=${menu.measuredWidth} " +
+                    "height=$popupHeight anchorHeight=$anchorHeight popup=true",
+            )
+        } else {
+            panel.root.invalidate()
+            MoodLog.i(
+                "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=${menu.measuredWidth} " +
+                    "height=$popupHeight anchorHeight=$anchorHeight popup=false requestLayout=true",
+            )
+        }
     }
 
     fun onDismiss(menu: ViewGroup, card: MomentsActionCard) {
         if (attached[menu] === card) attached.remove(menu)
     }
+
+    private fun lookupImprovePanel(anchor: View? = null): ImprovePanelLookup {
+        val failures = mutableListOf<String>()
+        val popup = readImprovePopupWindow()
+        if (popup == null) {
+            failures += "utilityField=empty"
+        } else {
+            val showing = runCatching { popup.isShowing }.getOrDefault(false)
+            val content = runCatching { popup.contentView as? ViewGroup }.getOrNull()
+            if (showing && content != null) {
+                if (nativeMenuRoot(content) != null) {
+                    return ImprovePanelLookup(ImprovePanel(popup, content, ImprovePanelSource.UTILITY_FIELD), "")
+                }
+                failures += "utilityField=nativeMarkersMissing"
+            } else {
+                failures += when {
+                    !showing -> "utilityField=popupNotShowing"
+                    content == null -> "utilityField=contentNotViewGroup"
+                    else -> "utilityField=unresolved"
+                }
+            }
+        }
+
+        val windowLookup = findWindowManagerPanel(anchor)
+        windowLookup.root?.let {
+            return ImprovePanelLookup(
+                ImprovePanel(popup?.takeIf { candidate -> runCatching { candidate.isShowing }.getOrDefault(false) },
+                    it, ImprovePanelSource.WINDOW_MANAGER_GLOBAL),
+                "",
+            )
+        }
+        failures += "windowManagerGlobal=${windowLookup.failure}"
+        return ImprovePanelLookup(null, failures.joinToString(";"))
+    }
+
+    private fun findWindowManagerPanel(anchor: View?): WindowManagerPanelLookup {
+        val roots = runCatching {
+            val type = Class.forName(WINDOW_MANAGER_GLOBAL_CLASS)
+            val instance = type.getDeclaredMethod("getInstance").apply { isAccessible = true }.invoke(null)
+            val viewsField = generateSequence(type) { it.superclass }
+                .flatMap { it.declaredFields.asSequence() }
+                .firstOrNull { it.name == WINDOW_MANAGER_GLOBAL_VIEWS_FIELD }
+                ?: throw NoSuchFieldException(WINDOW_MANAGER_GLOBAL_VIEWS_FIELD)
+            viewsField.isAccessible = true
+            val values = viewsField.get(instance) as? Iterable<*>
+                ?: throw IllegalStateException("$WINDOW_MANAGER_GLOBAL_VIEWS_FIELD is not Iterable")
+            values.mapNotNull { it as? View }
+        }.getOrElse {
+            return WindowManagerPanelLookup(null, "reflection=${it.javaClass.simpleName}")
+        }
+        if (roots.isEmpty()) return WindowManagerPanelLookup(null, "mViewsEmpty")
+
+        val candidates = roots.asReversed().mapNotNull { value ->
+            val root = value as? ViewGroup ?: return@mapNotNull null
+            if (!runCatching { root.isShown }.getOrDefault(false)) return@mapNotNull null
+            runCatching { nativeMenuRoot(root) }.getOrNull()?.let { root }
+        }
+        if (candidates.isEmpty()) return WindowManagerPanelLookup(null, "noVisibleNativeMenuRoot")
+
+        val anchorActivity = runCatching { anchor?.context?.activityOrNull() }.getOrNull()
+        val selected = anchorActivity?.let { expected ->
+            candidates.firstOrNull { candidate ->
+                runCatching { candidate.context.activityOrNull() === expected }.getOrDefault(false)
+            }
+        } ?: candidates.first()
+        return WindowManagerPanelLookup(selected, "")
+    }
+
+    private fun readImprovePopupWindow(): PopupWindow? = runCatching {
+        improvePopupField?.get(null) as? PopupWindow
+    }.getOrNull()
 
     private fun commentPopup(listener: Any): ViewGroup? = runCatching {
         fields(listener.javaClass).firstOrNull {
@@ -295,7 +458,7 @@ internal object MomentsMenu {
 
     private fun popupWindow(listener: Any, kind: HookKind): PopupWindow? = when (kind) {
         HookKind.LEGACY -> null
-        HookKind.IMPROVE -> runCatching { improvePopupField?.get(null) as? PopupWindow }.getOrNull()
+        HookKind.IMPROVE -> readImprovePopupWindow()
     }
 
     private fun improveSnsInfo(click: Any): Any? {
