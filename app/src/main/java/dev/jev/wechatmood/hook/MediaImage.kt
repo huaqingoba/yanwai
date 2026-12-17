@@ -77,7 +77,9 @@ internal object MediaImage {
             val description = view.contentDescription?.toString().orEmpty()
             val label = "$resource $description ${view.javaClass.simpleName}"
             if (MomentsImageCandidatePolicy.isExcluded(label)) return
-            val customMedia = listOf("QImageView", "QFadeImageView", "QPictureView", "WeImageView")
+            val customMedia = listOf(
+                "QImageView", "QFadeImageView", "QPictureView", "TagImageView", "MaskImageView", "WeImageView",
+            )
                 .any(view.javaClass.name::contains)
             val imageLike = view is ImageView || customMedia
             if (imageLike && view.width > 0 && view.height > 0 &&

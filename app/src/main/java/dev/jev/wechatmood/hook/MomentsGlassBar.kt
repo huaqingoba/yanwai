@@ -29,6 +29,8 @@ internal class MomentsGlassBar(context: Context, private val backdropRoot: View)
     private var captureFailed = false
     private var observer: ViewTreeObserver? = null
     private var entranceAnimator: ValueAnimator? = null
+    private var entranceTargetHeight = 0
+    private var entranceGeneration = 0
     private val radius get() = 10f * resources.displayMetrics.density
 
     private val captureListener = ViewTreeObserver.OnPreDrawListener {
@@ -50,8 +52,10 @@ internal class MomentsGlassBar(context: Context, private val backdropRoot: View)
     }
 
     override fun onDetachedFromWindow() {
-        entranceAnimator?.cancel()
+        entranceGeneration++
+        entranceAnimator?.let { runCatching { it.cancel() } }
         entranceAnimator = null
+        if (entranceTargetHeight > 0) applyFinalEntranceState(entranceTargetHeight)
         observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(captureListener)
         observer = null
         backdrop?.takeUnless { it.isRecycled }?.recycle()
@@ -60,28 +64,105 @@ internal class MomentsGlassBar(context: Context, private val backdropRoot: View)
         super.onDetachedFromWindow()
     }
 
-    /** Animate only this extension row; the native first row and its glass treatment stay untouched. */
+    /**
+     * Reserve the complete row before doing an optional alpha entrance. A popup measurement must never
+     * observe the extension at height zero, and a missed attach/post callback must leave it usable.
+     */
     fun animateEntrance(targetHeight: Int) {
         if (targetHeight <= 0) return
-        entranceAnimator?.cancel()
-        alpha = 0f
-        layoutParams = layoutParams.apply { height = 0 }
-        requestLayout()
-        post {
-            if (parent == null || !isAttachedToWindow) return@post
-            entranceAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = MomentsGlassBarMotion.DURATION_MS
-                interpolator = DecelerateInterpolator()
-                addUpdateListener { animator ->
-                    val progress = animator.animatedValue as Float
-                    layoutParams = layoutParams.apply {
-                        height = MomentsGlassBarMotion.heightAt(0, targetHeight, progress)
+        val generation = ++entranceGeneration
+        entranceAnimator?.let { runCatching { it.cancel() } }
+        entranceAnimator = null
+        entranceTargetHeight = targetHeight
+        applyFinalEntranceState(targetHeight)
+        if (!isAttachedToWindow || parent == null) return
+        postOnAnimation {
+            if (generation != entranceGeneration) return@postOnAnimation
+            if (parent == null || !isAttachedToWindow) {
+                applyFinalEntranceState(targetHeight)
+                return@postOnAnimation
+            }
+            // Keep the measured height fixed; only the optional decoration is animated.
+            val animator = runCatching {
+                alpha = 0f
+                ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = MomentsGlassBarMotion.DURATION_MS
+                    interpolator = DecelerateInterpolator()
+                    addUpdateListener { frame ->
+                        runCatching {
+                            ensureEntranceHeight(targetHeight)
+                            alpha = frame.animatedValue as Float
+                        }.onFailure { error ->
+                            MoodLog.w("MOMENTS_GLASS_ENTRANCE_FRAME_FAILED ${error.javaClass.simpleName}")
+                            if (generation == entranceGeneration && entranceAnimator === frame) {
+                                entranceAnimator = null
+                                runCatching { frame.cancel() }
+                                applyFinalEntranceState(targetHeight)
+                            }
+                        }
                     }
-                    alpha = progress
                 }
-                start()
+            }.onFailure { error ->
+                MoodLog.w("MOMENTS_GLASS_ENTRANCE_CREATE_FAILED ${error.javaClass.simpleName}")
+                applyFinalEntranceState(targetHeight)
+            }.getOrNull() ?: return@postOnAnimation
+            runCatching {
+                animator.addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (generation == entranceGeneration && entranceAnimator === animator) {
+                            entranceAnimator = null
+                            applyFinalEntranceState(targetHeight)
+                        }
+                    }
+                })
+                entranceAnimator = animator
+                animator.start()
+                // If the platform drops an animation callback, force the complete row back into view.
+                postDelayed({
+                    if (generation == entranceGeneration && entranceAnimator === animator) {
+                        entranceAnimator = null
+                        runCatching { animator.cancel() }
+                        applyFinalEntranceState(targetHeight)
+                    }
+                }, MomentsGlassBarMotion.DURATION_MS + ENTRANCE_WATCHDOG_GRACE_MS)
+            }.onFailure { error ->
+                MoodLog.w("MOMENTS_GLASS_ENTRANCE_START_FAILED ${error.javaClass.simpleName}")
+                if (generation == entranceGeneration) {
+                    if (entranceAnimator === animator) entranceAnimator = null
+                    runCatching { animator.cancel() }
+                    applyFinalEntranceState(targetHeight)
+                }
             }
         }
+    }
+
+    /** Reused popup rows skip the entrance animation but must still recover from any partial state. */
+    fun ensureVisible(targetHeight: Int) {
+        if (targetHeight <= 0) return
+        entranceGeneration++
+        entranceAnimator?.let { runCatching { it.cancel() } }
+        entranceAnimator = null
+        entranceTargetHeight = targetHeight
+        applyFinalEntranceState(targetHeight)
+    }
+
+    private fun ensureEntranceHeight(targetHeight: Int) {
+        val params = layoutParams ?: return
+        if (params.height != targetHeight) {
+            params.height = targetHeight
+            layoutParams = params
+            requestLayout()
+        }
+    }
+
+    private fun applyFinalEntranceState(targetHeight: Int) {
+        ensureEntranceHeight(targetHeight)
+        visibility = View.VISIBLE
+        alpha = 1f
+    }
+
+    private companion object {
+        const val ENTRANCE_WATCHDOG_GRACE_MS = 250L
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

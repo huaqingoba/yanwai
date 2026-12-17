@@ -84,6 +84,8 @@ class MomentsContextTest {
         assertFalse(MomentsImageCandidatePolicy.accepts("EmojiImageView", "", "", 120f, 120f))
         assertFalse(MomentsImageCandidatePolicy.accepts("android.widget.ImageView", "small_icon", "", 24f, 24f))
         assertTrue(MomentsImageCandidatePolicy.accepts("com.tencent.mm.ui.QImageView", "", "", 140f, 110f))
+        assertTrue(MomentsImageCandidatePolicy.accepts("MaskImageView", "jc5", "图片第1张共3张", 120.6f, 120.6f))
+        assertFalse(MomentsImageCandidatePolicy.accepts("ImageView", "r2", "", 36.3f, 22.6f))
         assertTrue(MomentsImageCandidatePolicy.accepts("android.widget.ImageView", "sns_photo", "", 140f, 110f))
     }
 

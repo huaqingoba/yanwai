@@ -69,6 +69,18 @@ class MomentsMenuPresentationTest {
         assertFalse(source.contains("allImages ="))
     }
 
+    @Test fun glassBarReservesItsSecondRowAndRecoversWhenAReuseOrAttachCallbackIsMissed() {
+        val glass = File("src/main/java/dev/jev/wechatmood/hook/MomentsGlassBar.kt").readText()
+        val entrance = glass.substringAfter("fun animateEntrance(targetHeight: Int)")
+            .substringBefore("override fun onSizeChanged")
+        assertTrue(entrance.contains("applyFinalEntranceState(targetHeight)"))
+        assertTrue(entrance.contains("postOnAnimation"))
+        assertTrue(entrance.contains("postDelayed"))
+        assertTrue(entrance.contains("ENTRANCE_WATCHDOG_GRACE_MS"))
+        assertFalse(entrance.contains("height = 0"))
+        assertTrue(source.contains("existing.ensureVisible(height)"))
+    }
+
     @Test fun theRangeDialogScrollsAndDoesNotOwnOrDimThePopupWindow() {
         assertTrue(source.contains("maxDialogHeight = (activity.resources.displayMetrics.heightPixels * 0.58f).toInt()"))
         assertTrue(source.contains("View.MeasureSpec.AT_MOST"))

@@ -47,7 +47,9 @@ internal object MomentsImageCandidatePolicy {
     fun accepts(className: String, resourceName: String, description: String, widthDp: Float, heightDp: Float): Boolean {
         val label = "$className $resourceName $description".lowercase()
         if (isExcluded(label) || widthDp < 72f || heightDp < 72f) return false
-        val knownWeChatImage = listOf("qimageview", "qfadeimageview", "qpictureview", "weimageview")
+        val knownWeChatImage = listOf(
+            "qimageview", "qfadeimageview", "qpictureview", "tagimageview", "maskimageview", "weimageview",
+        )
             .any(label::contains)
         return knownWeChatImage || explicitMedia.any(label::contains) ||
             (className.endsWith("ImageView") && minOf(widthDp, heightDp) >= 96f)

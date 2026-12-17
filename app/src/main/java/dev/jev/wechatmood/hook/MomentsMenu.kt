@@ -1298,7 +1298,7 @@ internal class MomentsActionCard(
     private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val extensionHost = findExtensionHost(menuRoot, popupRoot)
-    private var extensionRow: LinearLayout? = null
+    private var extensionRow: MomentsGlassBar? = null
     private var replyJob: Job? = null
     private var dismissed = false
     private var identity = ReplyIdentitySetting()
@@ -1332,6 +1332,7 @@ internal class MomentsActionCard(
         extensionRow?.let { existing ->
             if (existing.parent === extensionHost) {
                 existing.setTextColorForButtons(textColor)
+                existing.ensureVisible(height)
                 positionExtension()
                 return
             }
