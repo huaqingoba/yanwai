@@ -32,4 +32,14 @@ class AnalysisStateTest {
         assertEquals("image_url", content.getJSONObject(1).getString("type"))
         assertEquals("旅行照片", AnalysisState.build(input.copy(imageDataUri = null)).getString("message"))
     }
+
+    @Test fun selectedMultipleImagesAreSentAsSeparateImagePartsAndScopeIsDisclosed() {
+        val input = AnalysisInput("图文", "moments:1", imageKey = "sns:1:image", imageAccompaniesText = true,
+            imageDataUris = listOf("data:image/jpeg;base64,AA==", "data:image/jpeg;base64,BB=="),
+            imageExpectedCount = 2, analysisScope = "文字 + 全部图片")
+        val content = AnalysisState.llmContent(input) as org.json.JSONArray
+        assertEquals(3, content.length())
+        assertEquals("文字 + 全部图片", org.json.JSONObject(content.getJSONObject(0).getString("text")).getString("analysis_scope"))
+        assertEquals("data:image/jpeg;base64,BB==", content.getJSONObject(2).getJSONObject("image_url").getString("url"))
+    }
 }

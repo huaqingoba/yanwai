@@ -112,6 +112,11 @@ object ReplyDatabaseHistory {
 
     fun replyAccount(page: ReplyContext): String? = verifiedDatabase(page)?.first
 
+    /** Current logged-in database scope for external (Moments) context. No chat rows are read. */
+    fun latestKnownAccount(): String? = synchronized(this) {
+        handles.mapNotNull { reference -> reference.get()?.let { db -> runCatching { scope(db) }.getOrNull() } }
+    }.distinct().singleOrNull()
+
     /** Keep the verified account handle and ID upper bound together for one in-chat search session. */
     internal fun conversationSearchReader(page: ReplyContext): ConversationSearchReader? {
         val anchor = page.historyAnchor?.takeIf { it.id > 0 && it.time > 0 } ?: return null

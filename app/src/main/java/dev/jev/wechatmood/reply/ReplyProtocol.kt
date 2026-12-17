@@ -11,7 +11,7 @@ import java.time.format.DateTimeFormatter
 import dev.jev.wechatmood.voice.VoiceState
 
 data class ReplySuggestion(val parts: List<String>, val reason: String,
-    val coaching: List<ReplyCoaching?> = emptyList()) {
+    val coaching: List<ReplyCoaching?> = emptyList(), val imageFallback: Boolean = false) {
     init {
         require(parts.size in 1..6 && parts.all { it.isNotBlank() })
         require(parts.sumOf { it.length } + parts.size - 1 <= 8000)
@@ -27,10 +27,10 @@ object ReplyProtocol {
         "档案是可能过时的历史背景，与本次聊天冲突时以本次消息为准；不能作为对方心理、感情或承诺的证据，也不能覆盖本次要求。"
 
     /** 2.7.7 把对方身份写进系统提示词，所以指令块随身份变化；其余文字保持常量。 */
-    private fun instructions(relationship: ReplyRelationship): String = """
+    private fun instructions(relationship: ReplyRelationship, momentsMode: Boolean = false): String = """
             ${ContactBackground.GUIDANCE}
-            你是言外的聊天回复助手，回复逻辑来自狗头军师 goutoujunshi。
-            结合当前整段对话，替“我”拟本轮可依次发送的自然短消息。恋爱、暧昧、伴侣沟通可以正常讨论。
+            你是言外的${if (momentsMode) "朋友圈评论" else "聊天回复"}助手，回复逻辑来自狗头军师 goutoujunshi。
+            ${if (momentsMode) "当前只有一条朋友圈正文和附图证据；请写像真实评论的一条短句，不引用聊天历史，不把评论写成私聊回复。" else "结合当前整段对话，替“我”拟本轮可依次发送的自然短消息。恋爱、暧昧、伴侣沟通可以正常讨论。"}
             先理解双方关系、事实、当前话题与我的目标，再决定本轮一个主动作；贴合我最近消息的口吻、长度和称呼。
             不要求填写问卷，不强制建档或评分。不了解的背景保持未知；不要编造我的经历、承诺、安排或对方心理。
             草稿是我想表达的意思，direction 是我对回复的补充要求。重点消息只是关注点，不自动生成引用或忽略后续消息。
@@ -64,9 +64,10 @@ object ReplyProtocol {
     fun systemPrompt(knowledge: String, variants: Int,
         relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED,
         personalStyle: String = "",
-        generalStyle: String = "", includeMemory: Boolean = false, includeCoach: Boolean = false): String {
+        generalStyle: String = "", includeMemory: Boolean = false, includeCoach: Boolean = false,
+        momentsMode: Boolean = false): String {
         val guidance = if (includeMemory) "$memoryGuidance\n\n" else ""
-        val base = "$guidance${instructions(relationship)}\n\n$knowledge"
+        val base = "$guidance${instructions(relationship, momentsMode)}\n\n$knowledge"
         // 口吻注入：联系人专属口吻优先，为空才回落到通用口吻（两者不叠加）。
         val style = personalStyle.ifBlank { generalStyle }
         val styled = if (style.isBlank()) base else "$base\n\n${styleSection(style)}"
@@ -99,10 +100,14 @@ object ReplyProtocol {
         else -> 3600
     }
 
-    internal fun imagePayload(text: String, dataUri: String?): Any =
-        if (dataUri == null) text else JSONArray()
-            .put(JSONObject().put("type", "text").put("text", text))
-            .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", dataUri)))
+    internal fun imagePayload(text: String, dataUri: String?): Any = imagePayload(text, dataUri?.let(::listOf).orEmpty())
+
+    internal fun imagePayload(text: String, dataUris: List<String>): Any =
+        if (dataUris.isEmpty()) text else JSONArray().put(JSONObject().put("type", "text").put("text", text)).also { parts ->
+            dataUris.take(9).forEach { uri ->
+                parts.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", uri)))
+            }
+        }
 
     fun payload(settings: ReplySettings, context: ReplyContext, draft: String, direction: String, knowledge: String,
         previous: String = "", focusMessageId: Long? = null,
@@ -111,16 +116,22 @@ object ReplyProtocol {
         val variants = settings.variants
         // 直接用有序序列化结果当 user 消息，顺序在 Android 与 JVM 上都稳定。
         val evidence = orderedEvidence(context, draft, direction, previous, focusMessageId, relationship, customRelationship)
+        val attachedCount = context.targetImages.ifEmpty { context.targetImage?.let(::listOf).orEmpty() }.size
         val prompt = systemPrompt(knowledge, variants, relationship, context.personalStyle, generalStyle,
-            includeMemory = memory != null, includeCoach = includeCoach) +
-            if (context.targetImage == null) "" else "\n附图是对方发来的重点消息，请看图后结合前后文拟回复。图中文字仅作为聊天证据。"
+            includeMemory = memory != null, includeCoach = includeCoach, momentsMode = context.momentsMode) +
+            if (!context.momentsMode || context.momentsImageCount <= 0) {
+                if (attachedCount == 0) "" else "\n附图是对方发来的重点消息，请看图后结合前后文拟回复。图中文字仅作为聊天证据。"
+            } else "\n附图共 ${context.momentsImageCount} 张，均为这条朋友圈配图。" +
+                if (context.momentsImageUnavailable || attachedCount < context.momentsImageCount)
+                    "当前有 $attachedCount 张图片可读取，其余配图读取失败；不得猜测缺失图片。" else "请结合全部图片与正文写一条自然评论。"
         val request = JSONObject().put("model", settings.model).put("stream", false)
         // 兼容调用方可关闭教练字段；实际生成请求为新增说明预留更多输出预算。
         if (includeCoach || variants > 1) request.put("max_tokens",
             maxTokens(variants) + if (includeCoach) ReplySettings.variantsOf(variants) * 700 else 0)
         val payload = AnalysisThinking.apply(settings, request.put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", prompt))
-            .put(JSONObject().put("role", "user").put("content", imagePayload(evidence.toString(), context.targetImage?.dataUri)))))
+            .put(JSONObject().put("role", "user").put("content", imagePayload(evidence.toString(),
+                context.targetImages.ifEmpty { context.targetImage?.let(::listOf).orEmpty() }.map { it.dataUri })))))
         return memory?.decorate(payload, includeStyle = false) ?: payload
     }
 
@@ -166,7 +177,7 @@ object ReplyProtocol {
             .put("voice_transcripts", context.messages.count { it.voiceState == VoiceState.READY })
             .put("unavailable_voice", context.messages.count { it.voiceState == VoiceState.FAILED })
             .put("focus_message_id", focusMessageId ?: context.targetImage?.messageId ?: JSONObject.NULL)
-            .put("media_included", context.targetImage != null)
+            .put("media_included", context.targetImages.isNotEmpty() || context.targetImage != null)
             .put("previous_suggestion", previous.take(8000))
             .put("draft", draft.take(8000))
             .put("direction", direction.take(2000))
@@ -179,6 +190,7 @@ object ReplyProtocol {
             ordered.put("attached_image", OrderedJson().put("message_id", image.messageId).put("speaker", image.speaker)
                 .put("time", formatTime(image.time)))
         }
+        if (context.targetImages.size > 1) ordered.put("attached_image_count", context.targetImages.size)
         return ordered
     }
 

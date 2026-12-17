@@ -17,6 +17,8 @@ import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.analysis.AnalysisRouter
 import dev.jev.wechatmood.core.*
 import dev.jev.wechatmood.reply.*
+import dev.jev.wechatmood.memory.HostMemory
+import dev.jev.wechatmood.memory.HostVoiceStyle
 import kotlinx.coroutines.*
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
@@ -30,7 +32,7 @@ internal object MomentsMenu {
     internal enum class HookKind { LEGACY, IMPROVE }
     internal data class HookPoint(val method: Method, val kind: HookKind)
     internal data class BoundTarget(val activity: Activity, val anchor: View, val row: View,
-        val image: View?, val post: MomentsContext)
+        val image: View?, val images: List<View>, val post: MomentsContext)
     private val attached = Collections.synchronizedMap(WeakHashMap<ViewGroup, MomentsActionCard>())
 
     private const val TARGET_EXTRA = "dev.jev.wechatmood.moments.target"
@@ -522,8 +524,7 @@ internal object MomentsMenu {
             return null
         }
         val index = placement?.second ?: parent.childCount
-        val state = MomentsInlineAnalysisCard(activity, target.post.snsId, target.post.author,
-            target.post.text, bodyView)
+        val state = MomentsInlineAnalysisCard(activity, target, bodyView)
         val params = inlineLayoutParams(parent, bodyView, fallback, activity)
         return runCatching {
             parent.addView(state.root, index.coerceIn(0, parent.childCount), params)
@@ -611,14 +612,24 @@ internal object MomentsMenu {
         val body = readString(timeline, "ContentDesc").orEmpty().trim()
         val author = name.ifBlank { visibleAuthor(anchor, authorId, body) }.ifBlank { authorId.ifBlank { "朋友圈作者" } }
         val row = rowFor(anchor)
-        val image = MediaImage.imageViewIn(row, wholeRow = true)
-            ?: anchor.takeIf { it is android.widget.ImageView }
+        val candidates = MediaImage.imageViewsIn(row, wholeRow = true)
+        val anchorImage = anchor.takeIf { it is android.widget.ImageView || MediaImage.drawableOf(it) != null }
+        val images = (candidates + listOfNotNull(anchorImage)).distinctBy { System.identityHashCode(it) }.take(9)
+        val image = images.firstOrNull()
         val type = (invokeNoArg(snsInfo, "getTypeFlag") as? Number)?.toInt()
-        val hasPhoto = image != null || type == 2
+        val hasPhoto = images.isNotEmpty() || image != null || type == 2
         val time = ((invokeNoArg(snsInfo, "getCreateTime") as? Number)?.toLong() ?: 0L) * 1000L
         val comments = visibleComments(row, author, body)
-        val post = MomentsContext(snsId, author, body, comments, time, hasPhoto)
-        return BoundTarget(activity, anchor, row, image, post)
+        MoodLog.i("MOMENTS_IMAGE_DETECT snsId=$snsId hasPhoto=$hasPhoto candidates=${images.size} " +
+            "classes=${images.joinToString(",") { view ->
+                val resource = if (view.id == View.NO_ID) "" else runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
+                "${view.javaClass.simpleName}[${view.width}x${view.height},id=$resource,desc=${view.contentDescription?.toString()?.take(32).orEmpty()},drawable=${MediaImage.drawableOf(view)?.javaClass?.simpleName}]"
+            }}")
+        if (hasPhoto && images.isEmpty()) MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=$snsId index=all reason=no_visible_candidate")
+        val post = MomentsContext(snsId, author, body, comments, time, hasPhoto, authorId,
+            if (hasPhoto && images.isEmpty()) 1 else images.size)
+        if (authorId.isBlank()) MoodLog.w("MOMENTS_PROFILE_BOUND snsId=$snsId author=empty talker=${post.talker} hasProfile=false hasVoiceStyle=false")
+        return BoundTarget(activity, anchor, row, image, images, post)
     }
 
     private fun findSnsInfo(listener: Any, anchor: View): Any? {
@@ -706,86 +717,108 @@ internal object MomentsMenu {
 
 internal class MomentsInlineAnalysisCard(
     activity: Activity,
-    val postId: String,
-    author: String,
-    private val body: String,
+    private val target: MomentsMenu.BoundTarget,
     private val sourceText: TextView?,
 ) {
+    val postId: String get() = target.post.snsId
     private val theme = ReplyTheme(activity)
     val root = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(theme.dp(14), theme.dp(11), theme.dp(14), theme.dp(7))
-        background = theme.shape(theme.card, 12, theme.border)
+        setPadding(0, theme.dp(4), 0, theme.dp(2))
         tag = this@MomentsInlineAnalysisCard
     }
-    private val result = theme.label("", 13f, theme.ink).apply {
-        setLineSpacing(theme.dp(3).toFloat(), 1f)
-        setPadding(0, theme.dp(7), 0, theme.dp(5))
+    private val result = FrostedAnalysisView(activity).apply {
+        textSize = 13f
+        setPadding(theme.dp(12), theme.dp(7), theme.dp(12), theme.dp(7))
+        gravity = Gravity.TOP or Gravity.START
+        setLineSpacing(theme.dp(1).toFloat(), 1f)
         setTextIsSelectable(true)
+        setOnClickListener { requestAnalysis?.invoke() }
+        setOnLongClickListener {
+            remove("longPress")
+            Toast.makeText(activity, "已收起朋友圈分析卡", Toast.LENGTH_SHORT).show()
+            true
+        }
+    }
+    private val scopePicker = theme.action("文字 + 全部图片", quiet = true, onClick = {}).apply {
+        textSize = 12f; minHeight = theme.dp(34); gravity = Gravity.START or Gravity.CENTER_VERTICAL
     }
     private val sourceParent = sourceText?.parent
     private var generation = 0L
     private var analysisJob: Job? = null
     private var removed = false
+    private var lastMood: Mood? = null
+    private var profileBound = false
+    var scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT
+        private set
+    var requestAnalysis: (() -> Unit)? = null
     private val sourceWatcher = object : android.text.TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
         override fun afterTextChanged(s: android.text.Editable?) {
-            if (s?.toString()?.trim()?.contains(body) != true) root.post {
-                if (!isCurrent()) remove("recycled")
-            }
+            if (s?.toString()?.trim()?.contains(target.post.text) != true) root.post { if (!isCurrent()) remove("recycled") }
         }
     }
 
     init {
         sourceText?.addTextChangedListener(sourceWatcher)
-        root.addView(theme.label("朋友圈 · $author", 14f, theme.ink, bold = true),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(result, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(theme.action("完成", quiet = true, onClick = { remove("complete") }).apply {
-            minHeight = theme.dp(38)
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val heading = LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(theme.label("朋友圈 · ${target.post.author}", 13f, theme.ink, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(scopePicker, LinearLayout.LayoutParams(-2, theme.dp(34)))
+        }
+        root.addView(heading, LinearLayout.LayoutParams(-1, -2))
+        root.addView(result, LinearLayout.LayoutParams(-1, -2))
+        if (!target.post.hasPhoto) scopePicker.visibility = View.GONE
+        scopePicker.setOnClickListener { chooseScope(activity) }
     }
 
     fun begin(): Long {
-        analysisJob?.cancel()
-        analysisJob = null
-        generation++
-        result.text = "正在读取朋友圈文字与配图…"
+        analysisJob?.cancel(); analysisJob = null; generation++
+        lastMood = null
+        result.render(AnalysisCardText.content(Mood("不明确", 0.0, 0, "", ""),
+            ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings(), loading = true), AnalysisCardMotion.Change.ENTER)
+        scopePicker.text = scopeLabel()
         return generation
     }
-
-    fun track(token: Long, job: Job) {
-        if (token != generation || !isCurrent()) job.cancel() else analysisJob = job
-    }
-
+    fun track(token: Long, job: Job) { if (token != generation || !isCurrent()) job.cancel() else analysisJob = job }
     fun update(token: Long, value: String): Boolean {
-        if (token != generation) {
-            MoodLog.i("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=superseded")
-            return false
-        }
-        if (!isCurrent()) {
-            MoodLog.i("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=removedOrRecycled")
-            remove("recycled")
-            return false
-        }
-        analysisJob = null
-        result.text = value
+        if (token != generation) { MoodLog.i("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=superseded"); return false }
+        if (!isCurrent()) { MoodLog.i("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=removedOrRecycled"); remove("recycled"); return false }
+        analysisJob = null; result.text = value; return true
+    }
+    fun updateMood(token: Long, mood: Mood): Boolean {
+        if (token != generation || !isCurrent()) return false
+        lastMood = mood
+        result.updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
+            ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
+        result.render(AnalysisCardText.content(mood, ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings()), AnalysisCardMotion.Change.CONTENT)
+        scopePicker.text = scopeLabel()
         return true
     }
-
+    fun setProfileBound(value: Boolean) { profileBound = value; scopePicker.text = scopeLabel() }
+    private fun scopeLabel() = scope.label(target.post.imageCount) + if (profileBound) " · 已结合联系人档案" else ""
+    private fun chooseScope(activity: Activity) {
+        val items = mutableListOf<Pair<String, MomentsAnalysisScope>>()
+        if (target.post.hasPhoto) {
+            items += "仅文字" to MomentsAnalysisScope(text = true, allImages = false)
+            items += "仅图片" to MomentsAnalysisScope(text = false)
+            if (target.images.size > 1) target.images.indices.forEach { i ->
+                items += "文字 + 图${i + 1}" to MomentsAnalysisScope(text = true, imageIndex = i, allImages = false)
+                items += "仅图${i + 1}" to MomentsAnalysisScope(text = false, imageIndex = i, allImages = false)
+            }
+        }
+        if (target.post.hasPhoto) items.add(0, scope.label(target.post.imageCount) to MomentsAnalysisScope.DEFAULT)
+        AppDialog.builder(activity).setTitle("分析范围").setItems(items.map { it.first }.toTypedArray()) { _, index ->
+            scope = items[index].second; requestAnalysis?.invoke()
+        }.setNegativeButton("取消", null).show()
+    }
     fun isCurrent(): Boolean = !removed && root.tag === this && root.parent != null &&
-        (sourceText == null || (sourceText.parent === sourceParent &&
-            sourceText.text?.toString()?.trim()?.contains(body) == true))
-
+        (sourceText == null || (sourceText.parent === sourceParent && sourceText.text?.toString()?.trim()?.contains(target.post.text) == true))
     fun remove(reason: String) {
         if (removed) return
-        removed = true
-        generation++
-        analysisJob?.cancel()
-        analysisJob = null
-        sourceText?.removeTextChangedListener(sourceWatcher)
-        root.tag = null
+        removed = true; generation++; analysisJob?.cancel(); analysisJob = null
+        sourceText?.removeTextChangedListener(sourceWatcher); root.tag = null
         (root.parent as? ViewGroup)?.removeView(root)
         MoodLog.i("MOMENTS_INLINE_REMOVED snsId=$postId reason=$reason")
     }
@@ -874,7 +907,7 @@ internal class MomentsActionCard(
 
             val button = TextView(activity).apply {
                 text = option.label
-                textSize = 11f
+                textSize = 13f
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 maxLines = 1
@@ -933,11 +966,6 @@ internal class MomentsActionCard(
         when (action) {
             MomentsAction.ANALYZE -> analyze()
             MomentsAction.REPLY -> launchReply()
-            MomentsAction.PARAMETERS -> showParameters()
-            MomentsAction.CLOSE -> {
-                MomentsMenu.removeInlineAnalysisCard(target)
-                dismiss()
-            }
         }
     }
 
@@ -951,6 +979,7 @@ internal class MomentsActionCard(
             Toast.makeText(activity, "无法在朋友圈正文下方显示分析卡", Toast.LENGTH_LONG).show()
             return
         }
+        card.requestAnalysis = { analyze() }
         val token = card.begin()
         val job = scope.launch {
             try {
@@ -959,18 +988,46 @@ internal class MomentsActionCard(
                     ModulePrefs.analysisSettings()
                 } ?: error("言外设置尚未连接")
                 val mediaEnabled = settings.analysisMediaEnabled && ModulePrefs.analysisMediaEnabled
-                val capture = if (target.post.hasPhoto && mediaEnabled) runCatching {
-                    target.image?.let { MediaImage.capture(it) }
-                } else Result.success(null)
-                val uri = capture.getOrNull()
-                val unavailable = target.post.hasPhoto && mediaEnabled && (uri == null || capture.isFailure)
-                val input = target.post.analysisInput(uri, unavailable)
+                val captures = if (target.post.hasPhoto && mediaEnabled) target.images.take(9).mapIndexed { index, image ->
+                    runCatching { MediaImage.capture(image) }.onSuccess { uri ->
+                        MoodLog.i("MOMENTS_IMAGE_CAPTURED snsId=${target.post.snsId} index=$index bytes=${MediaImage.dataUriBytes(uri)}")
+                    }.onFailure { error ->
+                        MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=${target.post.snsId} index=$index reason=${error.javaClass.simpleName}")
+                    }.getOrNull()
+                } else emptyList()
+                val unavailable = target.post.hasPhoto && mediaEnabled && captures.count { it != null } < target.post.imageCount
+                var input = target.post.analysisInput(captures.firstOrNull(), unavailable, captures, card.scope)
+                val account = withContext(Dispatchers.IO) { ReplyDatabaseHistory.latestKnownAccount() }
+                val key = ReplyContactKey.of(account, target.post.authorUsername)
+                if (key != null) {
+                    val profile = withContext(Dispatchers.IO) {
+                        val background = runCatching { ReplyIdentityBridge.loadBackground(activity, key) }.getOrDefault(ContactBackground())
+                        val page = target.post.replyContext(1)
+                        val facts = HostMemory.reply(activity, account, page)?.turn?.forReply()?.contextPrefixJson(includeStyle = false)
+                            ?.let { raw ->
+                                val source = org.json.JSONObject(raw.toString()).optJSONArray("contact_memory") ?: return@let ""
+                                val compact = org.json.JSONArray()
+                                for (index in 0 until minOf(8, source.length())) {
+                                    val fact = source.optJSONObject(index) ?: continue
+                                    compact.put(org.json.JSONObject().put("topic", fact.optString("topic").take(80))
+                                        .put("text", fact.optString("text").take(240)))
+                                }
+                                org.json.JSONObject().put("contact_memory", compact).toString()
+                            }.orEmpty()
+                        val voiceStyle = HostVoiceStyle.read(activity, account, target.post.authorUsername).isNotBlank()
+                        Triple(background, facts, voiceStyle)
+                    }
+                    input = input.copy(background = profile.first, contactProfile = profile.second)
+                    card.setProfileBound(profile.first.text.isNotBlank() || profile.second.isNotBlank())
+                    MoodLog.i("MOMENTS_PROFILE_BOUND snsId=${target.post.snsId} author=${target.post.authorUsername} " +
+                        "talker=${target.post.talker} hasProfile=${profile.first.text.isNotBlank() || profile.second.isNotBlank()} hasVoiceStyle=${profile.third}")
+                } else card.setProfileBound(false)
                 val result = withContext(Dispatchers.IO) {
                     AnalysisRouter.analyze(input, settings,
                         exchangeLlm = { config, payload -> ReplyHttpClient().request(config, payload) { it } },
                         mediaEnabled = { ModulePrefs.analysisMediaEnabled })
                 }
-                if (card.update(token, render(result))) MoodLog.i("MOMENTS_INLINE_RESULT_READY snsId=${target.post.snsId}")
+                if (card.updateMood(token, result)) MoodLog.i("MOMENTS_INLINE_RESULT_READY snsId=${target.post.snsId}")
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 MoodLog.w("MOMENTS_ANALYSIS_FAILED ${error.javaClass.simpleName}")
@@ -998,9 +1055,18 @@ internal class MomentsActionCard(
 
     private fun launchReply() {
         scope.launch {
-            val uri = if (target.post.hasPhoto) target.image?.let { runCatching { MediaImage.capture(it) }.getOrNull() } else null
-            val context = target.post.replyContext(historyLimit, uri)
-            val host = withContext(Dispatchers.Main.immediate) { MessageSniffer.suggestMomentsReply(context, identity, historyLimit) }
+            val captures = if (target.post.hasPhoto) target.images.take(9).mapIndexed { index, image ->
+                runCatching { MediaImage.capture(image) }.onSuccess { uri ->
+                    MoodLog.i("MOMENTS_IMAGE_CAPTURED snsId=${target.post.snsId} index=$index bytes=${MediaImage.dataUriBytes(uri)}")
+                }.onFailure { error ->
+                    MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=${target.post.snsId} index=$index reason=${error.javaClass.simpleName}")
+                }.getOrNull()
+            } else emptyList()
+            val available = captures.filterNotNull()
+            val context = target.post.replyContext(historyLimit, available.firstOrNull(), available)
+            val host = withContext(Dispatchers.Main.immediate) {
+                MessageSniffer.suggestMomentsReply(context, identity, historyLimit)
+            }
             if (host) dismiss()
             else if (!dismissed) {
                 Toast.makeText(activity, "帮我回面板暂不可用，请在微信中重试。", Toast.LENGTH_LONG).show()

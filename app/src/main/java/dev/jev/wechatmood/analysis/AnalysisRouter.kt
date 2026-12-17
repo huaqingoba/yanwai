@@ -36,10 +36,10 @@ object AnalysisRouter {
             sentInput = current
             try { exchangeLlm(config, LlmEmotionProtocol.payload(current, config)) }
             catch (error: ReplyRequestFailure) {
-                if (current.imageDataUri == null || error.kind != ReplyFailureKind.IMAGE_UNSUPPORTED) throw error
+                if (current.selectedImageDataUris.isEmpty() || error.kind != ReplyFailureKind.IMAGE_UNSUPPORTED) throw error
                 active()
                 skippedImage = true
-                val textOnly = requestInput().copy(imageDataUri = null)
+                val textOnly = requestInput().copy(imageDataUri = null, imageDataUris = emptyList(), imageUnavailable = true)
                 sentInput = textOnly
                 exchangeLlm(config, LlmEmotionProtocol.payload(textOnly, config))
             }
@@ -49,7 +49,10 @@ object AnalysisRouter {
         onEmotion(mood)
         val imageNote = when {
             !containsImage -> ""
-            input.imageUnavailable && input.imageAccompaniesText -> "\n图片未能读取，已改用纯文字分析。"
+            input.imageUnavailable && input.analysisScope.startsWith("仅") -> "\n所选图片未能读取；因未选择文字，不会猜测图片内容。"
+            input.imageUnavailable && input.imageAccompaniesText && sentInput.selectedImageDataUris.isEmpty() -> "\n图片未能读取，已改用纯文字分析。"
+            input.imageUnavailable && input.imageAccompaniesText -> "\n部分配图未能读取，已结合可读取的图片和文字分析。"
+            skippedImage && input.analysisScope.startsWith("仅") -> "\n模型不支持图片，无法分析所选图像。"
             skippedImage -> "\n模型不支持图片，已改用纯文字分析。"
             mediaDisabled && input.imageAccompaniesText -> "\n图片分析已关闭，仅分析文字。"
             sentInput.imageDataUri == null && sentInput.imageAccompaniesText -> "\n图片未能读取，已改用纯文字分析。"

@@ -6,13 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MomentsActionOptionsTest {
-    @Test fun secondRowActionsKeepTheRequestedOrder() {
+    @Test fun secondRowContainsOnlyAnalysisAndReply() {
         assertEquals(
             listOf(
                 MomentsActionOption(MomentsAction.ANALYZE, "分析意图"),
                 MomentsActionOption(MomentsAction.REPLY, "帮我回"),
-                MomentsActionOption(MomentsAction.PARAMETERS, "参数设置"),
-                MomentsActionOption(MomentsAction.CLOSE, "关闭卡片"),
             ),
             MOMENTS_ACTION_OPTIONS,
         )
@@ -24,6 +22,6 @@ class MomentsActionOptionsTest {
         assertTrue(MomentsMenu.isNativeActionLabels("Unlike", "Comment"))
         assertFalse(MomentsMenu.isNativeActionLabels("分析意图", "帮我回"))
         assertFalse(MOMENTS_ACTION_OPTIONS.any { it.label in setOf("赞", "评论", "取消", "Like", "Unlike", "Comment") })
-        assertEquals(MomentsAction.CLOSE, MOMENTS_ACTION_OPTIONS.last().action)
+        assertFalse(MOMENTS_ACTION_OPTIONS.any { it.action.name in setOf("PARAMETERS", "CLOSE") })
     }
 }

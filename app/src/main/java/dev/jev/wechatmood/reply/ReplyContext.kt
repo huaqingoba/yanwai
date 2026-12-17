@@ -28,10 +28,14 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
      * 这个联系人已整理出的口吻说明（[dev.jev.wechatmood.memory.MemoryStorage] 的 ownStyle）。
      * 空串表示没有数据：此时系统提示词与加入口吻功能之前逐字节相同。
      */
-    val personalStyle: String = "", val targetImage: ReplyImage? = null) {
+    val personalStyle: String = "", val targetImage: ReplyImage? = null,
+    val targetImages: List<ReplyImage> = targetImage?.let(::listOf).orEmpty(),
+    val momentsMode: Boolean = false, val momentsSnsId: String? = null,
+    val momentsImageCount: Int = targetImages.size, val momentsImageUnavailable: Boolean = false) {
     val fingerprint: String get() {
         val text = messages.joinToString("\u0000") { "${it.id}:${it.speaker.length}:${it.speaker}:${it.time}:${it.text.length}:${it.text}:${it.voice?.key.orEmpty()}:${it.voiceState}" }
-        val target = targetImage?.let { "|image:${it.messageId}:${it.time}" }.orEmpty()
+        val target = (targetImage ?: targetImages.firstOrNull())?.let { "|image:${it.messageId}:${it.time}" }.orEmpty() +
+            if (targetImages.size > 1) "|images:${targetImages.size}" else ""
         return MessageDigest.getInstance("SHA-256").digest("$talker:$latestLoadedId:${background.revision}:$text$target".toByteArray())
             .joinToString("") { "%02x".format(it) }
     }
@@ -60,6 +64,7 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
             val omitted = same.count { it.type !in setOf(1, 34) && it.messageId != targetImage?.messageId }
             return ReplyContext(talker, selected, omitted, trimmed, same.lastOrNull()?.messageId ?: 0,
                 requestedMessages = maxMessages, targetImage = targetImage,
+                targetImages = targetImage?.let(::listOf).orEmpty(),
                 historyAnchor = same.lastOrNull { it.messageId > 0 && it.createdAt > 0 && it.isSend in 0..1 }
                     ?.let(ReplyHistoryAnchor::from))
         }

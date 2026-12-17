@@ -31,15 +31,19 @@ internal object ReplyDrawerSizing {
         (screenHeight - statusBarHeight - navigationBarHeight).coerceAtLeast(0)
 
     /** Only the report reader fills the bounds; other pages keep their natural height up to 95%. */
-    fun height(page: ReplyPage, available: Int, contentHeight: Int): Int =
+    fun height(page: ReplyPage, available: Int, contentHeight: Int, expandResults: Boolean = false): Int =
         if (page == ReplyPage.DETAIL) available.coerceAtLeast(0)
-        else minOf(contentHeight.coerceAtLeast(0), (available.coerceAtLeast(0) * 0.95f).toInt())
+        else {
+            val cap = (available.coerceAtLeast(0) * 0.95f).toInt()
+            val minimum = if (page == ReplyPage.HOME && expandResults) (available.coerceAtLeast(0) * 0.88f).toInt() else 0
+            minOf(maxOf(contentHeight.coerceAtLeast(0), minimum), cap)
+        }
 
     /** Fullscreen paints behind the visible status bar; its widgets use a separate top inset. */
     fun windowHeight(page: ReplyPage, screenHeight: Int, statusBarHeight: Int, navigationBarHeight: Int,
-        fullscreen: Boolean): Int {
+        fullscreen: Boolean, expandResults: Boolean = false): Int {
         if (page == ReplyPage.DETAIL && fullscreen) return screenHeight.coerceAtLeast(0)
         val available = availableHeight(screenHeight, statusBarHeight, navigationBarHeight)
-        return height(page, available, available) + navigationBarHeight
+        return height(page, available, available, expandResults) + navigationBarHeight
     }
 }

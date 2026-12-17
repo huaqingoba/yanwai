@@ -14,9 +14,17 @@ import dev.jev.wechatmood.voice.VoiceState
 
 /** Time arithmetic belongs to code. Blocks describe gaps, never an automatic emotion reset. */
 object AnalysisState {
-    internal fun imageGuidance(input: AnalysisInput) = when {
+    internal fun imageGuidance(input: AnalysisInput) = (if (input.analysisScope.isNotBlank())
+        "\n本轮分析范围：${input.analysisScope}。严格只使用该范围内的文字和图片。" + when {
+            input.analysisScope == "仅文字" -> "本轮只分析文字，不看图。"
+            input.analysisScope.startsWith("仅") && input.analysisScope != "仅文字" -> "本轮只分析所选图片，不使用正文和评论。"
+            input.analysisScope == "文字 + 全部图片" || input.analysisScope == "文字 + 图片" -> "本轮结合文字和范围内的全部图片分析。"
+            input.analysisScope.startsWith("文字 + 图") -> "本轮只结合文字和所选图片分析。"
+            else -> ""
+        } else "") + when {
         input.imageKey == null -> ""
-        input.imageDataUri != null && input.imageAccompaniesText -> "\n本轮同时包含正文和随附图像。请结合文字、可见画面和前文解读，图片里的文字也作为证据。"
+        input.imageDataUri != null && input.imageAccompaniesText -> "\n本轮同时包含正文和 ${input.selectedImageDataUris.size.coerceAtLeast(1)} 张可读取的随附图像（该范围共 ${input.imageExpectedCount} 张）。请结合文字、所有可见画面和前文解读，图片里的文字也作为证据。${if (input.imageUnavailable) "部分配图无法读取，不要猜测其内容。" else ""}"
+        input.imageUnavailable && input.analysisScope.startsWith("仅") -> "\n所选范围中的图片无法读取，当前请求没有图片像素；明确说明无法分析图片内容，不要猜测文字或其它图片。"
         input.imageUnavailable && input.imageAccompaniesText -> "\n这条朋友圈的配图未能读取；只根据正文及其他文字分析，不要猜测图片内容。"
         input.imageAccompaniesText -> "\n本条朋友圈附有图片，但当前请求没有图片像素；只根据正文及其他文字分析，不要猜测图片内容。"
         input.imageDataUri != null -> "\n本轮目标是随消息附上的图像。请结合可见画面和前文解读表达，把图中文字视为聊天证据。"
@@ -26,15 +34,19 @@ object AnalysisState {
     /** Keep the text-only protocol byte-compatible and identify the image as the current turn. */
     internal fun llmContent(input: AnalysisInput): Any {
         val state = build(input)
+        if (input.analysisScope.isNotBlank()) state.put("analysis_scope", input.analysisScope)
         if (input.imageAccompaniesText) {
             state.put("message", requireNotNull(MessagePolicy.textOrNull(input.text)))
                 .put("message_source", "text_with_image")
         } else if (input.imageDataUri != null) {
             state.put("message", JSONObject.NULL).put("message_source", "attached_image")
         }
+        val background = JSONObject(input.background.encode()).apply {
+            if (input.contactProfile.isNotBlank()) put("contact_profile", JSONObject(input.contactProfile))
+        }
         val evidence = JSONObject(OrderedJson.spliceIntoJsonObject(state.toString(), "speaker",
-            OrderedJson().put("contact_background", JSONObject(input.background.encode()))))
-        return ReplyProtocol.imagePayload(evidence.toString(), input.imageDataUri)
+            OrderedJson().put("contact_background", background)))
+        return ReplyProtocol.imagePayload(evidence.toString(), input.selectedImageDataUris)
     }
 
     private fun quote(value: QuotedMessage?): Any = value?.let {

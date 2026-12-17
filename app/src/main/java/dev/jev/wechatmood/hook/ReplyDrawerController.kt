@@ -45,6 +45,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val live: ReplyContext, private val owner: ReplyIdentityOwner, identity: ReplyIdentitySetting,
     preferredLimit: Int, contactBackground: ContactBackground, focusMessageId: Long?,
     val externalContext: Boolean,
+    val momentsOnly: Boolean = false,
     private val current: () -> ReplyDrawerController?, private val editor: () -> EditText?,
     private val openSettings: () -> Unit, private val configure: () -> Unit,
     private val showEvidence: (ReplyContext) -> Unit, private val reportNavigation: ReplyDrawerReportsFactory,
@@ -72,7 +73,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val generation = ModulePrefs.analysisSettings()?.generation
     var rolesRevision = ModulePrefs.analysisSettings()?.rolesRevision
         private set
-    private val remembered = history.recall(selectedTalker, focusMessageId, owner.historyScope)
+    private val remembered = if (momentsOnly) null else history.recall(selectedTalker, focusMessageId, owner.historyScope)
     private val group = selectedTalker.endsWith("@chatroom")
     private val composition = ReplyComposition(remembered, if (group) ReplyIdentitySetting(
         remembered?.relationship ?: ReplyRelationship.UNSPECIFIED, remembered?.customRelationship.orEmpty()) else identity,
@@ -109,7 +110,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var fullscreenWindow: ReplyReportFullscreenWindow? = null
     private val drawer = ReplyDrawerView(activity, style, composition, instructionDraft, effortControl.label,
         analysisEffortControl.label, memoryEffortControl.label, variantsLabel(),
-        drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen)
+        drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen, momentsOnly)
     private val searchView = ConversationSearchView(activity, drawer.theme, group, ::searchMessages,
         ::confirmSearchAnswer, ::showSearchOriginal, ::jumpToSearchHit)
     private val groupRolesView = GroupRolesView(activity, drawer.theme)
@@ -145,11 +146,16 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), ownerTalker())
     private suspend fun verifyAccount(): Boolean {
         if (!ownsDrawer()) return false
-        if (externalContext) return true
+        if (externalContext) {
+            val account = withContext(Dispatchers.IO) { ReplyDatabaseHistory.latestKnownAccount() }
+            return ownsDrawer() && owner.acceptsAccount(account)
+        }
         val currentPage = runCatching { MessageSniffer.replyContext(requireBottom = false) }.getOrNull() ?: return false
         val account = withContext(Dispatchers.IO) { ReplyDatabaseHistory.replyAccount(currentPage) }
         return ownsDrawer() && owner.acceptsAccount(account)
     }
+    private fun ownerAccountNow(): String? = if (externalContext) ReplyDatabaseHistory.latestKnownAccount()
+        else ReplyDatabaseHistory.replyAccount(live)
     private fun setReportFullscreen(fullscreen: Boolean) {
         val panelWindow = window.window ?: return
         val policy = fullscreenWindow ?: ReplyReportFullscreenWindow(panelWindow,
@@ -179,12 +185,15 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         }
         val page = drawer.pageHost.navigation.current
         val fullscreen = page == ReplyPage.DETAIL && drawer.reportFullscreen.isFullscreen
-        val surfaceHeight = ReplyDrawerSizing.windowHeight(page, screenHeight, bars.top, bars.bottom, fullscreen)
+        val expandedResults = momentsOnly && composition.result != null && composition.result?.topics == null
+        drawer.setExpandedResults(expandedResults)
+        val surfaceHeight = ReplyDrawerSizing.windowHeight(page, screenHeight, bars.top, bars.bottom, fullscreen, expandedResults)
         // Extend the surface behind the navigation bar, but keep widgets above it (or the IME).
         drawer.setWindowHeightLimit(surfaceHeight)
         // WRAP_CONTENT also remeasures asynchronous edits/list updates without keeping a stale viewport.
         val windowHeight = if (fullscreen) ViewGroup.LayoutParams.MATCH_PARENT
             else if (page == ReplyPage.DETAIL) surfaceHeight
+            else if (expandedResults) surfaceHeight
             else ViewGroup.LayoutParams.WRAP_CONTENT
         val imeBottom = insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
         val safe = ReplyReportFullscreenInsets.resolve(insets, bars)
@@ -254,6 +263,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         }
     }
     private fun ReplyDrawerView.registerCandidates(result: RememberedReply?) = runCatching {
+        if (momentsOnly) return@runCatching null
         val account = owner.account ?: return@runCatching null
         if (result == null) return@runCatching null
         val texts = result.topics?.items?.flatMap { it.parts } ?: result.suggestion.parts
@@ -303,8 +313,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             !composition.hasValidRelationship -> "先填身份"
             ready == null -> "重新读取"
             failed -> "重试生成"
-            ready.source == ReplyContextSource.LOADED_PAGE -> "生成回复"
-            composition.result == null || composition.result?.topics != null -> "生成回复"
+            ready.source == ReplyContextSource.LOADED_PAGE -> if (momentsOnly) "生成评论" else "生成回复"
+            composition.result == null || composition.result?.topics != null -> if (momentsOnly) "生成评论" else "生成回复"
             !composition.canUse -> "重新生成"
             else -> "重新生成"
         }
@@ -319,7 +329,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             sameTopicInputs -> "换个话题"
             else -> "找找话题"
         }
-        topicHint.visibility = if (batch == null) View.GONE else View.VISIBLE
+        topicHint.visibility = if (momentsOnly || batch == null) View.GONE else View.VISIBLE
+        topicButton.visibility = if (momentsOnly) View.GONE else View.VISIBLE
         topicHint.text = when {
             !sameTopicInputs -> "参考内容、对方背景或本次要求已变化，请生成新的一组"
             batch?.hasNext == true -> "本组还有 ${batch.items.size - batch.shownCount} 个，点「换个话题」立即切换"
@@ -330,8 +341,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         customRole.visibility = if (composition.relationship == ReplyRelationship.OTHER) View.VISIBLE else View.GONE
         val editingIdentity = composition.relationship != ReplyRelationship.UNSPECIFIED && !group
         val hasRoleDetails = editingIdentity || composition.relationship == ReplyRelationship.OTHER
-        roleToggle.visibility = if (hasRoleDetails) View.VISIBLE else View.GONE
-        roleEditor.visibility = if (hasRoleDetails && roleExpanded) View.VISIBLE else View.GONE
+        roleToggle.visibility = if (momentsOnly || hasRoleDetails) View.VISIBLE else View.GONE
+        roleEditor.visibility = if ((momentsOnly || hasRoleDetails) && roleExpanded) View.VISIBLE else View.GONE
         instructionEditor.visibility = if (instructionExpanded) View.VISIBLE else View.GONE
         saveInstructionButton.isEnabled = !generating && instructionDraft.hasChanges
         clearInstructionButton.isEnabled = !generating
@@ -345,14 +356,15 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         roleToggle.contentDescription = "$roleSectionTitle，${if (roleExpanded) "已展开，点击收起" else "已收起，点击展开"}"
         instructionToggle.contentDescription = "本次补充，${if (instructionExpanded) "已展开，点击收起" else "已收起，点击展开"}"
         generateButton.contentDescription = "${generateButton.text}，已读取 ${ready?.messages?.size ?: 0} 条消息"
-        identityBackground.visibility = if (editingIdentity) View.VISIBLE else View.GONE
-        saveIdentityButton.visibility = if (!group && composition.relationship != ReplyRelationship.UNSPECIFIED) View.VISIBLE else View.GONE
+        identityBackground.visibility = if (editingIdentity || momentsOnly) View.VISIBLE else View.GONE
+        saveIdentityButton.visibility = if (!group && (composition.relationship != ReplyRelationship.UNSPECIFIED || momentsOnly)) View.VISIBLE else View.GONE
         identityBackground.isEnabled = !generating
         saveIdentityButton.isEnabled = !generating && composition.hasValidRelationship
         saveIdentityButton.text = if (identitySaving) "保存中…" else "保存角色"
         rolePicker.text = pickerLabel(roleLabel())
         rolePicker.contentDescription = "选择对方身份，当前${composition.relationship.displayLabel(composition.customRelationship)}"
         historyPicker.isEnabled = !generating
+        historyPicker.visibility = if (momentsOnly) View.GONE else View.VISIBLE
         historyPicker.text = pickerLabel(historyLabel())
         historyPicker.contentDescription = "选择参考聊天消息条数，当前最近 ${composition.historyLimit} 条"
         copy.isEnabled = !generating && !reading && composition.canUse
@@ -361,6 +373,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         footerActions.visibility = if (composition.result == null) View.GONE else View.VISIBLE
         footerHint.visibility = footerActions.visibility
         footerHint.text = if (!composition.canUse) "身份、背景或参考范围已改变，请重新生成"
+            else if (momentsOnly) "复制后粘贴到朋友圈评论框发送"
             else "复制后，请自行粘贴到聊天框发送"
         state.visibility = if (state.text.isBlank()) View.GONE else View.VISIBLE
         if (window.isShowing) fitWindow()
@@ -378,7 +391,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val revision = ++saveRevision
         val value = ReplyIdentitySetting(composition.relationship, composition.customRelationship)
         // The immutable owner and original verified page remain attached even after closing/switching.
-        ReplyIdentityBridge.save(activity, owner, value, { ReplyDatabaseHistory.replyAccount(live) }) { saved ->
+        ReplyIdentityBridge.save(activity, owner, value, ::ownerAccountNow) { saved ->
             activity.runOnUiThread {
                 if (ownsDrawer() && revision == saveRevision && !saved) toast("身份保存失败，请重新选择后重试")
             }
@@ -574,7 +587,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                         scope.launch {
                             try {
                                 if (!verifyAccount()) return@launch
-                                val applied = ReplyIdentityBridge.applyRole(activity, owner, selected, { ReplyDatabaseHistory.replyAccount(live) })
+                                val applied = ReplyIdentityBridge.applyRole(activity, owner, selected, ::ownerAccountNow)
                                 if (!ownsDrawer()) return@launch
                                 selectedIdentity = applied.identity
                                 composition.relationship = applied.identity.relationship
@@ -618,7 +631,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     }
     fun invalidate() = with(drawer) { job?.cancel(); historyJob?.cancel(); session.cancel(); reference.cancel(); state.text = "请重新配置回复模型"; failed = true; controls(false) }
     private fun ReplyDrawerView.remember() {
-        if (ownsDrawer()) composition.result?.let { history.remember(it, owner.historyScope) }
+        if (ownsDrawer() && !momentsOnly) composition.result?.let { history.remember(it, owner.historyScope) }
     }
     private fun ReplyDrawerView.prepareHistory(limit: Int) {
         if (busy) return
@@ -636,7 +649,13 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
             snapshot = frozen
             failed = false
-            state.text = "本次使用所选朋友圈正文${if (targetImage != null) "与配图" else ""}；没有额外聊天历史。"
+            state.text = when {
+                frozen.momentsMode && frozen.momentsImageUnavailable && targetImage == null ->
+                    "朋友圈配图未能读取，本次只依据朋友圈文字和可见评论生成。"
+                frozen.momentsMode && frozen.momentsImageUnavailable ->
+                    "部分朋友圈配图未能读取；将结合可读取图片、文字和可见评论生成。"
+                else -> "本次使用所选朋友圈正文${if (targetImage != null) "与配图" else ""}；没有额外聊天历史。"
+            }
             renderParts(); controls(false)
             return
         }
@@ -702,7 +721,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val revision = ++limitSaveRevision
         if (owner.account == null) {
             if (!externalContext) toast("账号尚未确认，本次条数不会保存")
-        } else ReplyLimitBridge.save(activity, owner, limit, { ReplyDatabaseHistory.replyAccount(live) }) { saved ->
+        } else ReplyLimitBridge.save(activity, owner, limit, ::ownerAccountNow) { saved ->
             activity.runOnUiThread {
                 if (ownsDrawer() && revision == limitSaveRevision && !saved) toast("条数保存失败，请重新选择后重试")
             }
@@ -721,7 +740,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (latest != null && latest != current.latestLoadedId && current.messages.none { it.id == latest }) {
             prepareHistory(composition.historyLimit); toast("聊天有更新，读取完成后再点生成"); return
         }
-        val input = editor()
+        val input = if (momentsOnly) null else editor()
         if (input == null && current.targetImage == null && !externalContext) { toast("请先切换到文字输入"); return }
         // Read existing draft for context only. Never write to the host's chat editor.
         val baselineDraft = input?.text?.toString().orEmpty()
@@ -744,7 +763,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         job = drawerScope.launch {
             try {
                 if (!verifyAccount()) { window.dismiss(); return@launch }
-                val knowledge = withContext(Dispatchers.IO) { ReplyKnowledge.forChat(activity, current) }
+                val knowledge = withContext(Dispatchers.IO) { if (momentsOnly) "" else ReplyKnowledge.forChat(activity, current) }
                 // Upload only the prepared evidence, after rechecking configuration, conversation and settings.
                 ensureActive()
                 if (!session.accepts(ticket, ownerTalker()) || !ownsDrawer() || !ModulePrefs.canGenerateReply || current.background != composition.background) return@launch
@@ -805,7 +824,11 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 candidates = registerCandidates(composition.result)
                 snapshot = current
                 reason.visibility = View.GONE; renderParts()
-                state.text = ""
+                state.text = when {
+                    suggestion?.imageFallback == true -> "模型不支持图片，已改用朋友圈文字和可见评论生成。"
+                    current.momentsMode && current.momentsImageUnavailable -> "部分朋友圈配图未能读取，已使用可读取图片和文字生成评论。"
+                    else -> ""
+                }
                 revealReply()
                 remember(); updateNotice()
             } catch (e: CancellationException) { throw e }
@@ -838,9 +861,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             window.setOnKeyListener { _, keyCode, event -> reportFullscreen.onBackKey(keyCode, event) }
             drawerScope.launch { ModulePrefs.settingsSnapshots.collect { if (ownsDrawer()) showEffort() } }
             pageHost.addPage(ReplyPage.HOME, home)
-            pageHost.addPage(ReplyPage.SEARCH, secondaryPage("对话搜索", searchView.root))
-            pageHost.addPage(ReplyPage.GROUP_ROLES, secondaryPage("群聊分工图", groupRolesView.root))
-            reports.mountPages(drawer, prefs)
+            if (!momentsOnly) {
+                pageHost.addPage(ReplyPage.SEARCH, secondaryPage("对话搜索", searchView.root))
+                pageHost.addPage(ReplyPage.GROUP_ROLES, secondaryPage("群聊分工图", groupRolesView.root))
+                reports.mountPages(drawer, prefs)
+            }
+            if (momentsOnly) reportHeading.setMomentsOnly(true)
             mountHeading(reportHeading)
             conversationSearch.setOnClickListener {
                 if (ownsDrawer() && !busy) showPage(ReplyPage.SEARCH)
@@ -905,7 +931,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                         input.addTextChangedListener(watcher)
                         watchDraft { input.removeTextChangedListener(watcher) }
                     }
-                    toast("已复制第 ${composition.selectedPart + 1} 条，请自行粘贴发送")
+                    toast(if (momentsOnly) "已复制第 ${composition.selectedPart + 1} 条，请粘贴到朋友圈评论框发送"
+                        else "已复制第 ${composition.selectedPart + 1} 条，请自行粘贴发送")
                 }
             }
             phraseLibraryButton.setOnClickListener { openPhraseLibrary() }
@@ -926,7 +953,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 job?.cancel()
                 composition.clearResult()
                 candidates = null
-                history.forget(selectedTalker, owner.historyScope)
+                if (!momentsOnly) history.forget(selectedTalker, owner.historyScope)
                 failed = false
                 findingTopics = false
                 state.text = ""
@@ -949,7 +976,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     try {
                         check(verifyAccount()) { "当前聊天或账号已变化" }
                         val saved = ReplyIdentityBridge.saveRole(activity, owner, identityValue, backgroundText,
-                            { ReplyDatabaseHistory.replyAccount(live) })
+                            ::ownerAccountNow)
                         if (current() === this@ReplyDrawerController && generation == ModulePrefs.analysisSettings()?.generation &&
                             owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), ownerTalker())) {
                             rolesRevision = saved.catalogRevision
@@ -1063,12 +1090,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             fitWindow()
             window.show()
             ViewCompat.requestApplyInsets(body)
-            reports.watch(reportHeading)
+            if (!momentsOnly) reports.watch(reportHeading)
             fitWindow()
             loadKnowledge()
             body.requestFocus(); updateNotice()
             if (reference.context == null && canGenerate()) prepareHistory(composition.historyLimit)
-            learning.bind()
+            if (!momentsOnly) learning.bind()
         }
         return true
     }

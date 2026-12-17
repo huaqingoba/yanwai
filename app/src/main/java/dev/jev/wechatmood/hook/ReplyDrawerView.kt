@@ -28,7 +28,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     initialVariantsLabel: String, private val drawerScope: CoroutineScope,
     private val ownsDrawer: () -> Boolean, private val openSettings: () -> Unit,
     private val onEvidence: (ReplyContext) -> Unit, private val fitWindow: () -> Unit,
-    private val onReportFullscreen: (Boolean) -> Unit = {}) {
+    private val onReportFullscreen: (Boolean) -> Unit = {}, private val momentsOnly: Boolean = false) {
     val theme = style.theme
     fun onCopy(click: () -> Unit) { copy.setOnClickListener { attempt(click) } }
     private fun attempt(click: () -> Unit) =
@@ -47,11 +47,12 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private fun line() = View(activity).apply { setBackgroundColor(theme.border) }
     private val reportHeaderViews = mutableListOf<View>()
     private var windowHeightLimit = Int.MAX_VALUE
+    private var expandedResults = false
     val body = object : LinearLayout(activity) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED)
                 windowHeightLimit else minOf(windowHeightLimit, View.MeasureSpec.getSize(heightMeasureSpec))
-            val mode = if (pageHost.navigation.current == ReplyPage.DETAIL) View.MeasureSpec.EXACTLY
+            val mode = if (pageHost.navigation.current == ReplyPage.DETAIL || expandedResults) View.MeasureSpec.EXACTLY
                 else View.MeasureSpec.AT_MOST
             // Compact pages shrink naturally; weighted scroll regions absorb only overflow.
             super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, mode))
@@ -85,6 +86,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     fun setWindowHeightLimit(height: Int) {
         if (windowHeightLimit == height) return
         windowHeightLimit = height
+        body.requestLayout()
+    }
+    fun setExpandedResults(expanded: Boolean) {
+        if (expandedResults == expanded) return
+        expandedResults = expanded
         body.requestLayout()
     }
     fun setSafeInsets(left: Int, right: Int, bottom: Int, top: Int = 0) {
@@ -157,13 +163,13 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     fun mountHeading(reportHeading: ReplyReportHeading) {
         reportHeaderViews += reportHeading
         body.addView(reportHeading)
-        body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 12f, theme.muted).apply {
+        if (!momentsOnly) body.addView(theme.label("言外 ${BuildConfig.VERSION_NAME} · 狗头军师 · 关系攻略师", 12f, theme.muted).apply {
             setSingleLine(true)
             includeFontPadding = false
         }.also { reportHeaderViews += it }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
-        body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }.also { reportHeaderViews += it },
+        if (!momentsOnly) body.addView(ReplyWeatherRow(activity, theme, drawerScope) { openSettings() }.also { reportHeaderViews += it },
             LinearLayout.LayoutParams(-1, dp(44)))
-        body.addView(line().also { reportHeaderViews += it }, LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { topMargin = dp(12); bottomMargin = dp(12) })
+        body.addView(line().also { reportHeaderViews += it }, LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { topMargin = dp(if (momentsOnly) 8 else 12); bottomMargin = dp(if (momentsOnly) 8 else 12) })
         body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))
     }
     val progress = ReplyLoadingView(activity, theme)
@@ -212,7 +218,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         init { orientation = VERTICAL }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val widthDp = View.MeasureSpec.getSize(widthMeasureSpec) / resources.displayMetrics.density
-            val next = ReplyDrawerSizing.selectorRows(widthDp, resources.configuration.fontScale)
+            val next = if (momentsOnly) listOf(listOf(ReplyDrawerSizing.Selector.IDENTITY, ReplyDrawerSizing.Selector.EFFORT))
+                else ReplyDrawerSizing.selectorRows(widthDp, resources.configuration.fontScale)
             if (rows != next) {
                 selectors.forEach { (it.parent as? ViewGroup)?.removeView(it) }
                 removeAllViews()
@@ -380,7 +387,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         instructionEditor.addView(instructionActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })
         results.addView(instructionEditor, LinearLayout.LayoutParams(-1, -2))
     }
-    val generateButton = action("生成回复", primary = true)
+    val generateButton = action(if (momentsOnly) "生成评论" else "生成回复", primary = true)
     val topicButton = action("找找话题")
     val shorter = action("更简短", quiet = true)
     val generationActions = LinearLayout(activity)
@@ -391,6 +398,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             generationActions.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index < 2) rightMargin = gap })
         }
         results.addView(generationActions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        if (momentsOnly) topicButton.visibility = View.GONE
     }
     val state = theme.label("", 12f, theme.muted).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -401,7 +409,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         stale.visibility = View.GONE
         results.addView(stale, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(8) })
     }
-    val replyTitle = action("", quiet = true) { composition.result?.context?.let(onEvidence) }.apply {
+    val replyTitle = action("", quiet = true) { if (!momentsOnly) composition.result?.context?.let(onEvidence) }.apply {
         textSize = 12f; gravity = Gravity.START or Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, 0)
     }
     val phraseLibraryButton = action("我的话术库")
@@ -495,7 +503,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             }
         }
     }
-    val homePager = ReplyHomePager(activity, ::updateHomePageDots)
+    val homePager = ReplyHomePager(activity, ::updateHomePageDots, singlePageMode = momentsOnly)
 
     private fun toolSection(title: String) = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -533,7 +541,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
 
         val toolsPage = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -2))
-        homePager.addPage(toolsPage)
+        if (!momentsOnly) homePager.addPage(toolsPage) else {
+            homePageDots.visibility = View.GONE
+            toolsPageDot.visibility = View.GONE
+            toolsResults.visibility = View.GONE
+        }
 
         mainPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }
         toolsPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }
@@ -543,7 +555,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     val copy = action("复制这条", primary = true)
     val footerActions = LinearLayout(activity).apply { setPadding(0, dp(16), 0, 0) }.also { it.addView(copy, LinearLayout.LayoutParams(-1, -2)) }
-    val footerHint = theme.label("复制后，请自行粘贴到聊天框发送", 12f, theme.muted).apply {
+    val footerHint = theme.label(if (momentsOnly) "复制后粘贴到朋友圈评论框发送" else "复制后，请自行粘贴到聊天框发送", 12f, theme.muted).apply {
         gravity = Gravity.CENTER; setPadding(0, gap, 0, dp(4))
     }
     init {
@@ -558,7 +570,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         topicTitle.text = batch?.current?.title.orEmpty()
         topicTitle.visibility = if (batch == null) View.GONE else View.VISIBLE
         val kind = if (batch == null) "${result?.suggestion?.parts?.size ?: 0} 条建议" else "话题 ${batch.shownCount} / ${batch.items.size}"
-        replyTitle.text = result?.let { "${it.relationship.displayLabel(it.customRelationship)} · $kind${if (!composition.canUse) "（上次结果）" else ""} · 查看依据" }.orEmpty()
+        replyTitle.text = result?.let {
+            if (momentsOnly) "朋友圈评论 · $kind${if (!composition.canUse) "（上次结果）" else ""}"
+            else "${it.relationship.displayLabel(it.customRelationship)} · $kind${if (!composition.canUse) "（上次结果）" else ""} · 查看依据"
+        }.orEmpty()
         result?.suggestion?.parts?.forEachIndexed { index, text ->
             val selected = composition.selectedPart == index
             val row = LinearLayout(activity).apply {
@@ -582,6 +597,6 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         reasonToggle.text = reasonLabel()
         phraseLibraryButton.isEnabled = true
         savePhraseButton.isEnabled = result != null && composition.canUse
-        phraseActions.visibility = View.VISIBLE
+        phraseActions.visibility = if (momentsOnly) View.GONE else View.VISIBLE
     }
 }
