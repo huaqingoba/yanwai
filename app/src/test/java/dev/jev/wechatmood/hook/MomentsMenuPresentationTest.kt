@@ -10,7 +10,7 @@ class MomentsMenuPresentationTest {
 
     @Test fun nativePopupTreeStaysUntouchedAndTheExtensionIsAnIndependentGlassRow() {
         val show = source.substringAfter("fun show() {").substringBefore("fun dismiss() {")
-        assertTrue(show.contains("MomentsGlassBar(activity, activity.window.decorView)"))
+        assertTrue(show.contains("MomentsGlassBar(activity, activity.window.decorView, textColor)"))
         assertTrue(show.contains("attachExtension(bar, dividerTemplate)"))
         assertTrue(source.contains("nativeDividerCenter(width)"))
         assertTrue(source.contains("MOMENTS_ACTIONS_ATTACHED kind=") && source.contains("reused=true"))
@@ -72,13 +72,22 @@ class MomentsMenuPresentationTest {
     @Test fun glassBarReservesItsSecondRowAndRecoversWhenAReuseOrAttachCallbackIsMissed() {
         val glass = File("src/main/java/dev/jev/wechatmood/hook/MomentsGlassBar.kt").readText()
         val entrance = glass.substringAfter("fun animateEntrance(targetHeight: Int)")
-            .substringBefore("override fun onSizeChanged")
+            .substringBefore("fun ensureVisible")
         assertTrue(entrance.contains("applyFinalEntranceState(targetHeight)"))
         assertTrue(entrance.contains("postOnAnimation"))
         assertTrue(entrance.contains("postDelayed"))
         assertTrue(entrance.contains("ENTRANCE_WATCHDOG_GRACE_MS"))
+        assertTrue(entrance.contains("logPresentation(\"entranceComplete\")"))
         assertFalse(entrance.contains("height = 0"))
         assertTrue(source.contains("existing.ensureVisible(height)"))
+        assertTrue(glass.contains("LiquidGlass.surface(this"))
+        assertTrue(glass.contains("GlassBackdrop.capture(backdropRoot, this)"))
+        assertTrue(glass.contains("MOMENTS_GLASS_PRESENTATION phase=\$phase"))
+        assertTrue(glass.contains("measured=\${measuredWidth}x\$measuredHeight bounds=\$left,\$top,\$right,\$bottom"))
+        assertTrue(glass.contains("sameWindow=") && glass.contains("clipToOutline=\$clipToOutline"))
+        assertTrue(glass.contains("bringToFront()"))
+        assertFalse(glass.contains("clip.addRoundRect"))
+        assertTrue(source.contains("visual={\${card.presentationState()}}"))
     }
 
     @Test fun improvePopupPlacesTheGlassRowInItsWindowAndResizesBothFreshAndReusedCards() {

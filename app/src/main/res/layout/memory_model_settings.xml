@@ -8,36 +8,36 @@
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
             android:layout_marginTop="12dp" android:text="沿用回复模型" android:checked="true" android:saveEnabled="false" />
         <TextView style="@style/Yanwai.Caption" android:text="开关立即保存。开启时只沿用回复模型的地址、Key 和模型名；整理思考档位始终独立。「帮我回 / 找话题」始终使用回复模型。" />
-        <com.google.android.material.textfield.TextInputLayout android:id="@+id/effortLayout"
+        <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/effortLayout"
             style="@style/Yanwai.InputDropdown"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="整理思考档位">
-            <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/effort"
+            <com.google.android.material.textfield.MaterialAutoCompleteTextView android:popupBackground="@drawable/glass_dropdown_popup" android:id="@+id/effort"
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
                 android:inputType="none" android:saveEnabled="false" />
-        </com.google.android.material.textfield.TextInputLayout>
+        </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
         <LinearLayout android:id="@+id/independentConfig" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-            <com.google.android.material.textfield.TextInputLayout android:id="@+id/endpointLayout"
+            <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/endpointLayout"
                 style="@style/Yanwai.InputBox"
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="API 地址">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/endpoint"
                     android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
                     android:inputType="textUri" android:maxLines="3" android:importantForAutofill="no" android:saveEnabled="false" />
-            </com.google.android.material.textfield.TextInputLayout>
-            <com.google.android.material.textfield.TextInputLayout android:id="@+id/keyLayout"
+            </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+            <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/keyLayout"
                 style="@style/Yanwai.InputBox"
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
                 android:hint="API Key" app:endIconMode="password_toggle" app:helperText="仅用于整理与报告，使用本机加密存储。">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/apiKey"
                     android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
                     android:inputType="textPassword" android:singleLine="true" android:importantForAutofill="no" android:saveEnabled="false" />
-            </com.google.android.material.textfield.TextInputLayout>
-            <com.google.android.material.textfield.TextInputLayout android:id="@+id/modelLayout"
+            </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+            <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/modelLayout"
                 style="@style/Yanwai.InputBox"
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="模型 ID">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/model"
                     android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
                     android:inputType="textVisiblePassword" android:singleLine="true" android:importantForAutofill="no" android:saveEnabled="false" />
-            </com.google.android.material.textfield.TextInputLayout>
+            </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
             <TextView style="@style/Yanwai.Caption" android:layout_marginTop="16dp" android:text="检测只发送示例文字，不读取微信消息、不整理现有档案或生成报告，可能产生 API 费用。" />
             <com.google.android.material.button.MaterialButton android:id="@+id/testMemory" style="@style/Yanwai.Button" android:layout_marginTop="12dp" android:text="保存并检测" />
             <com.google.android.material.button.MaterialButton android:id="@+id/saveMemory" style="@style/Yanwai.Button.Text" android:text="仅保存配置" />

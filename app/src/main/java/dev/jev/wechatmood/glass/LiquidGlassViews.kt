@@ -1,11 +1,15 @@
 package dev.jev.wechatmood.glass
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
 import android.util.AttributeSet
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.GradientDrawable
@@ -14,10 +18,75 @@ import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.Spinner
+import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.textfield.TextInputLayout
 
 internal interface GlassSceneOwner { val glassScene: GlassScene }
+
+/** App toolbar surface shares the same sampled scene as cards and navigation. */
+internal class LiquidGlassToolbar @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
+    MaterialToolbar(context, attrs) {
+    init { background = LiquidGlass.surface(this, radiusDp = 0f, tintAlpha = GlassMaterial.TOP_BAR_TINT_ALPHA) }
+}
+
+/** Filled-box Material fields keep their focus/label behavior over the shared glass surface. */
+internal class LiquidGlassTextInputLayout @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
+    TextInputLayout(context, attrs) {
+    init {
+        val glass = LiquidGlass.surface(this, radiusDp = 16f, tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA,
+            border = if (context.glassDark()) 0x664F7263 else 0x665C786D)
+        background = glass
+        setBoxBackgroundColor(Color.TRANSPARENT)
+    }
+}
+
+/** Popup and selected-value surfaces for the native host-side range selectors. */
+internal class LiquidGlassSpinner @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
+    Spinner(context, attrs) {
+    private val density = resources.displayMetrics.density
+    private val dark = context.glassDark()
+    private val glass = LiquidGlass.surface(this, radiusDp = 14f,
+        fill = if (dark) 0xFF1B2B24.toInt() else 0xFFF3F8F5.toInt(),
+        tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA,
+        border = if (dark) 0x66527768 else 0x665C786D)
+    private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (dark) 0xFFB8CBBF.toInt() else 0xFF53665D.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    init {
+        val end = paddingEnd
+        background = glass
+        setPaddingRelative(paddingStart, paddingTop, end + dp(22), paddingBottom)
+        minimumHeight = maxOf(minimumHeight, dp(48))
+        setPopupBackgroundDrawable(android.graphics.drawable.GradientDrawable().apply {
+            setColor(if (dark) 0xE61A2923.toInt() else 0xE6F0F7F3.toInt())
+            setStroke(dp(1), if (dark) 0xFF394B40.toInt() else 0xFFD1DDD5.toInt())
+            cornerRadius = dp(16).toFloat()
+        })
+        LiquidGlass.bindActivityBackdrop(this, glass)
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        val half = dp(4).toFloat()
+        val centerX = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) dp(14).toFloat() else width - dp(14).toFloat()
+        val centerY = height / 2f
+        val direction = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) -1f else 1f
+        canvas.drawPath(Path().apply {
+            moveTo(centerX - half * direction, centerY - half * .45f)
+            lineTo(centerX, centerY + half * .45f)
+            lineTo(centerX + half * direction, centerY - half * .45f)
+        }, arrowPaint)
+    }
+
+    private fun dp(value: Int) = (value * density).toInt()
+}
 
 /** Sibling composition: page content is sampled, navigation is outside that subtree. */
 internal class LiquidGlassSceneLayout @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
@@ -41,7 +110,7 @@ internal class LiquidGlassPageLayout @JvmOverloads constructor(context: Context,
 internal class LiquidGlassEntryLayout @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
     LinearLayout(context, attrs) {
     init {
-        val surface = LiquidGlass.surface(this, radiusDp = 18f, tintAlpha = .75f)
+        val surface = LiquidGlass.surface(this, radiusDp = 18f, tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA)
         background = surface
         foreground = RippleDrawable(ColorStateList.valueOf(if (context.glassDark()) 0x24FFFFFF else 0x24306054),
             null, GradientDrawable().apply { cornerRadius = 18f * resources.displayMetrics.density; setColor(Color.WHITE) })
@@ -53,7 +122,7 @@ internal class LiquidGlassEntryLayout @JvmOverloads constructor(context: Context
 internal class LiquidGlassCardView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null,
     defStyleAttr: Int = com.google.android.material.R.attr.materialCardViewStyle) : MaterialCardView(context, attrs, defStyleAttr) {
     private val glass = LiquidGlass.surface(this, radiusDp = radius / resources.displayMetrics.density,
-        tintAlpha = if (context.glassDark()) .84f else .72f)
+        tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA)
     init {
         setCardBackgroundColor(Color.TRANSPARENT)
         strokeWidth = 0
@@ -83,7 +152,7 @@ internal class LiquidGlassCardView @JvmOverloads constructor(context: Context, a
 /** Real bounded backdrop capture on attach/layout and after scrolling settles, never per draw. */
 internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null,
     defStyleAttr: Int = com.google.android.material.R.attr.bottomNavigationStyle) : BottomNavigationView(context, attrs, defStyleAttr) {
-    private val glass = LiquidGlass.surface(this, radiusDp = 28f, tintAlpha = if (context.glassDark()) .85f else .76f)
+    private val glass = LiquidGlass.surface(this, radiusDp = 28f, tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA)
     private var source: View? = null
     private var observer: ViewTreeObserver? = null
     private val capture = Runnable {
@@ -134,10 +203,10 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
 
 /** Factory shared by app pages and host-injected native controls. */
 internal object LiquidGlass {
-    fun surface(view: View, radiusDp: Float = 20f, fill: Int? = null, tintAlpha: Float = .86f,
+    fun surface(view: View, radiusDp: Float = 20f, fill: Int? = null, tintAlpha: Float = GlassMaterial.SURFACE_TINT_ALPHA,
         border: Int? = null): LiquidGlassDrawable = drawable(view.context, radiusDp, fill, tintAlpha, border).also { it.owner = view }
 
-    fun drawable(context: Context, radiusDp: Float = 20f, fill: Int? = null, tintAlpha: Float = .86f,
+    fun drawable(context: Context, radiusDp: Float = 20f, fill: Int? = null, tintAlpha: Float = GlassMaterial.SURFACE_TINT_ALPHA,
         border: Int? = null) = LiquidGlassDrawable(context.glassDark(), context.resources.displayMetrics.density,
         context.resources.displayMetrics.density * radiusDp,
         ColorStateList.valueOf(fill ?: if (context.glassDark()) 0xFF192A24.toInt() else 0xFFF8FFFC.toInt()),
@@ -154,6 +223,31 @@ internal object LiquidGlass {
         })
         if (target.isAttachedToWindow) target.post {
             if (target.isAttachedToWindow) drawable.setBackdrop(GlassBackdrop.capture(source, target))
+        }
+    }
+
+    /** Use the Activity image for injected windows; a scene owner already supplies its own sample. */
+    fun bindActivityBackdrop(target: View, drawable: LiquidGlassDrawable) {
+        var view: View? = target
+        while (view != null) {
+            if (view is GlassSceneOwner) return
+            view = view.parent as? View
+        }
+        var context = target.context
+        while (context is ContextWrapper) {
+            if (context is Activity) {
+                val source = context.window.decorView
+                var parent: View? = target
+                while (parent != null) {
+                    if (parent === source) return
+                    parent = parent.parent as? View
+                }
+                frozenBackdrop(target, source, drawable)
+                return
+            }
+            val next = context.baseContext
+            if (next === context) return
+            context = next
         }
     }
 }

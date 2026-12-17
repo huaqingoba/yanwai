@@ -21,8 +21,6 @@ import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.card.MaterialCardView
 import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.glass.LiquidGlassCardView
 import dev.jev.wechatmood.R
@@ -344,7 +342,7 @@ class AgreementRadarActivity : AppCompatActivity() {
             setLineSpacing(dp(2).toFloat(), 1f)
         }
 
-        private inner class Holder(val root: MaterialCardView, val heading: TextView, val summary: TextView,
+        private inner class Holder(val root: LiquidGlassCardView, val heading: TextView, val summary: TextView,
             val source: TextView, val buttons: LinearLayout, val extra: LinearLayout) {
             var item: AgreementItem? = null
         }

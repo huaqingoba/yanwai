@@ -16,7 +16,6 @@ import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.glass.LiquidGlassCardView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.databinding.ArchiveContactsBinding
 import dev.jev.wechatmood.memory.LearningTrack

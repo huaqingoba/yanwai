@@ -14,7 +14,8 @@ import com.google.android.material.textfield.TextInputEditText
 internal class LiquidGlassDialogBuilder(context: Context) : MaterialAlertDialogBuilder(context) {
     override fun create(): AlertDialog = super.create().also { dialog ->
         dialog.window?.let { window ->
-            val surface = LiquidGlass.surface(window.decorView, radiusDp = 24f, tintAlpha = .94f)
+            val surface = LiquidGlass.surface(window.decorView, radiusDp = 24f,
+                tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA)
             window.decorView.background = surface
             window.decorView.outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: android.graphics.Outline) = surface.getOutline(outline)
@@ -30,7 +31,9 @@ internal class LiquidGlassDialogBuilder(context: Context) : MaterialAlertDialogB
         if (view is EditText && view !is TextInputEditText) {
             val padding = (context.resources.displayMetrics.density * 12).toInt()
             view.backgroundTintList = null
-            view.background = LiquidGlass.surface(view, 14f, tintAlpha = .94f)
+            val surface = LiquidGlass.surface(view, 14f, tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA)
+            view.background = surface
+            activity(context)?.let { LiquidGlass.frozenBackdrop(view, it.window.decorView, surface) }
             view.setPadding(padding, padding, padding, padding)
         }
         if (view is ViewGroup) for (index in 0 until view.childCount) decorateInputs(view.getChildAt(index))

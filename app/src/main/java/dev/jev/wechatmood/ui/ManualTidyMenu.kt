@@ -572,10 +572,10 @@ internal fun tidyRepeatConfirmation(calls: Int, tokens: Long, label: String): St
 
 internal fun messageCountDialog(activity: Activity, title: String, maximum: Int, initial: Int,
     estimate: ((Int) -> String)? = null, select: (Int) -> Unit): AlertDialog {
-    val style = AppDialog.forHost(activity)
-    val builder = style?.builder() ?: AppDialog.builder(activity)
-    val input = EditText(if (style == null) activity else builder.context).apply {
-        style?.input(this)
+    val style = AppDialog(activity)
+    val builder = style.builder()
+    val input = EditText(builder.context).apply {
+        style.input(this)
         inputType = InputType.TYPE_CLASS_TEXT
         setRawInputType(InputType.TYPE_CLASS_NUMBER)
         setSingleLine(true)

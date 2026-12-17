@@ -92,14 +92,14 @@
         <item name="android:color">@color/status_success_bg</item>
     </style>
     <style name="Yanwai.InputBox" parent="Widget.Material3.TextInputLayout.FilledBox">
-        <item name="boxBackgroundColor">@color/glass_input_fill</item>
+        <item name="boxBackgroundColor">@android:color/transparent</item>
         <item name="boxStrokeColor">@color/outline_subtle</item>
         <item name="boxStrokeWidth">1dp</item>
         <item name="boxStrokeWidthFocused">2dp</item>
         <item name="shapeAppearance">@style/Yanwai.InputShape</item>
     </style>
     <style name="Yanwai.InputDropdown" parent="Widget.Material3.TextInputLayout.FilledBox.ExposedDropdownMenu">
-        <item name="boxBackgroundColor">@color/glass_input_fill</item>
+        <item name="boxBackgroundColor">@android:color/transparent</item>
         <item name="boxStrokeColor">@color/outline_subtle</item>
         <item name="boxStrokeWidth">1dp</item>
         <item name="boxStrokeWidthFocused">2dp</item>

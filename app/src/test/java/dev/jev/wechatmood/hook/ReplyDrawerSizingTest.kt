@@ -91,17 +91,44 @@ class ReplyDrawerSizingTest {
         assertEquals(smallContent, ReplyDrawerSizing.height(ReplyPage.HOME, available, smallContent))
     }
 
-    @Test fun `Moments results expand the drawer and cap it near full height`() {
+    @Test fun `generated reply results expand the drawer and cap it near full height`() {
         assertEquals(880, ReplyDrawerSizing.height(ReplyPage.HOME, 1000, 560, expandResults = true))
         assertEquals(950, ReplyDrawerSizing.height(ReplyPage.HOME, 1000, 1200, expandResults = true))
         assertEquals(560, ReplyDrawerSizing.height(ReplyPage.HOME, 1000, 560))
+        assertTrue(ReplyDrawerSizing.expandsResults(hasResult = true, hasTopicBatch = false))
+        assertFalse(ReplyDrawerSizing.expandsResults(hasResult = true, hasTopicBatch = true))
+        assertFalse(ReplyDrawerSizing.expandsResults(hasResult = false, hasTopicBatch = false))
         val view = source("ReplyDrawerView")
         assertTrue(view.contains("singlePageMode = momentsOnly"))
         assertTrue(view.contains("homePageDots.visibility = View.GONE"))
         assertTrue(view.contains("if (!momentsOnly) homePager.addPage(toolsPage)"))
         val controller = source("ReplyDrawerController")
-        assertTrue(controller.contains("val expandedResults = momentsOnly && composition.result != null"))
+        assertTrue(controller.contains("ReplyDrawerSizing.expandsResults(composition.result != null,"))
         assertTrue(controller.contains("ReplyDrawerSizing.windowHeight(page, screenHeight, bars.top, bars.bottom, fullscreen, expandedResults)"))
+    }
+
+    @Test fun `async render progress and clear request both window and body measurement`() {
+        val controller = source("ReplyDrawerController")
+        val controls = controller.substringAfter("private fun ReplyDrawerView.controls(")
+            .substringBefore("private fun ReplyDrawerView.revealReply()")
+        assertTrue(controls.contains("progress.showLoading("))
+        assertTrue(controls.contains("body.requestLayout()"))
+        assertTrue(controls.contains("fitWindow()"))
+        assertTrue(controls.contains("body.postOnAnimation(fitAfterContentLayout)"))
+        assertTrue(controller.contains("REPLY_DRAWER_WINDOW_FIT"))
+
+        val generation = controller.substringAfter("private fun ReplyDrawerView.generate(")
+            .substringBefore("fun open(): Boolean")
+        val accepted = generation.indexOf("composition.accept(")
+        val rendered = generation.indexOf("renderParts()", accepted)
+        val revealed = generation.indexOf("revealReply()", rendered)
+        val fitted = generation.indexOf("controls(false)", revealed)
+        assertTrue(accepted >= 0 && rendered > accepted && revealed > rendered && fitted > revealed)
+
+        val clear = controller.substringAfter("clearResults.setOnClickListener {")
+            .substringBefore("saveIdentityButton.setOnClickListener")
+        assertTrue(clear.indexOf("composition.clearResult()") < clear.indexOf("renderParts()"))
+        assertTrue(clear.indexOf("renderParts()") < clear.indexOf("controls(false)"))
     }
 
     @Test fun `detail return and reopening restore the destination page height`() {

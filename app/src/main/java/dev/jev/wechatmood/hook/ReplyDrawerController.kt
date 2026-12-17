@@ -36,6 +36,7 @@ import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.search.*
 import dev.jev.wechatmood.ui.messageCountDialog
 import dev.jev.wechatmood.ui.GroupRolesView
+import dev.jev.wechatmood.glass.LiquidGlassSpinner
 import dev.jev.wechatmood.report.ReportRange
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
@@ -121,6 +122,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val reports = reportNavigation(drawerScope, ::ownsDrawer,
         { window.isShowing && ownsDrawer() }, drawer::showPage)
     private val learning = ReplyDrawerLearningController(activity, owner, scope, drawerScope, drawer, { window.isShowing }, ::ownsDrawer, ::verifyAccount)
+    private var contentFitPosted = false
+    private var lastFitDiagnostic: String? = null
+    private val fitAfterContentLayout = Runnable {
+        contentFitPosted = false
+        if (window.isShowing) fitWindow()
+    }
     private val reportHeading = with(drawer) { ReplyReportHeading(activity, theme,
         onStyle = { learning.open(LearningTrack.STYLE) }, onProfile = { learning.open(LearningTrack.PROFILE) },
         onReport = { reports.handle(ReplyDrawerReportEvent.REPORT) },
@@ -186,7 +193,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         }
         val page = drawer.pageHost.navigation.current
         val fullscreen = page == ReplyPage.DETAIL && drawer.reportFullscreen.isFullscreen
-        val expandedResults = momentsOnly && composition.result != null && composition.result?.topics == null
+        val expandedResults = ReplyDrawerSizing.expandsResults(composition.result != null,
+            composition.result?.topics != null)
         drawer.setExpandedResults(expandedResults)
         val surfaceHeight = ReplyDrawerSizing.windowHeight(page, screenHeight, bars.top, bars.bottom, fullscreen, expandedResults)
         // Extend the surface behind the navigation bar, but keep widgets above it (or the IME).
@@ -206,6 +214,14 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (windowHeight != 0 && (panelWindow.attributes.height != windowHeight ||
                 panelWindow.attributes.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
             panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
+        }
+        val diagnostic = "page=$page resultCount=${composition.result?.suggestion?.parts?.size ?: 0} " +
+            "topicBatch=${composition.result?.topics != null} expanded=$expandedResults progress=${drawer.progress.visibility == View.VISIBLE} " +
+            "body=${drawer.body.measuredWidth}x${drawer.body.measuredHeight} windowHeight=$windowHeight " +
+            "attrsHeight=${panelWindow.attributes.height}"
+        if (diagnostic != lastFitDiagnostic) {
+            lastFitDiagnostic = diagnostic
+            dev.jev.wechatmood.core.MoodLog.i("REPLY_DRAWER_WINDOW_FIT $diagnostic")
         }
     }
     private fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
@@ -378,7 +394,14 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             else if (momentsOnly) "复制后粘贴到朋友圈评论框发送"
             else "复制后，请自行粘贴到聊天框发送"
         state.visibility = if (state.text.isBlank()) View.GONE else View.VISIBLE
-        if (window.isShowing) fitWindow()
+        body.requestLayout()
+        if (window.isShowing) {
+            fitWindow()
+            if (!contentFitPosted) {
+                contentFitPosted = true
+                body.postOnAnimation(fitAfterContentLayout)
+            }
+        }
     }
     private fun ReplyDrawerView.revealReply() {
         collapseEditors(); controls(false)
@@ -449,12 +472,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             setPadding(drawer.dp(20), drawer.dp(8), drawer.dp(20), drawer.dp(8))
         }
         root.addView(drawer.theme.label("选择保存内容（只读本机已确认发送的修改记录）", 12f, drawer.theme.muted))
-        val sourcePicker = Spinner(activity).apply {
+        val sourcePicker = LiquidGlassSpinner(activity).apply {
             adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, sources.map { it.first })
         }
         root.addView(sourcePicker, LinearLayout.LayoutParams(-1, drawer.dp(48)))
         root.addView(drawer.theme.label("场景", 12f, drawer.theme.muted))
-        val scenePicker = Spinner(activity).apply {
+        val scenePicker = LiquidGlassSpinner(activity).apply {
             adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, ReplyScene.entries.map { it.label })
             setSelection(ReplyScene.entries.indexOf(coach?.scene ?: ReplyScene.CONNECT).coerceAtLeast(0))
         }
@@ -1307,6 +1330,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         reportFullscreen.close()
         fullscreenWindow?.restore()
         activity.window.decorView.removeOnLayoutChangeListener(hostLayoutListener)
+        drawer.body.removeCallbacks(fitAfterContentLayout)
+        contentFitPosted = false
         ViewCompat.setOnApplyWindowInsetsListener(body, null)
         remember()
         tasks.close()

@@ -3,7 +3,6 @@ package dev.jev.wechatmood.ui
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.MoodLog

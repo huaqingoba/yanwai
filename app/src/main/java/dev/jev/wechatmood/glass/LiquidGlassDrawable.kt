@@ -27,7 +27,7 @@ internal class LiquidGlassDrawable(
     private var radius: Float,
     private var fills: ColorStateList,
     private val tintAlpha: Float = .84f,
-    private val border: Int? = null,
+    private var border: Int? = null,
     private val decorationOnly: Boolean = false,
 ) : Drawable() {
     var owner: View? = null
@@ -50,6 +50,8 @@ internal class LiquidGlassDrawable(
     private var lastY = Float.NaN
     private var opacity = 255
 
+    internal val hasBackdrop get() = frozen != null
+
     fun setBackdrop(value: GlassBackdrop?) {
         frozen = value
         invalidateSelf()
@@ -59,6 +61,13 @@ internal class LiquidGlassDrawable(
         if (radius == value) return false
         radius = value
         gradient = null
+        invalidateSelf()
+        return true
+    }
+
+    fun setBorderColor(value: Int?): Boolean {
+        if (border == value) return false
+        border = value
         invalidateSelf()
         return true
     }
@@ -147,8 +156,9 @@ internal class LiquidGlassDrawable(
             canvas.drawRect(box, paint)
         }
         paint.shader = null
-        if (border != null) {
-            paint.color = GlassMaterial.alpha(border, .7f)
+        val strokeColor = border
+        if (strokeColor != null) {
+            paint.color = GlassMaterial.alpha(strokeColor, .7f)
             paint.alpha = (Color.alpha(paint.color) * opacity / 255)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = density * 2f

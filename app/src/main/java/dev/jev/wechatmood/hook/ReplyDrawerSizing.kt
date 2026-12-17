@@ -7,6 +7,9 @@ internal object ReplyDrawerSizing {
     const val TOOL_CONTROL_HEIGHT_DP = 44
     const val TOOL_GAP_DP = 4
 
+    /** Generated reply choices expand the drawer; topic batches keep their existing compact behavior. */
+    fun expandsResults(hasResult: Boolean, hasTopicBatch: Boolean) = hasResult && !hasTopicBatch
+
     /** Two-line tool labels keep room to wrap even when system fonts are enlarged. */
     fun toolControlHeight(fontScale: Float): Int =
         kotlin.math.ceil(TOOL_CONTROL_HEIGHT_DP * fontScale.coerceAtLeast(1f)).toInt()
