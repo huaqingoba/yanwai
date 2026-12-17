@@ -52,8 +52,8 @@ internal class ReplyReportHeading(
 
     fun setMomentsOnly(enabled: Boolean) {
         if (!enabled) return
-        listOf(style, profile, report, history).forEach { it.visibility = View.GONE }
-        close.visibility = VISIBLE
+        title.text = "帮我评论"
+        title.contentDescription = "帮我评论，长按打开言外"
         close.contentDescription = "关闭朋友圈评论面板"
     }
 

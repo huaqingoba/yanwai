@@ -8,52 +8,71 @@ import org.junit.Test
 class MomentsMenuPresentationTest {
     private val source = File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
 
-    @Test fun nativeActionsStayTogetherAboveTheTwoExtensionActions() {
+    @Test fun nativePopupTreeStaysUntouchedAndTheExtensionIsAnIndependentGlassRow() {
         val show = source.substringAfter("fun show() {").substringBefore("fun dismiss() {")
-        assertTrue(show.contains("originalChildren = (0 until menuRoot.childCount)"))
-        assertTrue(show.contains("menuRoot.orientation = LinearLayout.VERTICAL"))
-        assertTrue(show.contains("nativeRow.addView(child, params)"))
-        assertTrue(show.contains("menuRoot.addView(nativeRow"))
-        assertTrue(show.contains("extensionRow.addView(button, LinearLayout.LayoutParams(0, height, 1f))"))
-        assertTrue(show.contains("menuRoot.addView(extensionRow"))
-        assertTrue(show.contains("textSize = 13f"))
-        assertTrue(MOMENTS_ACTION_OPTIONS.map { it.label } == listOf("分析意图", "帮我回"))
+        assertTrue(show.contains("MomentsGlassBar(activity, activity.window.decorView)"))
+        assertTrue(show.contains("attachExtension(bar, dividerTemplate)"))
+        assertTrue(source.contains("nativeDividerCenter(width)"))
+        assertTrue(source.contains("MOMENTS_ACTIONS_ATTACHED kind=") && source.contains("reused=true"))
+        assertTrue(source.contains("existing.isAttached()"))
+        assertTrue(source.contains("existing.show() // Recheck/reposition on every host show"))
+        assertTrue(source.contains("popupRoot.addOnAttachStateChangeListener(detachListener)"))
+        assertFalse(show.contains("menuRoot.removeAllViews()"))
+        assertFalse(show.contains("menuRoot.orientation ="))
+        assertFalse(show.contains("nativeRow.addView"))
+        assertFalse(show.contains("cloneBackground"))
+        val sharedMenu = File("src/main/java/dev/jev/wechatmood/hook/MessageMenu.kt").readText()
+        val chatCardMenu = sharedMenu.substringAfter("fun showCardMenu(view: View, input: AnalysisInput)")
+            .substringBefore("/** Same compact two-action menu")
+        assertTrue(chatCardMenu.contains("val target = Target(WeakReference(view), input, force = true)"))
+        assertTrue(chatCardMenu.contains("select(item.itemId, target)"))
+        assertTrue(MOMENTS_ACTION_OPTIONS.map { it.label } == listOf("分析意图", "帮我评论"))
         assertTrue(source.contains("private fun hasNativeActions(root: ViewGroup)"))
-        assertTrue(source.contains("LIKE_LABEL_ID) as? TextView") && source.contains("COMMENT_LABEL_ID) as? TextView"))
     }
 
-    @Test fun analysisAttachesBelowTheBodyWithRowBottomFallbackAndReusesCards() {
-        assertTrue(source.contains("findOrAttachInlineCard(activity, target)"))
-        assertTrue(source.contains("bodyTextView(target.row, target.post.text)"))
-        assertTrue(source.contains("parent.addView(state.root, index.coerceIn(0, parent.childCount), params)"))
-        assertTrue(source.contains("placement=\${if (fallback) \"rowBottom\" else \"afterBody\"}"))
+    @Test fun inlineCardIsPlacedAfterThePostTimeOrAtItsItemBottom() {
+        assertTrue(source.contains("val timeView = timeTextView(target.row)"))
+        assertTrue(source.contains("val placement = timeView?.let { time -> verticalPlacement(target.row, time) }"))
+        assertTrue(source.contains("private fun timeTextView(row: View)"))
+        assertTrue(source.contains("placement=\${if (fallback) \"itemBottom\" else \"afterTime\"}"))
         assertTrue(source.contains("MOMENTS_INLINE_REUSED"))
-        assertTrue(source.contains("result.render(AnalysisCardText.content(Mood("))
-        assertTrue(source.contains("setTextIsSelectable(true)"))
-        assertTrue(source.contains("MOMENTS_INLINE_RESULT_IGNORED"))
-        assertTrue(source.contains("remove(\"longPress\")"))
+        assertTrue(source.contains("parent.addView(state.root, index.coerceIn(0, parent.childCount), params)"))
+        assertFalse(source.contains("afterBody"))
     }
 
-    @Test fun inlineResultUsesTheSharedFrostedCardAndScopeSelector() {
+    @Test fun inlineCardUsesTheSharedEmotionRendererAndChatStyleLongPressMenu() {
         assertTrue(source.contains("private val result = FrostedAnalysisView(activity)"))
         assertTrue(source.contains("AnalysisCardText.content(mood"))
         assertTrue(source.contains("result.updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity"))
-        assertTrue(source.contains("private fun chooseScope(activity: Activity)"))
-        assertTrue(source.contains("setOnLongClickListener"))
-        assertTrue(source.contains("card.scope"))
+        assertTrue(source.contains("MessageMenu.showCardMenu(this,"))
+        assertTrue(source.contains("close = { remove(\"closeMenu\") }"))
+        assertTrue(source.contains("failureVisible) requestAnalysis?.invoke()"))
+        assertTrue(source.contains("fun analyze(activity: Activity)"))
+        assertTrue(source.contains("card.requestAnalysis = { card.analyze(activity) }"))
+        assertTrue(source.contains("result.render(AnalysisCardText.content(failed"))
     }
 
-    @Test fun imageDiagnosticsAndMultiImageCaptureAreConnected() {
+    @Test fun imageRangePickerUsesARealNineCellGridAndCapturesOnlyTheSelectedSubset() {
+        assertTrue(source.contains("images.indices.chunked(3)"))
+        assertTrue(source.contains("MediaImage.thumbnail(source"))
+        assertTrue(source.contains("chip(\"全部\""))
+        assertTrue(source.contains("chip(\"仅文字\""))
+        assertTrue(source.contains("chip(\"仅图片\""))
+        assertTrue(source.contains("setPositiveButton(\"开始分析\", null)"))
+        assertTrue(source.contains("val selected = scope.selectedIndices(target.images.size)"))
+        assertTrue(source.contains("if (mediaEnabled) selected.forEach"))
+        assertTrue(source.contains("imageDataUris = captures, imageUnavailable = unavailable, scope = scope"))
         assertTrue(source.contains("MOMENTS_IMAGE_DETECT snsId="))
         assertTrue(source.contains("MOMENTS_IMAGE_CAPTURED snsId="))
         assertTrue(source.contains("MOMENTS_IMAGE_CAPTURE_FAILED snsId="))
-        assertTrue(source.contains("target.images.take(9)"))
-        assertTrue(source.contains("MediaImage.imageViewsIn(row, wholeRow = true)"))
+        assertFalse(source.contains("imageIndex ="))
+        assertFalse(source.contains("allImages ="))
     }
 
-    @Test fun centeredAnalysisDialogAndWindowDimmingWereRemoved() {
+    @Test fun theRangeDialogScrollsAndDoesNotOwnOrDimThePopupWindow() {
+        assertTrue(source.contains("maxDialogHeight = (activity.resources.displayMetrics.heightPixels * 0.58f).toInt()"))
+        assertTrue(source.contains("View.MeasureSpec.AT_MOST"))
         assertFalse(source.contains("analysisDialog"))
-        assertFalse(source.contains("showAnalysisDialog"))
         assertFalse(source.contains("import android.app.Dialog"))
         assertFalse(source.contains("FLAG_DIM_BEHIND"))
         assertFalse(source.contains("FLAG_BLUR_BEHIND"))

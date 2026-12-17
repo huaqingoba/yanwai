@@ -31,6 +31,20 @@ class AnalysisCardContentTest {
         assertEquals(AnalysisCardContent.lines(full, CardDisplaySettings()), AnalysisCardContent.lines(full, legacy))
     }
 
+    @Test fun `the shared text renderer keeps emotion rings for every display preference`() {
+        val content = AnalysisCardText.content(full, CardDisplaySettings(false, false, false))
+        assertTrue(content.lines.first().emotion)
+        assertTrue(content.emotions.isNotEmpty())
+        assertEquals(full.distribution.filter { it.percent > 0 }.map { it.label }.toSet(), content.emotions.map { it.label }.toSet())
+    }
+
+    @Test fun `media fallback annotations remain visible beside the shared emotion row`() {
+        val mood = full.copy(detail = "图片未能读取，已改用纯文字分析。\n" + full.detail)
+        val lines = AnalysisCardContent.lines(mood, CardDisplaySettings())
+        assertTrue(lines.first().emotion)
+        assertTrue(lines.any { it.text == "图片未能读取，已改用纯文字分析。" })
+    }
+
     @Test fun `incomplete results retain three explicit fallback sections`() {
         val lines = AnalysisCardContent.lines(Mood("不明确", 0.0, 0, ""), CardDisplaySettings())
         assertEquals(listOf("意图解析：信息不足，无法判断意图。", "可能在意：信息不足，无法判断在意的点。",

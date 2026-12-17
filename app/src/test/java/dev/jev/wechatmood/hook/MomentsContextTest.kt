@@ -46,10 +46,12 @@ class MomentsContextTest {
     @Test fun selectedAnalysisScopeControlsTextAndImagesAndContactTalker() {
         val authorPost = post().copy(authorUsername = "wxid_author", imageCount = 3)
         val uris = listOf("data:image/jpeg;base64,AA==", "data:image/jpeg;base64,BB==", "data:image/jpeg;base64,CC==")
-        val onlyText = authorPost.analysisInput(imageDataUris = uris, scope = MomentsAnalysisScope(text = true, allImages = false))
+        val onlyText = authorPost.analysisInput(imageDataUris = uris,
+            scope = MomentsAnalysisScope(text = true, imageIndices = emptySet()))
         assertNull(onlyText.imageKey)
         assertTrue(onlyText.text.contains("春天到了"))
-        val imageTwo = authorPost.analysisInput(imageDataUris = uris, scope = MomentsAnalysisScope(text = true, imageIndex = 1, allImages = false))
+        val imageTwo = authorPost.analysisInput(imageDataUris = uris,
+            scope = MomentsAnalysisScope(text = true, imageIndices = setOf(1)))
         assertEquals(listOf(uris[1]), imageTwo.selectedImageDataUris)
         assertTrue(imageTwo.text.contains("春天到了"))
         assertNotEquals(onlyText.key, imageTwo.key)
@@ -57,6 +59,32 @@ class MomentsContextTest {
         assertFalse(onlyImages.text.contains("春天到了"))
         assertEquals(3, onlyImages.selectedImageDataUris.size)
         assertEquals("wxid_author", onlyImages.talker)
+    }
+
+    @Test fun arbitraryImageSubsetKeepsItsIndicesInTheInputAndCacheIdentity() {
+        val authorPost = post().copy(authorUsername = "wxid_author", imageCount = 3)
+        val uris = listOf("data:image/jpeg;base64,AA==", "data:image/jpeg;base64,BB==", "data:image/jpeg;base64,CC==")
+        val selected = authorPost.analysisInput(imageDataUris = uris,
+            scope = MomentsAnalysisScope(text = false, imageIndices = setOf(2, 0)))
+        assertEquals("", selected.text)
+        assertEquals(listOf(uris[0], uris[2]), selected.selectedImageDataUris)
+        assertEquals(2, selected.imageExpectedCount)
+        assertEquals("仅图1、图3", selected.analysisScope)
+        assertNotEquals(authorPost.analysisInput(imageDataUris = uris).key, selected.key)
+        assertNotEquals(selected.key, authorPost.analysisInput(imageDataUris = uris,
+            scope = MomentsAnalysisScope(text = false, imageIndices = setOf(1, 2))).key)
+    }
+
+    @Test fun noImagePostHasOnlyTextAndCandidateRulesRejectDecorativeViews() {
+        val textPost = post().copy(hasPhoto = false, imageCount = 0)
+        val input = textPost.analysisInput(scope = MomentsAnalysisScope.DEFAULT)
+        assertEquals("仅文字", input.analysisScope)
+        assertNull(input.imageKey)
+        assertFalse(MomentsImageCandidatePolicy.accepts("android.widget.ImageView", "avatar", "", 120f, 120f))
+        assertFalse(MomentsImageCandidatePolicy.accepts("EmojiImageView", "", "", 120f, 120f))
+        assertFalse(MomentsImageCandidatePolicy.accepts("android.widget.ImageView", "small_icon", "", 24f, 24f))
+        assertTrue(MomentsImageCandidatePolicy.accepts("com.tencent.mm.ui.QImageView", "", "", 140f, 110f))
+        assertTrue(MomentsImageCandidatePolicy.accepts("android.widget.ImageView", "sns_photo", "", 140f, 110f))
     }
 
     @Test fun everyMomentsReplyImageIsPreservedAndMarkedAsCommentContext() {
