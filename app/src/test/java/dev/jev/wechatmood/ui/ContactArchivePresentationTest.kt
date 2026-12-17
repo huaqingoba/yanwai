@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.ui
 
+import dev.jev.wechatmood.memory.MemoryContactSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,4 +39,32 @@ class ContactArchivePresentationTest {
         assertEquals(entries, ContactArchivePresentation.filter(entries, "  "))
         assertTrue(ContactArchivePresentation.filter(entries, "不存在").isEmpty())
     }
+
+    @Test fun oneArchiveQueryFiltersVoiceRowsAndContactArchivesWithTheSameNameRules() {
+        val archives = ContactArchivePresentation.aggregate(listOf(
+            ArchiveContactSource("a", "备注：小林", "林晓", "wxid_linxiao", listOf(ArchiveFact("习惯", "早睡")), "说话简短。"),
+            ArchiveContactSource("b", "同事", "周然", "wxid_zhou", listOf(ArchiveFact("计划", "周末见面")), "表达直接。"),
+        ))
+        val voices = listOf(
+            voiceRecord("a", "备注：小林", "林晓", "wxid_linxiao"),
+            voiceRecord("b", "同事", "周然", "wxid_zhou"),
+        )
+
+        val byName = " 林晓 "
+        assertEquals(listOf("a"), VoiceProfilePresentation.filter(voices, byName).map { it.key })
+        assertEquals(listOf("a"), ContactArchivePresentation.filter(archives, byName).map { it.key })
+
+        val byUppercaseWxid = " WXID_LINXIAO "
+        assertEquals(listOf("a"), VoiceProfilePresentation.filter(voices, byUppercaseWxid).map { it.key })
+        assertEquals(listOf("a"), ContactArchivePresentation.filter(archives, byUppercaseWxid).map { it.key })
+
+        assertEquals(emptyList<String>(), VoiceProfilePresentation.filter(voices, "没有这个人").map { it.key })
+        assertEquals(emptyList<String>(), ContactArchivePresentation.filter(archives, "没有这个人").map { it.key })
+        assertEquals(listOf("a", "b"), VoiceProfilePresentation.filter(voices, "  ").map { it.key })
+        assertEquals(listOf("a", "b"), ContactArchivePresentation.filter(archives, "  ").map { it.key })
+    }
+
+    private fun voiceRecord(key: String, label: String, rawName: String, talker: String) =
+        MemoryContactSummary(key, label, "account", talker, rawName, 0, 0, 0, "", "", 0,
+            hasSupplement = false, captureEnabled = false, group = false, notice = "", previewId = "")
 }

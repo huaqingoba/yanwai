@@ -25,6 +25,7 @@ class ArchiveContactsUi(
     private val activity: AppCompatActivity,
     private val binding: ArchiveContactsBinding,
     private val scope: CoroutineScope,
+    private val onSearchQueryChanged: (String) -> Unit = {},
 ) {
     private var contacts = emptyList<ArchiveContact>()
     private var generalStyle = ""
@@ -37,9 +38,14 @@ class ArchiveContactsUi(
         binding.archiveSearch.setSaveEnabled(false)
         binding.archiveSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = render()
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val query = s?.toString().orEmpty()
+                render()
+                onSearchQueryChanged(query)
+            }
             override fun afterTextChanged(s: Editable?) = Unit
         })
+        onSearchQueryChanged(binding.archiveSearch.text?.toString().orEmpty())
         render()
     }
 

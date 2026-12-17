@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.ui
 
+import dev.jev.wechatmood.memory.MemoryContactSummary
 import java.util.Locale
 
 data class ArchiveFact(val topic: String, val text: String)
@@ -54,11 +55,27 @@ object ContactArchivePresentation {
 
     /** Matches the visible name, saved label/remark, original name, and WeChat ID. */
     fun filter(contacts: List<ArchiveContact>, query: String): List<ArchiveContact> {
-        val needle = query.trim().lowercase(Locale.ROOT)
-        if (needle.isEmpty()) return contacts
-        return contacts.filter { contact ->
-            sequenceOf(contact.displayName, contact.label, contact.rawName, contact.wxid)
-                .any { it.lowercase(Locale.ROOT).contains(needle) }
-        }
+        return contacts.filter { contact -> matches(query, contact.displayName, contact.label, contact.rawName, contact.wxid) }
     }
+
+    /** Shared matching rule for the contact archive and per-chat voice/profile rows. */
+    fun matches(query: String, displayName: String, label: String, rawName: String, wxid: String): Boolean {
+        val needle = query.trim().lowercase(Locale.ROOT)
+        if (needle.isEmpty()) return true
+        return sequenceOf(displayName, label, rawName, wxid).any { it.lowercase(Locale.ROOT).contains(needle) }
+    }
+}
+
+/** Applies the archive search fields to the existing voice/profile management summaries. */
+internal object VoiceProfilePresentation {
+    fun filter(records: List<MemoryContactSummary>, query: String): List<MemoryContactSummary> =
+        records.filter { contact ->
+            ContactArchivePresentation.matches(
+                query,
+                contact.label.ifBlank { contact.rawName.ifBlank { contact.talker } },
+                contact.label,
+                contact.rawName,
+                contact.talker,
+            )
+        }
 }

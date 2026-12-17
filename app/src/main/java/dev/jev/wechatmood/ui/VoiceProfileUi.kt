@@ -36,6 +36,8 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     private val scope: CoroutineScope, private val reveal: (View) -> Unit) {
     private var mode = LearningTrack.STYLE
     private var records = emptyList<MemoryContactSummary>()
+    private var searchQuery = ""
+    private var recordsLoaded = false
     private var busy = false
     private var syncingSwitch = false
     private var load: Job? = null
@@ -64,6 +66,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         if (mode != track) {
             mode = track
             records = emptyList()
+            recordsLoaded = false
             binding.voiceList.removeAllViews()
         }
         onShown()
@@ -87,6 +90,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                     syncingSwitch = false
                 }
                 records = withContext(Dispatchers.IO) { MemoryStorage.contactSummaries(activity, mode) }
+                recordsLoaded = true
                 showThreshold(withContext(Dispatchers.IO) { ContactLearning.threshold(activity, mode) })
                 render()
                 if (mode == LearningTrack.PROFILE) records.firstOrNull {
@@ -108,6 +112,13 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         }
     }
 
+    /** Keeps the shared archive search applied across reloads, mode changes, and edits. */
+    fun setSearchQuery(query: String) {
+        if (searchQuery == query) return
+        searchQuery = query
+        if (recordsLoaded) render()
+    }
+
     private fun setLearning(value: Boolean) {
         if (busy) return
         if (!value) tidyMenu?.dismiss()
@@ -121,6 +132,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                 }
                 ModulePrefs.reload(force = true)
                 records = withContext(Dispatchers.IO) { MemoryStorage.contactSummaries(activity, mode) }
+                recordsLoaded = true
                 render()
             } catch (e: CancellationException) {
                 throw e
@@ -171,14 +183,19 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         binding.voiceListTitle.text = if (mode == LearningTrack.STYLE) "各聊天的口吻" else "各聊天的用户档案"
         binding.voiceList.removeAllViews()
         tidyAnchors.clear()
-        val visible = records.sortedWith(compareByDescending<MemoryContactSummary> { it.captureEnabled }
+        val all = records.sortedWith(compareByDescending<MemoryContactSummary> { it.captureEnabled }
             .thenByDescending { it.lastOrganized })
-        val accumulating = visible.count { it.captureEnabled }
+        val visible = VoiceProfilePresentation.filter(all, searchQuery)
+        val accumulating = all.count { it.captureEnabled }
+        val totalStatus = "共 ${all.size} 个聊天 · $accumulating 个已开启积累"
+        val listLabel = if (mode == LearningTrack.STYLE) "口吻" else "档案"
         status(
             when {
+                searchQuery.isNotBlank() && visible.isEmpty() -> "没有匹配的$listLabel · $totalStatus"
+                searchQuery.isNotBlank() -> "显示 ${visible.size} / ${all.size} 个聊天 · $accumulating 个已开启积累"
                 !binding.voiceLearningSwitch.isChecked -> "总开关关闭，暂不积累。"
-                visible.isEmpty() -> "还没有记录：打开开关后进入一个聊天，回到这里刷新即可看到。"
-                else -> "共 ${visible.size} 个聊天 · $accumulating 个已开启积累"
+                all.isEmpty() -> "还没有记录：打开开关后进入一个聊天，回到这里刷新即可看到。"
+                else -> totalStatus
             },
             if (binding.voiceLearningSwitch.isChecked && visible.isNotEmpty()) R.color.status_success else R.color.status_neutral,
         )
@@ -369,6 +386,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                     MemoryStorage.setCapture(activity, track, contact.key, !contact.captureEnabled)
                     MemoryStorage.contactSummaries(activity, track)
                 }
+                recordsLoaded = true
                 render()
             } catch (e: CancellationException) {
                 throw e
@@ -413,6 +431,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
             try {
                 withContext(Dispatchers.IO) { targets.forEach { MemoryStorage.clear(activity, it.key, mode) } }
                 records = withContext(Dispatchers.IO) { MemoryStorage.contactSummaries(activity, mode) }
+                recordsLoaded = true
                 render()
                 status("已清空。", R.color.status_success)
             } catch (e: CancellationException) {

@@ -187,7 +187,9 @@ class MainActivity : AppCompatActivity() {
         SettingsProvider.publish(this)
         roleManagerUi = dev.jev.wechatmood.ui.ReplyRoleManagerUi(this, binding.roleManager, uiScope, ::scrollTo)
         voiceProfileUi = dev.jev.wechatmood.ui.VoiceProfileUi(this, binding.voiceProfile, uiScope, ::scrollTo)
-        archiveContactsUi = dev.jev.wechatmood.ui.ArchiveContactsUi(this, binding.archiveContacts, uiScope)
+        archiveContactsUi = dev.jev.wechatmood.ui.ArchiveContactsUi(this, binding.archiveContacts, uiScope) { query ->
+            voiceProfileUi?.setSearchQuery(query)
+        }
         if (currentPage == R.id.tabReply) roleManagerUi?.onShown()
         if (currentPage == R.id.tabArchive) { archiveContactsUi?.onShown(); voiceProfileUi?.onShown() }
         intentSettingsUi = dev.jev.wechatmood.ui.IntentSettingsUi(this, binding.intentSettings,
