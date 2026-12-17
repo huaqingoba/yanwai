@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.widget.*
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.memory.HostVoiceStyle
 import dev.jev.wechatmood.core.ReplyIdentityBridge
 import dev.jev.wechatmood.core.ReplyLimitBridge
 import dev.jev.wechatmood.reply.*
@@ -109,8 +110,15 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 ensureActive()
                 val generation = ModulePrefs.analysisSettings()?.generation
                 check(generation != null) { "设置尚未连接" }
-                val owner = ReplyIdentityOwner(epoch, null, live.talker)
-                openResolved(null, live, owner, identity, preferredLimit, live.background, externalContext = true)
+                val account = withContext(Dispatchers.IO) { ReplyDatabaseHistory.latestKnownAccount() }
+                val owner = ReplyIdentityOwner(epoch, account, live.talker)
+                val boundIdentity = if (owner.key != null) ReplyIdentityBridge.load(activity, owner.key!!) else identity
+                val background = if (owner.key != null) ReplyIdentityBridge.loadBackground(activity, owner.key!!) else live.background
+                MoodLog.i("MOMENTS_PROFILE_BOUND snsId=${live.momentsSnsId.orEmpty()} author=${live.talker} talker=${owner.talker} " +
+                    "hasProfile=${owner.key != null && (boundIdentity.relationship != ReplyRelationship.UNSPECIFIED || background.text.isNotBlank())} " +
+                    "hasVoiceStyle=${if (owner.key == null) false else runCatching { withContext(Dispatchers.IO) { HostVoiceStyle.read(activity, account, owner.talker).isNotBlank() } }.getOrDefault(false)}")
+                openResolved(null, live.copy(background = background, momentsMode = true), owner, boundIdentity,
+                    preferredLimit, background, externalContext = true, momentsOnly = true)
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 MoodLog.e("MOMENTS_REPLY_OPEN_FAILED", error)
@@ -122,9 +130,9 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
 
     private fun openResolved(focusMessageId: Long?, live: ReplyContext, owner: ReplyIdentityOwner,
         identity: ReplyIdentitySetting, preferredLimit: Int, contactBackground: ContactBackground,
-        externalContext: Boolean = false): Boolean {
+        externalContext: Boolean = false, momentsOnly: Boolean = false): Boolean {
         val next = ReplyDrawerController(activity, scope, live, owner, identity, preferredLimit, contactBackground,
-            focusMessageId, externalContext, { drawer }, ::editor, ::openSettings, ::configure, ::showEvidence,
+            focusMessageId, externalContext, momentsOnly, { drawer }, ::editor, ::openSettings, ::configure, ::showEvidence,
             { reportScope, owns, visible, navigate -> ReplyDrawerReportNavigation(activity, owner, reportScope, owns, visible, navigate) },
             ::clearDraftWatcher, { removeDraftWatcher = it }, ::hide) { closed -> if (drawer === closed) drawer = null }
         drawer = next

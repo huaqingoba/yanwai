@@ -37,15 +37,26 @@ data class AnalysisInput(
     val imageKey: String? = null,
     /** Present only while making a visual request. Row bindings and result caches retain the key. */
     val imageDataUri: String? = null,
+    /** Multiple images are kept in stable visual order; imageDataUri remains the first-image compatibility field. */
+    val imageDataUris: List<String> = imageDataUri?.let(::listOf).orEmpty(),
+    val imageExpectedCount: Int = imageDataUris.size,
     /** Type 1 emoji retain their original text when visual analysis is disabled. */
     val imageHasText: Boolean = false,
     /** Some sources (for example a Moments post) have meaningful text and an attached image. */
     val imageAccompaniesText: Boolean = false,
     /** A source exposed an image, but it was unavailable locally; continue with text and disclose it. */
     val imageUnavailable: Boolean = false,
+    /** Human-readable scope is part of the cache identity so range changes never reuse a stale result. */
+    val analysisScope: String = "",
+    /** Small privacy-filtered archive summary, populated only for verified contact-bound analysis. */
+    val contactProfile: String = "",
 ) {
+    val selectedImageDataUris: List<String> get() = imageDataUris.ifEmpty { imageDataUri?.let(::listOf).orEmpty() }
     val key: String get() = MoodStore.keyOf(text, talker, context, messageId, speaker, createdAt, coverage,
-        zoneId + (voice?.let { "|voice:${it.key}:$voiceState" } ?: "") + imageKey?.let { "|image:$it:${imageAccompaniesText}:$imageUnavailable" }.orEmpty() +
+        zoneId + (voice?.let { "|voice:${it.key}:$voiceState" } ?: "") + imageKey?.let {
+            "|image:$it:${imageAccompaniesText}:$imageUnavailable" + if (analysisScope.isBlank()) "" else ":$analysisScope:$imageExpectedCount"
+        }.orEmpty() + (analysisScope.takeIf(String::isNotBlank)?.let { "|scope:$it" }.orEmpty()) +
+            (contactProfile.takeIf(String::isNotBlank)?.let { "|profile:${dev.jev.wechatmood.core.AnalysisCacheKey.digest(it)}" }.orEmpty()) +
             "|background:${background.revision}:$backgroundReady|settings:$settingsFingerprint", quoted, accountScope)
 }
 

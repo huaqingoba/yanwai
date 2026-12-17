@@ -53,7 +53,8 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
             current.copy(personalStyle = generalStyle) else current
         // 先看同会话前缀能不能复用；任何不确定都退回下面的一次性完整请求。
         // A continuation replays its entire first request. Keep weather out of reusable prefixes.
-        val cache = sessionCache.takeIf { styled.targetImage == null && styled.ambient.city.isBlank() && styled.ambient.weather == null }
+        val cache = sessionCache.takeIf { !styled.momentsMode && styled.targetImage == null &&
+            styled.ambient.city.isBlank() && styled.ambient.weather == null }
         val key = cache?.keyFor(settings, styled, relationship, customRelationship,
             activeMemory?.fingerprint().orEmpty(), accountScope)
         if (cache != null && key != null) {
@@ -82,9 +83,23 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         val payload = ReplyProtocol.payload(settings, styled, draft, direction, knowledge, previous, focusMessageId,
             relationship, customRelationship, generalStyle, activeMemory, includeCoach = true)
         var assistantContent = ""
-        val result = request(settings, payload) { body ->
-            assistantContent = runCatching { ReplyProtocol.responseObject(body).toString() }.getOrDefault("")
-            ReplyProtocol.parse(body, settings.variants)
+        val result = try {
+            request(settings, payload) { body ->
+                assistantContent = runCatching { ReplyProtocol.responseObject(body).toString() }.getOrDefault("")
+                ReplyProtocol.parse(body, settings.variants)
+            }
+        } catch (error: ReplyRequestFailure) {
+            if (!styled.momentsMode || styled.targetImages.isEmpty() && styled.targetImage == null ||
+                error.kind != ReplyFailureKind.IMAGE_UNSUPPORTED) throw error
+            val textOnly = styled.copy(targetImage = null, targetImages = emptyList(), momentsImageUnavailable = true)
+            val fallback = ReplyProtocol.payload(settings, textOnly, draft, direction, knowledge, previous, focusMessageId,
+                relationship, customRelationship, generalStyle, activeMemory, includeCoach = true)
+            request(settings, fallback) { body ->
+                val parsed = ReplyProtocol.parse(body, settings.variants)
+                parsed.copy(imageFallback = true,
+                    reason = listOf(parsed.reason, "当前模型不支持图片，已改用朋友圈文字和可见评论生成。")
+                        .filter(String::isNotBlank).joinToString(" "))
+            }
         }
         if (cache != null && key != null) cache.recordInitial(key, payload, styled, assistantContent)
         return result

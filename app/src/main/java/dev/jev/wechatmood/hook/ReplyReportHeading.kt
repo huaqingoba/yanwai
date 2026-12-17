@@ -7,6 +7,7 @@ import android.text.Layout
 import android.text.TextPaint
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.jev.wechatmood.report.ReportPhase
@@ -47,6 +48,13 @@ internal class ReplyReportHeading(
         isBaselineAligned = false
         addView(title, LayoutParams(0, -2, 1f))
         actions.forEach { addView(it, LayoutParams(-2, theme.dp(38)).apply { marginStart = theme.dp(4) }) }
+    }
+
+    fun setMomentsOnly(enabled: Boolean) {
+        if (!enabled) return
+        listOf(style, profile, report, history).forEach { it.visibility = View.GONE }
+        close.visibility = VISIBLE
+        close.contentDescription = "关闭朋友圈评论面板"
     }
 
     private fun button(text: String, click: () -> Unit) = theme.action(text, quiet = true, onClick = click).apply {

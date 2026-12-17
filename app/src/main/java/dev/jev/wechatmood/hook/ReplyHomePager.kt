@@ -42,7 +42,8 @@ internal class ReplyHomePageNavigation {
 }
 
 /** Fixed-width pages retain their natural measurements; staged animations own scroll and viewport height. */
-internal class ReplyHomePager(context: Context, private val onPageChanged: (ReplyHomePage) -> Unit) : HorizontalScrollView(context) {
+internal class ReplyHomePager(context: Context, private val onPageChanged: (ReplyHomePage) -> Unit,
+    private val singlePageMode: Boolean = false) : HorizontalScrollView(context) {
     val navigation = ReplyHomePageNavigation()
     private val rail = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
     private val pages = mutableListOf<View>()
@@ -96,6 +97,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        if (singlePageMode) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) downX = event.x
         val intercepted = super.onInterceptTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_MOVE && intercepted) horizontalGesture = true
@@ -112,6 +114,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     }
 
     fun showPage(page: ReplyHomePage, smooth: Boolean = true) {
+        if (singlePageMode && page != ReplyHomePage.MAIN) return
         val previousPage = navigation.current
         stopTransition()
         navigation.show(page)

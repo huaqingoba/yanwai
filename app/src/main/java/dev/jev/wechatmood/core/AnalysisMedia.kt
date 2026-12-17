@@ -20,7 +20,7 @@ object AnalysisMedia {
 
     fun requestInput(input: AnalysisInput, enabled: Boolean): AnalysisInput {
         check(!blocked(input, enabled)) { DISABLED_MESSAGE }
-        return if (enabled) input else input.copy(imageKey = null, imageDataUri = null,
+        return if (enabled) input else input.copy(imageKey = null, imageDataUri = null, imageDataUris = emptyList(), imageExpectedCount = 0,
             imageAccompaniesText = false, imageUnavailable = false)
     }
 }

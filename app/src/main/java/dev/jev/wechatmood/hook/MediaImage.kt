@@ -8,6 +8,7 @@ import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import dev.jev.wechatmood.core.MoodLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -20,27 +21,49 @@ internal object MediaImage {
     private const val JPEG_QUALITY = 80
 
     fun imageViewIn(root: View, wholeRow: Boolean = false): View? {
-        var largest: View? = null
+        return imageViewsIn(root, wholeRow).firstOrNull()
+    }
+
+    /** All visible media views in visual order. ImproveContentView uses WeChat QImageView
+     * descendants which are custom Views rather than android.widget.ImageView. */
+    fun imageViewsIn(root: View, wholeRow: Boolean = false): List<View> {
+        val found = mutableListOf<View>()
         fun visit(view: View) {
             if (!view.isShown || view.alpha <= 0f || view is FrostedAnalysisView) return
             val resource = if (view.id == View.NO_ID) "" else
                 runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
             val label = "$resource ${view.contentDescription?.toString().orEmpty()} ${view.javaClass.simpleName}".lowercase()
             if (avatarLabels.any { it in label }) return
-            if (view is ImageView || view.javaClass.simpleName.contains("Emoji", ignoreCase = true)) {
+            val customMedia = view.javaClass.name.contains("QImageView") || view.javaClass.name.contains("QFadeImageView") ||
+                view.javaClass.name.contains("QPictureView") || view.javaClass.name.contains("TagImageView") ||
+                view.javaClass.name.contains("MaskImageView") || view.javaClass.name.contains("WeImageView")
+            if (view is ImageView || customMedia || view.javaClass.simpleName.contains("Emoji", ignoreCase = true)) {
                 // An unidentified small image in a whole row may be its avatar or a status icon.
                 val contentImage = !wholeRow || mediaLabels.any { it in label } ||
                     maxOf(view.width, view.height) > 64 * view.resources.displayMetrics.density
-                if (contentImage &&
-                    view.width > 0 && view.height > 0 &&
-                    (largest?.let { it.width.toLong() * it.height } ?: 0) < view.width.toLong() * view.height) {
-                    largest = view
-                }
+                if (contentImage && view.width > 0 && view.height > 0) found += view
             }
             if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
         }
         visit(root)
-        return largest
+        val unique = mutableListOf<View>()
+        found.distinctBy { System.identityHashCode(it) }
+            .sortedByDescending { it.width.toLong() * it.height }
+            .forEach { candidate ->
+                val position = IntArray(2).also(candidate::getLocationOnScreen)
+                val right = position[0] + candidate.width
+                val bottom = position[1] + candidate.height
+                val duplicate = unique.any { prior ->
+                    val other = IntArray(2).also(prior::getLocationOnScreen)
+                    val overlapWidth = (minOf(right, other[0] + prior.width) - maxOf(position[0], other[0])).coerceAtLeast(0)
+                    val overlapHeight = (minOf(bottom, other[1] + prior.height) - maxOf(position[1], other[1])).coerceAtLeast(0)
+                    overlapWidth.toLong() * overlapHeight >= minOf(candidate.width.toLong() * candidate.height,
+                        prior.width.toLong() * prior.height) * 8 / 10
+                }
+                if (!duplicate) unique += candidate
+            }
+        return unique.sortedWith(compareBy<View> { IntArray(2).also(it::getLocationOnScreen)[1] }
+            .thenBy { IntArray(2).also(it::getLocationOnScreen)[0] })
     }
 
     private val avatarLabels = listOf("avatar", "headimg", "head_img", "portrait", "头像")
@@ -52,11 +75,21 @@ internal object MediaImage {
         finally { frame.recycle() }
     }
 
+    fun dataUriBytes(dataUri: String): Int = runCatching {
+        Base64.decode(dataUri.substringAfter(',', ""), Base64.DEFAULT).size
+    }.getOrDefault(0)
+
+    fun drawableOf(source: View): Bitmap? = (source as? ImageView)?.drawable
+        ?.let { it as? BitmapDrawable }?.bitmap?.takeUnless { it.isRecycled }
+        ?: runCatching {
+            source.javaClass.methods.firstOrNull { it.name == "getDrawable" && it.parameterCount == 0 }
+                ?.invoke(source) as? BitmapDrawable
+        }.getOrNull()?.bitmap?.takeUnless { it.isRecycled }
+
     private fun snapshot(bubble: View): Bitmap {
         require(bubble.width > 0 && bubble.height > 0) { "图片尚未显示" }
         val source = imageViewIn(bubble) ?: bubble
-        val drawable = (source as? ImageView)?.drawable as? BitmapDrawable
-        val original = drawable?.bitmap?.takeUnless { it.isRecycled }
+        val original = drawableOf(source)
         val width = original?.width ?: source.width
         val height = original?.height ?: source.height
         val scale = minOf(1f, MAX_EDGE.toFloat() / maxOf(width, height))

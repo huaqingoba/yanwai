@@ -41,6 +41,40 @@ class ReplyProtocolTest {
         }
     }
 
+    @Test fun `Moments request is a single comment with every attached image`() {
+        val images = (1..3).map { ReplyImage(9, "对方", 1700000000000, "data:image/jpeg;base64,$it") }
+        val moments = ReplyContext("wxid_author", listOf(ReplyMessage(9, "对方", 1700000000000, "朋友圈正文")),
+            targetImage = images.first(), targetImages = images, momentsMode = true)
+        val payload = ReplyProtocol.payload(settings, moments, "", "", "")
+        val system = payload.getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue(system.contains("朋友圈评论"))
+        assertTrue(system.contains("附图共 3 张"))
+        val parts = payload.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
+        assertEquals(4, parts.length())
+        assertEquals("image_url", parts.getJSONObject(3).getString("type"))
+    }
+
+    @Test fun `unsupported Moments image model retries once with text and marks the fallback`() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(400)
+                .setBody("""{"error":{"code":"image_input_not_supported","message":"image input not supported"}}"""))
+            server.enqueue(MockResponse().setBody(envelope("""{"replies":["拍得真好看"],"reason":"回应风景照"}""")))
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "key", "m")
+            val image = ReplyImage(9, "对方", 1700000000000, "data:image/jpeg;base64,AA==")
+            val moments = ReplyContext("wxid_author", listOf(ReplyMessage(9, "对方", 1700000000000, "朋友圈正文")),
+                targetImage = image, targetImages = listOf(image), momentsMode = true, momentsImageCount = 1)
+            val result = ReplyHttpClient(sessionCache = null).generate(config, moments, "", "", "")
+            assertTrue(result.imageFallback)
+            assertTrue(result.reason.contains("模型不支持图片"))
+            assertEquals(2, server.requestCount)
+            server.takeRequest() // the rejected multimodal request
+            val fallback = JSONObject(server.takeRequest().body.readUtf8())
+            assertTrue(fallback.getJSONArray("messages").getJSONObject(0).getString("content")
+                .contains("不得猜测缺失图片"))
+            assertTrue(fallback.getJSONArray("messages").getJSONObject(1).getString("content").contains("朋友圈正文"))
+        }
+    }
+
     @Test fun `short messages stay ordered and are not alternatives or one merged reply`() {
         val result = ReplyProtocol.parse(envelope("""{"replies":[" 好呀 ","周六下午怎么样？"],"reason":"先回应再确认时间"}"""))
         assertEquals(listOf("好呀", "周六下午怎么样？"), result.parts)
