@@ -6,6 +6,9 @@ internal object GlassMaterial {
     const val CAPTURE_EDGE = 320
     const val SETTLE_MS = 140L
     const val SAMPLE_BLEED_DP = 24
+    const val SURFACE_TINT_ALPHA = .68f
+    const val TOP_BAR_TINT_ALPHA = .62f
+    const val DIALOG_TINT_ALPHA = .80f
 
     // Two mirrored cubics per corner. Both curvature and tangent are continuous at
     // their midpoint; curvature reaches zero where each corner meets a straight edge.

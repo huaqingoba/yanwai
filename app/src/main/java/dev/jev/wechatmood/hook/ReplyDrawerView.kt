@@ -16,6 +16,7 @@ import android.widget.*
 import androidx.core.graphics.Insets
 import dev.jev.wechatmood.BuildConfig
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.glass.GlassMaterial
 import dev.jev.wechatmood.glass.LiquidGlass
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.reply.*
@@ -47,6 +48,15 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             if (primary) setTypeface(typeface, Typeface.BOLD)
         }
     private fun line() = View(activity).apply { setBackgroundColor(theme.border) }
+    private fun glassInput(view: EditText) {
+        val surface = LiquidGlass.surface(view, radiusDp = 12f, fill = theme.card,
+            tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA, border = theme.border)
+        view.background = surface
+        LiquidGlass.bindActivityBackdrop(view, surface)
+        view.setOnFocusChangeListener { _, focused ->
+            surface.setBorderColor(if (focused) theme.accent else theme.border)
+        }
+    }
     private val reportHeaderViews = mutableListOf<View>()
     private var windowHeightLimit = Int.MAX_VALUE
     private var expandedResults = false
@@ -63,7 +73,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         orientation = LinearLayout.VERTICAL
         style.padContent(this)
         val glass = LiquidGlass.surface(this, radiusDp = 24f, fill = theme.dialogSurface,
-            tintAlpha = .92f, border = theme.border)
+            tintAlpha = dev.jev.wechatmood.glass.GlassMaterial.DIALOG_TINT_ALPHA, border = theme.border)
         background = glass
         LiquidGlass.frozenBackdrop(this, activity.window.decorView, glass)
         clipToOutline = true
@@ -443,10 +453,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         textSize = 14f; setTextColor(theme.ink); setHintTextColor(theme.muted)
         inputType = InputType.TYPE_CLASS_TEXT; setSingleLine(true); minHeight = dp(48)
         filters = arrayOf(InputFilter.LengthFilter(ReplyRelationship.MAX_CUSTOM_LENGTH)); isSaveEnabled = false
-        setPadding(dp(10), dp(10), dp(10), dp(10)); background = theme.shape(theme.card, 12, theme.border)
+        setPadding(dp(10), dp(10), dp(10), dp(10))
         setText(composition.customRelationship)
         visibility = if (composition.relationship == ReplyRelationship.OTHER) View.VISIBLE else View.GONE
-        setOnFocusChangeListener { _, focused -> background = theme.shape(theme.card, 12, if (focused) theme.accent else theme.border) }
+        glassInput(this)
     }
     init {
         roleEditor.addView(customRole, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
@@ -457,8 +467,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         gravity = Gravity.TOP or Gravity.START; minLines = 2; maxLines = 4
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         filters = arrayOf(InputFilter.LengthFilter(2000)); isSaveEnabled = false
-        setPadding(dp(10), dp(10), dp(10), dp(10)); background = theme.shape(theme.card, 12, theme.border)
+        setPadding(dp(10), dp(10), dp(10), dp(10))
         setText(composition.background.text)
+        glassInput(this)
     }
     init {
         roleEditor.addView(identityBackground, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
@@ -472,11 +483,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         hint = "这次想怎么回？如：委婉拒绝、别太正式（选填）"
         textSize = 14f; setTextColor(theme.ink); setHintTextColor(theme.muted)
         gravity = Gravity.TOP or Gravity.START; minLines = 2; maxLines = 4; minHeight = dp(48)
-        setPadding(dp(10), dp(10), dp(10), dp(10)); background = theme.shape(theme.card, 12, theme.border)
+        setPadding(dp(10), dp(10), dp(10), dp(10))
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         filters = arrayOf(InputFilter.LengthFilter(ReplyInstructionDraft.MAX_LENGTH)); isSaveEnabled = false
         setText(instructionDraft.text)
-        setOnFocusChangeListener { _, focused -> background = theme.shape(theme.card, 12, if (focused) theme.accent else theme.border) }
+        glassInput(this)
     }
     init { instructionEditor.addView(instruction, LinearLayout.LayoutParams(-1, -2)) }
     val saveInstructionButton = action("保存")

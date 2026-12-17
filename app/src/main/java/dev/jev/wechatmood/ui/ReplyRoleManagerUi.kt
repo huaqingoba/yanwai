@@ -16,7 +16,6 @@ import androidx.lifecycle.LifecycleOwner
 import com.google.android.material.button.MaterialButton
 import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.glass.LiquidGlassCardView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.ReplyIdentityProvider

@@ -394,7 +394,8 @@ internal object MomentsMenu {
                     "barInPopup=$barInPopup host=${decor.javaClass.name} " +
                     "contentView=${(popup?.contentView ?: panel.root).javaClass.name} " +
                     "anchorHeight=$anchorHeight yOffset=$yOffset visibleTop=${visibleFrame.top} " +
-                    "visibleBottom=${visibleFrame.bottom} popup=${popup != null} windowManagerUpdate=${popup == null}",
+                    "visibleBottom=${visibleFrame.bottom} popup=${popup != null} windowManagerUpdate=${popup == null} " +
+                    "visual={${card.presentationState()}}",
             )
             check(barInPopup) { "Moments glass row failed same-window popup verification" }
         }
@@ -1359,13 +1360,13 @@ internal class MomentsActionCard(
         val textColor = commentLabel?.currentTextColor ?: if (dark) Color.WHITE else 0xFF343A40.toInt()
         extensionRow?.let { existing ->
             if (existing.parent === extensionHost) {
-                existing.setTextColorForButtons(textColor)
+                existing.setNativeTextColor(textColor)
                 existing.ensureVisible(height)
                 positionExtension()
                 return
             }
         }
-        val bar = MomentsGlassBar(activity, activity.window.decorView).apply {
+        val bar = MomentsGlassBar(activity, activity.window.decorView, textColor).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
@@ -1467,9 +1468,7 @@ internal class MomentsActionCard(
             bar.measuredHeight == size.barHeight && size.totalHeight >= size.barTop + size.barHeight
     }
 
-    private fun LinearLayout.setTextColorForButtons(color: Int) {
-        (tag as? List<*>)?.filterIsInstance<TextView>()?.forEach { it.setTextColor(color) }
-    }
+    internal fun presentationState(): String = extensionRow?.presentationState() ?: "missing"
 
     private fun attachExtension(bar: LinearLayout, dividerTemplate: View?) {
         val cellHeight = menuRoot.findViewById<View>(0x7f0a02f8)?.height?.takeIf { it > 0 } ?: dp(42)
@@ -1534,6 +1533,7 @@ internal class MomentsActionCard(
         }
         bar.setColumnWidths(width, nativeDividerCenter(width))
         bar.requestLayout()
+        bar.bringToFront()
         extensionHost.requestLayout()
     }
 
