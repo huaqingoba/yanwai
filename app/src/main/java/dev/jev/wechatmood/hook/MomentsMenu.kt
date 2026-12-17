@@ -1,21 +1,17 @@
 package dev.jev.wechatmood.hook
 
 import android.app.Activity
-import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.view.Gravity
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
+import android.graphics.Rect
 import android.widget.*
-import androidx.core.view.WindowCompat
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.analysis.AnalysisRouter
@@ -349,30 +345,50 @@ internal object MomentsMenu {
     }
 
     private fun resizeImprovePanel(panel: ImprovePanel, anchor: View, menu: ViewGroup) {
-        val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        menu.measure(unspecified, unspecified)
-        val density = menu.resources.displayMetrics.density
-        val popupHeight = menu.measuredHeight
-        val anchorHeight = anchor.height
-        val xOffset = -menu.measuredWidth - (4 * density).toInt()
-        val yOffset = -(popupHeight + anchorHeight) / 2
-        val popup = panel.popup
+        fun resize() {
+            if (!anchor.isAttachedToWindow || !menu.isAttachedToWindow ||
+                (panel.popup != null && !runCatching { panel.popup.isShowing }.getOrDefault(false))) return
+            val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            menu.measure(unspecified, unspecified)
+            val density = menu.resources.displayMetrics.density
+            val popupHeight = menu.measuredHeight
+            val anchorHeight = anchor.height
+            val xOffset = -menu.measuredWidth - (4 * density).toInt()
+            val location = IntArray(2)
+            anchor.getLocationOnScreen(location)
+            val visibleFrame = Rect()
+            anchor.getWindowVisibleDisplayFrame(visibleFrame)
+            val desiredTop = location[1] + (anchorHeight - popupHeight) / 2
+            val latestTop = (visibleFrame.bottom - popupHeight).coerceAtLeast(visibleFrame.top)
+            val popupTop = desiredTop.coerceIn(visibleFrame.top, latestTop)
+            // PopupWindow.update(anchor, …) measures y from the anchor's bottom edge.
+            val yOffset = popupTop - location[1] - anchorHeight
+            menu.requestLayout()
+            panel.root.requestLayout()
+            val popup = panel.popup
+            if (popup != null) {
+                popup.update(anchor, xOffset, yOffset, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT)
+                MoodLog.i(
+                    "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=${menu.measuredWidth} " +
+                        "height=$popupHeight anchorHeight=$anchorHeight yOffset=$yOffset " +
+                        "visibleTop=${visibleFrame.top} visibleBottom=${visibleFrame.bottom} popup=true",
+                )
+            } else {
+                panel.root.invalidate()
+                MoodLog.i(
+                    "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=${menu.measuredWidth} " +
+                        "height=$popupHeight anchorHeight=$anchorHeight yOffset=$yOffset popup=false requestLayout=true",
+                )
+            }
+        }
         menu.requestLayout()
         panel.root.requestLayout()
-        if (popup != null) {
-            popup.update(anchor, xOffset, yOffset, ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT)
-            MoodLog.i(
-                "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=${menu.measuredWidth} " +
-                    "height=$popupHeight anchorHeight=$anchorHeight popup=true",
-            )
-        } else {
-            panel.root.invalidate()
-            MoodLog.i(
-                "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=${menu.measuredWidth} " +
-                    "height=$popupHeight anchorHeight=$anchorHeight popup=false requestLayout=true",
-            )
-        }
+        resize()
+        // The first measurement can precede the second row's layout pass.
+        menu.post { runCatching { resize() }.onFailure {
+            MoodLog.w("MOMENTS_POPUP_RESIZE_POST_FAILED source=${panel.source.logName} ${it.javaClass.simpleName}")
+        } }
     }
 
     fun onDismiss(menu: ViewGroup, card: MomentsActionCard) {
@@ -488,6 +504,102 @@ internal object MomentsMenu {
     internal fun isNativeActionLabels(like: String?, comment: String?): Boolean =
         like in setOf("赞", "取消", "Like", "Unlike") && comment in setOf("评论", "Comment")
 
+    internal fun findOrAttachInlineCard(activity: Activity, target: BoundTarget): MomentsInlineAnalysisCard? {
+        findInlineCards(target.row).firstOrNull { it.postId == target.post.snsId }?.let { existing ->
+            if (existing.isCurrent()) {
+                MoodLog.i("MOMENTS_INLINE_REUSED snsId=${target.post.snsId}")
+                return existing
+            }
+            existing.remove("recycled")
+        }
+
+        val bodyView = if (target.post.text.isBlank()) null else bodyTextView(target.row, target.post.text)
+        val placement = bodyView?.let { body -> verticalPlacement(target.row, body) }
+        val fallback = placement == null
+        val parent = placement?.first ?: target.row as? ViewGroup
+        if (parent == null) {
+            MoodLog.w("MOMENTS_INLINE_ATTACH_FAILED snsId=${target.post.snsId} row=${target.row.javaClass.name}")
+            return null
+        }
+        val index = placement?.second ?: parent.childCount
+        val state = MomentsInlineAnalysisCard(activity, target.post.snsId, target.post.author,
+            target.post.text, bodyView)
+        val params = inlineLayoutParams(parent, bodyView, fallback, activity)
+        return runCatching {
+            parent.addView(state.root, index.coerceIn(0, parent.childCount), params)
+            MoodLog.i(
+                "MOMENTS_INLINE_ATTACHED snsId=${target.post.snsId} placement=${if (fallback) "rowBottom" else "afterBody"} " +
+                    "bodyFound=${bodyView != null} parent=${parent.javaClass.name} index=$index",
+            )
+            state
+        }.onFailure {
+            MoodLog.e("MOMENTS_INLINE_ATTACH_FAILED snsId=${target.post.snsId} parent=${parent.javaClass.name}", it)
+            null
+        }.getOrNull()
+    }
+
+    internal fun removeInlineAnalysisCard(target: BoundTarget) {
+        findInlineCards(target.row).firstOrNull { it.postId == target.post.snsId }?.remove("closeAction")
+            ?: MoodLog.i("MOMENTS_INLINE_REMOVE_EMPTY snsId=${target.post.snsId}")
+    }
+
+    private fun findInlineCards(row: View): List<MomentsInlineAnalysisCard> = buildList {
+        fun visit(view: View, depth: Int) {
+            if (depth > 24 || size > 1000) return
+            (view.tag as? MomentsInlineAnalysisCard)?.let(::add)
+            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index), depth + 1)
+        }
+        visit(row, 0)
+    }
+
+    private fun bodyTextView(row: View, body: String): TextView? {
+        val candidates = mutableListOf<TextView>()
+        fun visit(view: View, depth: Int) {
+            if (depth > 24 || candidates.size > 1000) return
+            val text = (view as? TextView)?.text?.toString()?.trim().orEmpty()
+            if (text == body || text.contains(body)) (view as? TextView)?.let(candidates::add)
+            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index), depth + 1)
+        }
+        visit(row, 0)
+        return candidates.minByOrNull { it.text?.toString()?.trim()?.length ?: Int.MAX_VALUE }
+    }
+
+    private fun verticalPlacement(row: View, body: TextView): Pair<ViewGroup, Int>? {
+        var child: View = body
+        var parent = child.parent as? ViewGroup ?: return null
+        while (true) {
+            if (parent is LinearLayout && parent.orientation == LinearLayout.VERTICAL) {
+                val index = parent.indexOfChild(child)
+                if (index >= 0) return parent to (index + 1)
+            }
+            if (parent === row) return null
+            child = parent
+            parent = child.parent as? ViewGroup ?: return null
+        }
+    }
+
+    private fun inlineLayoutParams(parent: ViewGroup, body: TextView?, fallback: Boolean, activity: Activity): ViewGroup.LayoutParams {
+        val density = activity.resources.displayMetrics.density
+        val top = (8 * density).toInt()
+        val bottom = (2 * density).toInt()
+        val sourceMargins = body?.layoutParams as? ViewGroup.MarginLayoutParams
+        val left = sourceMargins?.leftMargin ?: 0
+        val right = sourceMargins?.rightMargin ?: 0
+        return when (parent) {
+            is LinearLayout -> LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (sourceMargins != null) setMargins(left, top, right, bottom) else setMargins(0, top, 0, bottom)
+                weight = 0f
+            }
+            is FrameLayout -> FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                gravity = if (fallback) Gravity.BOTTOM else Gravity.TOP
+                setMargins(left, top, right, bottom)
+            }
+            else -> ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(left, top, right, bottom)
+            }
+        }
+    }
+
     private fun bindTarget(activity: Activity, listener: Any, anchor: View, preferredSnsInfo: Any? = null): BoundTarget? {
         val snsInfo = preferredSnsInfo ?: findSnsInfo(listener, anchor) ?: return null
         val timeline = invokeNoArg(snsInfo, "getTimeLine") ?: return null
@@ -592,6 +704,93 @@ internal object MomentsMenu {
 
 }
 
+internal class MomentsInlineAnalysisCard(
+    activity: Activity,
+    val postId: String,
+    author: String,
+    private val body: String,
+    private val sourceText: TextView?,
+) {
+    private val theme = ReplyTheme(activity)
+    val root = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(theme.dp(14), theme.dp(11), theme.dp(14), theme.dp(7))
+        background = theme.shape(theme.card, 12, theme.border)
+        tag = this@MomentsInlineAnalysisCard
+    }
+    private val result = theme.label("", 13f, theme.ink).apply {
+        setLineSpacing(theme.dp(3).toFloat(), 1f)
+        setPadding(0, theme.dp(7), 0, theme.dp(5))
+        setTextIsSelectable(true)
+    }
+    private val sourceParent = sourceText?.parent
+    private var generation = 0L
+    private var analysisJob: Job? = null
+    private var removed = false
+    private val sourceWatcher = object : android.text.TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        override fun afterTextChanged(s: android.text.Editable?) {
+            if (s?.toString()?.trim()?.contains(body) != true) root.post {
+                if (!isCurrent()) remove("recycled")
+            }
+        }
+    }
+
+    init {
+        sourceText?.addTextChangedListener(sourceWatcher)
+        root.addView(theme.label("朋友圈 · $author", 14f, theme.ink, bold = true),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(result, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(theme.action("完成", quiet = true, onClick = { remove("complete") }).apply {
+            minHeight = theme.dp(38)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    fun begin(): Long {
+        analysisJob?.cancel()
+        analysisJob = null
+        generation++
+        result.text = "正在读取朋友圈文字与配图…"
+        return generation
+    }
+
+    fun track(token: Long, job: Job) {
+        if (token != generation || !isCurrent()) job.cancel() else analysisJob = job
+    }
+
+    fun update(token: Long, value: String): Boolean {
+        if (token != generation) {
+            MoodLog.i("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=superseded")
+            return false
+        }
+        if (!isCurrent()) {
+            MoodLog.i("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=removedOrRecycled")
+            remove("recycled")
+            return false
+        }
+        analysisJob = null
+        result.text = value
+        return true
+    }
+
+    fun isCurrent(): Boolean = !removed && root.tag === this && root.parent != null &&
+        (sourceText == null || (sourceText.parent === sourceParent &&
+            sourceText.text?.toString()?.trim()?.contains(body) == true))
+
+    fun remove(reason: String) {
+        if (removed) return
+        removed = true
+        generation++
+        analysisJob?.cancel()
+        analysisJob = null
+        sourceText?.removeTextChangedListener(sourceWatcher)
+        root.tag = null
+        (root.parent as? ViewGroup)?.removeView(root)
+        MoodLog.i("MOMENTS_INLINE_REMOVED snsId=$postId reason=$reason")
+    }
+}
+
 internal class MomentsActionCard(
     private val activity: Activity,
     private val target: MomentsMenu.BoundTarget,
@@ -601,10 +800,14 @@ internal class MomentsActionCard(
     private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val analysisDialog = Dialog(activity)
-    private val text = TextView(activity)
     private val extensionViews = mutableListOf<View>()
-    private var resultDialogBuilt = false
+    private val originalOrientation = menuRoot.orientation
+    private val originalMinimumWidth = menuRoot.minimumWidth
+    private val originalMenuHeight = menuRoot.layoutParams?.height
+    private var originalChildren = emptyList<Pair<View, ViewGroup.LayoutParams>>()
+    private var nativeRow: LinearLayout? = null
+    private var extensionRow: LinearLayout? = null
+    private var analysisJob: Job? = null
     private var dismissed = false
     private var identity = ReplyIdentitySetting()
     private var historyLimit = ReplyHistoryLimit.DEFAULT
@@ -626,6 +829,9 @@ internal class MomentsActionCard(
         effortOf = { it?.memoryEffort ?: ThinkingEffort.MINIMAL }, labelPrefix = "整理思考")
 
     fun show() {
+        originalChildren = (0 until menuRoot.childCount).map { child ->
+            menuRoot.getChildAt(child) to menuRoot.getChildAt(child).layoutParams
+        }
         val commentCell = menuRoot.findViewById<View>(0x7f0a02f8)
         val commentLabel = menuRoot.findViewById<TextView>(0x7f0a02f9)
         val dividerTemplate = menuRoot.findViewById<View>(0x7f0a1a47)
@@ -634,32 +840,61 @@ internal class MomentsActionCard(
         val dividerHeight = dividerTemplate?.layoutParams?.height?.takeIf { it > 0 } ?: dp(18)
         val textColor = commentLabel?.currentTextColor ?: if (dark) Color.WHITE else 0xFF343A40.toInt()
 
-        MOMENTS_ACTION_OPTIONS.forEach { option ->
-            val divider = View(activity).apply {
-                background = cloneBackground(dividerTemplate) ?: ColorDrawable(if (dark) 0x557A8588 else 0x44384044)
-                isClickable = false
-                isFocusable = false
+        val nativeRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        this.nativeRow = nativeRow
+        menuRoot.removeAllViews()
+        menuRoot.orientation = LinearLayout.VERTICAL
+        menuRoot.minimumWidth = maxOf(menuRoot.minimumWidth, dp(220))
+        originalChildren.forEach { (child, params) ->
+            (child.parent as? ViewGroup)?.removeView(child)
+            nativeRow.addView(child, params)
+        }
+        menuRoot.addView(nativeRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val extensionRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        this.extensionRow = extensionRow
+        MOMENTS_ACTION_OPTIONS.forEachIndexed { index, option ->
+            if (index > 0) {
+                val divider = View(activity).apply {
+                    background = cloneBackground(dividerTemplate) ?: ColorDrawable(if (dark) 0x557A8588 else 0x44384044)
+                    isClickable = false
+                    isFocusable = false
+                }
+                extensionRow.addView(divider, LinearLayout.LayoutParams(dividerWidth, dividerHeight).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                })
+                extensionViews += divider
             }
-            menuRoot.addView(divider, LinearLayout.LayoutParams(dividerWidth, dividerHeight).apply {
-                gravity = Gravity.CENTER_VERTICAL
-            })
-            extensionViews += divider
 
             val button = TextView(activity).apply {
                 text = option.label
-                textSize = 8.5f
+                textSize = 11f
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 maxLines = 1
                 setTextColor(textColor)
-                minWidth = dp(28)
+                minWidth = dp(44)
+                setPadding(dp(2), 0, dp(2), 0)
                 background = cloneBackground(commentCell)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { dispatch(option.action) }
             }
-            menuRoot.addView(button, LinearLayout.LayoutParams(-2, height))
+            extensionRow.addView(button, LinearLayout.LayoutParams(0, height, 1f))
             extensionViews += button
+        }
+        menuRoot.addView(extensionRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        menuRoot.layoutParams?.let { params ->
+            if (params.height > 0) {
+                params.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                menuRoot.layoutParams = params
+            }
         }
         menuRoot.addOnAttachStateChangeListener(detachListener)
     }
@@ -670,8 +905,27 @@ internal class MomentsActionCard(
         menuRoot.removeOnAttachStateChangeListener(detachListener)
         extensionViews.forEach { view -> (view.parent as? ViewGroup)?.removeView(view) }
         extensionViews.clear()
-        if (analysisDialog.isShowing) analysisDialog.dismiss()
-        scope.cancel()
+        extensionRow?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        nativeRow?.let { row ->
+            if (row.parent === menuRoot) {
+                originalChildren.forEach { (child, params) ->
+                    (child.parent as? ViewGroup)?.removeView(child)
+                    menuRoot.addView(child, params)
+                }
+                menuRoot.removeView(row)
+                menuRoot.orientation = originalOrientation
+                menuRoot.minimumWidth = originalMinimumWidth
+                originalMenuHeight?.let { height ->
+                    menuRoot.layoutParams?.let { params ->
+                        params.height = height
+                        menuRoot.layoutParams = params
+                    }
+                }
+            }
+        }
+        nativeRow = null
+        extensionRow = null
+        if (analysisJob?.isActive != true) scope.cancel()
         MomentsMenu.onDismiss(menuRoot, this)
     }
 
@@ -680,7 +934,10 @@ internal class MomentsActionCard(
             MomentsAction.ANALYZE -> analyze()
             MomentsAction.REPLY -> launchReply()
             MomentsAction.PARAMETERS -> showParameters()
-            MomentsAction.CLOSE -> dismiss()
+            MomentsAction.CLOSE -> {
+                MomentsMenu.removeInlineAnalysisCard(target)
+                dismiss()
+            }
         }
     }
 
@@ -688,57 +945,14 @@ internal class MomentsActionCard(
         source?.background?.constantState?.newDrawable(activity.resources)?.mutate()
     }.getOrNull()
 
-    private fun showAnalysisDialog() {
-        if (!resultDialogBuilt) {
-            val theme = ReplyTheme(activity)
-            val content = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(18), dp(16), dp(18), dp(14))
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(22).toFloat()
-                    setColor(if (dark) 0xE824292D.toInt() else 0xEAF8F9FA.toInt())
-                    setStroke(dp(1), if (dark) 0x557A8588 else 0x44FFFFFF)
-                }
-                elevation = dp(18).toFloat()
-            }
-            content.addView(theme.label("朋友圈 · ${target.post.author}", 16f, theme.ink, bold = true),
-                LinearLayout.LayoutParams(-1, -2))
-            text.textSize = 13f
-            text.setTextColor(theme.ink)
-            text.setLineSpacing(dp(3).toFloat(), 1f)
-            text.setPadding(dp(4), dp(10), dp(4), dp(2))
-            text.setTextIsSelectable(true)
-            content.addView(ScrollView(activity).apply { addView(text) },
-                LinearLayout.LayoutParams(-1, -2))
-            content.addView(theme.label("完成", 14f, theme.ink, bold = true).apply {
-                gravity = Gravity.CENTER
-                minHeight = dp(44)
-                setOnClickListener { analysisDialog.dismiss() }
-            }, LinearLayout.LayoutParams(-1, -2))
-            analysisDialog.setContentView(content)
-            resultDialogBuilt = true
-        }
-        analysisDialog.show()
-        analysisDialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setDimAmount(0.12f)
-            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            if (Build.VERSION.SDK_INT >= 31) {
-                addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                setBackgroundBlurRadius(dp(28))
-            }
-            val width = minOf(dp(340), (activity.resources.displayMetrics.widthPixels * .88f).toInt())
-            attributes = attributes.apply { gravity = Gravity.CENTER; this.width = width; height = -2 }
-            WindowCompat.setDecorFitsSystemWindows(this, true)
-            setLayout(width, -2)
-        }
-    }
-
     private fun analyze() {
         if (dismissed) return
-        showAnalysisDialog()
-        text.text = "正在读取朋友圈文字与配图…"
-        scope.launch {
+        val card = MomentsMenu.findOrAttachInlineCard(activity, target) ?: run {
+            Toast.makeText(activity, "无法在朋友圈正文下方显示分析卡", Toast.LENGTH_LONG).show()
+            return
+        }
+        val token = card.begin()
+        val job = scope.launch {
             try {
                 val settings = withContext(Dispatchers.IO) {
                     if (ModulePrefs.analysisSettings() == null) ModulePrefs.reload(force = true)
@@ -756,13 +970,18 @@ internal class MomentsActionCard(
                         exchangeLlm = { config, payload -> ReplyHttpClient().request(config, payload) { it } },
                         mediaEnabled = { ModulePrefs.analysisMediaEnabled })
                 }
-                if (analysisDialog.isShowing) text.text = render(result)
+                if (card.update(token, render(result))) MoodLog.i("MOMENTS_INLINE_RESULT_READY snsId=${target.post.snsId}")
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 MoodLog.w("MOMENTS_ANALYSIS_FAILED ${error.javaClass.simpleName}")
-                if (analysisDialog.isShowing) text.text = "朋友圈分析失败：${error.message ?: "请检查分析模型设置后重试"}"
+                if (card.update(token, "朋友圈分析失败：${error.message ?: "请检查分析模型设置后重试"}")) {
+                    MoodLog.i("MOMENTS_INLINE_RESULT_FAILED snsId=${target.post.snsId}")
+                }
             }
         }
+        analysisJob = job
+        card.track(token, job)
+        job.invokeOnCompletion { if (dismissed) scope.cancel() }
     }
 
     private fun render(mood: Mood): String = buildString {
@@ -784,8 +1003,7 @@ internal class MomentsActionCard(
             val host = withContext(Dispatchers.Main.immediate) { MessageSniffer.suggestMomentsReply(context, identity, historyLimit) }
             if (host) dismiss()
             else if (!dismissed) {
-                showAnalysisDialog()
-                text.text = "帮我回面板暂不可用，请在微信中重试。"
+                Toast.makeText(activity, "帮我回面板暂不可用，请在微信中重试。", Toast.LENGTH_LONG).show()
             }
         }
     }
