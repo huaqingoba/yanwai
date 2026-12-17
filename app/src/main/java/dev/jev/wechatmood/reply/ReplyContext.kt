@@ -31,12 +31,14 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
     val personalStyle: String = "", val targetImage: ReplyImage? = null,
     val targetImages: List<ReplyImage> = targetImage?.let(::listOf).orEmpty(),
     val momentsMode: Boolean = false, val momentsSnsId: String? = null,
-    val momentsImageCount: Int = targetImages.size, val momentsImageUnavailable: Boolean = false) {
+    val momentsImageCount: Int = targetImages.size, val momentsImageUnavailable: Boolean = false,
+    val momentsVisibleComments: List<String> = emptyList(), val momentsTargetComment: String? = null) {
     val fingerprint: String get() {
         val text = messages.joinToString("\u0000") { "${it.id}:${it.speaker.length}:${it.speaker}:${it.time}:${it.text.length}:${it.text}:${it.voice?.key.orEmpty()}:${it.voiceState}" }
         val target = (targetImage ?: targetImages.firstOrNull())?.let { "|image:${it.messageId}:${it.time}" }.orEmpty() +
             if (targetImages.size > 1) "|images:${targetImages.size}" else ""
-        return MessageDigest.getInstance("SHA-256").digest("$talker:$latestLoadedId:${background.revision}:$text$target".toByteArray())
+        val momentsTarget = momentsTargetComment?.trim()?.takeIf(String::isNotEmpty)?.let { "|moments-target:${it.length}:$it" }.orEmpty()
+        return MessageDigest.getInstance("SHA-256").digest("$talker:$latestLoadedId:${background.revision}:$text$target$momentsTarget".toByteArray())
             .joinToString("") { "%02x".format(it) }
     }
     companion object {

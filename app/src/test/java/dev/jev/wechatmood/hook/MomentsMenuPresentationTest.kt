@@ -41,15 +41,15 @@ class MomentsMenuPresentationTest {
     }
 
     @Test fun inlineCardUsesTheSharedEmotionRendererAndChatStyleLongPressMenu() {
-        assertTrue(source.contains("private val result = FrostedAnalysisView(activity)"))
-        assertTrue(source.contains("AnalysisCardText.content(mood"))
+        assertTrue(source.contains("private val result = FrostedAnalysisView(activity, momentsSurface = true)"))
+        assertTrue(source.contains("MomentsAnalysisPresentation.content(mood"))
         assertTrue(source.contains("result.updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity"))
         assertTrue(source.contains("MessageMenu.showCardMenu(this,"))
         assertTrue(source.contains("close = { remove(\"closeMenu\") }"))
-        assertTrue(source.contains("failureVisible) requestAnalysis?.invoke()"))
+        assertTrue(source.contains("if (failureVisible) requestAnalysis?.invoke() else toggleExpanded()"))
         assertTrue(source.contains("fun analyze(activity: Activity)"))
         assertTrue(source.contains("card.requestAnalysis = { card.analyze(activity) }"))
-        assertTrue(source.contains("result.render(AnalysisCardText.content(failed"))
+        assertTrue(source.contains("renderMood(failed, AnalysisCardMotion.Change.CONTENT)"))
     }
 
     @Test fun imageRangePickerUsesARealNineCellGridAndCapturesOnlyTheSelectedSubset() {

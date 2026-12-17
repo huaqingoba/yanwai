@@ -103,6 +103,7 @@ internal data class MomentsContext(
             evidenceText())), latestLoadedId = messageId, source = ReplyContextSource.LOADED_PAGE,
             requestedMessages = limit, targetImage = images.firstOrNull(), targetImages = images,
             momentsMode = true, momentsSnsId = snsId, momentsImageCount = imageCount,
-            momentsImageUnavailable = hasPhoto && imageDataUris.size < imageCount)
+            momentsImageUnavailable = hasPhoto && imageDataUris.size < imageCount,
+            momentsVisibleComments = comments.toList())
     }
 }

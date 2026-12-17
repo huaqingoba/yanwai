@@ -21,7 +21,7 @@ import dev.jev.wechatmood.core.ModulePrefs
 /** Static blurred backdrop with a dense tint; content fades independently of the surface. */
 // Injected into WeChat with its host context; module AppCompat themes/resources are not available.
 @SuppressLint("AppCompatCustomView")
-class FrostedAnalysisView(context: Context) : TextView(context) {
+class FrostedAnalysisView @JvmOverloads constructor(context: Context, private val momentsSurface: Boolean = false) : TextView(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val bounds = RectF()
     private val strokeBounds = RectF()
@@ -51,7 +51,7 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
     private var smoothNextMeasure = false
     private var entrancePending = false
 
-    init { setTextColor(if (dark) 0xFFF0F1F5.toInt() else 0xFF202229.toInt()) }
+    init { updateTextPalette() }
 
     fun updateOpacity(opacity: Int, palette: CardPalette = surface.palette) {
         val opacityChanged = surface.updateOpacity(opacity)
@@ -61,7 +61,12 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
     }
 
     private fun updateTextPalette() {
-        setTextColor(if (dark) 0xFFF0F1F5.toInt() else 0xFF202229.toInt())
+        setTextColor(when {
+            momentsSurface && dark -> 0xFFF7FAFC.toInt()
+            momentsSurface -> 0xFF17232C.toInt()
+            dark -> 0xFFF0F1F5.toInt()
+            else -> 0xFF202229.toInt()
+        })
         (text as? Spanned)?.getSpans(0, text.length, AnalysisCardLabelSpan::class.java)
             ?.forEach { it.dark = dark }
     }
@@ -282,10 +287,12 @@ class FrostedAnalysisView(context: Context) : TextView(context) {
             canvas.drawBitmap(requireNotNull(image), snapshotMatrix, paint)
         }
         // One full-card gradient: missing snapshots and 100% opacity use the opaque palette.
-        paint.shader = drawing.gradient(bounds.height(), crop != null, surface.opacity, dark)
+        paint.shader = drawing.gradient(bounds.height(), crop != null, surface.opacity, dark, momentsSurface)
         canvas.drawRect(bounds, paint)
         paint.shader = null
-        paint.color = if (dark) 0x32E3E8F0 else 0x322B2D34; paint.style = Paint.Style.STROKE
+        paint.color = if (momentsSurface) AnalysisCardBackdrop.momentsStrokeColor(dark)
+            else if (dark) 0x32E3E8F0 else 0x322B2D34
+        paint.style = Paint.Style.STROKE
         paint.strokeWidth = resources.displayMetrics.density
         canvas.drawRoundRect(strokeBounds, radius, radius, paint)
         paint.style = Paint.Style.FILL

@@ -13,6 +13,8 @@ import android.graphics.Shader
 import android.graphics.LinearGradient
 import android.view.View
 import android.view.ViewTreeObserver
+import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import dev.jev.wechatmood.core.MoodLog
 import kotlin.math.ceil
@@ -26,6 +28,7 @@ internal class MomentsGlassBar(context: Context, private val backdropRoot: View)
     private var backdrop: Bitmap? = null
     private var captureFailed = false
     private var observer: ViewTreeObserver? = null
+    private var entranceAnimator: ValueAnimator? = null
     private val radius get() = 10f * resources.displayMetrics.density
 
     private val captureListener = ViewTreeObserver.OnPreDrawListener {
@@ -47,12 +50,38 @@ internal class MomentsGlassBar(context: Context, private val backdropRoot: View)
     }
 
     override fun onDetachedFromWindow() {
+        entranceAnimator?.cancel()
+        entranceAnimator = null
         observer?.takeIf { it.isAlive }?.removeOnPreDrawListener(captureListener)
         observer = null
         backdrop?.takeUnless { it.isRecycled }?.recycle()
         backdrop = null
         captureFailed = false
         super.onDetachedFromWindow()
+    }
+
+    /** Animate only this extension row; the native first row and its glass treatment stay untouched. */
+    fun animateEntrance(targetHeight: Int) {
+        if (targetHeight <= 0) return
+        entranceAnimator?.cancel()
+        alpha = 0f
+        layoutParams = layoutParams.apply { height = 0 }
+        requestLayout()
+        post {
+            if (parent == null || !isAttachedToWindow) return@post
+            entranceAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = MomentsGlassBarMotion.DURATION_MS
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { animator ->
+                    val progress = animator.animatedValue as Float
+                    layoutParams = layoutParams.apply {
+                        height = MomentsGlassBarMotion.heightAt(0, targetHeight, progress)
+                    }
+                    alpha = progress
+                }
+                start()
+            }
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

@@ -110,7 +110,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var fullscreenWindow: ReplyReportFullscreenWindow? = null
     private val drawer = ReplyDrawerView(activity, style, composition, instructionDraft, effortControl.label,
         analysisEffortControl.label, memoryEffortControl.label, variantsLabel(),
-        drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen, momentsOnly)
+        drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen, momentsOnly,
+        live.momentsVisibleComments)
     private val searchView = ConversationSearchView(activity, drawer.theme, group, ::searchMessages,
         ::confirmSearchAnswer, ::showSearchOriginal, ::jumpToSearchHit)
     private val groupRolesView = GroupRolesView(activity, drawer.theme)
@@ -337,6 +338,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             else -> "本组已看完，再点「换个话题」生成新的一组"
         }
         instruction.isEnabled = !generating; rolePicker.isEnabled = !generating; stale.isEnabled = !generating
+        setMomentsControlsEnabled(!generating && !reading)
         customRole.isEnabled = !generating
         customRole.visibility = if (composition.relationship == ReplyRelationship.OTHER) View.VISIBLE else View.GONE
         val editingIdentity = composition.relationship != ReplyRelationship.UNSPECIFIED && !group
@@ -735,7 +737,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (!composition.hasValidRelationship) { customRole.requestFocus(); toast("请先填写对方身份"); return }
         if (!ownsDrawer()) { window.dismiss(); return }
         if (!canGenerate()) { configure(); return }
-        val current = reference.context?.copy(background = composition.background) ?: run { prepareHistory(composition.historyLimit); return }
+        val current = reference.context?.copy(background = composition.background,
+            momentsTargetComment = if (momentsOnly) selectedMomentsComment else null)
+            ?: run { prepareHistory(composition.historyLimit); return }
         val latest = if (externalContext) null else MessageSniffer.replyBoundary()
         if (latest != null && latest != current.latestLoadedId && current.messages.none { it.id == latest }) {
             prepareHistory(composition.historyLimit); toast("聊天有更新，读取完成后再点生成"); return
@@ -747,6 +751,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val relationship = composition.relationship
         val customRelationship = composition.activeCustomRelationship
         val notes = instruction.text.toString()
+        val requestDirection = if (momentsOnly)
+            MomentsReplyOptions.direction(direction, selectedMomentsTone, selectedMomentsLength) else direction
         val time = if (findTopics) TopicCalendar.current() else null
         job?.cancel()
         val config = ModulePrefs.replySettings()
@@ -799,7 +805,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 val client = ReplyHttpClient(recordUsage = usageRecorder)
                 val topics = if (findTopics) client.findTopics(config, styled, baselineDraft, notes, knowledge, relationship,
                     requireNotNull(time), previousTopics, customRelationship, profileTurn) else null
-                val suggestion = if (findTopics) null else client.generate(config, styled, baselineDraft, direction, knowledge,
+                val suggestion = if (findTopics) null else client.generate(config, styled, baselineDraft, requestDirection, knowledge,
                     previous, focusId, relationship, customRelationship, generalStyle, profileTurn, owner.historyScope)
                 val latestProfile = withContext(Dispatchers.IO) {
                     dev.jev.wechatmood.memory.HostMemory.reply(activity, owner.account, current)?.turn?.forReply()
@@ -823,6 +829,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 if (!accepted) return@launch
                 candidates = registerCandidates(composition.result)
                 snapshot = current
+                if (momentsOnly) state.text = ""
                 reason.visibility = View.GONE; renderParts()
                 state.text = when {
                     suggestion?.imageFallback == true -> "模型不支持图片，已改用朋友圈文字和可见评论生成。"
@@ -868,6 +875,60 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             reports.mountPages(drawer, prefs)
             if (momentsOnly) reportHeading.setMomentsOnly(true)
             mountHeading(reportHeading)
+            onMomentsOptionsChanged = {
+                if (ownsDrawer() && !busy) {
+                    composition.clearResult()
+                    candidates = null
+                    failed = false
+                    state.text = "评论选项已更新，请重新生成。"
+                    state.setTextColor(theme.muted)
+                    renderParts(); controls(false)
+                }
+            }
+            momentsTargetPicker.setOnClickListener {
+                if (!ownsDrawer() || busy || live.momentsVisibleComments.isEmpty()) return@setOnClickListener
+                PopupMenu(activity, momentsTargetPicker).apply {
+                    menu.add(0, 0, 0, "整条朋友圈（不指定评论）")
+                    live.momentsVisibleComments.take(6).forEachIndexed { index, comment ->
+                        menu.add(0, index + 1, index + 1, "评论 ${index + 1} · ${comment.replace(Regex("\\s+"), " ").take(34)}")
+                    }
+                    setOnMenuItemClickListener { item ->
+                        if (ownsDrawer() && !busy) {
+                            val selected = item.itemId.takeIf { it > 0 }?.let { live.momentsVisibleComments.getOrNull(it - 1) }
+                            setMomentsComment(selected)
+                        }
+                        true
+                    }
+                }.show()
+            }
+            momentsLengthPicker.setOnClickListener {
+                if (!ownsDrawer() || busy) return@setOnClickListener
+                PopupMenu(activity, momentsLengthPicker).apply {
+                    MomentsReplyLength.entries.forEachIndexed { index, length ->
+                        menu.add(0, index, index, length.label).isChecked = length == selectedMomentsLength
+                    }
+                    menu.setGroupCheckable(0, true, true)
+                    setOnMenuItemClickListener { item ->
+                        MomentsReplyLength.entries.getOrNull(item.itemId)?.let { setMomentsLength(it) }
+                        true
+                    }
+                }.show()
+            }
+            momentsDensityButton.setOnClickListener {
+                if (!ownsDrawer() || busy) return@setOnClickListener
+                PopupMenu(activity, momentsDensityButton).apply {
+                    MomentsCandidateDensity.entries.forEachIndexed { index, density ->
+                        menu.add(0, index, index, density.label).isChecked = density == momentsDensity
+                    }
+                    menu.setGroupCheckable(0, true, true)
+                    setOnMenuItemClickListener { item ->
+                        MomentsCandidateDensity.entries.getOrNull(item.itemId)?.let {
+                            setMomentsDensity(it); renderParts(); controls(false)
+                        }
+                        true
+                    }
+                }.show()
+            }
             conversationSearch.setOnClickListener {
                 if (ownsDrawer() && !busy) showPage(ReplyPage.SEARCH)
             }

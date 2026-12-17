@@ -29,6 +29,11 @@ object MessageMenu {
     private const val ITEM_ID = 0x4a455601
     private const val REPLY_ITEM_ID = 0x4a455602
     private const val CLOSE_ITEM_ID = 0x4a455603
+    private const val COPY_RESULT_ITEM_ID = 0x4a455604
+    private const val SHARE_RESULT_ITEM_ID = 0x4a455605
+    private const val HISTORY_ITEM_ID = 0x4a455606
+    private const val CLEAR_POST_HISTORY_ITEM_ID = 0x4a455607
+    private const val CLEAR_ALL_HISTORY_ITEM_ID = 0x4a455608
     private const val CLOSE = "关闭卡片"
     private const val REANALYZE = "重新分析"
     private data class Target(val view: WeakReference<View>, val input: AnalysisInput? = null,
@@ -52,19 +57,32 @@ object MessageMenu {
         true
     }.onFailure { MoodLog.e("CARD_MENU_FAILED 无法打开分析卡菜单", it) }.getOrDefault(false)
 
-    /** Same compact two-action menu for an analysis card owned by a non-chat surface. */
-    fun showCardMenu(view: View, reanalyze: () -> Unit, close: () -> Unit): Boolean = runCatching {
+    /** Card-owned actions let Moments add result/history actions without changing chat-card behavior. */
+    fun showCardMenu(view: View, reanalyze: () -> Unit, close: () -> Unit,
+        copyResult: (() -> Unit)? = null, shareResult: (() -> Unit)? = null,
+        history: (() -> Unit)? = null, clearPostHistory: (() -> Unit)? = null,
+        clearAllHistory: (() -> Unit)? = null): Boolean = runCatching {
         PopupMenu(view.context, view).apply {
-            menu.add(0, ITEM_ID, 0, REANALYZE)
-            menu.add(0, CLOSE_ITEM_ID, 1, CLOSE)
+            copyResult?.let { menu.add(0, COPY_RESULT_ITEM_ID, 0, "复制结果") }
+            shareResult?.let { menu.add(0, SHARE_RESULT_ITEM_ID, 1, "分享结果") }
+            history?.let { menu.add(0, HISTORY_ITEM_ID, 2, "查看历史") }
+            clearPostHistory?.let { menu.add(0, CLEAR_POST_HISTORY_ITEM_ID, 3, "清空本条历史") }
+            clearAllHistory?.let { menu.add(0, CLEAR_ALL_HISTORY_ITEM_ID, 4, "清空全部历史") }
+            menu.add(1, ITEM_ID, 5, REANALYZE)
+            menu.add(1, CLOSE_ITEM_ID, 6, CLOSE)
             setOnMenuItemClickListener { item ->
                 runCatching {
                     when (item.itemId) {
                         ITEM_ID -> reanalyze()
                         CLOSE_ITEM_ID -> close()
+                        COPY_RESULT_ITEM_ID -> copyResult?.invoke()
+                        SHARE_RESULT_ITEM_ID -> shareResult?.invoke()
+                        HISTORY_ITEM_ID -> history?.invoke()
+                        CLEAR_POST_HISTORY_ITEM_ID -> clearPostHistory?.invoke()
+                        CLEAR_ALL_HISTORY_ITEM_ID -> clearAllHistory?.invoke()
                     }
                 }.onFailure { MoodLog.e("CARD_MENU_ACTION_FAILED 分析卡菜单操作失败", it) }
-                item.itemId == ITEM_ID || item.itemId == CLOSE_ITEM_ID
+                true
             }
             show()
         }

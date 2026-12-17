@@ -1,8 +1,11 @@
 package dev.jev.wechatmood.hook
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -747,23 +750,57 @@ internal class MomentsInlineAnalysisCard(
 ) {
     val postId: String get() = target.post.snsId
     private val theme = ReplyTheme(activity)
+    private val hostActivity = activity
+    private val preferences = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
+    private val historyPreferences = activity.getSharedPreferences("yanwai_moments_analysis_history", Context.MODE_PRIVATE)
+    private val history = MomentsAnalysisHistoryStore(
+        read = { historyPreferences.getString("records_v1", null) },
+        write = { historyPreferences.edit().putString("records_v1", it).commit() })
+    private var expanded = false
+    private var imageReadStatus = ""
     val root = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(0, theme.dp(4), 0, theme.dp(2))
         tag = this@MomentsInlineAnalysisCard
     }
-    private val result = FrostedAnalysisView(activity).apply {
+    private val result = FrostedAnalysisView(activity, momentsSurface = true).apply {
         textSize = 13f
         setPadding(theme.dp(12), theme.dp(7), theme.dp(12), theme.dp(7))
         gravity = Gravity.TOP or Gravity.START
         setLineSpacing(theme.dp(1).toFloat(), 1f)
         setTextIsSelectable(true)
-        setOnClickListener { if (failureVisible) requestAnalysis?.invoke() }
+        setOnClickListener {
+            if (failureVisible) requestAnalysis?.invoke() else toggleExpanded()
+        }
         setOnLongClickListener {
             MessageMenu.showCardMenu(this,
                 reanalyze = { requestAnalysis?.invoke() },
-                close = { remove("closeMenu") })
+                close = { remove("closeMenu") },
+                copyResult = lastMood?.takeUnless { it.intentFailed }?.let { mood ->
+                    val text = MomentsAnalysisPresentation.shareText(mood, scope.label(target.images.size), imageReadStatus)
+                    val action: () -> Unit = { this@MomentsInlineAnalysisCard.copyResult(text) }
+                    action
+                },
+                shareResult = lastMood?.takeUnless { it.intentFailed }?.let { mood ->
+                    val text = MomentsAnalysisPresentation.shareText(mood, scope.label(target.images.size), imageReadStatus)
+                    val action: () -> Unit = { this@MomentsInlineAnalysisCard.shareResult(text) }
+                    action
+                },
+                history = history.load(postId).takeIf { it.isNotEmpty() }?.let { { showHistory() } },
+                clearPostHistory = history.load(postId).takeIf { it.isNotEmpty() }?.let { { confirmClearPostHistory() } },
+                clearAllHistory = history.postCount().takeIf { it > 0 }?.let { { confirmClearAllHistory() } })
         }
+    }
+    private val expandButton = theme.action("展开全文", quiet = true) { toggleExpanded() }.apply {
+        textSize = 11.5f; minHeight = theme.dp(32); gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        contentDescription = "展开朋友圈分析全文"
+    }
+    private val imageRetryButton = theme.action("图片读取失败 · 重试", quiet = true) {
+        requestAnalysis?.invoke()
+    }.apply {
+        textSize = 11.5f; minHeight = theme.dp(32); gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+        contentDescription = "图片读取失败，点击重新读取并分析"
     }
     private val scopePicker = theme.action("仅文字", quiet = true, onClick = {}).apply {
         textSize = 12f; minHeight = theme.dp(34); gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -798,13 +835,24 @@ internal class MomentsInlineAnalysisCard(
         }
         root.addView(heading, LinearLayout.LayoutParams(-1, -2))
         root.addView(result, LinearLayout.LayoutParams(-1, -2))
+        val cardActions = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(imageRetryButton, LinearLayout.LayoutParams(0, theme.dp(32), 1f))
+            addView(expandButton, LinearLayout.LayoutParams(-2, theme.dp(32)))
+        }
+        root.addView(cardActions, LinearLayout.LayoutParams(-1, -2))
         scopePicker.setOnClickListener { chooseScope(activity) }
         scopePicker.text = scopeLabel()
+        scopePicker.contentDescription = "分析范围：${scopeLabel()}，点击更改"
     }
 
     fun begin(): Long {
         analysisJob?.cancel(); analysisJob = null; generation++
         lastMood = null; failureVisible = false
+        expanded = false
+        imageReadStatus = ""
+        imageRetryButton.visibility = View.GONE
+        updateExpandButton()
         result.render(AnalysisCardText.content(Mood("不明确", 0.0, 0, "", ""),
             ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings(), loading = true), AnalysisCardMotion.Change.ENTER)
         scopePicker.text = scopeLabel()
@@ -818,19 +866,51 @@ internal class MomentsInlineAnalysisCard(
         val current = lastMood ?: Mood("不明确", 0.0, 0, "", "")
         val failed = current.copy(detail = "分析失败：${value.substringAfter('：', value)}\n点击此卡重试", intentFailed = true)
         lastMood = failed
-        result.render(AnalysisCardText.content(failed, ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings()),
-            AnalysisCardMotion.Change.CONTENT)
+        renderMood(failed, AnalysisCardMotion.Change.CONTENT)
         return true
     }
     fun updateMood(token: Long, mood: Mood): Boolean {
         if (token != generation || !isCurrent()) return false
         lastMood = mood
         failureVisible = mood.intentFailed || mood.detail.contains("分析失败")
+        renderMood(mood, AnalysisCardMotion.Change.CONTENT)
+        scopePicker.text = scopeLabel()
+        scopePicker.contentDescription = "分析范围：${scopeLabel()}，点击更改"
+        if (!failureVisible) {
+            val text = MomentsAnalysisPresentation.shareText(mood, scope.label(target.images.size), imageReadStatus)
+            history.save(postId, text, scope.label(target.images.size), System.currentTimeMillis())
+            maybeShowFirstCardTip()
+        }
+        return true
+    }
+    private fun renderMood(mood: Mood, change: AnalysisCardMotion.Change) {
         result.updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
             ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
-        result.render(AnalysisCardText.content(mood, ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings()), AnalysisCardMotion.Change.CONTENT)
-        scopePicker.text = scopeLabel()
-        return true
+        result.render(MomentsAnalysisPresentation.content(mood,
+            ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings(), expanded, imageReadStatus), change)
+        val emotionDescription = mood.distribution.joinToString("，") { "${it.label} ${it.percent}%" }
+        result.contentDescription = "朋友圈分析卡，情绪：$emotionDescription。范围：${scope.label(target.images.size)}。$imageReadStatus。" +
+            if (expanded) "已展开全文，点按收起；长按打开操作菜单。" else "摘要，点按展开全文；长按打开操作菜单。"
+        imageRetryButton.visibility = if (imageReadStatus.contains("读取失败")) View.VISIBLE else View.GONE
+        updateExpandButton()
+    }
+    private fun toggleExpanded() {
+        if (lastMood == null || failureVisible) {
+            if (failureVisible) requestAnalysis?.invoke()
+            return
+        }
+        expanded = !expanded
+        lastMood?.let { renderMood(it, AnalysisCardMotion.Change.CONTENT) }
+    }
+    private fun updateExpandButton() {
+        expandButton.text = if (expanded) "收起全文" else "展开全文"
+        expandButton.contentDescription = if (expanded) "收起朋友圈分析全文" else "展开朋友圈分析全文"
+    }
+    private fun maybeShowFirstCardTip() {
+        val shown = runCatching { preferences.getBoolean(FIRST_CARD_TIP_KEY, false) }.getOrDefault(true)
+        if (MomentsFirstCardTip.claim(shown) { preferences.edit().putBoolean(FIRST_CARD_TIP_KEY, true).commit() }) {
+            Toast.makeText(hostActivity, "点按展开全文 · 长按可复制、分享或关闭", Toast.LENGTH_SHORT).show()
+        }
     }
     fun setProfileBound(value: Boolean) { profileBound = value; scopePicker.text = scopeLabel() }
     private fun scopeLabel() = buildString {
@@ -1021,6 +1101,111 @@ internal class MomentsInlineAnalysisCard(
         MoodLog.i("MOMENTS_INLINE_REMOVED snsId=$postId reason=$reason")
     }
 
+    private fun copyResult(text: String) {
+        runCatching {
+            (hostActivity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                .setPrimaryClip(ClipData.newPlainText("朋友圈分析结果", text))
+            Toast.makeText(hostActivity, "已复制朋友圈分析结果", Toast.LENGTH_SHORT).show()
+        }.onFailure { MoodLog.w("MOMENTS_ANALYSIS_COPY_FAILED ${it.javaClass.simpleName}") }
+    }
+
+    private fun shareResult(text: String) {
+        runCatching {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            hostActivity.startActivity(Intent.createChooser(send, "分享朋友圈分析结果"))
+        }.onFailure {
+            MoodLog.w("MOMENTS_ANALYSIS_SHARE_FAILED ${it.javaClass.simpleName}")
+            Toast.makeText(hostActivity, "暂时无法打开系统分享面板", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showHistory() {
+        val records = history.load(postId)
+        if (records.isEmpty()) {
+            Toast.makeText(hostActivity, "这条朋友圈还没有分析历史", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val content = LinearLayout(hostActivity).apply { orientation = LinearLayout.VERTICAL }
+        val dialogStyle = AppDialog(hostActivity)
+        lateinit var historyDialog: android.app.AlertDialog
+        records.forEachIndexed { index, record ->
+            val item = LinearLayout(hostActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dialogStyle.theme.dp(9), dialogStyle.theme.dp(7),
+                    dialogStyle.theme.dp(9), dialogStyle.theme.dp(7))
+                background = dialogStyle.theme.shape(dialogStyle.theme.card, 12, dialogStyle.theme.border)
+            }
+            val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(record.createdAt))
+            item.addView(dialogStyle.theme.label("${index + 1}. $time · ${record.scope}", 12f,
+                dialogStyle.theme.accent, bold = true))
+            item.addView(dialogStyle.theme.label(record.result.lineSequence().drop(1).take(3)
+                .joinToString("\n").take(240), 12f, dialogStyle.theme.muted).apply {
+                maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialogStyle.theme.dp(4) })
+            val actions = LinearLayout(hostActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END
+            }
+            val viewButton = dialogStyle.theme.action("查看", quiet = true) { }
+            viewButton.textSize = 12f; viewButton.minHeight = dialogStyle.theme.dp(34)
+            viewButton.setOnClickListener { showHistoryRecord(record) }
+            val deleteButton = dialogStyle.theme.action("删除", quiet = true) { }
+            deleteButton.textSize = 12f; deleteButton.minHeight = dialogStyle.theme.dp(34)
+            deleteButton.setTextColor(dialogStyle.theme.error)
+            deleteButton.contentDescription = "删除 $time 的这条朋友圈分析记录"
+            deleteButton.setOnClickListener {
+                history.deleteEntry(postId, record.id)
+                historyDialog.dismiss()
+                showHistory()
+            }
+            actions.addView(viewButton, LinearLayout.LayoutParams(-2, -2))
+            actions.addView(deleteButton, LinearLayout.LayoutParams(-2, -2).apply {
+                marginStart = dialogStyle.theme.dp(6)
+            })
+            item.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialogStyle.theme.dp(2) })
+            content.addView(item, LinearLayout.LayoutParams(-1, -2).apply {
+                if (index > 0) topMargin = dialogStyle.theme.dp(7)
+            })
+        }
+        val scroll = ScrollView(hostActivity).apply { isFillViewport = false; addView(content) }
+        scroll.layoutParams = ViewGroup.LayoutParams(-1,
+            (hostActivity.resources.displayMetrics.heightPixels * 0.55f).toInt())
+        historyDialog = AppDialog.builder(hostActivity).setTitle("朋友圈分析历史 · 最近 ${records.size} 次")
+            .setView(scroll).setNegativeButton("关闭", null).setPositiveButton("清空全部历史", null).create()
+        historyDialog.setOnShowListener {
+            historyDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                historyDialog.dismiss(); confirmClearAllHistory()
+            }
+        }
+        historyDialog.show()
+    }
+
+    private fun showHistoryRecord(record: MomentsAnalysisHistoryStore.Record) {
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(record.createdAt))
+        AppDialog.builder(hostActivity).setTitle("$time · ${record.scope}")
+            .setMessage(record.result).setPositiveButton("关闭", null).show()
+    }
+
+    private fun confirmClearPostHistory() {
+        AppDialog.builder(hostActivity, destructive = true).setTitle("清空本条朋友圈的历史？")
+            .setMessage("仅删除这条朋友圈保存在本机的分析结果。")
+            .setNegativeButton("取消", null).setPositiveButton("清空") { _, _ ->
+                if (history.deletePost(postId)) Toast.makeText(hostActivity, "已清空本条历史", Toast.LENGTH_SHORT).show()
+            }.show()
+    }
+
+    private fun confirmClearAllHistory() {
+        AppDialog.builder(hostActivity, destructive = true).setTitle("清空全部朋友圈分析历史？")
+            .setMessage("将删除本机保存的所有朋友圈分析记录。")
+            .setNegativeButton("取消", null).setPositiveButton("全部清空") { _, _ ->
+                if (history.clearAll()) Toast.makeText(hostActivity, "已清空全部朋友圈分析历史", Toast.LENGTH_SHORT).show()
+            }.show()
+    }
+
     fun analyze(activity: Activity) {
         if (removed || !isCurrent()) return
         val token = begin()
@@ -1033,6 +1218,11 @@ internal class MomentsInlineAnalysisCard(
                 val mediaEnabled = settings.analysisMediaEnabled && ModulePrefs.analysisMediaEnabled
                 val selected = scope.selectedIndices(target.images.size)
                 val captures = MutableList<String?>(target.images.size) { null }
+                imageReadStatus = when {
+                    selected.isNotEmpty() -> "正在读取 0/${selected.size} 张图"
+                    target.images.isNotEmpty() -> "已读 0/0 张图 · 本次范围仅文字"
+                    else -> ""
+                }
                 if (mediaEnabled) selected.forEach { index ->
                     val image = target.images[index]
                     captures[index] = runCatching { MediaImage.capture(image) }
@@ -1040,7 +1230,12 @@ internal class MomentsInlineAnalysisCard(
                         .onFailure { error -> MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=$postId index=$index reason=${error.javaClass.simpleName}") }
                         .getOrNull()
                 }
-                val unavailable = mediaEnabled && selected.any { captures[it] == null }
+                val readCount = selected.count { captures[it] != null }
+                if (selected.isNotEmpty()) imageReadStatus = "已读 $readCount/${selected.size} 张图" +
+                    if (readCount < selected.size) " · 图片读取失败，点击重试" else ""
+                if (!mediaEnabled && selected.isNotEmpty()) imageReadStatus =
+                    "已读 0/${selected.size} 张图 · 图片分析已关闭"
+                val unavailable = selected.any { captures[it] == null }
                 var input = target.post.analysisInput(imageDataUris = captures, imageUnavailable = unavailable, scope = scope)
                 if (!mediaEnabled && !scope.text && selected.isNotEmpty()) {
                     update(token, "图片分析已关闭；请先开启图片分析再试")
@@ -1088,6 +1283,8 @@ internal class MomentsInlineAnalysisCard(
         }
         track(token, job)
     }
+
+    private companion object { const val FIRST_CARD_TIP_KEY = "moments_analysis_card_tip_shown" }
 }
 
 internal class MomentsActionCard(
@@ -1180,6 +1377,7 @@ internal class MomentsActionCard(
         menuRoot.addOnLayoutChangeListener(geometryListener)
         attachExtension(bar, dividerTemplate)
         positionExtension()
+        bar.animateEntrance(height)
     }
 
     fun dismiss() {

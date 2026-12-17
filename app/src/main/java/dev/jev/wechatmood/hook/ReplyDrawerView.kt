@@ -28,7 +28,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     initialVariantsLabel: String, private val drawerScope: CoroutineScope,
     private val ownsDrawer: () -> Boolean, private val openSettings: () -> Unit,
     private val onEvidence: (ReplyContext) -> Unit, private val fitWindow: () -> Unit,
-    private val onReportFullscreen: (Boolean) -> Unit = {}, private val momentsOnly: Boolean = false) {
+    private val onReportFullscreen: (Boolean) -> Unit = {}, private val momentsOnly: Boolean = false,
+    private val momentsComments: List<String> = emptyList()) {
     val theme = style.theme
     fun onCopy(click: () -> Unit) { copy.setOnClickListener { attempt(click) } }
     private fun attempt(click: () -> Unit) =
@@ -212,6 +213,18 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val analysisEffortButton = action(initialAnalysisEffortLabel, chevron = true)
     val memoryEffortButton = action(initialMemoryEffortLabel, chevron = true)
     val variantButton = action(initialVariantsLabel, chevron = true)
+    val momentsTargetPicker = action("回复对象：整条朋友圈", quiet = true, chevron = true)
+    val momentsLengthPicker = action("长度：简短", quiet = true, chevron = true)
+    private val toneChipButtons: Map<MomentsReplyTone, TextView>
+    var selectedMomentsTone: MomentsReplyTone? = null
+        private set
+    var selectedMomentsLength: MomentsReplyLength = MomentsReplyLength.SHORT
+        private set
+    var momentsDensity: MomentsCandidateDensity = MomentsCandidateDensity.COMFORTABLE
+        private set
+    var selectedMomentsComment: String? = null
+        private set
+    var onMomentsOptionsChanged: (() -> Unit)? = null
     val selectors = listOf(rolePicker, effortButton, historyPicker)
     val selectorGrid = object : LinearLayout(activity) {
         private var rows: List<List<ReplyDrawerSizing.Selector>> = emptyList()
@@ -247,6 +260,93 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     init {
         // These two reply settings remain on the Moments home page; chat keeps them on its tools page.
         if (momentsOnly) results.addView(toolRow(knowledgePicker, variantButton), spacedRow())
+    }
+    private fun momentsToneChip(tone: MomentsReplyTone) = action(tone.label, quiet = true).apply {
+        textSize = 11.5f; minHeight = dp(32); setPadding(dp(8), 0, dp(8), 0)
+        contentDescription = "朋友圈评论语气：${tone.label}"
+        setOnClickListener { setMomentsTone(if (selectedMomentsTone == tone) null else tone) }
+    }
+    private val momentsToneRow = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
+    }
+    init {
+        toneChipButtons = MomentsReplyTone.entries.associateWith(::momentsToneChip)
+        if (momentsOnly) {
+            momentsTargetPicker.textSize = 11.5f
+            momentsTargetPicker.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            momentsTargetPicker.setPadding(dp(7), dp(3), dp(5), dp(3))
+            momentsTargetPicker.contentDescription = "选择朋友圈评论对象，默认评论整条朋友圈"
+            momentsLengthPicker.textSize = 11.5f
+            momentsLengthPicker.setPadding(dp(5), dp(3), dp(5), dp(3))
+            momentsLengthPicker.contentDescription = "选择评论候选长度，默认简短"
+            val targetRow = LinearLayout(activity).apply {
+                isBaselineAligned = false
+                addView(momentsTargetPicker, LinearLayout.LayoutParams(0, dp(38), 1.55f))
+                addView(momentsLengthPicker, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginStart = dp(5) })
+            }
+            results.addView(targetRow, spacedRow(dp(5)))
+            momentsToneRow.addView(theme.label("语气", 11f, theme.muted).apply {
+                gravity = Gravity.CENTER_VERTICAL
+            }, LinearLayout.LayoutParams(-2, dp(32)).apply { marginEnd = dp(4) })
+            toneChipButtons.values.forEachIndexed { index, button ->
+                momentsToneRow.addView(button, LinearLayout.LayoutParams(-2, dp(32)).apply {
+                    if (index > 0) marginStart = dp(4)
+                })
+            }
+            val toneScroll = HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false; clipToPadding = false
+                addView(momentsToneRow, ViewGroup.LayoutParams(-2, -2))
+                contentDescription = "朋友圈评论语气预设，可横向滚动"
+            }
+            results.addView(toneScroll, spacedRow(dp(2)))
+        }
+        updateMomentsOptions()
+    }
+    fun setMomentsTone(tone: MomentsReplyTone?) {
+        if (selectedMomentsTone == tone) return
+        selectedMomentsTone = tone
+        updateMomentsOptions()
+        onMomentsOptionsChanged?.invoke()
+    }
+    fun setMomentsLength(length: MomentsReplyLength) {
+        if (selectedMomentsLength == length) return
+        selectedMomentsLength = length
+        updateMomentsOptions()
+        onMomentsOptionsChanged?.invoke()
+    }
+    fun setMomentsComment(comment: String?) {
+        val next = comment?.takeIf { it in momentsComments }
+        if (selectedMomentsComment == next) return
+        selectedMomentsComment = next
+        updateMomentsOptions()
+        onMomentsOptionsChanged?.invoke()
+    }
+    fun setMomentsDensity(density: MomentsCandidateDensity) {
+        momentsDensity = density
+        updateMomentsOptions()
+    }
+    fun setMomentsControlsEnabled(enabled: Boolean) {
+        momentsTargetPicker.isEnabled = enabled && momentsComments.isNotEmpty()
+        momentsLengthPicker.isEnabled = enabled
+        toneChipButtons.values.forEach { it.isEnabled = enabled }
+        momentsDensityButton.isEnabled = enabled
+    }
+    private fun updateMomentsOptions() {
+        if (!momentsOnly) return
+        val selectedComment = selectedMomentsComment
+        momentsTargetPicker.text = pickerLabel(selectedComment?.let { "回复：${it.replace(Regex("\\s+"), " ").take(18)}" }
+            ?: "回复对象：整条朋友圈")
+        momentsTargetPicker.contentDescription = selectedComment?.let { "当前针对评论：$it，点击更换评论对象或选择整条朋友圈" }
+            ?: "当前回复对象为整条朋友圈，点击选择一条可见评论"
+        momentsLengthPicker.text = pickerLabel("长度：${selectedMomentsLength.label}")
+        momentsLengthPicker.contentDescription = "评论候选长度：${selectedMomentsLength.label}"
+        toneChipButtons.forEach { (tone, button) ->
+            val selected = selectedMomentsTone == tone
+            button.isSelected = selected
+            button.background = theme.shape(if (selected) theme.soft else theme.card, 16,
+                if (selected) theme.accent else theme.border)
+            button.contentDescription = "评论语气：${tone.label}${if (selected) "，已选择，再次点击取消" else "，点击选择"}"
+        }
     }
     val styleCapture = action("读取中…").apply { isEnabled = false }
     val styleTidy = action("整理", chevron = true)
@@ -419,13 +519,15 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val phraseLibraryButton = action("我的话术库")
     val savePhraseButton = action("保存这条话术")
     val clearResults = action("清空结果")
+    val momentsDensityButton = action("舒适", quiet = true)
     val resultHeader = LinearLayout(activity).apply {
         gravity = Gravity.CENTER_VERTICAL
         addView(replyTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        if (momentsOnly) addView(momentsDensityButton, LinearLayout.LayoutParams(-2, -2).apply { marginStart = gap })
         addView(clearResults, LinearLayout.LayoutParams(-2, -2).apply { marginStart = gap })
     }.also { results.addView(it) }
     val topicTitle = theme.label("", 14f, bold = true).also { results.addView(it) }
-    val parts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; style.spaceItems(this) }.also { results.addView(it) }
+    val parts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }.also { results.addView(it) }
     val topicHint = theme.label("", 12f, theme.muted).apply { setPadding(0, dp(6), 0, dp(4)) }.also { results.addView(it) }
     val reasonToggle = action("为什么这样回", quiet = true, chevron = true)
     val reason = theme.label("", 12f, theme.muted).apply { visibility = View.GONE }
@@ -578,18 +680,30 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             if (momentsOnly) "朋友圈评论 · $kind${if (!composition.canUse) "（上次结果）" else ""}"
             else "${it.relationship.displayLabel(it.customRelationship)} · $kind${if (!composition.canUse) "（上次结果）" else ""} · 查看依据"
         }.orEmpty()
+        momentsDensityButton.visibility = if (momentsOnly && result != null) View.VISIBLE else View.GONE
+        momentsDensityButton.text = momentsDensity.label
+        momentsDensityButton.contentDescription = "候选显示密度：${momentsDensity.label}，点击切换舒适或紧凑"
         result?.suggestion?.parts?.forEachIndexed { index, text ->
             val selected = composition.selectedPart == index
             val row = LinearLayout(activity).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)); minimumHeight = dp(48)
+                val density = if (momentsOnly) momentsDensity else MomentsCandidateDensity.COMFORTABLE
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(density.paddingVerticalDp), dp(12), dp(density.paddingVerticalDp))
+                minimumHeight = dp(48)
                 background = theme.shape(if (selected) theme.soft else theme.card, 12, if (selected) theme.accent else theme.border)
-                addView(theme.label("${index + 1} / ${result.suggestion.parts.size}${if (selected) " · 已选" else " · 点选"}", 12f, theme.muted))
-                addView(theme.label(text, 14f).apply { setPadding(0, dp(3), 0, 0) })
+                addView(theme.label("${index + 1} / ${result.suggestion.parts.size}${if (selected) " · 已选" else " · 点选"}",
+                    if (momentsOnly && density == MomentsCandidateDensity.COMPACT) 10.5f else 12f, theme.muted))
+                addView(theme.label(text, if (momentsOnly) density.textSizeSp else 14f).apply {
+                    setPadding(0, dp(3), 0, 0)
+                    setLineSpacing(dp(density.lineSpacingDp).toFloat(), 1f)
+                })
                 isClickable = true; isFocusable = true
                 contentDescription = "第 ${index + 1} 条，共 ${result.suggestion.parts.size} 条${if (selected) "，已选" else ""}，$text"
                 setOnClickListener { onSelect(index) }
             }
-            parts.addView(row, LinearLayout.LayoutParams(-1, -2))
+            parts.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                if (index > 0) topMargin = dp(if (momentsOnly) momentsDensity.rowGapDp else 7)
+            })
         }
         val coach = result?.suggestion?.coaching?.getOrNull(result.selectedPart)
         reason.text = buildList {

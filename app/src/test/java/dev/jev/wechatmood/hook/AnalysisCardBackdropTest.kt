@@ -40,4 +40,21 @@ class AnalysisCardBackdropTest {
             assertTrue(pixels.all { it == 0xE62B2D34.toInt() })
         }
     }
+
+    @Test fun `Moments glass contrast is stronger while the shared chat palette remains unchanged`() {
+        assertEquals(AnalysisCardBackdrop.topColor(true, 88, true), AnalysisCardBackdrop.colors(true, 88, true).first)
+        assertNotEquals(AnalysisCardBackdrop.topColor(true, 88, true),
+            AnalysisCardBackdrop.momentsTopColor(true, 88, true))
+        assertNotEquals(AnalysisCardBackdrop.bottomColor(true, 88, false),
+            AnalysisCardBackdrop.momentsBottomColor(true, 88, false))
+        assertTrue(AnalysisCardBackdrop.momentsStrokeColor(true) ushr 24 > 0x32)
+        assertTrue(AnalysisCardBackdrop.momentsStrokeColor(false) ushr 24 > 0x32)
+    }
+
+    @Test fun `Moments second glass row enters with a short height and alpha transition`() {
+        assertEquals(180L, MomentsGlassBarMotion.DURATION_MS)
+        assertEquals(0, MomentsGlassBarMotion.heightAt(0, 44, 0f))
+        assertEquals(22, MomentsGlassBarMotion.heightAt(0, 44, 0.5f))
+        assertEquals(44, MomentsGlassBarMotion.heightAt(0, 44, 1f))
+    }
 }

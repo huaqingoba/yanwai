@@ -26,6 +26,17 @@ internal object AnalysisCardBackdrop {
         (CardOpacity.alpha(if (hasSnapshot) opacity else CardOpacity.MAX) shl 24) or
             (if (dark) 0x202229 else 0xE3E7ED)
 
+    /** Higher separation is scoped to Moments cards; chat keeps the established card palette. */
+    fun momentsTopColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
+        (CardOpacity.alpha(if (hasSnapshot) opacity else CardOpacity.MAX) shl 24) or
+            (if (dark) 0x303943 else 0xFFFFFF)
+
+    fun momentsBottomColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
+        (CardOpacity.alpha(if (hasSnapshot) opacity else CardOpacity.MAX) shl 24) or
+            (if (dark) 0x1B242C else 0xE8EFF4)
+
+    fun momentsStrokeColor(dark: Boolean): Int = if (dark) 0x8CFFFFFF.toInt() else 0x88334455.toInt()
+
     fun drawsBackdrop(hasSnapshot: Boolean, opacity: Int): Boolean =
         hasSnapshot && CardOpacity.normalize(opacity) < CardOpacity.MAX
 
@@ -76,9 +87,11 @@ internal class AnalysisCardDrawingCache<T : Any>(private val createGradient: (Fl
     private var targetHeight = Float.NaN
     private var crop: AnalysisCardBackdrop.CenterCrop? = null
 
-    fun gradient(height: Float, hasSnapshot: Boolean, opacity: Int, dark: Boolean): T {
-        val top = AnalysisCardBackdrop.topColor(hasSnapshot, opacity, dark)
-        val bottom = AnalysisCardBackdrop.bottomColor(hasSnapshot, opacity, dark)
+    fun gradient(height: Float, hasSnapshot: Boolean, opacity: Int, dark: Boolean, momentsSurface: Boolean = false): T {
+        val top = if (momentsSurface) AnalysisCardBackdrop.momentsTopColor(hasSnapshot, opacity, dark)
+            else AnalysisCardBackdrop.topColor(hasSnapshot, opacity, dark)
+        val bottom = if (momentsSurface) AnalysisCardBackdrop.momentsBottomColor(hasSnapshot, opacity, dark)
+            else AnalysisCardBackdrop.bottomColor(hasSnapshot, opacity, dark)
         if (gradient == null || height != gradientHeight || top != gradientTop || bottom != gradientBottom) {
             gradient = createGradient(height, top, bottom)
             gradientHeight = height; gradientTop = top; gradientBottom = bottom
