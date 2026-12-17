@@ -1,6 +1,8 @@
 package dev.jev.wechatmood.hook
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MomentsPopupLayoutTest {
@@ -49,5 +51,46 @@ class MomentsPopupLayoutTest {
         assertEquals(120, MomentsPopupLayout.windowOffset(10, 100, 140, 110, MomentsPopupLayout.Alignment.START))
         assertEquals(130, MomentsPopupLayout.windowOffset(10, 100, 140, 100, MomentsPopupLayout.Alignment.CENTER))
         assertEquals(-130, MomentsPopupLayout.windowOffset(10, 100, 140, 100, MomentsPopupLayout.Alignment.END))
+    }
+
+    @Test fun `bar stays adjacent when native menu is at top or bottom of resized decor`() {
+        val atTop = MomentsPopupLayout.placeBar(menuTop = 0, menuBottom = 137, hostHeight = 287,
+            barHeight = 137, gap = 13)
+        assertEquals(MomentsPopupLayout.Side.BELOW, atTop.side)
+        assertEquals(150, atTop.top)
+        assertTrue(atTop.fits)
+        assertEquals(atTop.top, 137 + 13)
+        assertEquals(287, atTop.top + 137)
+
+        val atBottom = MomentsPopupLayout.placeBar(menuTop = 150, menuBottom = 287, hostHeight = 287,
+            barHeight = 137, gap = 13)
+        assertEquals(MomentsPopupLayout.Side.ABOVE, atBottom.side)
+        assertEquals(0, atBottom.top)
+        assertTrue(atBottom.fits)
+        assertEquals(atBottom.top + 137 + 13, 150)
+
+        val measuredSecondOpen = MomentsPopupLayout.measure(658, 137, 143, 13)
+        assertEquals(293, measuredSecondOpen.totalHeight)
+        val reusedBottom = MomentsPopupLayout.placeBar(156, 293, 293, 143, 13)
+        assertEquals(MomentsPopupLayout.Side.ABOVE, reusedBottom.side)
+        assertEquals(0, reusedBottom.top)
+        assertTrue(reusedBottom.fits)
+
+        // Reuse and repeated measurement are absolute placements, never accumulated margins.
+        repeat(8) {
+            assertEquals(atBottom, MomentsPopupLayout.placeBar(150, 287, 287, 137, 13))
+            assertEquals(reusedBottom, MomentsPopupLayout.placeBar(156, 293, 293, 143, 13))
+        }
+    }
+
+    @Test fun `popup containment rejects off-window and globally invisible rows`() {
+        assertTrue(MomentsPopupLayout.containsBar(287, 0, 137, visibleRectNonEmpty = true))
+        assertFalse(MomentsPopupLayout.containsBar(287, 300, 437, visibleRectNonEmpty = true))
+        assertFalse(MomentsPopupLayout.containsBar(287, 0, 137, visibleRectNonEmpty = false))
+        assertFalse(MomentsPopupLayout.containsBar(287, 150, 287, visibleRectNonEmpty = true,
+            sameParent = false))
+        assertFalse(MomentsPopupLayout.containsBar(287, 150, 287, visibleRectNonEmpty = true,
+            sameWindow = false))
+        assertFalse(MomentsPopupLayout.containsBar(287, 150, 288, visibleRectNonEmpty = true))
     }
 }

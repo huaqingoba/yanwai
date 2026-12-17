@@ -126,7 +126,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var lastFitDiagnostic: String? = null
     private val fitAfterContentLayout = Runnable {
         contentFitPosted = false
-        if (window.isShowing) fitWindow()
+        if (window.isShowing && !drawer.homePager.isTransitionActive) fitWindow()
     }
     private val reportHeading = with(drawer) { ReplyReportHeading(activity, theme,
         onStyle = { learning.open(LearningTrack.STYLE) }, onProfile = { learning.open(LearningTrack.PROFILE) },
@@ -146,7 +146,13 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var roleMenuLoading = false
     private var limitSaveRevision = 0L
     private val hostLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-        if (window.isShowing) fitWindow()
+        if (window.isShowing && !drawer.homePager.isTransitionActive) fitWindow()
+    }
+
+    init {
+        drawer.homePager.onTransitionSettled = {
+            if (window.isShowing) fitWindow()
+        }
     }
     private fun ownerTalker() = if (externalContext) owner.talker else MessageSniffer.currentReplyTalker()
     private fun ownsDrawer() = tasks.active { current() === this@ReplyDrawerController } && generation == ModulePrefs.analysisSettings()?.generation &&
@@ -177,6 +183,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         ViewCompat.requestApplyInsets(drawer.body)
     }
     private fun fitWindow(insets: WindowInsetsCompat? = ViewCompat.getRootWindowInsets(drawer.body)) {
+        if (drawer.homePager.isTransitionActive) {
+            return
+        }
         val panelWindow = window.window ?: return
         val host = activity.window.decorView
         // Current Activity bounds also cover rotation and split-screen; maximum display metrics do not.
@@ -215,13 +224,15 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 panelWindow.attributes.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
             panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
         }
-        val diagnostic = "page=$page resultCount=${composition.result?.suggestion?.parts?.size ?: 0} " +
-            "topicBatch=${composition.result?.topics != null} expanded=$expandedResults progress=${drawer.progress.visibility == View.VISIBLE} " +
-            "body=${drawer.body.measuredWidth}x${drawer.body.measuredHeight} windowHeight=$windowHeight " +
-            "attrsHeight=${panelWindow.attributes.height}"
-        if (diagnostic != lastFitDiagnostic) {
-            lastFitDiagnostic = diagnostic
-            dev.jev.wechatmood.core.MoodLog.i("REPLY_DRAWER_WINDOW_FIT $diagnostic")
+        val resultCount = composition.result?.suggestion?.parts?.size ?: 0
+        val homePage = drawer.homePager.navigation.current
+        val diagnosticKey = "$page/$homePage/$resultCount/$expandedResults/$windowHeight"
+        if (diagnosticKey != lastFitDiagnostic) {
+            lastFitDiagnostic = diagnosticKey
+            dev.jev.wechatmood.core.MoodLog.i(
+                "REPLY_DRAWER_WINDOW_FIT page=$page home=$homePage resultCount=$resultCount " +
+                    "expanded=$expandedResults windowHeight=$windowHeight attrsHeight=${panelWindow.attributes.height}",
+            )
         }
     }
     private fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
@@ -396,7 +407,6 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         state.visibility = if (state.text.isBlank()) View.GONE else View.VISIBLE
         body.requestLayout()
         if (window.isShowing) {
-            fitWindow()
             if (!contentFitPosted) {
                 contentFitPosted = true
                 body.postOnAnimation(fitAfterContentLayout)
@@ -1331,6 +1341,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         fullscreenWindow?.restore()
         activity.window.decorView.removeOnLayoutChangeListener(hostLayoutListener)
         drawer.body.removeCallbacks(fitAfterContentLayout)
+        drawer.homePager.onTransitionSettled = null
         contentFitPosted = false
         ViewCompat.setOnApplyWindowInsetsListener(body, null)
         remember()

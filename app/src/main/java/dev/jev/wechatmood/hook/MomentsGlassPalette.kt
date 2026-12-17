@@ -2,10 +2,11 @@ package dev.jev.wechatmood.hook
 
 /** Select a readable frosted tint from the native action ink, not the host app's day/night flag. */
 internal object MomentsGlassPalette {
-    const val DARK_FILL = 0xFF182A23.toInt()
-    const val LIGHT_FILL = 0xFFF3F8F5.toInt()
+    /** Neutral blue-gray on dark hosts, matching WeChat's native action popup material. */
+    const val DARK_FILL = 0xFF202935.toInt()
+    const val LIGHT_FILL = 0xFFF4F6F8.toInt()
     const val DARK_TINT_ALPHA = .84f
-    const val LIGHT_TINT_ALPHA = .78f
+    const val LIGHT_TINT_ALPHA = .82f
 
     fun usesDarkSurface(textColor: Int) = luminance(textColor) >= .45
     fun fillForText(textColor: Int) = if (usesDarkSurface(textColor)) DARK_FILL else LIGHT_FILL

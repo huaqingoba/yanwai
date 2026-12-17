@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class GlassMaterialTest {
     @Test fun apiCapabilityFallbackMatchesAndroidRenderEffectAndRuntimeShaderTiers() {
@@ -53,6 +54,29 @@ class GlassMaterialTest {
         assertNotEquals("the odd final pixel must contribute to the pyramid",
             levels[1].pixels[levels[1].pixels.lastIndex], 0xFF204060.toInt())
         assertTrue("blur retains fully opaque pixels", levels.all { level -> level.pixels.all { it ushr 24 == 255 } })
+    }
+
+    @Test fun drawableReusesGeometryAndShaderWorkOutsideItsPerFrameDrawPath() {
+        val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
+        val draw = drawable.substringAfter("override fun draw(canvas: Canvas)").substringBefore("override fun getOutline")
+        assertFalse(draw.contains("Path()"))
+        val gradientCache = draw.substringAfter("if (gradient == null || color != lastColor || hasBackdrop != lastHasBackdrop)")
+            .substringBefore("paint.shader = gradient")
+        assertFalse(draw.substringBefore("if (gradient == null || color != lastColor || hasBackdrop != lastHasBackdrop)")
+            .contains("LinearGradient("))
+        assertTrue(gradientCache.contains("LinearGradient("))
+        assertFalse(draw.contains("RuntimeShader("))
+        assertFalse(draw.contains("Bitmap.createBitmap") || draw.contains("GlassBlur"))
+        assertTrue(draw.contains("if (gradient == null || color != lastColor || hasBackdrop != lastHasBackdrop)"))
+
+        val bounds = drawable.substringAfter("override fun onBoundsChange(bounds: Rect)").substringBefore("override fun isStateful")
+        assertTrue(bounds.contains("GlassShape.build(path, box, radius)"))
+        val refraction = drawable.substringAfter("private class GlassRefraction").substringBefore("\n}")
+        assertTrue(refraction.contains("if (w != width || h != height)"))
+        assertTrue(refraction.contains("if (density != lastDensity)"))
+        val edges = File("src/main/java/dev/jev/wechatmood/glass/GlassShape.kt").readText()
+            .substringAfter("class GlassEdges")
+        assertTrue(edges.contains("if (width != lastWidth || height != lastHeight || radius != lastRadius"))
     }
 
     private fun sourceLastIndex(width: Int, height: Int) = width * height - 1

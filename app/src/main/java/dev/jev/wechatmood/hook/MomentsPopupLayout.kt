@@ -2,6 +2,10 @@ package dev.jev.wechatmood.hook
 
 /** Window bounds for an independent glass row hosted beside the native popup content. */
 internal object MomentsPopupLayout {
+    data class BarPlacement(val top: Int, val side: Side, val fits: Boolean)
+
+    enum class Side { BELOW, ABOVE }
+
     data class Size(
         val width: Int,
         val nativeHeight: Int,
@@ -32,6 +36,25 @@ internal object MomentsPopupLayout {
         return Size(maxOf(nativeLeft + nativeWidth, contentWidth) + rightInset, nativeHeight, barHeight, gap,
             nativeLeft, barTop, barTop + barHeight + bottomInset)
     }
+
+    /** Place the extension against the native row's actual host-local bounds after popup relayout. */
+    fun placeBar(menuTop: Int, menuBottom: Int, hostHeight: Int, barHeight: Int, gap: Int): BarPlacement {
+        require(menuTop >= 0 && menuBottom >= menuTop && hostHeight >= 0 && barHeight > 0 && gap >= 0)
+        val below = menuBottom + gap
+        if (below + barHeight <= hostHeight) return BarPlacement(below, Side.BELOW, true)
+        val above = menuTop - gap - barHeight
+        if (above >= 0) return BarPlacement(above, Side.ABOVE, true)
+
+        // Keep the row adjacent to the larger available side. The caller's containment check
+        // rejects this fallback if a malformed host cannot fit both rows without overlap.
+        return if (hostHeight - menuBottom >= menuTop) BarPlacement(below, Side.BELOW, false)
+        else BarPlacement(above, Side.ABOVE, false)
+    }
+
+    fun containsBar(hostHeight: Int, barTop: Int, barBottom: Int, visibleRectNonEmpty: Boolean,
+        sameParent: Boolean = true, sameWindow: Boolean = true): Boolean =
+        sameParent && sameWindow && visibleRectNonEmpty && hostHeight > 0 &&
+            barTop >= 0 && barTop < barBottom && barBottom <= hostHeight
 
     fun popupTop(anchorTop: Int, anchorHeight: Int, totalHeight: Int, visibleTop: Int, visibleBottom: Int): Int {
         require(anchorHeight >= 0 && totalHeight > 0 && visibleBottom >= visibleTop)
