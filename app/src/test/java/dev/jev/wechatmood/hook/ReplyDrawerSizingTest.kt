@@ -1,5 +1,11 @@
 package dev.jev.wechatmood.hook
 
+import dev.jev.wechatmood.reply.ReplyComposition
+import dev.jev.wechatmood.reply.ReplyContext
+import dev.jev.wechatmood.reply.ReplyIdentitySetting
+import dev.jev.wechatmood.reply.ReplyMessage
+import dev.jev.wechatmood.reply.ReplyRelationship
+import dev.jev.wechatmood.reply.ReplySuggestion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -98,6 +104,17 @@ class ReplyDrawerSizingTest {
         assertTrue(ReplyDrawerSizing.expandsResults(hasResult = true, hasTopicBatch = false))
         assertFalse(ReplyDrawerSizing.expandsResults(hasResult = true, hasTopicBatch = true))
         assertFalse(ReplyDrawerSizing.expandsResults(hasResult = false, hasTopicBatch = false))
+        val composition = ReplyComposition(identity = ReplyIdentitySetting(ReplyRelationship.FRIEND), preferredLimit = 30)
+        val context = ReplyContext("alice", listOf(ReplyMessage(1, "对方", 1, "明天见"))).copy(requestedMessages = 30)
+        val fiveCandidates = ReplySuggestion((1..5).map { "第 $it 条建议" }, "回应约定")
+        assertTrue(composition.accept(context, fiveCandidates, "", null, composition.relationship))
+        assertEquals(5, composition.result?.suggestion?.parts?.size)
+        val fiveExpanded = ReplyDrawerSizing.expandsResults(composition.result != null, composition.result?.topics != null)
+        assertEquals(880, ReplyDrawerSizing.height(ReplyPage.HOME, 1000, 560, expandResults = fiveExpanded))
+        composition.clearResult()
+        assertFalse(ReplyDrawerSizing.expandsResults(composition.result != null, composition.result?.topics != null))
+        assertEquals(560, ReplyDrawerSizing.height(ReplyPage.HOME, 1000, 560,
+            expandResults = ReplyDrawerSizing.expandsResults(composition.result != null, composition.result?.topics != null)))
         val view = source("ReplyDrawerView")
         assertTrue(view.contains("singlePageMode = momentsOnly"))
         assertTrue(view.contains("homePageDots.visibility = View.GONE"))
@@ -107,13 +124,44 @@ class ReplyDrawerSizingTest {
         assertTrue(controller.contains("ReplyDrawerSizing.windowHeight(page, screenHeight, bars.top, bars.bottom, fullscreen, expandedResults)"))
     }
 
-    @Test fun `async render progress and clear request both window and body measurement`() {
+    @Test fun `candidate and action labels draw above opaque fills with readable foreground colors`() {
+        fun contrast(first: Int, second: Int): Double {
+            fun luminance(color: Int): Double {
+                fun channel(shift: Int): Double {
+                    val value = (color ushr shift and 255) / 255.0
+                    return if (value <= .04045) value / 12.92 else Math.pow((value + .055) / 1.055, 2.4)
+                }
+                return .2126 * channel(16) + .7152 * channel(8) + .0722 * channel(0)
+            }
+            val values = listOf(luminance(first), luminance(second)).sortedDescending()
+            return (values[0] + .05) / (values[1] + .05)
+        }
+        for (palette in listOf(ReplyPalette(0x10), ReplyPalette(0x20))) {
+            assertTrue(contrast(palette.ink, palette.card) >= 4.5)
+            assertTrue(contrast(palette.ink, palette.soft) >= 4.5)
+            assertTrue(contrast(palette.muted, palette.card) >= 4.5)
+            assertTrue(contrast(palette.onAccent, palette.accent) >= 4.5)
+        }
+        val view = source("ReplyDrawerView")
+        val candidate = view.substringAfter("result?.suggestion?.parts?.forEachIndexed")
+            .substringBefore("val coach =")
+        assertTrue(candidate.indexOf("background = theme.shape") < candidate.indexOf("addView(theme.label(text"))
+        assertTrue(candidate.contains("addView(theme.label(text"))
+        assertFalse(candidate.contains("bringToFront()") || candidate.contains("LiquidGlass"))
+        val theme = File("src/main/java/dev/jev/wechatmood/hook/ReplyTheme.kt").readText()
+        assertTrue(theme.contains("background = RippleDrawable("))
+        assertTrue(theme.contains("if (primary) onAccent else accent"))
+        assertTrue(theme.indexOf("background = RippleDrawable(") < theme.indexOf("setOnClickListener { onClick() }"))
+        assertTrue(view.contains("val copy = action(\"复制这条\", primary = true)"))
+    }
+
+    @Test fun `async render progress coalesces content fitting after one body relayout`() {
         val controller = source("ReplyDrawerController")
         val controls = controller.substringAfter("private fun ReplyDrawerView.controls(")
             .substringBefore("private fun ReplyDrawerView.revealReply()")
         assertTrue(controls.contains("progress.showLoading("))
         assertTrue(controls.contains("body.requestLayout()"))
-        assertTrue(controls.contains("fitWindow()"))
+        assertFalse("content changes fit after layout instead of measuring stale body height", controls.contains("fitWindow()"))
         assertTrue(controls.contains("body.postOnAnimation(fitAfterContentLayout)"))
         assertTrue(controller.contains("REPLY_DRAWER_WINDOW_FIT"))
 
@@ -373,7 +421,8 @@ class ReplyDrawerSizingTest {
         val click = pager.substringAfter("fun showPage(").substringBefore("override fun onMeasure(")
         assertTrue(click.indexOf("navigation.show(page)") in 0 until click.indexOf("onPageChanged(page)"))
         val scroll = pager.substringAfter("setOnScrollChangeListener").substringBefore("override fun onInterceptTouchEvent(")
-        assertTrue(scroll.contains("if (touching) onPageChanged(navigation.pageAt(x, pageWidth))"))
+        assertTrue(scroll.contains("if (touching)"))
+        assertTrue(scroll.contains("if (page != previewPage)"))
         val navigation = ReplyHomePageNavigation()
         assertEquals(ReplyHomePage.TOOLS, navigation.pageAt(200, 360))
         assertEquals("the tools page is only previewed, so measured page remains main", ReplyHomePage.MAIN, navigation.current)
@@ -389,22 +438,16 @@ class ReplyDrawerSizingTest {
         }
     }
 
-    @Test fun `transition expands before sliding and collapses after the destination is fully visible`() {
+    @Test fun `home transition reserves one height then animates only the rail without per frame relayout`() {
         val startX = 0
         val endX = 360
-        val mainHeight = 560
-        val toolsHeight = 720
-        for ((fraction, expected) in listOf(0f to 560, .25f to 600, .5f to 640, .75f to 680, 1f to 720)) {
-            assertEquals("expand fraction=$fraction", expected,
-                ReplyHomePageTransitionFrame.at(mainHeight, toolsHeight, fraction))
-        }
         for ((fraction, expected) in listOf(0f to 0, .25f to 90, .5f to 180, .75f to 270, 1f to 360)) {
             assertEquals("slide fraction=$fraction", expected,
                 ReplyHomePageTransitionFrame.at(startX, endX, fraction))
         }
-        for ((fraction, expected) in listOf(0f to 720, .25f to 680, .5f to 640, .75f to 600, 1f to 560)) {
-            assertEquals("collapse fraction=$fraction", expected,
-                ReplyHomePageTransitionFrame.at(toolsHeight, mainHeight, fraction))
+        for ((fraction, expected) in listOf(0f to 560, .25f to 600, .5f to 640, .75f to 680, 1f to 720)) {
+            assertEquals("visible sheet height fraction=$fraction", expected,
+                ReplyHomePageTransitionFrame.at(560, 720, fraction))
         }
         val pager = source("ReplyHomePager")
         val end = pager.substringAfter("override fun onSizeChanged(").substringBefore("private fun animationsAvailable()")
@@ -413,13 +456,39 @@ class ReplyDrawerSizingTest {
         val frame = pager.substringAfter("internal object ReplyHomePageTransitionFrame").substringBefore("/** Stateless-per-drawer")
         assertTrue(frame.contains("(start + (end - start) * fraction).roundToInt()"))
         val transition = pager.substringAfter("private fun startTransition()").substringBefore("private fun stopTransition()")
-        assertTrue(transition.contains("val safeRailHeight = if (scrollX != targetX) maxOf(contentHeight, otherHeight) else contentHeight"))
-        assertTrue(transition.contains("viewportHeight < safeRailHeight -> TransitionPhase.EXPAND"))
-        assertTrue(transition.contains("scrollX != targetX -> TransitionPhase.SLIDE"))
-        assertTrue(transition.contains("viewportHeight != contentHeight -> TransitionPhase.COLLAPSE"))
-        assertTrue(transition.contains("if (phase == TransitionPhase.SLIDE) scrollTo(frameX, 0)"))
-        assertTrue(transition.contains("viewportHeight = frameHeight"))
+        assertTrue(transition.contains("val reservedHeight = if (scrollX != targetX) maxOf(contentHeight, otherHeight) else contentHeight"))
+        assertTrue(transition.contains("viewportHeight = reservedHeight"))
+        assertTrue(transition.contains("requestLayout()"))
+        val frameUpdate = transition.substringAfter("addUpdateListener {").substringBefore("addListener(")
+        assertTrue(frameUpdate.contains("scrollTo(frameX, 0)"))
+        assertFalse(frameUpdate.contains("requestLayout()"))
+        assertFalse(frameUpdate.contains("fitWindow") || frameUpdate.contains("MoodLog"))
+        assertTrue(pager.contains("val isTransitionActive get() = settling || animator != null || transitionPosted"))
+        assertTrue(pager.contains("onTransitionSettled: (() -> Unit)?") || pager.contains("var onTransitionSettled: (() -> Unit)?"))
         assertTrue(transition.contains("duration = 240L"))
+    }
+
+    @Test fun `window fitting is deferred through a home animation and fit logs key only real state`() {
+        val controller = source("ReplyDrawerController")
+        val listener = controller.substringAfter("private val hostLayoutListener").substringBefore("private fun ownerTalker()")
+        assertTrue(listener.contains("!drawer.homePager.isTransitionActive"))
+        val fit = controller.substringAfter("private fun fitWindow(").substringBefore("private fun variantCount()")
+        assertTrue(fit.contains("if (drawer.homePager.isTransitionActive)"))
+        assertTrue(fit.contains("val diagnosticKey = \"\$page/\$homePage/\$resultCount/\$expandedResults/\$windowHeight\""))
+        assertFalse(fit.contains("body=\${drawer.body.measuredWidth}x\${drawer.body.measuredHeight}"))
+        assertTrue(controller.contains("drawer.homePager.onTransitionSettled ="))
+        assertTrue(controller.contains("REPLY_DRAWER_WINDOW_FIT page=\$page home=\$homePage resultCount=\$resultCount"))
+
+        val pager = source("ReplyHomePager")
+        val update = pager.substringAfter("addUpdateListener {").substringBefore("addListener(")
+        assertFalse(update.contains("requestLayout()"))
+        val view = source("ReplyDrawerView")
+        assertTrue(view.contains("onViewportFrame = ::updateHomeViewport"))
+        assertTrue(view.contains("homeViewportClipPath.addRoundRect(homeViewportClipBounds"))
+        assertTrue(view.contains("canvas.clipPath(homeViewportClipPath)"))
+        assertTrue(view.contains("body.translationY = (reservedBodyHeight - visibleBodyHeight)"))
+        assertTrue(view.contains("override fun dispatchTouchEvent(event: android.view.MotionEvent)"))
+        assertFalse(view.contains("setClipBounds("))
     }
 
     @Test fun `gesture settlement is the only swipe target commit and cancels competing native flings`() {

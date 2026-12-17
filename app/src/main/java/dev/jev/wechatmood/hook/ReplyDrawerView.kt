@@ -2,7 +2,10 @@ package dev.jev.wechatmood.hook
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputFilter
@@ -60,7 +63,32 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private val reportHeaderViews = mutableListOf<View>()
     private var windowHeightLimit = Int.MAX_VALUE
     private var expandedResults = false
+    private var homeViewportClipHeight: Int? = null
+    private var homeViewportCleanupPending = false
+    private var homeViewportTargetHeight = -1
+    private val homeViewportClipPath = Path()
+    private val homeViewportClipBounds = RectF()
     val body = object : LinearLayout(activity) {
+        override fun draw(canvas: Canvas) {
+            val clipHeight = homeViewportClipHeight?.coerceIn(0, height)
+            if (clipHeight == null) {
+                super.draw(canvas)
+                return
+            }
+            val save = canvas.save()
+            val radius = dp(24).toFloat()
+            homeViewportClipBounds.set(0f, 0f, width.toFloat(), clipHeight.toFloat())
+            homeViewportClipPath.rewind()
+            homeViewportClipPath.addRoundRect(homeViewportClipBounds, radius, radius, Path.Direction.CW)
+            canvas.clipPath(homeViewportClipPath)
+            super.draw(canvas)
+            canvas.restoreToCount(save)
+        }
+        override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+            val clipHeight = homeViewportClipHeight
+            if (clipHeight != null && (event.y < 0f || event.y >= clipHeight)) return false
+            return super.dispatchTouchEvent(event)
+        }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED)
                 windowHeightLimit else minOf(windowHeightLimit, View.MeasureSpec.getSize(heightMeasureSpec))
@@ -79,6 +107,53 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         clipToOutline = true
         elevation = dp(12).toFloat()
         isFocusableInTouchMode = true
+    }
+
+    private val homeViewportLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        if (homeViewportCleanupPending && kotlin.math.abs(body.height - homeViewportTargetHeight) <= dp(1)) {
+            clearHomeViewportTransition()
+        }
+    }
+
+    private fun updateHomeViewport(visiblePageHeight: Int, reservedPageHeight: Int) {
+        if (body.width <= 0 || body.height <= 0 || reservedPageHeight <= 0) return
+        val baseHeight = (body.measuredHeight - homePager.measuredHeight).coerceAtLeast(0)
+        val reservedBodyHeight = baseHeight + reservedPageHeight
+        val visibleBodyHeight = (baseHeight + visiblePageHeight).coerceIn(1, reservedBodyHeight)
+        if (!homeViewportCleanupPending) body.elevation = 0f
+        homeViewportClipHeight = visibleBodyHeight.coerceAtMost(body.height)
+        body.translationY = (reservedBodyHeight - visibleBodyHeight).coerceAtLeast(0).toFloat()
+        homeViewportTargetHeight = visibleBodyHeight
+        homeViewportCleanupPending = true
+        body.invalidate()
+    }
+
+    private fun finishHomeViewport() {
+        if (!homeViewportCleanupPending) return
+        if (!body.isAttachedToWindow || !homePager.isShown) {
+            clearHomeViewportTransition()
+            return
+        }
+        body.addOnLayoutChangeListener(homeViewportLayoutListener)
+        if (kotlin.math.abs(body.height - homeViewportTargetHeight) <= dp(1)) {
+            clearHomeViewportTransition()
+            return
+        }
+        // WindowManager applies the final WRAP_CONTENT size after this layout traversal.
+        body.postOnAnimation {
+            if (homeViewportCleanupPending) body.postOnAnimation {
+                if (homeViewportCleanupPending) clearHomeViewportTransition()
+            }
+        }
+    }
+
+    private fun clearHomeViewportTransition() {
+        homeViewportCleanupPending = false
+        homeViewportClipHeight = null
+        body.removeOnLayoutChangeListener(homeViewportLayoutListener)
+        body.translationY = 0f
+        body.elevation = dp(12).toFloat()
+        body.invalidate()
     }
     private val contentPaddingLeft = body.paddingLeft
     private val contentPaddingTop = body.paddingTop
@@ -624,7 +699,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             }
         }
     }
-    val homePager = ReplyHomePager(activity, ::updateHomePageDots, singlePageMode = momentsOnly)
+    val homePager = ReplyHomePager(activity, ::updateHomePageDots, singlePageMode = momentsOnly).apply {
+        onViewportFrame = ::updateHomeViewport
+        onViewportSettled = ::finishHomeViewport
+    }
 
     private fun toolSection(title: String) = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL

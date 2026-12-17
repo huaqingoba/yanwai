@@ -20,6 +20,7 @@ internal class MomentsGlassBar(
     context: android.content.Context,
     private val backdropRoot: View,
     initialTextColor: Int,
+    private val geometryDiagnostic: () -> String = { "" },
 ) : LinearLayout(context) {
     private var nativeTextColor = initialTextColor
     private var glass = makeSurface(initialTextColor)
@@ -247,7 +248,7 @@ internal class MomentsGlassBar(
             "sameWindow=${windowToken != null && windowToken === host?.windowToken} z=$z elevation=$elevation " +
             "clipToOutline=$clipToOutline backdrop=${glass.hasBackdrop} fill=" +
             "${Integer.toHexString(MomentsGlassPalette.fillForText(nativeTextColor))} " +
-            "ink=${Integer.toHexString(nativeTextColor)} ancestry=$ancestry"
+            "ink=${Integer.toHexString(nativeTextColor)} ancestry=$ancestry ${geometryDiagnostic()}"
     }
 
     private fun logPresentation(phase: String) {

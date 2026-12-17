@@ -10,7 +10,7 @@ class MomentsMenuPresentationTest {
 
     @Test fun nativePopupTreeStaysUntouchedAndTheExtensionIsAnIndependentGlassRow() {
         val show = source.substringAfter("fun show() {").substringBefore("fun dismiss() {")
-        assertTrue(show.contains("MomentsGlassBar(activity, activity.window.decorView, textColor)"))
+        assertTrue(show.contains("MomentsGlassBar(activity, activity.window.decorView, textColor, ::popupGeometryState)"))
         assertTrue(show.contains("attachExtension(bar, dividerTemplate)"))
         assertTrue(source.contains("nativeDividerCenter(width)"))
         assertTrue(source.contains("MOMENTS_ACTIONS_ATTACHED kind=") && source.contains("reused=true"))
@@ -102,9 +102,32 @@ class MomentsMenuPresentationTest {
         assertTrue(source.contains("resizeImprovePanel(requireNotNull(panel), bound.anchor, menu, existing)"))
         assertTrue(source.contains("resizeImprovePanel(requireNotNull(panel), bound.anchor, menu, card)"))
         assertTrue(source.contains("val size = card.measurePopupLayout()"))
+        val measure = source.substringAfter("internal fun measurePopupLayout()").substringBefore("internal fun isGlassBarInPopup")
+        assertTrue(measure.contains("MomentsPopupLayout.measure("))
+        assertFalse("resized popup screen position cannot inflate the next requested height",
+            measure.contains("getLocationOnScreen") || measure.contains("nativeTop =") || measure.contains("contentTop ="))
         assertTrue(source.contains("popup.update(anchor, xOffset, yOffset, size.width, size.totalHeight)"))
-        assertTrue(source.contains("barInPopup=\$barInPopup host="))
+        assertTrue(source.contains("barInPopup=\$barInPopup") && source.contains("host=\${decor.javaClass.name}"))
         assertTrue(source.contains("nativeHeight=\${size.nativeHeight} barHeight=\${size.barHeight}"))
+        assertTrue(source.contains("popupDecor.offsetDescendantRectToMyCoords(menuRoot, bounds)"))
+        assertTrue(source.contains("val preserveNativeTop = requireNotNull(originalNativeMenuTop) - card.nativeMenuTopInPopup()"))
+        assertTrue(source.contains("card.nativeMenuScreenTop()"))
+        assertTrue(source.contains("decor.postOnAnimation {"))
+        assertTrue(source.contains("MomentsPopupLayout.placeBar(menuBounds.top, menuBounds.bottom, extensionHost.height"))
+        assertTrue(source.contains("params.topMargin = placement.top"))
+        assertFalse("screen-space offsets cannot be fed back as host margins",
+            source.substringAfter("private fun positionExtension()").substringBefore("private fun nativeDividerCenter")
+                .contains("menuLocation[1] - hostLocation[1]"))
+        assertTrue(source.contains("bar.getGlobalVisibleRect(visibleRect) && !visibleRect.isEmpty"))
+        assertTrue(source.contains("barTop=\${bar?.top ?: -1} barBottom=\${bar?.bottom ?: -1} hostHeight=\${popupDecor.height}"))
+        assertTrue(source.contains("visibleRect=\$visible:\${visibleRect.toShortString()}"))
+        assertTrue(source.contains("menuPath=\$menuPath"))
+        assertTrue(source.contains("MomentsPopupLayout.containsBar("))
+        assertTrue(source.contains("visibleRectNonEmpty = visible"))
+        val reposition = source.substringAfter("private fun positionExtension()").substringBefore("private fun nativeDividerCenter")
+        assertTrue(reposition.contains("if (changed)"))
+        assertTrue(reposition.contains("extensionHost.requestLayout()"))
+        assertFalse("unchanged geometry must not recursively request full layout", reposition.substringAfter("if (changed)").contains("bringToFront()"))
     }
 
     @Test fun theRangeDialogScrollsAndDoesNotOwnOrDimThePopupWindow() {
