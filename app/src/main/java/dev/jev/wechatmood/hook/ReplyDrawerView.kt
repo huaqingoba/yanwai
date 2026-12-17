@@ -16,6 +16,7 @@ import android.widget.*
 import androidx.core.graphics.Insets
 import dev.jev.wechatmood.BuildConfig
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.glass.LiquidGlass
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.report.ReportSkin
@@ -61,7 +62,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }.apply {
         orientation = LinearLayout.VERTICAL
         style.padContent(this)
-        background = style.background()
+        val glass = LiquidGlass.surface(this, radiusDp = 24f, fill = theme.dialogSurface,
+            tintAlpha = .92f, border = theme.border)
+        background = glass
+        LiquidGlass.frozenBackdrop(this, activity.window.decorView, glass)
         clipToOutline = true
         elevation = dp(12).toFloat()
         isFocusableInTouchMode = true

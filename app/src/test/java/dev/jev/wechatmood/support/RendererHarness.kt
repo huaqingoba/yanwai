@@ -5,6 +5,7 @@ package dev.jev.wechatmood.support
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.EmotionIndicator
 import dev.jev.wechatmood.core.RuntimeSettings
+import dev.jev.wechatmood.glass.GlassMaterial
 import dev.jev.wechatmood.hook.AnalysisCardMotion
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassWriter
@@ -12,6 +13,7 @@ import org.objectweb.asm.commons.ClassRemapper
 import org.objectweb.asm.commons.Remapper
 import java.lang.reflect.InvocationTargetException
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * Runs the compiled production View with recording Android boundaries. Only framework types,
@@ -79,6 +81,11 @@ private fun java.lang.reflect.Method.invokeChecked(receiver: Any, vararg args: A
 }
 
 private class RendererLoader(parent: ClassLoader) : ClassLoader(parent) {
+    private val remappedRoots = listOf(
+        "dev.jev.wechatmood.hook.FrostedAnalysisView",
+        "dev.jev.wechatmood.glass.GlassShape",
+        "dev.jev.wechatmood.glass.GlassEdges",
+    )
     private val replacements = mapOf(
         "android/content/Context" to RenderContext::class.java,
         "android/content/res/Resources" to RenderResources::class.java,
@@ -108,6 +115,7 @@ private class RendererLoader(parent: ClassLoader) : ClassLoader(parent) {
         "android/graphics/Shader" to RenderShader::class.java,
         "android/graphics/Shader\$TileMode" to RenderShader.TileMode::class.java,
         "android/graphics/LinearGradient" to RenderGradient::class.java,
+        "android/graphics/Color" to RenderColor::class.java,
         "android/graphics/Canvas" to RenderCanvas::class.java,
         "android/graphics/Bitmap" to RenderBitmap::class.java,
         "android/graphics/Bitmap\$Config" to RenderBitmap.Config::class.java,
@@ -120,7 +128,7 @@ private class RendererLoader(parent: ClassLoader) : ClassLoader(parent) {
     ).mapValues { it.value.name.replace('.', '/') }
 
     override fun loadClass(name: String, resolve: Boolean): Class<*> = synchronized(this) {
-        if (!name.startsWith("dev.jev.wechatmood.hook.FrostedAnalysisView")) return super.loadClass(name, resolve)
+        if (remappedRoots.none { name == it || name.startsWith("$it\$") }) return super.loadClass(name, resolve)
         val result = findLoadedClass(name) ?: run {
             val bytes = requireNotNull(parent.getResourceAsStream(name.replace('.', '/') + ".class")).use { it.readBytes() }
             val writer = ClassWriter(0)
@@ -279,7 +287,8 @@ class RenderViewAnimator(private val view: RenderView) : RenderAnimation {
     }
 }
 
-data class RenderRect(var left: Float = 0f, var top: Float = 0f, var right: Float = 0f, var bottom: Float = 0f) {
+data class RenderRect(@JvmField var left: Float = 0f, @JvmField var top: Float = 0f,
+    @JvmField var right: Float = 0f, @JvmField var bottom: Float = 0f) {
     fun set(l: Float, t: Float, r: Float, b: Float) { left = l; top = t; right = r; bottom = b }
     fun set(value: RenderRect) = set(value.left, value.top, value.right, value.bottom)
     fun inset(x: Float, y: Float) { left += x; right -= x; top += y; bottom -= y }
@@ -290,7 +299,34 @@ class RenderPath {
     enum class Direction { CW }
     var bounds = RenderRect()
     var radius = 0f
-    fun reset() {}
+    private var currentX = 0f
+    private var currentY = 0f
+    private var hasPoint = false
+    private var minX = Float.POSITIVE_INFINITY
+    private var minY = Float.POSITIVE_INFINITY
+    private var maxX = Float.NEGATIVE_INFINITY
+    private var maxY = Float.NEGATIVE_INFINITY
+    private var hasCorner = false
+    fun reset() = rewind()
+    fun rewind() {
+        radius = 0f; currentX = 0f; currentY = 0f; hasPoint = false; hasCorner = false
+        minX = Float.POSITIVE_INFINITY; minY = Float.POSITIVE_INFINITY
+        maxX = Float.NEGATIVE_INFINITY; maxY = Float.NEGATIVE_INFINITY
+    }
+    private fun point(x: Float, y: Float) {
+        minX = minOf(minX, x); minY = minOf(minY, y); maxX = maxOf(maxX, x); maxY = maxOf(maxY, y)
+    }
+    fun moveTo(x: Float, y: Float) { currentX = x; currentY = y; hasPoint = true; point(x, y) }
+    fun lineTo(x: Float, y: Float) { currentX = x; currentY = y; hasPoint = true; point(x, y) }
+    fun cubicTo(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+        if (!hasCorner && y1 == currentY && x1 > currentX && GlassMaterial.SHOULDER > 0f) {
+            radius = ((x1 - currentX) / GlassMaterial.SHOULDER).roundToInt().toFloat()
+            hasCorner = true
+        }
+        point(x1, y1); point(x2, y2); point(x3, y3)
+        currentX = x3; currentY = y3; hasPoint = true
+    }
+    fun close() { if (minX.isFinite()) bounds.set(minX, minY, maxX, maxY) }
     fun addRoundRect(rect: RenderRect, x: Float, y: Float, direction: Direction) { bounds = rect.copy(); radius = x }
 }
 class RenderMatrix {
@@ -300,7 +336,11 @@ class RenderMatrix {
 }
 open class RenderShader { enum class TileMode { CLAMP } }
 class RenderGradient(val x0: Float, val y0: Float, val x1: Float, val y1: Float,
-    val top: Int, val bottom: Int, val tileMode: RenderShader.TileMode) : RenderShader()
+    val top: Int, val bottom: Int, val tileMode: RenderShader.TileMode) : RenderShader() {
+    constructor(x0: Float, y0: Float, x1: Float, y1: Float, colors: IntArray, positions: FloatArray?, tileMode: RenderShader.TileMode) :
+        this(x0, y0, x1, y1, colors.first(), colors.last(), tileMode)
+}
+object RenderColor { const val TRANSPARENT = 0 }
 class RenderPaint(flags: Int) {
     enum class Style { FILL, STROKE }
     var style = Style.FILL
@@ -341,6 +381,7 @@ class RenderCanvas(private val bitmap: RenderBitmap? = null) {
     fun saveLayerAlpha(l: Float, t: Float, r: Float, b: Float, alpha: Int): Int { layerAlpha = alpha; return 1 }
     fun scale(x: Float, y: Float) {}
     fun clipPath(path: RenderPath): Boolean { events += Clip(path.bounds.copy(), path.radius); return true }
+    fun drawPath(path: RenderPath, paint: RenderPaint) {}
     fun drawRect(rect: RenderRect, paint: RenderPaint) { events += Fill(rect.copy(), paint.snapshot()) }
     fun drawRoundRect(rect: RenderRect, x: Float, y: Float, paint: RenderPaint) { events += Border(rect.copy(), x, paint.snapshot()) }
     fun drawBitmap(image: RenderBitmap, matrix: RenderMatrix, paint: RenderPaint) { events += Image(image, matrix.sx, matrix.sy, matrix.tx, matrix.ty) }

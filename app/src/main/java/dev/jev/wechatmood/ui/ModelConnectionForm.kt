@@ -4,6 +4,7 @@ import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.databinding.ModelConnectionFieldsBinding
@@ -102,7 +103,7 @@ internal class ModelConnectionForm(
         if (draft.needsConfirmation(target)) {
             // Material has already replaced the menu text. Restore it before any cancel/dismiss path.
             refreshMenu()
-            MaterialAlertDialogBuilder(activity).setTitle("覆盖手动填写的配置？")
+            LiquidGlassDialogBuilder(activity).setTitle("覆盖手动填写的配置？")
                 .setMessage("切换到「${target.label}」会替换已填写的地址或模型。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("切换") { _, _ -> applySelection() }.show()

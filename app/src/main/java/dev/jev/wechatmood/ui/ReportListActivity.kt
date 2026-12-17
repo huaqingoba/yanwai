@@ -18,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.databinding.ReportListRowBinding
 import dev.jev.wechatmood.databinding.ReportPageBinding
 import dev.jev.wechatmood.report.ReportJobs
@@ -120,7 +121,7 @@ class ReportListActivity : AppCompatActivity() {
     }
 
     private fun confirmDelete(report: StoredReport) {
-        MaterialAlertDialogBuilder(this).setTitle("删除这份关系报告？").setMessage(report.title)
+        LiquidGlassDialogBuilder(this).setTitle("删除这份关系报告？").setMessage(report.title)
             .setNegativeButton("取消", null)
             .setPositiveButton("删除") { _, _ ->
                 lifecycleScope.launch {

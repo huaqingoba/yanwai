@@ -23,6 +23,8 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.card.MaterialCardView
+import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
+import dev.jev.wechatmood.glass.LiquidGlassCardView
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.databinding.ReportPageBinding
 import dev.jev.wechatmood.memory.AgreementEntry
@@ -64,7 +66,7 @@ class AgreementRadarActivity : AppCompatActivity() {
             dividerHeight = dp(10)
             setPadding(dp(16), dp(8), dp(16), dp(16))
             clipToPadding = false
-            setBackgroundColor(ContextCompat.getColor(this@AgreementRadarActivity, R.color.page_background))
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             emptyView = binding.status
         }
         adapter = AgreementRows()
@@ -73,7 +75,7 @@ class AgreementRadarActivity : AppCompatActivity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ContextCompat.getColor(this@AgreementRadarActivity, R.color.page_background))
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
         val chipGroup = ChipGroup(this).apply {
             isSingleSelection = true
@@ -140,7 +142,7 @@ class AgreementRadarActivity : AppCompatActivity() {
             append(evidence(item.entry, compact = true))
             append("\n\n确认后只会加入本机待办；不会向聊天对象发送消息。提醒日期可之后再改，也可手动加入系统日历。")
         }
-        MaterialAlertDialogBuilder(this).setTitle("把这条事项加入待办？").setMessage(message)
+        LiquidGlassDialogBuilder(this).setTitle("把这条事项加入待办？").setMessage(message)
             .setNegativeButton("再看看", null)
             .setPositiveButton("确认加入") { _, _ -> decide(item, AgreementStatus.TODO) }
             .show().findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
@@ -175,7 +177,7 @@ class AgreementRadarActivity : AppCompatActivity() {
             chooseDate(item)
             return
         }
-        MaterialAlertDialogBuilder(this).setTitle("打开系统日历？")
+        LiquidGlassDialogBuilder(this).setTitle("打开系统日历？")
             .setMessage("将事项标题和聊天证据预填到系统日历。日历不会自动保存，打开后由你核对并决定是否保存。")
             .setNegativeButton("取消", null)
             .setPositiveButton("打开日历") { _, _ ->
@@ -206,7 +208,7 @@ class AgreementRadarActivity : AppCompatActivity() {
             if (item.sourceChanged) append("\n\n聊天档案已有更新或结束记录；这里保留你原先确认的待办快照。")
             append("\n\n").append(evidence(item.entry, compact = false))
         }
-        MaterialAlertDialogBuilder(this).setTitle("原话与证据").setMessage(message)
+        LiquidGlassDialogBuilder(this).setTitle("原话与证据").setMessage(message)
             .setPositiveButton("关闭", null).show()
             .findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
     }
@@ -296,12 +298,10 @@ class AgreementRadarActivity : AppCompatActivity() {
         }
 
         private fun createRow(): Holder {
-            val card = MaterialCardView(this@AgreementRadarActivity).apply {
+            val card = LiquidGlassCardView(this@AgreementRadarActivity).apply {
                 radius = dp(16).toFloat()
                 cardElevation = dp(1).toFloat()
-                setCardBackgroundColor(ContextCompat.getColor(this@AgreementRadarActivity, R.color.panel_surface))
-                strokeWidth = dp(1)
-                strokeColor = ContextCompat.getColor(this@AgreementRadarActivity, R.color.outline_subtle)
+                strokeWidth = 0
                 isClickable = true
                 isFocusable = true
             }

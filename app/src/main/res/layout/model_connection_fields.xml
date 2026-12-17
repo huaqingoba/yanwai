@@ -4,7 +4,7 @@
     android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
 
     <com.google.android.material.textfield.TextInputLayout android:id="@+id/presetLayout"
-        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+        style="@style/Yanwai.InputDropdown"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="搜索或选择模型预设">
         <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/preset"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
@@ -12,14 +12,14 @@
             android:completionThreshold="1" android:importantForAutofill="no" android:saveEnabled="false" />
     </com.google.android.material.textfield.TextInputLayout>
     <com.google.android.material.textfield.TextInputLayout android:id="@+id/endpointLayout"
-        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="API 地址">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/endpoint"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="textUri" android:maxLines="3" android:importantForAutofill="no" android:saveEnabled="false" />
     </com.google.android.material.textfield.TextInputLayout>
     <com.google.android.material.textfield.TextInputLayout android:id="@+id/modelLayout"
-        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="模型 ID">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/model"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
@@ -28,7 +28,7 @@
     <com.google.android.material.button.MaterialButton android:id="@+id/editPreset" style="@style/Yanwai.Button.Text" android:text="手动修改地址或模型" />
 
     <com.google.android.material.textfield.TextInputLayout android:id="@+id/keyLayout"
-        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="API Key" app:endIconMode="password_toggle" app:helperText="API Key 请在 platform.deepseek.com 获取；其他厂商同理">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/apiKey"

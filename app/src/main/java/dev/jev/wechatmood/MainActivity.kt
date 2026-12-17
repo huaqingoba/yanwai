@@ -23,6 +23,8 @@ import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
+import dev.jev.wechatmood.glass.LiquidGlass
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.AnalysisMedia
 import dev.jev.wechatmood.core.CardOpacity
@@ -130,6 +132,9 @@ class MainActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.toolbar.background = LiquidGlass.surface(binding.toolbar, radiusDp = 0f,
+            fill = androidx.core.content.ContextCompat.getColor(this, R.color.page_background), tintAlpha = .78f)
+        binding.navigation.bindBackdrop(binding.pageScroll)
         binding.toolbar.title = getString(R.string.app_title_version, BuildConfig.VERSION_NAME)
         onBackPressedDispatcher.addCallback(this, backToHome)
         dev.jev.wechatmood.ui.ReplySettingsUi(this, binding.replySettings, uiScope, ::openHelp)
@@ -160,7 +165,7 @@ class MainActivity : AppCompatActivity() {
             binding.toggleSource.text = if (open) "免费与开源  ▴" else "免费与开源  ▾"
         }
         binding.knowledgeLicense.setOnClickListener {
-            com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("狗头军师 · MIT License")
+            LiquidGlassDialogBuilder(this).setTitle("狗头军师 · MIT License")
                 .setMessage(assets.open("goutoujunshi/LICENSE").bufferedReader().use { it.readText() })
                 .setPositiveButton("关闭", null).show()
                 .findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
@@ -267,7 +272,7 @@ class MainActivity : AppCompatActivity() {
             hint = "备份密码（8–256 个字符）"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        LiquidGlassDialogBuilder(this)
             .setTitle(title)
             .setMessage(message)
             .setView(input)
@@ -308,7 +313,7 @@ class MainActivity : AppCompatActivity() {
             preview.encryptedCredentials -> "\n密钥区单独加密"
             else -> "\n不包含 API Key"
         }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        LiquidGlassDialogBuilder(this)
             .setTitle("导入备份 · v${preview.version}")
             .setMessage("选择要覆盖的范围。$keyLine\n\n请确认文件来自你本人并由你负责保管。")
             .setMultiChoiceItems(importEntries.toTypedArray(), importChecks) { _, which, checked ->
@@ -336,7 +341,7 @@ class MainActivity : AppCompatActivity() {
             hint = "备份密码"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        LiquidGlassDialogBuilder(this)
             .setTitle("解锁 API Key")
             .setMessage("文件的普通配置可以预览；输入备份密码后才会恢复 API Key。")
             .setView(input)

@@ -17,6 +17,9 @@ import java.util.WeakHashMap
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.glass.GlassEdges
+import dev.jev.wechatmood.glass.GlassMaterial
+import dev.jev.wechatmood.glass.GlassShape
 
 /** Static blurred backdrop with a dense tint; content fades independently of the surface. */
 // Injected into WeChat with its host context; module AppCompat themes/resources are not available.
@@ -26,6 +29,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     private val bounds = RectF()
     private val strokeBounds = RectF()
     private val clip = Path()
+    private val glassEdges = GlassEdges()
     private val snapshotMatrix = Matrix()
     private var matrixCrop: AnalysisCardBackdrop.CenterCrop? = null
     private val drawing = AnalysisCardDrawingCache { height, top, bottom ->
@@ -38,7 +42,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     private var snapshot: Snapshot? = null
     private var backdrop: Backdrop? = null
     private var attachedRoot: View? = null
-    private val radius get() = 12f * resources.displayMetrics.density
+    private val radius get() = 18f * resources.displayMetrics.density
     private var contentAlpha = 1f
     private var contentAnimator: ValueAnimator? = null
     private var heightAnimator: ValueAnimator? = null
@@ -200,7 +204,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     private fun updateGeometry() {
         bounds.set(0f, 0f, width.toFloat(), height.toFloat().coerceAtLeast(1f))
-        clip.reset(); clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)
+        GlassShape.build(clip, bounds, radius)
         strokeBounds.set(bounds)
         val inset = resources.displayMetrics.density / 2
         strokeBounds.inset(inset, inset)
@@ -296,6 +300,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         paint.strokeWidth = resources.displayMetrics.density
         canvas.drawRoundRect(strokeBounds, radius, radius, paint)
         paint.style = Paint.Style.FILL
+        glassEdges.draw(canvas, bounds.width(), bounds.height(), radius, resources.displayMetrics.density, dark)
         canvas.restoreToCount(checkpoint)
         super.draw(canvas)
     }

@@ -18,6 +18,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.TextView
+import dev.jev.wechatmood.glass.LiquidGlass
 
 /** Created for each opening so all widgets use the host's current night mode. */
 internal class AppDialog(private val context: Context) {
@@ -107,8 +108,11 @@ internal class AppDialog(private val context: Context) {
     fun decorate(dialog: AlertDialog, destructive: Boolean = false) {
         dialog.create()
         dialog.window?.apply {
-            setBackgroundDrawable(background())
             decorView.clipToOutline = true
+            val surface = LiquidGlass.surface(decorView, radiusDp = 24f,
+                fill = theme.dialogSurface, tintAlpha = .94f, border = theme.border)
+            decorView.background = surface
+            LiquidGlass.frozenBackdrop(decorView, hostDecor(context) ?: return@apply, surface)
         }
         dialog.findViewById<TextView>(android.R.id.message)?.let {
             bodyText(it)
@@ -123,6 +127,17 @@ internal class AppDialog(private val context: Context) {
         for (which in listOf(AlertDialog.BUTTON_NEUTRAL, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE)) {
             dialog.getButton(which)?.let { button(it, destructive && which == AlertDialog.BUTTON_POSITIVE) }
         }
+    }
+
+    private fun hostDecor(context: Context): View? {
+        var current: Context = context
+        while (current is android.content.ContextWrapper) {
+            if (current is android.app.Activity) return current.window.decorView
+            val next = current.baseContext
+            if (next === current) break
+            current = next
+        }
+        return null
     }
 
     private class Builder(context: Context, val style: AppDialog, val destructive: Boolean) :

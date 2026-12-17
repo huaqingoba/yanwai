@@ -14,7 +14,8 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
+import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
+import dev.jev.wechatmood.glass.LiquidGlassCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.ModulePrefs
@@ -140,7 +141,7 @@ class ReplyRoleManagerUi(private val activity: AppCompatActivity, private val bi
         }
     }
     private fun addRow(role: ReplyRole) {
-        val card = MaterialCardView(activity).apply {
+        val card = LiquidGlassCardView(activity).apply {
             radius = dp(16).toFloat(); cardElevation = 0f
             setCardBackgroundColor(ContextCompat.getColor(activity, R.color.panel_surface))
             strokeWidth = dp(1); strokeColor = ContextCompat.getColor(activity, R.color.outline_subtle)
@@ -156,7 +157,7 @@ class ReplyRoleManagerUi(private val activity: AppCompatActivity, private val bi
         val actions = LinearLayout(activity)
         actions.addView(button("查看 / 编辑") { edit(role) }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(button("删除") {
-            if (!busy) MaterialAlertDialogBuilder(activity).setTitle("删除这个角色？")
+            if (!busy) LiquidGlassDialogBuilder(activity).setTitle("删除这个角色？")
                 .setMessage(if (role.fromContact) "会清除该联系人的身份与背景。" else "从角色库移除；使用它的聊天需要重新选择角色。")
                 .setNegativeButton("取消", null).setPositiveButton("删除") { _, _ -> mutate { ReplyIdentityProvider.deleteRole(activity, role) } }.show()
         }.apply { setTextColor(ContextCompat.getColor(activity, R.color.status_error)) }, LinearLayout.LayoutParams(-2, -2))

@@ -14,7 +14,8 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
+import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
+import dev.jev.wechatmood.glass.LiquidGlassCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.databinding.ArchiveContactsBinding
@@ -224,7 +225,7 @@ class ArchiveContactsUi(
     private fun addContactCard(contact: ArchiveContact) {
         val isExpanded = contact.key in expanded
         val query = binding.archiveSearch.text?.toString().orEmpty()
-        val card = MaterialCardView(activity).apply {
+        val card = LiquidGlassCardView(activity).apply {
             radius = dp(16).toFloat()
             cardElevation = 0f
             setCardBackgroundColor(ContextCompat.getColor(activity, R.color.panel_surface))
@@ -375,7 +376,7 @@ class ArchiveContactsUi(
     }
 
     private fun showExportConfirmation(contact: ArchiveContact) {
-        MaterialAlertDialogBuilder(activity)
+        LiquidGlassDialogBuilder(activity)
             .setTitle("导出联系人档案")
             .setMessage("只会导出「${contact.displayName}」的档案事实和口吻。没有专属口吻时，会注明通用口吻兜底。")
             .setNegativeButton("取消", null)
