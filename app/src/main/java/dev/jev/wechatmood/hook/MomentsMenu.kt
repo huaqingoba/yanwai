@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.graphics.Rect
 import android.widget.*
 import de.robv.android.xposed.XC_MethodHook
@@ -303,7 +304,9 @@ internal object MomentsMenu {
                                     existing.refresh(bound)
                                     existing.show() // Recheck/reposition on every host show, even for a reused root.
                                     if (point.kind == HookKind.IMPROVE) runCatching {
-                                        resizeImprovePanel(requireNotNull(panel), bound.anchor, menu)
+                                        resizeImprovePanel(requireNotNull(panel), bound.anchor, menu, existing)
+                                    }.onFailure {
+                                        MoodLog.w("MOMENTS_POPUP_RESIZE_FAILED source=${panel?.source?.logName} reused=true ${it.javaClass.simpleName}")
                                     }
                                     MoodLog.i("MOMENTS_ACTIONS_ATTACHED kind=${point.kind} snsId=${bound.post.snsId} " +
                                         "nativeActions=2 extensionActions=${MOMENTS_ACTION_OPTIONS.size} reused=true")
@@ -311,7 +314,8 @@ internal object MomentsMenu {
                                 }
                                 existing.dismiss()
                             }
-                            val card = MomentsActionCard(bound.activity, bound, menu, content)
+                            val card = MomentsActionCard(bound.activity, bound, menu, content,
+                                improvePopup = point.kind == HookKind.IMPROVE)
                             attached[menu] = card
                             runCatching { card.show() }.onFailure {
                                 card.dismiss()
@@ -320,7 +324,7 @@ internal object MomentsMenu {
                             }
                             if (point.kind == HookKind.IMPROVE) {
                                 runCatching {
-                                    resizeImprovePanel(requireNotNull(panel), bound.anchor, menu)
+                                    resizeImprovePanel(requireNotNull(panel), bound.anchor, menu, card)
                                 }.onFailure {
                                     MoodLog.w("MOMENTS_POPUP_RESIZE_FAILED source=${panel?.source?.logName} ${it.javaClass.simpleName}")
                                 }
@@ -356,53 +360,73 @@ internal object MomentsMenu {
         MoodLog.i("MOMENTS_DISMISS_CLEANUP_DONE kind=$kind snsId=${card.postId} nativeActionsPreserved=true")
     }
 
-    private fun resizeImprovePanel(panel: ImprovePanel, anchor: View, menu: ViewGroup) {
+    private fun resizeImprovePanel(panel: ImprovePanel, anchor: View, menu: ViewGroup, card: MomentsActionCard) {
         fun resize() {
-            if (!anchor.isAttachedToWindow || !menu.isAttachedToWindow ||
+            if (attached[menu] !== card || !card.isAttached() || !anchor.isAttachedToWindow ||
                 (panel.popup != null && !runCatching { panel.popup.isShowing }.getOrDefault(false))) return
-            val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-            menu.measure(unspecified, unspecified)
-            panel.root.measure(unspecified, unspecified)
+            // contentView can be the native row alone. Its measured height excludes the decor sibling.
+            val size = card.measurePopupLayout()
             val density = menu.resources.displayMetrics.density
-            val popupHeight = maxOf(panel.root.measuredHeight, menu.measuredHeight)
-            val popupWidth = maxOf(panel.root.measuredWidth, menu.measuredWidth)
             val anchorHeight = anchor.height
-            val xOffset = -menu.measuredWidth - (4 * density).toInt()
+            val xOffset = -size.width - (4 * density).toInt()
             val location = IntArray(2)
             anchor.getLocationOnScreen(location)
             val visibleFrame = Rect()
             anchor.getWindowVisibleDisplayFrame(visibleFrame)
-            val desiredTop = location[1] + (anchorHeight - popupHeight) / 2
-            val latestTop = (visibleFrame.bottom - popupHeight).coerceAtLeast(visibleFrame.top)
-            val popupTop = desiredTop.coerceIn(visibleFrame.top, latestTop)
+            val popupTop = MomentsPopupLayout.popupTop(location[1], anchorHeight, size.totalHeight,
+                visibleFrame.top, visibleFrame.bottom)
             // PopupWindow.update(anchor, …) measures y from the anchor's bottom edge.
             val yOffset = popupTop - location[1] - anchorHeight
             menu.requestLayout()
-            panel.root.requestLayout()
-            val popup = panel.popup
+            val decor = card.popupDecor
+            decor.requestLayout()
+            val popup = panel.popup?.takeIf { it.contentView?.rootView === decor }
             if (popup != null) {
-                popup.update(anchor, xOffset, yOffset, popupWidth,
-                    popupHeight)
-                MoodLog.i(
-                    "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=$popupWidth " +
-                        "height=$popupHeight anchorHeight=$anchorHeight yOffset=$yOffset " +
-                        "visibleTop=${visibleFrame.top} visibleBottom=${visibleFrame.bottom} popup=true",
-                )
+                popup.update(anchor, xOffset, yOffset, size.width, size.totalHeight)
             } else {
-                panel.root.invalidate()
-                MoodLog.i(
-                    "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=$popupWidth " +
-                        "height=$popupHeight anchorHeight=$anchorHeight yOffset=$yOffset popup=false requestLayout=true",
-                )
+                resizePopupDecor(decor, size, location[0] + xOffset, popupTop)
             }
+            val barInPopup = card.isGlassBarInPopup(size)
+            MoodLog.i(
+                "MOMENTS_POPUP_RESIZED source=${panel.source.logName} width=${size.width} " +
+                    "height=${size.totalHeight} nativeHeight=${size.nativeHeight} barHeight=${size.barHeight} " +
+                    "rowGap=${size.gap} barTop=${size.barTop} totalHeight=${size.totalHeight} " +
+                    "barInPopup=$barInPopup host=${decor.javaClass.name} " +
+                    "contentView=${(popup?.contentView ?: panel.root).javaClass.name} " +
+                    "anchorHeight=$anchorHeight yOffset=$yOffset visibleTop=${visibleFrame.top} " +
+                    "visibleBottom=${visibleFrame.bottom} popup=${popup != null} windowManagerUpdate=${popup == null}",
+            )
+            check(barInPopup) { "Moments glass row failed same-window popup verification" }
         }
         menu.requestLayout()
         panel.root.requestLayout()
         resize()
-        // The first measurement can precede the second row's layout pass.
+        // Recheck after the native row's first layout; stale posts cannot resize another card's popup.
         menu.post { runCatching { resize() }.onFailure {
             MoodLog.w("MOMENTS_POPUP_RESIZE_POST_FAILED source=${panel.source.logName} ${it.javaClass.simpleName}")
         } }
+    }
+
+    private fun resizePopupDecor(decor: ViewGroup, size: MomentsPopupLayout.Size, left: Int, top: Int) {
+        val previous = decor.layoutParams as? WindowManager.LayoutParams
+            ?: error("Moments extension is not inside a popup window")
+        val location = IntArray(2).also(decor::getLocationOnScreen)
+        val gravity = Gravity.getAbsoluteGravity(previous.gravity, decor.layoutDirection)
+        fun alignment(gravity: Int, center: Int, end: Int) = when (gravity) {
+            center -> MomentsPopupLayout.Alignment.CENTER
+            end -> MomentsPopupLayout.Alignment.END
+            else -> MomentsPopupLayout.Alignment.START
+        }
+        val params = WindowManager.LayoutParams().apply {
+            copyFrom(previous)
+            width = size.width
+            height = size.totalHeight
+            x = MomentsPopupLayout.windowOffset(previous.x, decor.width, width, left - location[0],
+                alignment(gravity and Gravity.HORIZONTAL_GRAVITY_MASK, Gravity.CENTER_HORIZONTAL, Gravity.RIGHT))
+            y = MomentsPopupLayout.windowOffset(previous.y, decor.height, height, top - location[1],
+                alignment(gravity and Gravity.VERTICAL_GRAVITY_MASK, Gravity.CENTER_VERTICAL, Gravity.BOTTOM))
+        }
+        (decor.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).updateViewLayout(decor, params)
     }
 
     fun onDismiss(menu: ViewGroup, card: MomentsActionCard) {
@@ -1292,12 +1316,16 @@ internal class MomentsActionCard(
     private var target: MomentsMenu.BoundTarget,
     private val menuRoot: LinearLayout,
     private val popupRoot: ViewGroup,
+    private val improvePopup: Boolean = false,
 ) {
     private val density = activity.resources.displayMetrics.density
     private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val extensionHost = findExtensionHost(menuRoot, popupRoot)
+    internal val popupDecor: ViewGroup = if (improvePopup) {
+        popupRoot.rootView as? ViewGroup ?: findExtensionHost(menuRoot, popupRoot)
+    } else findExtensionHost(menuRoot, popupRoot)
+    private val extensionHost = popupDecor
     private var extensionRow: MomentsGlassBar? = null
     private var replyJob: Job? = null
     private var dismissed = false
@@ -1376,6 +1404,9 @@ internal class MomentsActionCard(
         popupRoot.addOnAttachStateChangeListener(detachListener)
         menuRoot.addOnAttachStateChangeListener(detachListener)
         menuRoot.addOnLayoutChangeListener(geometryListener)
+        extensionHost.addOnLayoutChangeListener(geometryListener)
+        extensionHost.clipChildren = false
+        extensionHost.clipToPadding = false
         attachExtension(bar, dividerTemplate)
         positionExtension()
         bar.animateEntrance(height)
@@ -1387,6 +1418,7 @@ internal class MomentsActionCard(
         popupRoot.removeOnAttachStateChangeListener(detachListener)
         menuRoot.removeOnAttachStateChangeListener(detachListener)
         menuRoot.removeOnLayoutChangeListener(geometryListener)
+        extensionHost.removeOnLayoutChangeListener(geometryListener)
         extensionRow?.let { (it.parent as? ViewGroup)?.removeView(it) }
         extensionRow = null
         if (replyJob?.isActive != true) scope.cancel()
@@ -1395,7 +1427,45 @@ internal class MomentsActionCard(
 
     fun refresh(bound: MomentsMenu.BoundTarget) { if (bound.post.snsId == postId) target = bound }
     fun isAttached() = !dismissed && extensionRow?.parent === extensionHost &&
-        popupRoot.isAttachedToWindow && popupRoot.isShown && menuRoot.isAttachedToWindow && menuRoot.isShown
+        popupRoot.isAttachedToWindow && popupRoot.isShown && menuRoot.isAttachedToWindow && menuRoot.isShown &&
+        (!improvePopup || extensionRow?.windowToken === menuRoot.windowToken)
+
+    internal fun measurePopupLayout(): MomentsPopupLayout.Size {
+        check(improvePopup) { "Only Improve popup cards have a popup window layout" }
+        val bar = requireNotNull(extensionRow) { "Moments glass row is missing" }
+        check(bar.parent === popupDecor) { "Moments glass row is outside the popup decor" }
+        val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        menuRoot.measure(unspecified, unspecified)
+        if (popupRoot !== popupDecor) popupRoot.measure(unspecified, unspecified)
+        val menuLocation = IntArray(2).also(menuRoot::getLocationOnScreen)
+        val contentLocation = IntArray(2).also(popupRoot::getLocationOnScreen)
+        val decorLocation = IntArray(2).also(popupDecor::getLocationOnScreen)
+        val nativeLeft = (menuLocation[0] - decorLocation[0]).coerceAtLeast(0)
+        val nativeTop = (menuLocation[1] - decorLocation[1]).coerceAtLeast(0)
+        val contentTop = (contentLocation[1] - decorLocation[1]).coerceAtLeast(0)
+        val width = maxOf(menuRoot.measuredWidth, popupRoot.measuredWidth)
+        bar.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), unspecified)
+        val nativeHeight = menuRoot.measuredHeight
+        val contentHeight = popupRoot.measuredHeight
+        val contentWidth = popupRoot.measuredWidth
+        return MomentsPopupLayout.measure(
+            nativeWidth = width,
+            nativeHeight = nativeHeight,
+            barHeight = bar.measuredHeight,
+            gap = (4 * density).toInt(),
+            nativeLeft = nativeLeft,
+            nativeTop = nativeTop,
+            contentTop = contentTop,
+            contentHeight = contentHeight,
+            contentWidth = contentWidth,
+        )
+    }
+
+    internal fun isGlassBarInPopup(size: MomentsPopupLayout.Size): Boolean {
+        val bar = extensionRow ?: return false
+        return bar.parent === popupDecor && bar.windowToken === menuRoot.windowToken &&
+            bar.measuredHeight == size.barHeight && size.totalHeight >= size.barTop + size.barHeight
+    }
 
     private fun LinearLayout.setTextColorForButtons(color: Int) {
         (tag as? List<*>)?.filterIsInstance<TextView>()?.forEach { it.setTextColor(color) }

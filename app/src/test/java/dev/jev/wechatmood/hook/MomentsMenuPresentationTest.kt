@@ -81,6 +81,23 @@ class MomentsMenuPresentationTest {
         assertTrue(source.contains("existing.ensureVisible(height)"))
     }
 
+    @Test fun improvePopupPlacesTheGlassRowInItsWindowAndResizesBothFreshAndReusedCards() {
+        val show = source.substringAfter("fun show() {").substringBefore("fun dismiss() {")
+        assertTrue(source.contains("popupRoot.rootView as? ViewGroup"))
+        assertTrue(show.contains("extensionHost.addOnLayoutChangeListener(geometryListener)"))
+        assertTrue(show.contains("extensionHost.clipChildren = false"))
+        assertTrue(show.contains("attachExtension(bar, dividerTemplate)"))
+        assertTrue(source.contains("check(bar.parent === popupDecor)"))
+        assertTrue(source.contains("bar.windowToken === menuRoot.windowToken"))
+        assertTrue(source.contains("existing.show() // Recheck/reposition on every host show"))
+        assertTrue(source.contains("resizeImprovePanel(requireNotNull(panel), bound.anchor, menu, existing)"))
+        assertTrue(source.contains("resizeImprovePanel(requireNotNull(panel), bound.anchor, menu, card)"))
+        assertTrue(source.contains("val size = card.measurePopupLayout()"))
+        assertTrue(source.contains("popup.update(anchor, xOffset, yOffset, size.width, size.totalHeight)"))
+        assertTrue(source.contains("barInPopup=\$barInPopup host="))
+        assertTrue(source.contains("nativeHeight=\${size.nativeHeight} barHeight=\${size.barHeight}"))
+    }
+
     @Test fun theRangeDialogScrollsAndDoesNotOwnOrDimThePopupWindow() {
         assertTrue(source.contains("maxDialogHeight = (activity.resources.displayMetrics.heightPixels * 0.58f).toInt()"))
         assertTrue(source.contains("View.MeasureSpec.AT_MOST"))
