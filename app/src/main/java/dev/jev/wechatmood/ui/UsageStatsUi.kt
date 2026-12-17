@@ -9,6 +9,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.databinding.UsageStatsBinding
 import dev.jev.wechatmood.usage.AmountEdit
@@ -291,7 +292,7 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
 
     private fun confirmRemoval() {
         val model = shownPrice?.model ?: return
-        MaterialAlertDialogBuilder(activity)
+        LiquidGlassDialogBuilder(activity)
             .setTitle("移除 $model 的单价？")
             .setMessage("输入、输出、缓存单价和分时规则将一并移除。")
             .setNegativeButton("取消", null)

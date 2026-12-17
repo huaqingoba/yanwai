@@ -8,7 +8,7 @@
     <TextView style="@style/Yanwai.Section" android:layout_marginTop="20dp" android:text="联系人" />
     <com.google.android.material.textfield.TextInputLayout
         android:id="@+id/archiveSearchLayout"
-        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+        style="@style/Yanwai.InputBox"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:hint="搜索名字、备注或微信号"

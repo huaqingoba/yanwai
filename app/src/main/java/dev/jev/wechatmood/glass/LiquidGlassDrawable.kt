@@ -1,0 +1,204 @@
+package dev.jev.wechatmood.glass
+
+import android.annotation.TargetApi
+import android.content.res.ColorStateList
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.view.View
+
+/** View material, also safe with an injected host Context: it uses no module resources. */
+internal class LiquidGlassDrawable(
+    private val dark: Boolean,
+    private val density: Float,
+    private var radius: Float,
+    private var fills: ColorStateList,
+    private val tintAlpha: Float = .84f,
+    private val border: Int? = null,
+    private val decorationOnly: Boolean = false,
+) : Drawable() {
+    var owner: View? = null
+    private val path = Path()
+    private val box = RectF()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val edges = GlassEdges()
+    private val matrix = Matrix()
+    private val origin = IntArray(2)
+    private val sceneOrigin = IntArray(2)
+    private var frozen: GlassBackdrop? = null
+    private var frame: GlassBackdrop? = null
+    private var texture: BitmapShader? = null
+    private var refraction: GlassRefraction? = null
+    private var shaderAttempted = false
+    private var gradient: Shader? = null
+    private var lastColor = 0
+    private var lastHasBackdrop = false
+    private var lastX = Float.NaN
+    private var lastY = Float.NaN
+    private var opacity = 255
+
+    fun setBackdrop(value: GlassBackdrop?) {
+        frozen = value
+        invalidateSelf()
+    }
+
+    fun setRadius(value: Float): Boolean {
+        if (radius == value) return false
+        radius = value
+        gradient = null
+        invalidateSelf()
+        return true
+    }
+
+    override fun onBoundsChange(bounds: Rect) {
+        box.set(0f, 0f, bounds.width().toFloat(), bounds.height().toFloat())
+        GlassShape.build(path, box, radius)
+        gradient = null
+        lastX = Float.NaN
+    }
+
+    override fun isStateful() = fills.isStateful
+    override fun onStateChange(state: IntArray): Boolean {
+        if (fills.getColorForState(state, fills.defaultColor) == lastColor) return false
+        gradient = null
+        invalidateSelf()
+        return true
+    }
+
+    private fun sample(): Shader? {
+        if (decorationOnly || !GlassMaterial.supportsBlur(Build.VERSION.SDK_INT)) return null
+        val view = owner
+        var source = frozen
+        var x = 0f; var y = 0f
+        if (source == null && view != null) {
+            var parent = view.parent
+            while (parent is View) {
+                if (parent is GlassSceneOwner) {
+                    source = parent.glassScene.frame()
+                    view.getLocationInWindow(origin)
+                    parent.getLocationInWindow(sceneOrigin)
+                    x = (origin[0] - sceneOrigin[0]).toFloat()
+                    y = (origin[1] - sceneOrigin[1]).toFloat()
+                    break
+                }
+                parent = parent.parent
+            }
+        }
+        source ?: return null
+        if (source !== frame) {
+            frame = source
+            texture = BitmapShader(source.image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            lastX = Float.NaN
+        }
+        if (x != lastX || y != lastY) {
+            matrix.setScale(source.area.width() / source.image.width, source.area.height() / source.image.height)
+            matrix.postTranslate(source.area.left - x, source.area.top - y)
+            texture?.setLocalMatrix(matrix)
+            lastX = x; lastY = y
+        }
+        if (GlassMaterial.supportsRefraction(Build.VERSION.SDK_INT)) {
+            if (!shaderAttempted) {
+                shaderAttempted = true
+                refraction = runCatching { GlassRefraction() }.getOrNull()
+            }
+            refraction?.let { effect ->
+                val result = runCatching { effect.shader(requireNotNull(texture), box.width(), box.height(), density) }
+                result.getOrNull()?.let { return it }
+                refraction = null // Per-surface failure cannot poison another panel or the host.
+            }
+        }
+        return texture
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (box.width() <= 0 || box.height() <= 0 || opacity == 0) return
+        val checkpoint = canvas.save()
+        canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+        canvas.clipPath(path)
+        paint.style = Paint.Style.FILL
+        paint.alpha = opacity
+        paint.shader = sample()
+        val hasBackdrop = paint.shader != null
+        if (hasBackdrop) canvas.drawRect(box, paint)
+        val color = fills.getColorForState(state, fills.defaultColor)
+        if (!decorationOnly && Color.alpha(color) > 0) {
+            if (gradient == null || color != lastColor || hasBackdrop != lastHasBackdrop) {
+                lastColor = color; lastHasBackdrop = hasBackdrop
+                val alpha = if (hasBackdrop) tintAlpha else maxOf(tintAlpha, .94f)
+                val top = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, if (dark) .025f else .12f), alpha)
+                val bottom = GlassMaterial.alpha(color, alpha)
+                gradient = LinearGradient(0f, 0f, box.width() * .3f, box.height(), top, bottom, Shader.TileMode.CLAMP)
+            }
+            paint.shader = gradient
+            paint.alpha = opacity
+            canvas.drawRect(box, paint)
+        }
+        paint.shader = null
+        if (border != null) {
+            paint.color = GlassMaterial.alpha(border, .7f)
+            paint.alpha = (Color.alpha(paint.color) * opacity / 255)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = density * 2f
+            canvas.drawPath(path, paint)
+        }
+        // Edges are part of the background, so neither text nor icons are blurred/refracted.
+        if (opacity == 255) edges.draw(canvas, box.width(), box.height(), radius, density, dark)
+        else {
+            val layer = canvas.saveLayerAlpha(box, opacity)
+            edges.draw(canvas, box.width(), box.height(), radius, density, dark)
+            canvas.restoreToCount(layer)
+        }
+        canvas.restoreToCount(checkpoint)
+    }
+
+    override fun getOutline(outline: Outline) {
+        // Outline paths need drawable-local translation, unlike the canvas clip above.
+        if (bounds.left == 0 && bounds.top == 0) outline.setConvexPath(path)
+        else outline.setRoundRect(bounds, GlassMaterial.radius(box.width(), box.height(), radius))
+        outline.alpha = .3f
+    }
+    override fun setAlpha(alpha: Int) { opacity = alpha.coerceIn(0, 255); invalidateSelf() }
+    override fun getAlpha() = opacity
+    override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter; invalidateSelf() }
+    @Deprecated("Deprecated in Android")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+/** Stable program per surface, geometry uniforms shared with its clip bounds. No time uniform. */
+@TargetApi(33)
+private class GlassRefraction {
+    private val program = RuntimeShader("""
+        uniform shader backdrop;
+        uniform float2 size;
+        uniform float lens;
+        half4 main(float2 coord) {
+            float2 unit = (coord / max(size, float2(1.0))) * 2.0 - 1.0;
+            float2 edge = pow(abs(unit), float2(8.0));
+            float2 offset = unit * edge * lens;
+            return backdrop.eval(coord - offset);
+        }
+    """.trimIndent())
+    private var width = -1f
+    private var height = -1f
+    private var lastDensity = -1f
+    private var input: Shader? = null
+    fun shader(texture: Shader, w: Float, h: Float, density: Float): Shader {
+        if (input !== texture) { program.setInputShader("backdrop", texture); input = texture }
+        if (w != width || h != height) { program.setFloatUniform("size", w, h); width = w; height = h }
+        if (density != lastDensity) { program.setFloatUniform("lens", density * 2.4f); lastDensity = density }
+        return program
+    }
+}

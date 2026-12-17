@@ -45,21 +45,21 @@
     <TextView android:id="@+id/usagePriceSection" style="@style/Yanwai.Section" android:text="单价（每百万 token）" />
     <TextView style="@style/Yanwai.Caption" android:text="输入和输出单价都需填写，免费请填 0。" />
     <com.google.android.material.textfield.TextInputLayout android:id="@+id/usagePriceModelLayout"
-        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+        style="@style/Yanwai.InputDropdown"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="模型名">
         <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/usagePriceModel"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="text" android:singleLine="true" android:saveEnabled="false" />
     </com.google.android.material.textfield.TextInputLayout>
-    <com.google.android.material.textfield.TextInputLayout style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+    <com.google.android.material.textfield.TextInputLayout style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="输入单价">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/usagePriceInput"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="numberDecimal" android:singleLine="true" android:saveEnabled="false" />
     </com.google.android.material.textfield.TextInputLayout>
-    <com.google.android.material.textfield.TextInputLayout style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+    <com.google.android.material.textfield.TextInputLayout style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="输出单价">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/usagePriceOutput"
@@ -76,14 +76,14 @@
 
     <TextView android:id="@+id/usageBudgetSection" style="@style/Yanwai.Section" android:text="预算" />
     <TextView android:id="@+id/usageBudgetHint" style="@style/Yanwai.Caption" android:text="预算填 0 表示不设上限。" />
-    <com.google.android.material.textfield.TextInputLayout style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+    <com.google.android.material.textfield.TextInputLayout style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="日预算">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/usageBudgetDaily"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="numberDecimal" android:singleLine="true" android:saveEnabled="false" />
     </com.google.android.material.textfield.TextInputLayout>
-    <com.google.android.material.textfield.TextInputLayout style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+    <com.google.android.material.textfield.TextInputLayout style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="月预算">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/usageBudgetMonthly"

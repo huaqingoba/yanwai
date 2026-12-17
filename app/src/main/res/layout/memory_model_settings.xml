@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+<dev.jev.wechatmood.glass.LiquidGlassCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto" style="@style/Yanwai.SettingsCard">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="整理与报告模型" />
@@ -9,7 +9,7 @@
             android:layout_marginTop="12dp" android:text="沿用回复模型" android:checked="true" android:saveEnabled="false" />
         <TextView style="@style/Yanwai.Caption" android:text="开关立即保存。开启时只沿用回复模型的地址、Key 和模型名；整理思考档位始终独立。「帮我回 / 找话题」始终使用回复模型。" />
         <com.google.android.material.textfield.TextInputLayout android:id="@+id/effortLayout"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+            style="@style/Yanwai.InputDropdown"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="整理思考档位">
             <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/effort"
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
@@ -17,14 +17,14 @@
         </com.google.android.material.textfield.TextInputLayout>
         <LinearLayout android:id="@+id/independentConfig" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
             <com.google.android.material.textfield.TextInputLayout android:id="@+id/endpointLayout"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                style="@style/Yanwai.InputBox"
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="API 地址">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/endpoint"
                     android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
                     android:inputType="textUri" android:maxLines="3" android:importantForAutofill="no" android:saveEnabled="false" />
             </com.google.android.material.textfield.TextInputLayout>
             <com.google.android.material.textfield.TextInputLayout android:id="@+id/keyLayout"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                style="@style/Yanwai.InputBox"
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
                 android:hint="API Key" app:endIconMode="password_toggle" app:helperText="仅用于整理与报告，使用本机加密存储。">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/apiKey"
@@ -32,7 +32,7 @@
                     android:inputType="textPassword" android:singleLine="true" android:importantForAutofill="no" android:saveEnabled="false" />
             </com.google.android.material.textfield.TextInputLayout>
             <com.google.android.material.textfield.TextInputLayout android:id="@+id/modelLayout"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                style="@style/Yanwai.InputBox"
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="模型 ID">
                 <com.google.android.material.textfield.TextInputEditText android:id="@+id/model"
                     android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
@@ -49,4 +49,4 @@
         <TextView android:id="@+id/memoryResult" style="@style/Yanwai.Body" android:layout_marginTop="8dp" android:padding="16dp"
             android:background="@drawable/status_pill" android:visibility="gone" android:accessibilityLiveRegion="polite" android:textIsSelectable="true" android:saveEnabled="false" />
     </LinearLayout>
-</com.google.android.material.card.MaterialCardView>
+</dev.jev.wechatmood.glass.LiquidGlassCardView>
