@@ -124,6 +124,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val learning = ReplyDrawerLearningController(activity, owner, scope, drawerScope, drawer, { window.isShowing }, ::ownsDrawer, ::verifyAccount)
     private var contentFitPosted = false
     private var lastFitDiagnostic: String? = null
+    private var lastAppliedFit: ReplyDrawerAppliedFit? = null
     private val fitAfterContentLayout = Runnable {
         contentFitPosted = false
         if (window.isShowing && !drawer.homePager.isTransitionActive) fitWindow()
@@ -182,28 +183,58 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         fitWindow()
         ViewCompat.requestApplyInsets(drawer.body)
     }
+    private fun fitInsets(source: WindowInsetsCompat?, types: Int, ignoreVisibility: Boolean = false): ReplyDrawerFitInsets {
+        val value = if (ignoreVisibility) source?.getInsetsIgnoringVisibility(types) else source?.getInsets(types)
+        return ReplyDrawerFitInsets(value?.left ?: 0, value?.top ?: 0, value?.right ?: 0, value?.bottom ?: 0)
+    }
+
     private fun fitWindow(insets: WindowInsetsCompat? = ViewCompat.getRootWindowInsets(drawer.body)) {
         if (drawer.homePager.isTransitionActive) {
             return
         }
         val panelWindow = window.window ?: return
         val host = activity.window.decorView
+        val page = drawer.pageHost.navigation.current
+        val expandedResults = ReplyDrawerSizing.expandsResults(composition.result != null,
+            composition.result?.topics != null)
+        val fullscreen = page == ReplyPage.DETAIL && drawer.reportFullscreen.isFullscreen
+        val mode = ReplyDrawerFitMode(page == ReplyPage.DETAIL, expandedResults, fullscreen)
+        val barsTypes = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        val hostRootInsets = ViewCompat.getRootWindowInsets(host)
+        val visibleFrame = if (Build.VERSION.SDK_INT < 30) Rect().also(host::getWindowVisibleDisplayFrame) else Rect()
+        val configuration = activity.resources.configuration
+        val environment = ReplyDrawerFitEnvironment(
+            hostWidth = host.width,
+            hostHeight = host.height,
+            orientation = configuration.orientation,
+            screenWidthDp = configuration.screenWidthDp,
+            screenHeightDp = configuration.screenHeightDp,
+            densityDpi = configuration.densityDpi,
+            visibleFrameTop = if (Build.VERSION.SDK_INT < 30) visibleFrame.top else 0,
+            visibleFrameBottom = if (Build.VERSION.SDK_INT < 30) visibleFrame.bottom else 0,
+            hostSystemBars = fitInsets(hostRootInsets, barsTypes, ignoreVisibility = true),
+            hostVisibleBars = fitInsets(hostRootInsets, barsTypes),
+            drawerSystemBars = fitInsets(insets, barsTypes, ignoreVisibility = true),
+            drawerVisibleBars = fitInsets(insets, barsTypes),
+            drawerIme = fitInsets(insets, WindowInsetsCompat.Type.ime()),
+            mandatoryGestures = fitInsets(insets, WindowInsetsCompat.Type.mandatorySystemGestures()),
+        )
+        val currentAttributes = panelWindow.attributes
+        if (ReplyDrawerFitPolicy.isNoOp(lastAppliedFit, mode, environment,
+                currentAttributes.width, currentAttributes.height)) return
+
         // Current Activity bounds also cover rotation and split-screen; maximum display metrics do not.
         val metrics = if (Build.VERSION.SDK_INT >= 30) activity.windowManager.currentWindowMetrics else null
         val hostInsets = metrics?.let { WindowInsetsCompat.toWindowInsetsCompat(it.windowInsets) }
-            ?: ViewCompat.getRootWindowInsets(host)
+            ?: hostRootInsets
         val bars = hostInsets?.getInsetsIgnoringVisibility(
-            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()) ?: Insets.NONE
+            barsTypes) ?: Insets.NONE
         val screenHeight = metrics?.bounds?.height() ?: run {
             // On Android 9/10 the visible frame excludes bars and, while editing, the IME.
             val visible = Rect().also { host.getWindowVisibleDisplayFrame(it) }
             val ime = hostInsets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
             visible.height() + bars.top + maxOf(bars.bottom, ime)
         }
-        val page = drawer.pageHost.navigation.current
-        val fullscreen = page == ReplyPage.DETAIL && drawer.reportFullscreen.isFullscreen
-        val expandedResults = ReplyDrawerSizing.expandsResults(composition.result != null,
-            composition.result?.topics != null)
         drawer.setExpandedResults(expandedResults)
         val surfaceHeight = ReplyDrawerSizing.windowHeight(page, screenHeight, bars.top, bars.bottom, fullscreen, expandedResults)
         // Extend the surface behind the navigation bar, but keep widgets above it (or the IME).
@@ -220,13 +251,17 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             WindowInsetsCompat.Type.mandatorySystemGestures())?.bottom ?: 0 else 0
         if (fullscreen) drawer.setSafeInsets(safe.left, safe.right, safe.bottom, statusTop)
         else drawer.setSafeInsets(bars.left, bars.right, maxOf(bars.bottom, imeBottom, gestureBottom), statusTop)
-        if (windowHeight != 0 && (panelWindow.attributes.height != windowHeight ||
-                panelWindow.attributes.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
+        if (windowHeight != 0 && ReplyDrawerFitPolicy.shouldSetLayout(
+                currentAttributes.width, currentAttributes.height,
+                ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)) {
             panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
         }
+        val safeInsets = ReplyDrawerFitInsets(safe.left, safe.top, safe.right, safe.bottom)
+        if (windowHeight != 0) lastAppliedFit = ReplyDrawerAppliedFit(mode, environment, surfaceHeight,
+            ViewGroup.LayoutParams.MATCH_PARENT, windowHeight, safeInsets)
         val resultCount = composition.result?.suggestion?.parts?.size ?: 0
         val homePage = drawer.homePager.navigation.current
-        val diagnosticKey = "$page/$homePage/$resultCount/$expandedResults/$windowHeight"
+        val diagnosticKey = "$mode/$resultCount/$windowHeight/${safe.left},${safe.top},${safe.right},${safe.bottom}"
         if (diagnosticKey != lastFitDiagnostic) {
             lastFitDiagnostic = diagnosticKey
             dev.jev.wechatmood.core.MoodLog.i(

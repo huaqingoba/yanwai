@@ -5,8 +5,9 @@ internal object MomentsGlassPalette {
     /** Neutral blue-gray on dark hosts, matching WeChat's native action popup material. */
     const val DARK_FILL = 0xFF202935.toInt()
     const val LIGHT_FILL = 0xFFF4F6F8.toInt()
-    const val DARK_TINT_ALPHA = .84f
-    const val LIGHT_TINT_ALPHA = .82f
+    // Keep enough sampled background visible to read as glass while preserving ink contrast.
+    const val DARK_TINT_ALPHA = .68f
+    const val LIGHT_TINT_ALPHA = .68f
 
     fun usesDarkSurface(textColor: Int) = luminance(textColor) >= .45
     fun fillForText(textColor: Int) = if (usesDarkSurface(textColor)) DARK_FILL else LIGHT_FILL

@@ -2,10 +2,8 @@ package dev.jev.wechatmood.hook
 
 import android.app.Activity
 import android.content.Context
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Path
-import android.graphics.RectF
+import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.InputFilter
@@ -14,8 +12,11 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.graphics.Insets
 import dev.jev.wechatmood.BuildConfig
 import dev.jev.wechatmood.core.MoodLog
@@ -66,24 +67,13 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private var homeViewportClipHeight: Int? = null
     private var homeViewportCleanupPending = false
     private var homeViewportTargetHeight = -1
-    private val homeViewportClipPath = Path()
-    private val homeViewportClipBounds = RectF()
-    val body = object : LinearLayout(activity) {
-        override fun draw(canvas: Canvas) {
-            val clipHeight = homeViewportClipHeight?.coerceIn(0, height)
-            if (clipHeight == null) {
-                super.draw(canvas)
-                return
-            }
-            val save = canvas.save()
-            val radius = dp(24).toFloat()
-            homeViewportClipBounds.set(0f, 0f, width.toFloat(), clipHeight.toFloat())
-            homeViewportClipPath.rewind()
-            homeViewportClipPath.addRoundRect(homeViewportClipBounds, radius, radius, Path.Direction.CW)
-            canvas.clipPath(homeViewportClipPath)
-            super.draw(canvas)
-            canvas.restoreToCount(save)
+    private val homeViewportOutlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            val clipHeight = homeViewportClipHeight?.coerceIn(0, view.height) ?: view.height
+            outline.setRoundRect(0, 0, view.width, clipHeight, dp(24).toFloat())
         }
+    }
+    val body = object : LinearLayout(activity) {
         override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
             val clipHeight = homeViewportClipHeight
             if (clipHeight != null && (event.y < 0f || event.y >= clipHeight)) return false
@@ -104,6 +94,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             tintAlpha = dev.jev.wechatmood.glass.GlassMaterial.DIALOG_TINT_ALPHA, border = theme.border)
         background = glass
         LiquidGlass.frozenBackdrop(this, activity.window.decorView, glass)
+        outlineProvider = homeViewportOutlineProvider
         clipToOutline = true
         elevation = dp(12).toFloat()
         isFocusableInTouchMode = true
@@ -121,11 +112,14 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         val reservedBodyHeight = baseHeight + reservedPageHeight
         val visibleBodyHeight = (baseHeight + visiblePageHeight).coerceIn(1, reservedBodyHeight)
         if (!homeViewportCleanupPending) body.elevation = 0f
-        homeViewportClipHeight = visibleBodyHeight.coerceAtMost(body.height)
-        body.translationY = (reservedBodyHeight - visibleBodyHeight).coerceAtLeast(0).toFloat()
+        val nextClipHeight = visibleBodyHeight.coerceAtMost(body.height)
+        val nextTranslationY = (reservedBodyHeight - visibleBodyHeight).coerceAtLeast(0).toFloat()
+        val outlineChanged = homeViewportClipHeight != nextClipHeight
+        homeViewportClipHeight = nextClipHeight
+        if (body.translationY != nextTranslationY) body.translationY = nextTranslationY
         homeViewportTargetHeight = visibleBodyHeight
         homeViewportCleanupPending = true
-        body.invalidate()
+        if (outlineChanged) body.invalidateOutline()
     }
 
     private fun finishHomeViewport() {
@@ -149,11 +143,12 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
 
     private fun clearHomeViewportTransition() {
         homeViewportCleanupPending = false
+        val outlineChanged = homeViewportClipHeight != null
         homeViewportClipHeight = null
         body.removeOnLayoutChangeListener(homeViewportLayoutListener)
-        body.translationY = 0f
+        if (body.translationY != 0f) body.translationY = 0f
         body.elevation = dp(12).toFloat()
-        body.invalidate()
+        if (outlineChanged) body.invalidateOutline()
     }
     private val contentPaddingLeft = body.paddingLeft
     private val contentPaddingTop = body.paddingTop
@@ -227,9 +222,13 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     fun showPage(page: ReplyPage) {
         if (!ownsDrawer()) return
-        body.requestFocus()
-        (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
-            ?.hideSoftInputFromWindow(body.windowToken, 0)
+        val focused = body.findFocus()
+        val imeVisible = ViewCompat.getRootWindowInsets(body)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        if (imeVisible) {
+            body.requestFocus()
+            (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                ?.hideSoftInputFromWindow(focused?.windowToken ?: body.windowToken, 0)
+        } else if (focused is EditText) body.requestFocus()
         pageHost.show(page) {
             reportFullscreen.onPageChanged(page)
             updatePageWidth()

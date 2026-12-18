@@ -1402,20 +1402,25 @@ internal class MomentsActionCard(
             isBaselineAligned = false
             setPadding(0, 0, 0, 0)
         }
-        val divider = View(activity).apply {
-            background = ColorDrawable(if (dark) 0x66FFFFFF else 0x55767E82)
-            isClickable = false
-            isFocusable = false
-        }
-        val buttons = MOMENTS_ACTION_OPTIONS.map { option ->
-            TextView(activity).apply {
+        val dividerWidth = dividerTemplate?.layoutParams?.width?.takeIf { it > 0 } ?: dp(1)
+        MOMENTS_ACTION_OPTIONS.forEachIndexed { index, option ->
+            if (index > 0) {
+                bar.addView(View(activity).apply {
+                    background = ColorDrawable(if (dark) 0x66FFFFFF else 0x55767E82)
+                    isClickable = false
+                    isFocusable = false
+                }, LinearLayout.LayoutParams(dividerWidth.coerceAtLeast(dp(1)),
+                    (height * 0.48f).toInt().coerceAtLeast(dp(12))))
+            }
+            val button = TextView(activity).apply {
                 text = option.label
                 textSize = 13f
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                setHorizontallyScrolling(false)
+                setAutoSizeTextTypeUniformWithConfiguration(9, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
                 setTextColor(textColor)
                 minWidth = dp(44)
                 setPadding(dp(3), 0, dp(3), 0)
@@ -1426,11 +1431,9 @@ internal class MomentsActionCard(
                 isFocusable = true
                 setOnClickListener { dispatch(option.action) }
             }
+            bar.addView(button, LinearLayout.LayoutParams(0, height, 1f))
         }
-        bar.addView(buttons[0], LinearLayout.LayoutParams(0, height, 1f))
-        bar.addView(divider, LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), (height * 0.48f).toInt().coerceAtLeast(dp(12))))
-        bar.addView(buttons[1], LinearLayout.LayoutParams(0, height, 1f))
-        bar.tag = buttons
+        bar.tag = MOMENTS_ACTION_OPTIONS.map { it.label }
         extensionRow = bar
         popupRoot.addOnAttachStateChangeListener(detachListener)
         menuRoot.addOnAttachStateChangeListener(detachListener)
@@ -1438,7 +1441,7 @@ internal class MomentsActionCard(
         extensionHost.addOnLayoutChangeListener(geometryListener)
         extensionHost.clipChildren = false
         extensionHost.clipToPadding = false
-        attachExtension(bar, dividerTemplate)
+        attachExtension(bar)
         positionExtension()
         bar.animateEntrance(height)
     }
@@ -1478,7 +1481,7 @@ internal class MomentsActionCard(
             nativeWidth = width,
             nativeHeight = nativeHeight,
             barHeight = barHeight,
-            gap = (4 * density).toInt(),
+            gap = dp(MomentsGlassBarLayout.ROW_GAP_DP),
             contentHeight = contentHeight,
             contentWidth = contentWidth,
         )
@@ -1521,23 +1524,17 @@ internal class MomentsActionCard(
                 "${view.javaClass.simpleName}[${view.top},${view.bottom},lp=${params?.javaClass?.simpleName}," +
                     "h=${params?.height},gravity=$gravity]"
             }
-        return "menuTop=${menuBounds.top} menuBottom=${menuBounds.bottom} " +
+        return "menuTop=${menuBounds.top} menuBottom=${menuBounds.bottom} nativeDividerCenter=${nativeDividerCenter(menuRoot.width)} " +
             "barTop=${bar?.top ?: -1} barBottom=${bar?.bottom ?: -1} hostHeight=${popupDecor.height} " +
             "visibleRect=$visible:${visibleRect.toShortString()} menuPath=$menuPath"
     }
 
     internal fun presentationState(): String = extensionRow?.presentationState() ?: "missing"
 
-    private fun attachExtension(bar: LinearLayout, dividerTemplate: View?) {
-        val cellHeight = menuRoot.findViewById<View>(0x7f0a02f8)?.height?.takeIf { it > 0 } ?: dp(42)
-        val dividerWidth = dividerTemplate?.layoutParams?.width?.takeIf { it > 0 } ?: dp(1)
-        (bar.getChildAt(0).layoutParams as LinearLayout.LayoutParams).height = cellHeight
-        (bar.getChildAt(1).layoutParams as LinearLayout.LayoutParams).width = dividerWidth.coerceAtLeast(dp(1))
-        (bar.getChildAt(1).layoutParams as LinearLayout.LayoutParams).height = (cellHeight * 0.48f).toInt().coerceAtLeast(dp(12))
-        (bar.getChildAt(2).layoutParams as LinearLayout.LayoutParams).height = cellHeight
+    private fun attachExtension(bar: LinearLayout) {
         val params = when (val host = extensionHost) {
             is LinearLayout -> LinearLayout.LayoutParams(menuRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(MomentsGlassBarLayout.ROW_GAP_DP) }
             is FrameLayout -> FrameLayout.LayoutParams(menuRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
             is android.widget.RelativeLayout -> android.widget.RelativeLayout.LayoutParams(
@@ -1557,7 +1554,7 @@ internal class MomentsActionCard(
         }
         val rowHeight = bar.height.takeIf { it > 0 } ?: bar.layoutParams?.height?.takeIf { it > 0 } ?: bar.measuredHeight
         val placement = MomentsPopupLayout.placeBar(menuBounds.top, menuBounds.bottom, extensionHost.height,
-            rowHeight.coerceAtLeast(1), dp(4))
+            rowHeight.coerceAtLeast(1), dp(MomentsGlassBarLayout.ROW_GAP_DP))
         val width = menuRoot.width
         var changed = false
         var params = bar.layoutParams
@@ -1567,7 +1564,7 @@ internal class MomentsActionCard(
                 if (index >= 0 && extensionHost.indexOfChild(bar) != index + 1) {
                     (bar.parent as? ViewGroup)?.removeView(bar)
                     extensionHost.addView(bar, index + 1, LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
-                        .apply { topMargin = dp(4) })
+                        .apply { topMargin = dp(MomentsGlassBarLayout.ROW_GAP_DP) })
                     params = bar.layoutParams
                     changed = true
                 } else if (params is LinearLayout.LayoutParams && params.width != width) {
@@ -1598,8 +1595,10 @@ internal class MomentsActionCard(
                     params.removeRule(android.widget.RelativeLayout.ABOVE)
                     params.addRule(desiredRule, branch.id)
                     params.addRule(android.widget.RelativeLayout.ALIGN_START, branch.id)
-                    params.topMargin = if (placement.side == MomentsPopupLayout.Side.BELOW) dp(4) else 0
-                    params.bottomMargin = if (placement.side == MomentsPopupLayout.Side.ABOVE) dp(4) else 0
+                    params.topMargin = if (placement.side == MomentsPopupLayout.Side.BELOW)
+                        dp(MomentsGlassBarLayout.ROW_GAP_DP) else 0
+                    params.bottomMargin = if (placement.side == MomentsPopupLayout.Side.ABOVE)
+                        dp(MomentsGlassBarLayout.ROW_GAP_DP) else 0
                 } else {
                     params.leftMargin = menuBounds.left
                     params.topMargin = placement.top
@@ -1619,7 +1618,6 @@ internal class MomentsActionCard(
                 }
             }
         }
-        if (bar.setColumnWidths(width, nativeDividerCenter(width))) changed = true
         if (extensionHost.indexOfChild(bar) != extensionHost.childCount - 1) {
             bar.bringToFront()
             changed = true
@@ -1646,28 +1644,6 @@ internal class MomentsActionCard(
             return (dividerLocation[0] - rootLocation[0] + divider.width / 2).coerceIn(1, width - 1)
         }
         return width / 2
-    }
-
-    private fun LinearLayout.setColumnWidths(width: Int, center: Int): Boolean {
-        if (width <= 0) return false
-        val split = center.coerceIn(1, width - 1)
-        val dividerWidth = (getChildAt(1).layoutParams as LinearLayout.LayoutParams).width.coerceAtLeast(1)
-        val leftWidth = (split - dividerWidth / 2).coerceAtLeast(1)
-        val rightWidth = (width - leftWidth - dividerWidth).coerceAtLeast(1)
-        var changed = false
-        (getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply {
-            if (this.width != leftWidth || weight != 0f) changed = true
-            this.width = leftWidth; weight = 0f
-        }
-        (getChildAt(1).layoutParams as LinearLayout.LayoutParams).apply {
-            if (this.width != dividerWidth || weight != 0f) changed = true
-            this.width = dividerWidth; weight = 0f
-        }
-        (getChildAt(2).layoutParams as LinearLayout.LayoutParams).apply {
-            if (this.width != rightWidth || weight != 0f) changed = true
-            this.width = rightWidth; weight = 0f
-        }
-        return changed
     }
 
     private fun branchWithinHost(view: View, host: ViewGroup): View {

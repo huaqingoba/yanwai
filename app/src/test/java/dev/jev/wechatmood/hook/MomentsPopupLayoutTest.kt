@@ -6,6 +6,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MomentsPopupLayoutTest {
+    @Test fun `658 by 137 extension gives both actions full weighted cells around the aligned divider`() {
+        val children = MomentsGlassBarLayout.measure(658, 137, MOMENTS_ACTION_OPTIONS.size,
+            dividerWidth = 1, dividerHeight = (137 * 0.48f).toInt())
+        val actions = children.filter { it.actionIndex != null }
+        val divider = children.single { it.actionIndex == null }
+
+        assertEquals(listOf(0, 1), actions.map { it.actionIndex })
+        assertEquals(listOf(329, 328), actions.map { it.width })
+        assertEquals(137, actions.first().height)
+        assertEquals(137, actions.last().height)
+        assertEquals(329, divider.left)
+        assertEquals(330, divider.right)
+        assertTrue(kotlin.math.abs((divider.left + divider.right) / 2.0 - 329.0) <= 1.0)
+        assertTrue(kotlin.math.abs((divider.top + divider.bottom) / 2.0 - 68.5) <= 0.5)
+        assertTrue(MomentsGlassBarLayout.fits(658, 137, children))
+
+        for (width in listOf(320, 658, 1080)) {
+            val measured = MomentsGlassBarLayout.measure(width, 137, MOMENTS_ACTION_OPTIONS.size,
+                dividerWidth = 1, dividerHeight = (137 * 0.48f).toInt())
+            val cells = measured.filter { it.actionIndex != null }
+            assertTrue("width=$width", cells.all { it.width > 0 })
+            assertTrue("width=$width", kotlin.math.abs(cells[0].width - cells[1].width) <= 1)
+            assertTrue("width=$width", MomentsGlassBarLayout.fits(width, 137, measured))
+        }
+    }
+
     @Test fun `popup height includes the native row gap and measured glass row`() {
         val size = MomentsPopupLayout.measure(
             nativeWidth = 658,

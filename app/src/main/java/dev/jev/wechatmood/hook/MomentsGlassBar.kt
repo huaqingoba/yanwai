@@ -82,8 +82,7 @@ internal class MomentsGlassBar(
 
     fun setNativeTextColor(color: Int) {
         nativeTextColor = color
-        (getChildAt(0) as? TextView)?.setTextColor(color)
-        (getChildAt(2) as? TextView)?.setTextColor(color)
+        for (index in 0 until childCount) (getChildAt(index) as? TextView)?.setTextColor(color)
         val replacement = makeSurface(color)
         glass.setBackdrop(null)
         glass = replacement
@@ -207,6 +206,8 @@ internal class MomentsGlassBar(
     }
 
     private fun captureBackdrop(phase: String) {
+        // A pre-draw capture supersedes the delayed settle callback for the same bounds.
+        removeCallbacks(capture)
         if (!isAttachedToWindow || width <= 0 || height <= 0) return
         val backdrop = GlassBackdrop.capture(backdropRoot, this)
         glass.setBackdrop(backdrop)
@@ -240,13 +241,19 @@ internal class MomentsGlassBar(
             val group = parentView as? ViewGroup
             "${parentView.javaClass.simpleName}[clip=${group?.clipChildren},pad=${group?.clipToPadding}]"
         }
+        val children = (0 until childCount).joinToString("|") { index ->
+            val child = getChildAt(index)
+            val text = (child as? TextView)?.text?.toString()?.replace(' ', '_') ?: "<divider>"
+            "#$index{text=$text,visibility=${child.visibility},measured=${child.measuredWidth}x${child.measuredHeight}," +
+                "bounds=${child.left},${child.top},${child.right},${child.bottom},clickable=${child.isClickable}}"
+        }
         return "parent=${host?.javaClass?.name} childIndex=${host?.indexOfChild(this)} childCount=${host?.childCount} " +
             "visibility=$visibility shown=$isShown attached=$isAttachedToWindow alpha=$alpha " +
             "measured=${measuredWidth}x$measuredHeight bounds=$left,$top,$right,$bottom size=${width}x$height " +
             "screen=${location[0]},${location[1]} visible=$hasVisibleBounds:${visible.toShortString()} " +
             "hostScreen=${hostBounds[0]},${hostBounds[1]} hostSize=${host?.width}x${host?.height} " +
             "sameWindow=${windowToken != null && windowToken === host?.windowToken} z=$z elevation=$elevation " +
-            "clipToOutline=$clipToOutline backdrop=${glass.hasBackdrop} fill=" +
+            "clipToOutline=$clipToOutline backdrop=${glass.hasBackdrop} children=[$children] fill=" +
             "${Integer.toHexString(MomentsGlassPalette.fillForText(nativeTextColor))} " +
             "ink=${Integer.toHexString(nativeTextColor)} ancestry=$ancestry ${geometryDiagnostic()}"
     }
