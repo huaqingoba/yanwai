@@ -6,16 +6,16 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
-import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.jev.wechatmood.core.MoodLog
 
-/** Solid lower half of WeChat's joined native and extension action panel. */
+/** Transparent lower row drawn over the one PopupDecorView glass card. */
 internal class MomentsGlassBar(
     context: android.content.Context,
     initialStyle: MomentsNativeMenuStyle,
@@ -25,7 +25,6 @@ internal class MomentsGlassBar(
     private var entranceAnimator: ValueAnimator? = null
     private var entranceTargetHeight = 0
     private var entranceGeneration = 0
-    private val separatorPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val layoutListener = OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
         if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) logPresentation("layout")
     }
@@ -35,9 +34,8 @@ internal class MomentsGlassBar(
         gravity = Gravity.CENTER_VERTICAL
         clipChildren = true
         clipToPadding = true
-        clipToOutline = true
-        outlineProvider = ViewOutlineProvider.BACKGROUND
-        elevation = 2f * resources.displayMetrics.density
+        clipToOutline = false
+        elevation = 0f
         setWillNotDraw(false)
         applySurface()
         addOnLayoutChangeListener(layoutListener)
@@ -52,7 +50,7 @@ internal class MomentsGlassBar(
         for (index in 0 until childCount) {
             val child = getChildAt(index)
             if (child.tag == DIVIDER_TAG) {
-                child.background = ColorDrawable(style.dividerColor)
+                child.background = ColorDrawable(Color.TRANSPARENT)
                 val params = child.layoutParams as? LayoutParams
                 if (params != null && (params.width != style.dividerWidth ||
                         params.height != style.dividerHeight.coerceAtLeast(1))) {
@@ -73,19 +71,19 @@ internal class MomentsGlassBar(
                     label.typeface = textStyle.typeface
                     layoutChanged = true
                 }
-                layoutChanged = fitLabel(label, textStyle.sizePx, child.width) || layoutChanged
             }
             ((icon as? android.widget.ImageView)?.drawable as? MomentsActionIconDrawable)?.setColor(textStyle.color)
         }
+        if (width > 0) alignActionGeometry(width, style.dividerWidth, style.dividerHeight)
         applySurface()
         invalidate()
         if (layoutChanged) requestLayout()
         logPresentation("nativeStyleChanged")
     }
 
-    fun alignActionGeometry(width: Int, dividerWidth: Int, dividerCenter: Int, dividerHeight: Int) {
+    fun alignActionGeometry(width: Int, dividerWidth: Int, dividerHeight: Int) {
         if (width <= 0 || childCount == 0) return
-        val widths = MomentsGlassBarLayout.actionWidths(width, dividerWidth, dividerCenter)
+        val widths = MomentsGlassBarLayout.actionWidths(width, dividerWidth)
         val nextWeightSum = widths.sum().toFloat()
         var actionIndex = 0
         var changed = weightSum != nextWeightSum
@@ -103,43 +101,86 @@ internal class MomentsGlassBar(
                     changed = true
                 }
             } else if (child.tag is Int) {
-                val nextWeight = widths.getOrNull(actionIndex)?.toFloat() ?: 1f
+                val index = actionIndex
+                val cellWidth = widths.getOrNull(index) ?: 1
+                val nextWeight = cellWidth.toFloat()
                 actionIndex++
                 if (params.weight != nextWeight) {
                     params.weight = nextWeight
                     child.layoutParams = params
                     changed = true
                 }
+                val rowHeight = child.height.takeIf { it > 0 } ?: child.layoutParams.height
+                (child as? LinearLayout)?.let { configureAction(it, cellWidth, rowHeight.coerceAtLeast(1)) }
             }
         }
         if (changed) requestLayout()
     }
 
-    private fun fitLabel(label: TextView, nativeSizePx: Float, cellWidth: Int): Boolean {
-        if (nativeSizePx <= 0f) return false
-        var changed = false
-        if (label.textSize != nativeSizePx) {
-            label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, nativeSizePx)
-            changed = true
+    private fun configureAction(button: LinearLayout, cellWidth: Int, rowHeight: Int) {
+        if (button.tag !is Int) return
+        val label = button.findViewWithTag<TextView>(LABEL_TAG) ?: return
+        val icon = button.findViewWithTag<View>(ICON_TAG) ?: return
+        val content = MomentsGlassBarLayout.actionContent(cellWidth, rowHeight,
+            label.text?.length?.coerceAtLeast(1) ?: 1, resources.displayMetrics.density)
+        val nextOrientation = if (content.vertical) VERTICAL else HORIZONTAL
+        if (button.orientation != nextOrientation) button.orientation = nextOrientation
+        if (button.gravity != Gravity.CENTER) button.gravity = Gravity.CENTER
+        if (button.paddingLeft != content.horizontalPadding || button.paddingTop != content.verticalPadding ||
+            button.paddingRight != content.horizontalPadding || button.paddingBottom != content.verticalPadding) {
+            button.setPadding(content.horizontalPadding, content.verticalPadding,
+                content.horizontalPadding, content.verticalPadding)
         }
-        val targetSize = if (cellWidth > 0) {
-            val available = (cellWidth - dp(16) - dp(4) - dp(2)).coerceAtLeast(1)
-            val measuredAtNativeSize = label.paint.measureText(label.text?.toString().orEmpty())
-            if (measuredAtNativeSize > available && measuredAtNativeSize > 0f)
-                nativeSizePx * available / measuredAtNativeSize else nativeSizePx
-        } else nativeSizePx
-        if (label.textSize != targetSize) {
-            label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, targetSize)
-            changed = true
+
+        val iconParams = icon.layoutParams as? LayoutParams ?: LayoutParams(content.iconWidth, content.iconHeight)
+        val nextIconWidth = content.iconWidth
+        val nextIconHeight = content.iconHeight
+        val nextIconGap = if (content.vertical) 0 else content.contentGap
+        val nextBottomGap = if (content.vertical) content.contentGap else 0
+        if (iconParams.width != nextIconWidth || iconParams.height != nextIconHeight ||
+            iconParams.marginEnd != nextIconGap || iconParams.bottomMargin != nextBottomGap) {
+            iconParams.width = nextIconWidth
+            iconParams.height = nextIconHeight
+            iconParams.marginEnd = nextIconGap
+            iconParams.bottomMargin = nextBottomGap
+            icon.layoutParams = iconParams
         }
-        return changed
+
+        if (!label.isSingleLine) label.isSingleLine = true
+        if (label.ellipsize != null) label.ellipsize = null
+        if (label.maxLines != 1) label.maxLines = 1
+        if (label.minWidth != 1) label.minWidth = 1
+        if (label.maxWidth != content.labelWidth) label.maxWidth = content.labelWidth
+        if (label.includeFontPadding) label.includeFontPadding = false
+        if (label.paddingLeft != 0 || label.paddingTop != 0 || label.paddingRight != 0 || label.paddingBottom != 0)
+            label.setPadding(0, 0, 0, 0)
+        val measuredTextWidth = label.paint.measureText(label.text?.toString().orEmpty())
+        val measuredAtRequestedSize = if (label.textSize > 0f)
+            measuredTextWidth * content.textSizePx / label.textSize else measuredTextWidth
+        val fittedTextSize = if (measuredAtRequestedSize > content.labelWidth && measuredAtRequestedSize > 0f)
+            content.textSizePx * content.labelWidth / measuredAtRequestedSize * .98f
+        else content.textSizePx
+        if (kotlin.math.abs(label.textSize - fittedTextSize) > .01f)
+            label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, fittedTextSize.coerceAtLeast(1f))
+        val labelParams = label.layoutParams as? LayoutParams ?: LayoutParams(content.labelWidth, -2)
+        val nextLabelWidth = if (content.vertical) content.labelWidth else 0
+        val nextLabelHeight = if (content.vertical) -2 else LayoutParams.MATCH_PARENT
+        val nextLabelWeight = if (content.vertical) 0f else 1f
+        if (labelParams.width != nextLabelWidth || labelParams.height != nextLabelHeight ||
+            labelParams.weight != nextLabelWeight) {
+            labelParams.width = nextLabelWidth
+            labelParams.height = nextLabelHeight
+            labelParams.weight = nextLabelWeight
+            label.layoutParams = labelParams
+        }
+        // A narrow native menu stacks the icon but keeps the same single-line action label.
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private fun applySurface() {
-        background = nativeStyle.joinedBackground(top = false)
-        invalidateOutline()
+        background = ColorDrawable(Color.TRANSPARENT)
+        clipToOutline = false
     }
 
     override fun onAttachedToWindow() {
@@ -251,15 +292,6 @@ internal class MomentsGlassBar(
         bringToFront()
     }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        if (width <= 0) return
-        separatorPaint.color = nativeStyle.dividerColor
-        separatorPaint.style = Paint.Style.STROKE
-        separatorPaint.strokeWidth = 1f
-        canvas.drawLine(0f, 0.5f, width.toFloat(), 0.5f, separatorPaint)
-    }
-
     internal fun presentationState(): String {
         val host = parent as? android.view.ViewGroup
         val location = IntArray(2).also(::getLocationOnScreen)
@@ -278,9 +310,15 @@ internal class MomentsGlassBar(
             val text = label?.text?.toString()?.replace(' ', '_') ?: "<divider>"
             val iconBounds = icon?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "-"
             val labelBounds = label?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "-"
+            val labelTextWidth = label?.paint?.measureText(label.text?.toString().orEmpty()) ?: 0f
             "#$index{text=$text,visibility=${child.visibility},measured=${child.measuredWidth}x${child.measuredHeight}," +
                 "bounds=${child.left},${child.top},${child.right},${child.bottom},iconBounds=$iconBounds," +
-                "labelBounds=$labelBounds,clickable=${child.isClickable}}"
+                "iconWidth=${icon?.width ?: 0}x${icon?.height ?: 0},labelBounds=$labelBounds," +
+                "labelWidth=${label?.width ?: 0},labelTextWidthPx=$labelTextWidth," +
+                "textSizePx=${label?.textSize ?: 0f},singleLine=${label?.isSingleLine == true}," +
+                "ellipsize=${label?.ellipsize},labelVisible=${label != null && label.width > 0 &&
+                    labelTextWidth <= label.width + 1f && label.text?.length == text.length}," +
+                "clickable=${child.isClickable}}"
         }
         return "parent=${host?.javaClass?.name} childIndex=${host?.indexOfChild(this)} childCount=${host?.childCount} " +
             "visibility=$visibility shown=$isShown attached=$isAttachedToWindow alpha=$alpha " +
@@ -288,7 +326,7 @@ internal class MomentsGlassBar(
             "screen=${location[0]},${location[1]} visible=$hasVisibleBounds:${visible.toShortString()} " +
             "hostScreen=${hostBounds[0]},${hostBounds[1]} hostSize=${host?.width}x${host?.height} " +
             "sameWindow=${windowToken != null && windowToken === host?.windowToken} z=$z elevation=$elevation " +
-            "clipToOutline=$clipToOutline backdrop=false children=[$children] " +
+            "clipToOutline=$clipToOutline rowBackground=transparent backdrop=false children=[$children] " +
             "fill=${Integer.toHexString(nativeStyle.fillColor)} fillSource=${nativeStyle.fillSource} " +
             "ink=${Integer.toHexString(nativeStyle.likeText.color)},${Integer.toHexString(nativeStyle.commentText.color)} " +
             "textSizePx=${nativeStyle.likeText.sizePx},${nativeStyle.commentText.sizePx} " +
@@ -299,6 +337,8 @@ internal class MomentsGlassBar(
     private fun logPresentation(phase: String) {
         MoodLog.i("MOMENTS_GLASS_PRESENTATION phase=$phase ${presentationState()}")
     }
+
+    fun logOpened() = logPresentation("opened")
 
     private companion object {
         const val LABEL_TAG = "moments-native-label"

@@ -1,8 +1,13 @@
 package dev.jev.wechatmood.hook
 
-/** Layout contract for the extension row; action cells share all space around fixed separators. */
+/** Layout contract for the extension row; native measurements never control action weights. */
 internal object MomentsGlassBarLayout {
     const val ROW_GAP_DP = 0
+    const val TEXT_SIZE_SP = 14f
+    const val ICON_SIZE_DP = 16f
+    const val CONTENT_GAP_DP = 4f
+    const val CONTENT_PADDING_DP = 4f
+    private const val COMPACT_CELL_MIN_DP = 76f
 
     data class ChildBounds(
         val actionIndex: Int?,
@@ -15,6 +20,17 @@ internal object MomentsGlassBarLayout {
         val height get() = bottom - top
     }
 
+    data class ActionContent(
+        val vertical: Boolean,
+        val iconWidth: Int,
+        val iconHeight: Int,
+        val labelWidth: Int,
+        val contentGap: Int,
+        val horizontalPadding: Int,
+        val verticalPadding: Int,
+        val textSizePx: Float,
+    )
+
     /** Pixel-equivalent of the horizontal LinearLayout weights used by MomentsGlassBar. */
     fun measure(width: Int, height: Int, actionCount: Int, dividerWidth: Int,
         dividerHeight: Int = height, nativeDividerCenter: Int? = null): List<ChildBounds> {
@@ -25,15 +41,11 @@ internal object MomentsGlassBarLayout {
         val actualDividerWidth = if (dividerCount == 0) 0 else
             minOf(dividerWidth, ((width - actionCount) / dividerCount).coerceAtLeast(0))
         val actionSpace = width - dividerCount * actualDividerWidth
-        val actionWidths = if (actionCount == 2 && dividerCount == 1 && nativeDividerCenter != null) {
-            val dividerLeft = (nativeDividerCenter - actualDividerWidth / 2)
-                .coerceIn(1, (width - actualDividerWidth - 1).coerceAtLeast(1))
-            listOf(dividerLeft, width - dividerLeft - actualDividerWidth)
-        } else {
-            val baseWidth = actionSpace / actionCount
-            val remainder = actionSpace % actionCount
-            List(actionCount) { index -> baseWidth + if (index < remainder) 1 else 0 }
-        }
+        // PopupDecorView can report an unlaid-out native divider at x=0 or x=1. The
+        // extension always divides its available width evenly, independent of that state.
+        val baseWidth = actionSpace / actionCount
+        val remainder = actionSpace % actionCount
+        val actionWidths = List(actionCount) { index -> baseWidth + if (index < remainder) 1 else 0 }
         val result = ArrayList<ChildBounds>(actionCount * 2 - 1)
         var left = 0
         repeat(actionCount) { index ->
@@ -54,6 +66,35 @@ internal object MomentsGlassBarLayout {
     fun actionWidths(width: Int, dividerWidth: Int, nativeDividerCenter: Int? = null): List<Int> =
         measure(width, 1, actionCount = 2, dividerWidth = dividerWidth, dividerHeight = 1,
             nativeDividerCenter = nativeDividerCenter).filter { it.actionIndex != null }.map { it.width }
+
+    /** Keep 14sp text and 16dp icons at normal widths; use a stacked compact cell when needed. */
+    fun actionContent(cellWidth: Int, rowHeight: Int, labelLength: Int, density: Float,
+        requestedTextSp: Float = TEXT_SIZE_SP): ActionContent {
+        require(cellWidth > 0 && rowHeight > 0 && labelLength > 0 && density > 0f)
+        val compact = cellWidth < COMPACT_CELL_MIN_DP * density
+        val horizontalPadding = minOf(dp(CONTENT_PADDING_DP, density), ((cellWidth - 1) / 2).coerceAtLeast(0))
+        val verticalPadding = minOf(dp(2f, density), ((rowHeight - 1) / 2).coerceAtLeast(0))
+        val iconSide = minOf(dp(ICON_SIZE_DP, density),
+            (cellWidth - 2 * horizontalPadding).coerceAtLeast(1),
+            (rowHeight - 2 * verticalPadding).coerceAtLeast(1)).coerceAtLeast(1)
+        val gap = minOf(dp(if (compact) 2f else CONTENT_GAP_DP, density),
+            (rowHeight - iconSide - 2 * verticalPadding).coerceAtLeast(0))
+        val labelWidth = if (compact) {
+            (cellWidth - 2 * horizontalPadding).coerceAtLeast(1)
+        } else {
+            (cellWidth - 2 * horizontalPadding - iconSide - gap).coerceAtLeast(1)
+        }
+        val requestedPx = requestedTextSp * density
+        // CJK glyph advance is approximately one em. The live TextView additionally fits
+        // against its actual Paint measurement after layout to cover font-specific metrics.
+        val widthFitPx = labelWidth.toFloat() / labelLength * .94f
+        val heightFitPx = (rowHeight - 2 * verticalPadding - iconSide - gap).coerceAtLeast(1) / 1.2f
+        val textSizePx = minOf(requestedPx, widthFitPx, heightFitPx).coerceAtLeast(1f)
+        return ActionContent(compact, iconSide, iconSide, labelWidth, gap,
+            horizontalPadding, verticalPadding, textSizePx)
+    }
+
+    private fun dp(value: Float, density: Float) = (value * density + .5f).toInt().coerceAtLeast(0)
 
     fun fits(width: Int, height: Int, children: List<ChildBounds>): Boolean =
         width > 0 && height > 0 && children.isNotEmpty() &&

@@ -73,3 +73,26 @@ internal object MomentsPopupLayout {
             Alignment.END -> -screenDelta - (newSize - oldSize)
         }
 }
+
+/** A fresh generation per popup open prevents a previous post's delayed resize from winning. */
+internal class MomentsPopupExpansion {
+    class Request internal constructor(val generation: Long, val targetHeight: Int)
+
+    private var generation = 0L
+
+    fun begin(targetHeight: Int): Request {
+        require(targetHeight > 0)
+        generation++
+        return Request(generation, targetHeight)
+    }
+
+    fun isCurrent(request: Request): Boolean = request.generation == generation
+
+    fun needsRetry(request: Request, attempt: Int, hostHeight: Int, barVisible: Boolean): Boolean =
+        isCurrent(request) && attempt < MAX_RETRY_FRAMES &&
+            (hostHeight < request.targetHeight || !barVisible)
+
+    companion object {
+        const val MAX_RETRY_FRAMES = 12
+    }
+}

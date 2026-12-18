@@ -69,8 +69,8 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     private fun updateTextPalette() {
         setTextColor(when {
-            momentsSurface && dark -> 0xFFF7FAFC.toInt()
-            momentsSurface -> 0xFF17232C.toInt()
+            momentsSurface && dark -> 0xFFE1EEE6.toInt()
+            momentsSurface -> 0xFF182B24.toInt()
             dark -> 0xFFF0F1F5.toInt()
             else -> 0xFF202229.toInt()
         })

@@ -29,13 +29,13 @@ internal object AnalysisCardBackdrop {
     /** Higher separation is scoped to Moments cards; chat keeps the established card palette. */
     fun momentsTopColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
         (CardOpacity.alpha(if (hasSnapshot) opacity else CardOpacity.MAX) shl 24) or
-            (if (dark) 0x303943 else 0xFFFFFF)
+            (if (dark) 0x20312B else 0xFCFEFC)
 
     fun momentsBottomColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
         (CardOpacity.alpha(if (hasSnapshot) opacity else CardOpacity.MAX) shl 24) or
-            (if (dark) 0x1B242C else 0xE8EFF4)
+            (if (dark) 0x192A24 else 0xEAF4EF)
 
-    fun momentsStrokeColor(dark: Boolean): Int = if (dark) 0x8CFFFFFF.toInt() else 0x88334455.toInt()
+    fun momentsStrokeColor(dark: Boolean): Int = if (dark) 0xAA8CD7C0.toInt() else 0xAAD1DDD5.toInt()
 
     fun drawsBackdrop(hasSnapshot: Boolean, opacity: Int): Boolean =
         hasSnapshot && CardOpacity.normalize(opacity) < CardOpacity.MAX
