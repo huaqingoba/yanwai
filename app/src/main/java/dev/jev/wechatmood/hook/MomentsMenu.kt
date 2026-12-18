@@ -61,7 +61,6 @@ internal object MomentsMenu {
     private const val DETAIL_OVERLAY_TAG = "dev.jev.wechatmood.moments.detail.overlay"
     private const val MENU_ROOT_ID = 0x7f0a02e9
     private const val LIKE_LABEL_ID = 0x7f0a031f
-    private const val COMMENT_LABEL_ID = 0x7f0a02f9
     private const val IMPROVE_UTIL_CLASS = "com.tencent.mm.plugin.sns.ui.improve.util.ImproveInteractionUtil"
     private const val IMPROVE_OBFUSCATED_UTIL_CLASS = "mk4.w"
     internal const val IMPROVE_POPUP_FIELD_NAME = "d"
@@ -70,7 +69,19 @@ internal object MomentsMenu {
     internal val IMPROVE_POPUP_CLASS_CANDIDATES = listOf(IMPROVE_UTIL_CLASS, IMPROVE_OBFUSCATED_UTIL_CLASS)
     internal val IMPROVE_PANEL_RESOLUTION_SOURCES = listOf("utilityField", "windowManagerGlobal")
     internal val DETAIL_PANEL_RESOLUTION_SOURCES = listOf("activityField", "activityViewTree", "windowManagerGlobal")
-    internal val IMPROVE_PANEL_MARKER_IDS = listOf(MENU_ROOT_ID, LIKE_LABEL_ID, COMMENT_LABEL_ID)
+    internal val IMPROVE_PANEL_MARKER_IDS = listOf(MENU_ROOT_ID, LIKE_LABEL_ID,
+        MomentsNativeMenuLayouts.timeline.commentLabel, MomentsNativeMenuLayouts.detail.commentLabel)
+
+    internal data class NativeMenuViews(
+        val layout: MomentsNativeMenuIds,
+        val likeCell: LinearLayout,
+        val likeIcon: ImageView,
+        val likeLabel: TextView,
+        val commentCell: LinearLayout,
+        val commentIcon: ImageView,
+        val commentLabel: TextView,
+        val divider: ImageView,
+    )
 
     private enum class ImprovePanelSource(val logName: String) {
         UTILITY_FIELD("utilityField"),
@@ -346,7 +357,7 @@ internal object MomentsMenu {
                                 )
                             }
                             val detailMenu = if (point.kind == HookKind.DETAIL) {
-                                detailMenuRoot(bound.activity, bound.anchor)?.takeIf(::hasNativeActions)
+                                detailMenuRoot(bound.activity, bound.anchor)?.takeIf { nativeMenuViews(it) != null }
                             } else null
                             var content = when (point.kind) {
                                 HookKind.IMPROVE -> panel?.root
@@ -560,7 +571,7 @@ internal object MomentsMenu {
         }.getOrNull()
         activityField?.let { owner ->
             val menu = when (owner) {
-                is LinearLayout -> owner.takeIf(::hasNativeActions)
+                is LinearLayout -> owner.takeIf { nativeMenuViews(it) != null }
                 is ViewGroup -> nativeMenuRoot(owner)
                 else -> null
             }
@@ -570,7 +581,7 @@ internal object MomentsMenu {
         val activityMarker = runCatching { activity.findViewById<View>(MENU_ROOT_ID) }.getOrNull()
         activityMarker?.let { marker ->
             val menu = when (marker) {
-                is LinearLayout -> marker.takeIf(::hasNativeActions)
+                is LinearLayout -> marker.takeIf { nativeMenuViews(it) != null }
                 is ViewGroup -> nativeMenuRoot(marker)
                 else -> null
             }
@@ -931,20 +942,56 @@ internal object MomentsMenu {
     }
 
     private fun nativeMenuRoot(popup: ViewGroup): LinearLayout? {
-        val byId = runCatching { popup.findViewById<View>(MENU_ROOT_ID) as? LinearLayout }.getOrNull()
-        if (byId != null && hasNativeActions(byId)) return byId
-        fun visit(view: View): LinearLayout? {
-            if (view is LinearLayout && hasNativeActions(view)) return view
-            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))?.let { return it }
-            return null
+        val marker = if (popup.id == MENU_ROOT_ID) popup else
+            runCatching { popup.findViewById<View>(MENU_ROOT_ID) }.getOrNull() ?: return null
+        (marker as? LinearLayout)?.takeIf { nativeMenuViews(it) != null }?.let { return it }
+        // Detail overlay keeps the native root in its original RelativeLayout slot while the
+        // wrapper carries oz so existing sibling rules continue to resolve.
+        if (marker.tag == DETAIL_OVERLAY_TAG) {
+            val wrapped = (marker as? ViewGroup)?.let { group ->
+                (0 until group.childCount).asSequence()
+                    .mapNotNull { group.getChildAt(it) as? LinearLayout }
+                    .firstOrNull { nativeMenuViews(it) != null }
+            }
+            if (wrapped != null) return wrapped
         }
-        return visit(popup)
+        return null
     }
 
-    private fun hasNativeActions(root: ViewGroup): Boolean {
-        val like = runCatching { (root.findViewById<View>(LIKE_LABEL_ID) as? TextView)?.text?.toString() }.getOrNull()
-        val comment = runCatching { (root.findViewById<View>(COMMENT_LABEL_ID) as? TextView)?.text?.toString() }.getOrNull()
-        return isNativeActionLabels(like, comment)
+    private fun hasNativeMenuIdentity(root: LinearLayout): Boolean {
+        if (root.id == MENU_ROOT_ID) return true
+        val wrapper = root.parent as? View
+        return root.id == View.NO_ID && wrapper?.id == MENU_ROOT_ID &&
+            wrapper.tag == DETAIL_OVERLAY_TAG
+    }
+
+    internal fun nativeMenuViews(root: LinearLayout): NativeMenuViews? {
+        if (!hasNativeMenuIdentity(root)) return null
+        val common = MomentsNativeMenuLayouts.timeline
+        val likeCell = root.findViewById<View>(common.likeCell) as? LinearLayout ?: return null
+        val likeIcon = root.findViewById<View>(common.likeIcon) as? ImageView ?: return null
+        val likeLabel = root.findViewById<View>(common.likeLabel) as? TextView ?: return null
+        val commentIcon = root.findViewById<View>(common.commentIcon) as? ImageView ?: return null
+        val divider = root.findViewById<View>(common.divider) as? ImageView ?: return null
+
+        for (layout in MomentsNativeMenuLayouts.all) {
+            if (layout.root != MENU_ROOT_ID || layout.likeCell != likeCell.id || layout.likeIcon != likeIcon.id ||
+                layout.likeLabel != likeLabel.id || layout.commentIcon != commentIcon.id || layout.divider != divider.id)
+                continue
+            val commentCell = root.findViewById<View>(layout.commentCell) as? LinearLayout ?: continue
+            val commentLabel = root.findViewById<View>(layout.commentLabel) as? TextView ?: continue
+            if (!isDescendant(likeCell, likeIcon) || !isDescendant(likeCell, likeLabel) ||
+                !isDescendant(commentCell, commentIcon) || !isDescendant(commentCell, commentLabel) ||
+                !isDescendant(root, divider)) continue
+            if (!isNativeActionLabels(likeLabel.text?.toString(), commentLabel.text?.toString())) continue
+            val resolved = MomentsNativeMenuLayouts.resolve(
+                MENU_ROOT_ID, likeCell.id, likeIcon.id, likeLabel.id, commentCell.id,
+                commentIcon.id, commentLabel.id, divider.id,
+            ) ?: continue
+            return NativeMenuViews(resolved, likeCell, likeIcon, likeLabel, commentCell,
+                commentIcon, commentLabel, divider)
+        }
+        return null
     }
 
     internal fun isNativeActionLabels(like: String?, comment: String?): Boolean =
@@ -1899,6 +1946,9 @@ internal class MomentsActionCard(
     private val detailPopup: Boolean = false,
     private val afterDismiss: (() -> Unit)? = null,
 ) {
+    private val nativeActions = requireNotNull(MomentsMenu.nativeMenuViews(menuRoot)) {
+        "WeChat native Moments menu structure changed"
+    }
     private val density = activity.resources.displayMetrics.density
     private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
@@ -1963,10 +2013,10 @@ internal class MomentsActionCard(
         dismissRequested = false
         if (detailPopup) activity.window.decorView.viewTreeObserver
             .takeIf { it.isAlive }?.addOnGlobalLayoutListener(detailVisibilityListener)
-        val commentCell = menuRoot.findViewById<View>(0x7f0a02f8)
-        val likeLabel = menuRoot.findViewById<TextView>(0x7f0a031f)
-        val commentLabel = menuRoot.findViewById<TextView>(0x7f0a02f9)
-        val dividerTemplate = menuRoot.findViewById<View>(0x7f0a1a47)
+        val commentCell = nativeActions.commentCell
+        val likeLabel = nativeActions.likeLabel
+        val commentLabel = nativeActions.commentLabel
+        val dividerTemplate = nativeActions.divider
         val style = MomentsNativeMenuStyle.read(menuRoot, likeLabel, commentLabel, dividerTemplate,
             dark, density)
         applyNativeMenuBackground()
@@ -1991,7 +2041,7 @@ internal class MomentsActionCard(
                 existing.ensureVisible(height)
                 positionExtension()
                 if (improvePopup) beginPopupExpansion(measurePopupLayout().totalHeight)
-                existing.logOpened()
+                existing.logOpened("reused")
                 MoodLog.i("MOMENTS_GLASS_CARD state=${glassDiagnostic()} ${foregroundAdapter?.diagnostic()} " +
                     "rowsGap=0 contiguous=true ${popupGeometryState()}")
                 return
@@ -2067,7 +2117,12 @@ internal class MomentsActionCard(
         positionExtension()
         bar.animateEntrance(height)
         if (improvePopup) beginPopupExpansion(measurePopupLayout().totalHeight)
-        bar.logOpened()
+        bar.logOpened("first")
+        MoodLog.i("MOMENTS_NATIVE_MENU_LAYOUT kind=${nativeActions.layout.name} root=${menuRoot.id} " +
+            "likeCell=${nativeActions.likeCell.id} likeIcon=${nativeActions.likeIcon.id} " +
+            "likeLabel=${nativeActions.likeLabel.id} commentCell=${nativeActions.commentCell.id} " +
+            "commentIcon=${nativeActions.commentIcon.id} commentLabel=${nativeActions.commentLabel.id} " +
+            "divider=${nativeActions.divider.id}")
         MoodLog.i("MOMENTS_NATIVE_MENU_STYLE fill=${Integer.toHexString(style.fillColor)} fillSource=${style.fillSource} " +
             "ink=${Integer.toHexString(style.likeText.color)},${Integer.toHexString(style.commentText.color)} " +
             "textSizePx=${style.likeText.sizePx},${style.commentText.sizePx} " +
@@ -2507,8 +2562,8 @@ internal class MomentsActionCard(
 
     private fun nativeDividerCenter(width: Int): Int {
         if (width < 2) return width / 2
-        val divider = menuRoot.findViewById<View>(0x7f0a1a47)
-        if (divider != null && divider.width > 0) {
+        val divider = nativeActions.divider
+        if (divider.width > 0) {
             val rootLocation = IntArray(2).also(menuRoot::getLocationOnScreen)
             val dividerLocation = IntArray(2).also(divider::getLocationOnScreen)
             return (dividerLocation[0] - rootLocation[0] + divider.width / 2).coerceIn(1, width - 1)

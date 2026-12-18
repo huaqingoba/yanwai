@@ -99,10 +99,20 @@ internal class MomentsGlassBackdropBinding(
     private val drawable: LiquidGlassDrawable,
 ) : AutoCloseable {
     private var closed = false
-    private val capture = Runnable {
+    private var captureAttempts = 0
+    private val capture: Runnable = Runnable {
         if (!closed && target.isAttachedToWindow && target.isShown) {
-            drawable.setBackdrop(GlassBackdrop.capture(source, target))
+            val captured = GlassBackdrop.capture(source, target, excludeTarget = true)
+            drawable.setBackdrop(captured)
+            if (captured == null && (target.width <= 0 || target.height <= 0) &&
+                captureAttempts++ < MAX_LAYOUT_RETRIES) {
+                target.postOnAnimation(capture)
+            } else captureAttempts = 0
         }
+    }
+    private val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom,
+        oldLeft, oldTop, oldRight, oldBottom ->
+        if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) request()
     }
     private val listener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: View) = request()
@@ -114,6 +124,7 @@ internal class MomentsGlassBackdropBinding(
 
     init {
         target.addOnAttachStateChangeListener(listener)
+        target.addOnLayoutChangeListener(layoutListener)
         request()
     }
 
@@ -128,6 +139,9 @@ internal class MomentsGlassBackdropBinding(
         closed = true
         target.removeCallbacks(capture)
         target.removeOnAttachStateChangeListener(listener)
+        target.removeOnLayoutChangeListener(layoutListener)
         drawable.setBackdrop(null)
     }
+
+    private companion object { const val MAX_LAYOUT_RETRIES = 8 }
 }

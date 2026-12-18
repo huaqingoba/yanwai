@@ -240,4 +240,30 @@ class MomentsPopupLayoutTest {
             }
         }
     }
+
+    @Test fun firstAndReusedRowsKeepEveryLabelInsideItsButtonAtObservedWidths() {
+        for (width in listOf(658, 320)) {
+            val cells = MomentsGlassBarLayout.actionWidths(width, dividerWidth = 3)
+            cells.forEach { cellWidth ->
+                val first = MomentsGlassBarLayout.actionContent(cellWidth, 137, 4, density = 3.375f)
+                val firstBounds = MomentsGlassBarLayout.actionLabelBounds(cellWidth, first)
+                assertTrue("first width=$width cell=$cellWidth bounds=$firstBounds", firstBounds.left >= 0)
+                assertTrue("first width=$width cell=$cellWidth bounds=$firstBounds", firstBounds.right <= cellWidth)
+                assertTrue("first text width=$width cell=$cellWidth", MomentsGlassBarLayout.labelVisible(
+                    cellWidth, first, first.textSizePx * 4))
+
+                // A reused bar receives the same exact cell geometry before it is shown again.
+                val reused = MomentsGlassBarLayout.actionContent(cellWidth, 137, 4, density = 3.375f)
+                val reusedBounds = MomentsGlassBarLayout.actionLabelBounds(cellWidth, reused)
+                assertEquals(firstBounds, reusedBounds)
+                assertTrue("reused width=$width cell=$cellWidth bounds=$reusedBounds",
+                    MomentsGlassBarLayout.labelVisible(cellWidth, reused, reused.textSizePx * 4))
+            }
+        }
+
+        val bar = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsGlassBar.kt").readText()
+        assertTrue(bar.contains("val nextLabelWidth = content.labelWidth"))
+        assertTrue(bar.contains("val nextLabelWeight = 0f"))
+        assertTrue(bar.contains("labelInsideButton=${'$'}labelInsideButton"))
+    }
 }

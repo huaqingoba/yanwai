@@ -76,7 +76,7 @@ class MomentsMenuPresentationTest {
         assertTrue(chatCardMenu.contains("val target = Target(WeakReference(view), input, force = true)"))
         assertTrue(chatCardMenu.contains("select(item.itemId, target)"))
         assertTrue(MOMENTS_ACTION_OPTIONS.map { it.label } == listOf("分析意图", "帮我评论"))
-        assertTrue(source.contains("private fun hasNativeActions(root: ViewGroup)"))
+        assertTrue(source.contains("internal fun nativeMenuViews(root: LinearLayout)"))
     }
 
     @Test fun inlineCardUsesTheContentColumnForPlacementAndCalibratesItemBottomInsets() {
@@ -145,10 +145,17 @@ class MomentsMenuPresentationTest {
         assertTrue(glass.contains("children=[${'$'}children]"))
         assertTrue(glass.contains("labelBounds=${'$'}labelBounds"))
         assertTrue(glass.contains("iconBounds=${'$'}iconBounds"))
-        assertTrue(glass.contains("fun logOpened() = logPresentation(\"opened\")"))
-        assertTrue(glass.contains("labelVisible=${'$'}{label != null && label.width > 0"))
+        assertTrue(glass.contains("fun logOpened(phase: String = \"opened\")"))
+        assertTrue(glass.contains("presentationOpenPhase = phase"))
+        assertTrue(glass.contains("${'$'}{presentationOpenPhase}_layout"))
+        assertTrue(glass.contains("${'$'}{phase}_opened"))
+        assertTrue(glass.contains("labelInsideButton=${'$'}labelInsideButton"))
+        assertTrue(glass.contains("labelVisible=${'$'}{label != null && label.visibility == View.VISIBLE"))
         assertTrue(source.contains("glass={${'$'}{glassDiagnostic()}}"))
         assertTrue(source.contains("visual={${'$'}{card.presentationState()}}"))
+        val backdropBinding = File("src/main/java/dev/jev/wechatmood/hook/MomentsMenuGlassDrawable.kt").readText()
+        assertTrue(backdropBinding.contains("GlassBackdrop.capture(source, target, excludeTarget = true)"))
+        assertTrue(backdropBinding.contains("target.addOnLayoutChangeListener(layoutListener)"))
         val frosted = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
         assertTrue(frosted.contains("if (momentsSurface) return"))
         assertTrue(frosted.contains("if (snapshotState.needsCapture) backdrop?.request(this)"))
@@ -222,6 +229,13 @@ class MomentsMenuPresentationTest {
         assertTrue(source.contains("MomentsAction.ANALYZE -> analyze()"))
         assertTrue(source.contains("MomentsAction.REPLY -> launchReply()"))
         assertTrue(source.contains("findOrAttachInlineCard(activity, target)"))
+        val layout = File("src/main/java/dev/jev/wechatmood/hook/MomentsNativeMenuStyle.kt").readText()
+        assertTrue(layout.contains("commentCell = 0x7f0a02f8"))
+        assertTrue(layout.contains("commentLabel = 0x7f0a02f9"))
+        assertTrue(layout.contains("commentCell = 0x7f0a02ef"))
+        assertTrue(layout.contains("commentLabel = 0x7f0a02f8"))
+        assertTrue(source.contains("val nativeActions = requireNotNull(MomentsMenu.nativeMenuViews(menuRoot))"))
+        assertTrue(source.contains("commentIcon=${'$'}{nativeActions.commentIcon.id}"))
     }
 
     @Test fun detailMenuIsResolvedAfterTheHostCallbackAcrossAttachedWindowRoots() {
@@ -238,6 +252,10 @@ class MomentsMenuPresentationTest {
         assertTrue(source.contains("private fun windowManagerViewRoots()"))
         assertTrue(source.contains("MOMENTS_DETAIL_ROOT_RESOLVED kind=DETAIL"))
         assertTrue(source.contains("parent=${'$'}{parent.javaClass.name} index=${'$'}index anchorRulesPreserved=true"))
+        assertTrue(source.contains("private fun hasNativeMenuIdentity(root: LinearLayout)"))
+        assertTrue(source.contains("wrapper?.id == MENU_ROOT_ID"))
+        assertTrue(source.contains("wrapper.tag == DETAIL_OVERLAY_TAG"))
+        assertTrue(source.contains("MOMENTS_DETAIL_OVERLAY_REMOVED"))
     }
 
     @Test fun nativeSurfaceStylesStayInstalledUntilTheHostWindowIsHiddenOrDetached() {

@@ -60,6 +60,11 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     private var animator: ValueAnimator? = null
     private var transitionPosted = false
     private var transitionLayersActive = false
+    private var transitionLayerReleasePosted = false
+    private val releaseTransitionLayers = Runnable {
+        transitionLayerReleasePosted = false
+        clearTransitionLayers()
+    }
     var onTransitionSettled: (() -> Unit)? = null
     var onViewportFrame: ((visiblePageHeight: Int, reservedPageHeight: Int) -> Unit)? = null
     var onViewportSettled: (() -> Unit)? = null
@@ -134,6 +139,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         previewPage = page
         onPageChanged(page)
         settling = smooth && animationsAvailable()
+        if (settling) cancelTransitionLayerRelease()
         if (!settling) {
             alignOnLayout = true
             viewportHeight = -1
@@ -257,7 +263,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         viewportHeight = contentHeight
         settling = false
         if (heightChanged) requestLayout()
-        clearTransitionLayers()
+        releaseTransitionLayersAfterFrame()
         post {
             onViewportSettled?.invoke()
             onTransitionSettled?.invoke()
@@ -273,17 +279,35 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
             it.cancel()
         }
         animator = null
-        clearTransitionLayers()
+        releaseTransitionLayersAfterFrame()
     }
 
     /** Cache each static page while the rail moves; do not retain GPU textures after settlement. */
     private fun enableTransitionLayers() {
+        cancelTransitionLayerRelease()
         if (transitionLayersActive || !isHardwareAccelerated) return
         pages.forEach { it.setLayerType(View.LAYER_TYPE_HARDWARE, null) }
         transitionLayersActive = true
     }
 
+    /** Keep the final translated frame cached through one display traversal before releasing it. */
+    private fun releaseTransitionLayersAfterFrame() {
+        if (!transitionLayersActive || transitionLayerReleasePosted || !isAttachedToWindow) {
+            if (!isAttachedToWindow) clearTransitionLayers()
+            return
+        }
+        transitionLayerReleasePosted = true
+        postOnAnimation(releaseTransitionLayers)
+    }
+
+    private fun cancelTransitionLayerRelease() {
+        if (!transitionLayerReleasePosted) return
+        removeCallbacks(releaseTransitionLayers)
+        transitionLayerReleasePosted = false
+    }
+
     private fun clearTransitionLayers() {
+        cancelTransitionLayerRelease()
         if (!transitionLayersActive) return
         pages.forEach { it.setLayerType(View.LAYER_TYPE_NONE, null) }
         transitionLayersActive = false
@@ -291,6 +315,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
 
     private fun resetTransition() {
         stopTransition()
+        clearTransitionLayers()
         touching = false
         settling = false
         val reserved = viewportHeight.coerceAtLeast(contentHeight)

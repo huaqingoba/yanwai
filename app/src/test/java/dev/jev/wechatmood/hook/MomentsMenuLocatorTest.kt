@@ -5,6 +5,7 @@ import com.tencent.mm.plugin.sns.ui.MomentsMenuLocatorFixture
 import com.tencent.mm.plugin.sns.ui.improve.item.click.ImproveInteractionClickFixture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -57,9 +58,41 @@ class MomentsMenuLocatorTest {
     }
 
     @Test fun popupResolverRequiresAllNativeMarkersBeforeAppendingActions() {
-        assertEquals(listOf(0x7f0a02e9, 0x7f0a031f, 0x7f0a02f9), MomentsMenu.IMPROVE_PANEL_MARKER_IDS)
+        assertEquals(listOf(0x7f0a02e9, 0x7f0a031f, 0x7f0a02f9, 0x7f0a02f8),
+            MomentsMenu.IMPROVE_PANEL_MARKER_IDS)
         assertTrue(MomentsMenu.isNativeActionLabels("Like", "Comment"))
         assertFalse(MomentsMenu.isNativeActionLabels("Like", null))
+    }
+
+    @Test fun nativeMenuResolverAcceptsOnlyTheTwoObservedWeChatActionTrees() {
+        val root = 0x7f0a02e9
+        val likeCell = 0x7f0a031e
+        val likeIcon = 0x7f0a031d
+        val likeLabel = 0x7f0a031f
+        val commentIcon = 0x7f0a02ee
+        val divider = 0x7f0a1a47
+
+        assertEquals(MomentsNativeMenuLayouts.timeline, MomentsNativeMenuLayouts.resolve(root,
+            likeCell, likeIcon, likeLabel, 0x7f0a02f8, commentIcon, 0x7f0a02f9, divider))
+        assertEquals(MomentsNativeMenuLayouts.detail, MomentsNativeMenuLayouts.resolve(root,
+            likeCell, likeIcon, likeLabel, 0x7f0a02ef, commentIcon, 0x7f0a02f8, divider))
+        assertEquals("p5 is the comment WeImageView and d0v is the shared split", 0x7f0a02ee,
+            MomentsNativeMenuLayouts.detail.commentIcon)
+        assertEquals(0x7f0a1a47, MomentsNativeMenuLayouts.detail.divider)
+        assertNull(MomentsNativeMenuLayouts.resolve(0x7f0a02f8,
+            likeCell, likeIcon, likeLabel, 0x7f0a02ef, commentIcon, 0x7f0a02f8, divider))
+        assertNull(MomentsNativeMenuLayouts.resolve(root,
+            likeCell, likeIcon, likeLabel, 0x7f0a02ef, commentIcon, 0x7f0a02f9, divider))
+
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val resolver = source.substringAfter("internal fun nativeMenuViews(").substringBefore("internal fun isNativeActionLabels")
+        assertTrue(resolver.contains("MomentsNativeMenuLayouts.all"))
+        assertTrue(resolver.contains("isDescendant(commentCell, commentIcon)"))
+        assertTrue(resolver.contains("isDescendant(commentCell, commentLabel)"))
+        assertTrue(source.contains("wrapper?.id == MENU_ROOT_ID"))
+        assertTrue(source.contains("wrapper.tag == DETAIL_OVERLAY_TAG"))
+        assertFalse(source.substringAfter("private fun nativeMenuRoot(").substringBefore("private fun hasNativeMenuIdentity")
+            .contains("fun visit(view"))
     }
 
     @Test fun targetFilterRequiresTheViewToBooleanSnsUiMethod() {

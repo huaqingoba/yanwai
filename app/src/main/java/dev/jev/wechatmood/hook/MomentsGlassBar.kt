@@ -25,8 +25,10 @@ internal class MomentsGlassBar(
     private var entranceAnimator: ValueAnimator? = null
     private var entranceTargetHeight = 0
     private var entranceGeneration = 0
+    private var presentationOpenPhase = "initial"
     private val layoutListener = OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-        if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) logPresentation("layout")
+        if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)
+            logPresentation("${presentationOpenPhase}_layout")
     }
 
     init {
@@ -163,9 +165,12 @@ internal class MomentsGlassBar(
         if (kotlin.math.abs(label.textSize - fittedTextSize) > .01f)
             label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, fittedTextSize.coerceAtLeast(1f))
         val labelParams = label.layoutParams as? LayoutParams ?: LayoutParams(content.labelWidth, -2)
-        val nextLabelWidth = if (content.vertical) content.labelWidth else 0
+        // A weighted TextView can be measured once against the row's pre-padding width on its
+        // first frame. Give it the computed, cell-local width directly so first-open geometry
+        // cannot extend past the action button before a second layout pass repairs it.
+        val nextLabelWidth = content.labelWidth
         val nextLabelHeight = if (content.vertical) -2 else LayoutParams.MATCH_PARENT
-        val nextLabelWeight = if (content.vertical) 0f else 1f
+        val nextLabelWeight = 0f
         if (labelParams.width != nextLabelWidth || labelParams.height != nextLabelHeight ||
             labelParams.weight != nextLabelWeight) {
             labelParams.width = nextLabelWidth
@@ -311,13 +316,18 @@ internal class MomentsGlassBar(
             val iconBounds = icon?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "-"
             val labelBounds = label?.let { "${it.left},${it.top},${it.right},${it.bottom}" } ?: "-"
             val labelTextWidth = label?.paint?.measureText(label.text?.toString().orEmpty()) ?: 0f
+            val labelInsideButton = action?.let { button ->
+                label?.let { labelView -> labelView.left >= 0 && labelView.top >= 0 &&
+                    labelView.right <= button.width && labelView.bottom <= button.height }
+            } ?: false
             "#$index{text=$text,visibility=${child.visibility},measured=${child.measuredWidth}x${child.measuredHeight}," +
                 "bounds=${child.left},${child.top},${child.right},${child.bottom},iconBounds=$iconBounds," +
                 "iconWidth=${icon?.width ?: 0}x${icon?.height ?: 0},labelBounds=$labelBounds," +
                 "labelWidth=${label?.width ?: 0},labelTextWidthPx=$labelTextWidth," +
                 "textSizePx=${label?.textSize ?: 0f},singleLine=${label?.isSingleLine == true}," +
-                "ellipsize=${label?.ellipsize},labelVisible=${label != null && label.width > 0 &&
-                    labelTextWidth <= label.width + 1f && label.text?.length == text.length}," +
+                "ellipsize=${label?.ellipsize},labelInsideButton=$labelInsideButton," +
+                "labelVisible=${label != null && label.visibility == View.VISIBLE && label.alpha > 0f &&
+                    label.width > 0 && labelInsideButton && labelTextWidth <= label.width + 1f && text.isNotBlank()}," +
                 "clickable=${child.isClickable}}"
         }
         return "parent=${host?.javaClass?.name} childIndex=${host?.indexOfChild(this)} childCount=${host?.childCount} " +
@@ -338,7 +348,13 @@ internal class MomentsGlassBar(
         MoodLog.i("MOMENTS_GLASS_PRESENTATION phase=$phase ${presentationState()}")
     }
 
-    fun logOpened() = logPresentation("opened")
+    fun logOpened(phase: String = "opened") {
+        presentationOpenPhase = phase
+        logPresentation("${phase}_opened")
+        post {
+            if (presentationOpenPhase == phase) logPresentation("${phase}_layout")
+        }
+    }
 
     private companion object {
         const val LABEL_TAG = "moments-native-label"
