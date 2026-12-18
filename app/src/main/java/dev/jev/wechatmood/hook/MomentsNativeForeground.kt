@@ -12,6 +12,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import dev.jev.wechatmood.core.MoodLog
 import java.util.IdentityHashMap
 
 /** Applies the menu palette to WeChat's existing first row and restores every mutated property. */
@@ -34,6 +35,7 @@ internal class MomentsNativeForeground(
         val tint: ColorStateList?,
         val tintMode: PorterDuff.Mode?,
         val colorFilter: android.graphics.ColorFilter?,
+        val weIconColor: Int?,
     )
 
     private val labels = listOfNotNull(likeLabel, commentLabel).distinct()
@@ -45,7 +47,7 @@ internal class MomentsNativeForeground(
     private val branches = listOfNotNull(likeLabel, commentLabel).map(::branchUnderRoot).distinct()
     private val images = branches.flatMap(::imageViews).distinct()
     private val imageStates = images.associateWith { image ->
-        ImageState(image.imageTintList, image.imageTintMode, image.colorFilter)
+        ImageState(image.imageTintList, image.imageTintMode, image.colorFilter, readWeImageIconColor(image))
     }
     private val installedTextColors = IdentityHashMap<TextView, ColorStateList>()
     private val installedCompoundTints = IdentityHashMap<TextView, ColorStateList>()
@@ -54,16 +56,20 @@ internal class MomentsNativeForeground(
     private val installedImageTints = IdentityHashMap<ImageView, ColorStateList>()
     private val installedImageTintModes = IdentityHashMap<ImageView, PorterDuff.Mode>()
     private val installedImageFilters = IdentityHashMap<ImageView, android.graphics.ColorFilter>()
+    private val installedWeImageColors = IdentityHashMap<ImageView, Int>()
     private val originalDividerBackground = divider?.background
     private val transparentDivider = ColorDrawable(android.graphics.Color.TRANSPARENT)
     private var appliedSizePx: Float? = null
     private var applied = false
+    private var renderProbeGeneration = 0L
 
     fun matches(like: TextView?, comment: TextView?, nativeDivider: View?): Boolean =
         likeLabel === like && commentLabel === comment && divider === nativeDivider
 
     fun apply(style: MomentsNativeMenuStyle) {
         if (applied) restore()
+        renderProbeGeneration++
+        val renderProbes = mutableListOf<Pair<ImageView, Int>>()
         labels.forEach { label ->
             val original = textStates.getValue(label)
             val ink = if (label === likeLabel) style.likeText.color else style.commentText.color
@@ -121,10 +127,28 @@ internal class MomentsNativeForeground(
             val original = imageStates.getValue(image)
             val drawable = image.drawable ?: return@forEach
             val ink = if (belongsTo(image, likeLabel)) style.likeText.color else style.commentText.color
+            val currentTint = image.imageTintList?.getColorForState(image.drawableState,
+                image.imageTintList?.defaultColor ?: 0)
+            val weIconColor = readWeImageIconColor(image)
+            if (weIconColor != null) {
+                val nativeColor = MomentsNativeIconTintPolicy.chooseWeImageIconColor(weIconColor, currentTint, ink)
+                if (nativeColor != null && setWeImageIconColor(image, nativeColor)) {
+                    installedWeImageColors[image] = nativeColor
+                    // WeImageView draws first, then reinstalls its own SRC_ATOP iconColor filter.
+                    // Install the same mode immediately so the first frame and all later frames agree.
+                    val filter = PorterDuffColorFilter(nativeColor, PorterDuff.Mode.SRC_ATOP)
+                    image.setColorFilter(filter)
+                    installedImageFilters[image] = image.colorFilter ?: filter
+                    renderProbes += image to nativeColor
+                }
+                // WeImageView's iconColor is the semantic source of truth. Never tint a colored
+                // liked state through ImageView's independent tint path.
+                return@forEach
+            }
             val samples = drawableSamples(drawable, image.resources, image.drawableState,
-                original.tint?.getColorForState(image.drawableState, original.tint.defaultColor), original.colorFilter)
+                currentTint, original.colorFilter)
             if (MomentsNativeIconTintPolicy.choose(samples.orEmpty(),
-                    original.tint?.getColorForState(image.drawableState, original.tint.defaultColor), ink) == null) {
+                    currentTint, ink) == null) {
                 return@forEach
             }
             val tint = ColorStateList.valueOf(ink)
@@ -138,9 +162,11 @@ internal class MomentsNativeForeground(
         }
         if (divider != null) divider.background = transparentDivider
         applied = true
+        renderProbes.forEach { (image, color) -> scheduleLiveRenderProbe(image, color) }
     }
 
     fun restore() {
+        renderProbeGeneration++
         labels.forEach { label ->
             val original = textStates[label] ?: return@forEach
             installedCompoundDrawables[label]?.let { installed ->
@@ -171,6 +197,10 @@ internal class MomentsNativeForeground(
         }
         images.forEach { image ->
             val original = imageStates[image] ?: return@forEach
+            installedWeImageColors[image]?.let { installed ->
+                if (readWeImageIconColor(image) == installed && original.weIconColor != null)
+                    setWeImageIconColor(image, original.weIconColor)
+            }
             installedImageTints[image]?.let { installed ->
                 if (shouldRestore(image.imageTintList, installed)) image.imageTintList = original.tint
             }
@@ -181,6 +211,12 @@ internal class MomentsNativeForeground(
                 if (shouldRestore(image.colorFilter, installed)) image.colorFilter = original.colorFilter
             }
         }
+        val iconRestore = images.mapNotNull { image ->
+            val original = imageStates[image]?.weIconColor ?: return@mapNotNull null
+            "view=${image.javaClass.name} original=${Integer.toHexString(original)} " +
+                "current=${readWeImageIconColor(image)?.let(Integer::toHexString) ?: "unavailable"} " +
+                "drawable=${image.drawable?.javaClass?.name ?: "none"}"
+        }.joinToString("|")
         if (divider?.background === transparentDivider) divider.background = originalDividerBackground
         installedTextColors.clear()
         installedCompoundTints.clear()
@@ -189,17 +225,36 @@ internal class MomentsNativeForeground(
         installedImageTints.clear()
         installedImageTintModes.clear()
         installedImageFilters.clear()
+        installedWeImageColors.clear()
         appliedSizePx = null
         applied = false
+        if (iconRestore.isNotBlank()) MoodLog.i("MOMENTS_NATIVE_ICON_RESTORE $iconRestore ${diagnostic()}")
     }
 
     fun diagnostic(): String {
         val imageDiagnostics = images.joinToString("|") { image ->
             val tint = image.imageTintList?.getColorForState(image.drawableState,
                 image.imageTintList?.defaultColor ?: 0)
+            val drawable = image.drawable
+            val weIconColor = readWeImageIconColor(image)
+            val originalWeIconColor = imageStates[image]?.weIconColor
+            val renderFilter = weIconColor?.let { PorterDuffColorFilter(it, PorterDuff.Mode.SRC_ATOP) }
+                ?: drawable?.colorFilter
+            val renderedSample = drawable?.let {
+                drawableSamples(it, image.resources, it.state, tint, renderFilter)
+                    ?.let(::strongestRenderedColor)
+            }
             "view=${image.javaClass.name} drawable=${image.drawable?.javaClass?.name ?: "none"} " +
                 "tint=${tint?.let { Integer.toHexString(it) } ?: "none"} " +
-                "tintMode=${image.imageTintMode} colorFilter=${image.colorFilter?.javaClass?.name ?: "none"}"
+                "tintMode=${image.imageTintMode} colorFilter=${image.colorFilter?.javaClass?.name ?: "none"} " +
+                "drawableState=${drawable?.state?.contentToString() ?: "[]"} " +
+                "viewState=${image.drawableState.contentToString()} currentTint=${tint?.let(Integer::toHexString) ?: "none"} " +
+                "weIconColor=${weIconColor?.let(Integer::toHexString) ?: "none"} " +
+                "originalWeIconColor=${originalWeIconColor?.let(Integer::toHexString) ?: "none"} " +
+                "drawableColorFilter=${drawable?.colorFilter?.javaClass?.name ?: "none"} " +
+                "drawableAlpha=${drawable?.alpha ?: -1} viewAlpha=${image.alpha} " +
+                "measured=${image.measuredWidth}x${image.measuredHeight} size=${image.width}x${image.height} " +
+                "renderedSample=${renderedSample?.let(Integer::toHexString) ?: "unavailable"}"
         }
         val compoundDiagnostics = labels.joinToString("|") { label ->
             val drawableState = label.compoundDrawablesRelative.mapIndexedNotNull { index, drawable ->
@@ -240,6 +295,63 @@ internal class MomentsNativeForeground(
         }
         visit(branch, 0)
     }
+
+    private fun readWeImageIconColor(image: ImageView): Int? {
+        if (!image.javaClass.name.endsWith(".WeImageView")) return null
+        return runCatching {
+            (image.javaClass.getMethod("getIconColor").invoke(image) as? Number)?.toInt()
+        }.getOrNull()
+    }
+
+    private fun setWeImageIconColor(image: ImageView, color: Int): Boolean {
+        if (!image.javaClass.name.endsWith(".WeImageView")) return false
+        return runCatching {
+            image.javaClass.getMethod("setIconColor", Int::class.javaPrimitiveType!!).invoke(image, color)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun scheduleLiveRenderProbe(image: ImageView, expected: Int) {
+        val generation = renderProbeGeneration
+        fun post(attempt: Int) {
+            image.postOnAnimation {
+                if (!applied || generation != renderProbeGeneration || installedWeImageColors[image] != expected)
+                    return@postOnAnimation
+                if (!image.isAttachedToWindow || image.width <= 0 || image.height <= 0) {
+                    if (attempt < 8) post(attempt + 1)
+                    else MoodLog.w("MOMENTS_NATIVE_ICON_RENDER view=${image.javaClass.name} " +
+                        "expected=${Integer.toHexString(expected)} sample=notLaidOut")
+                    return@postOnAnimation
+                }
+                val sample = liveViewRenderedColor(image, expected)
+                MoodLog.i("MOMENTS_NATIVE_ICON_RENDER view=${image.javaClass.name} " +
+                    "expected=${Integer.toHexString(expected)} sample=${sample?.let(Integer::toHexString) ?: "unavailable"} " +
+                    "measured=${image.measuredWidth}x${image.measuredHeight} size=${image.width}x${image.height}")
+            }
+        }
+        post(0)
+    }
+
+    private fun liveViewRenderedColor(image: ImageView, expected: Int): Int? {
+        var bitmap: Bitmap? = null
+        return try {
+            bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+            image.draw(Canvas(requireNotNull(bitmap)))
+            val pixels = IntArray(image.width * image.height)
+            requireNotNull(bitmap).getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+            val rgb = expected and 0x00FFFFFF
+            pixels.filter { (it ushr 24) >= 200 && (it and 0x00FFFFFF) == rgb }
+                .maxByOrNull { it ushr 24 }?.let { (it and 0x00FFFFFF) or (0xFF shl 24) }
+        } catch (_: Exception) {
+            null
+        } finally {
+            bitmap?.recycle()
+        }
+    }
+
+    private fun strongestRenderedColor(samples: List<Int>): Int? = samples
+        .maxByOrNull { it ushr 24 }
+        ?.let { (it and 0x00FFFFFF) or (0xFF shl 24) }
 
     private fun drawableSamples(drawable: Drawable, resources: android.content.res.Resources,
         state: IntArray, tint: Int?, colorFilter: android.graphics.ColorFilter?): List<Int>? {
@@ -291,5 +403,10 @@ internal object MomentsNativeIconTintPolicy {
     fun choose(samples: List<Int>, existingTint: Int?, ink: Int): Int? {
         if (existingTint != null && !MomentsGlassPalette.isNeutral(existingTint)) return null
         return ink.takeIf { samples.isNotEmpty() && samples.all(MomentsGlassPalette::isNeutral) }
+    }
+
+    fun chooseWeImageIconColor(iconColor: Int, existingTint: Int?, ink: Int): Int? {
+        if (existingTint != null && !MomentsGlassPalette.isNeutral(existingTint)) return null
+        return ink.takeIf { MomentsGlassPalette.isNeutral(iconColor) }
     }
 }

@@ -94,6 +94,9 @@ class MomentsMenuLocatorTest {
         assertTrue(MomentsMenu.isDetailTargetMethod(fixture.getDeclaredMethod("onClick", View::class.java)))
         assertFalse(MomentsMenu.isDetailTargetMethod(fixture.getDeclaredMethod("onClick", String::class.java)))
         assertEquals("com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\$64", MomentsMenu.DETAIL_CLICK_CLASS_NAME)
+        assertEquals("t", MomentsMenu.DETAIL_MENU_FIELD_NAME)
+        assertEquals(listOf("activityField", "activityViewTree", "windowManagerGlobal"),
+            MomentsMenu.DETAIL_PANEL_RESOLUTION_SOURCES)
     }
 
     @Suppress("unused")

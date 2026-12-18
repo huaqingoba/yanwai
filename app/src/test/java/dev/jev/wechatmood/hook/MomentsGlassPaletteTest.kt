@@ -91,4 +91,15 @@ class MomentsGlassPaletteTest {
         assertEquals(null, redStateTint)
         assertEquals(null, MomentsNativeIconTintPolicy.choose(emptyList(), null, MomentsGlassPalette.LIGHT_INK))
     }
+
+    @Test fun weImageViewInternalIconColorUsesGlassInkAndKeepsTheLikedRedState() {
+        assertEquals(MomentsGlassPalette.LIGHT_INK,
+            MomentsNativeIconTintPolicy.chooseWeImageIconColor(0xFFFFFFFF.toInt(), null, MomentsGlassPalette.LIGHT_INK))
+        assertEquals(MomentsGlassPalette.DARK_INK,
+            MomentsNativeIconTintPolicy.chooseWeImageIconColor(0xFFFFFFFF.toInt(), null, MomentsGlassPalette.DARK_INK))
+        assertEquals(null, MomentsNativeIconTintPolicy.chooseWeImageIconColor(
+            0xFFFA5151.toInt(), null, MomentsGlassPalette.LIGHT_INK))
+        assertEquals(null, MomentsNativeIconTintPolicy.chooseWeImageIconColor(
+            0xFFFFFFFF.toInt(), 0xFFFA5151.toInt(), MomentsGlassPalette.LIGHT_INK))
+    }
 }
