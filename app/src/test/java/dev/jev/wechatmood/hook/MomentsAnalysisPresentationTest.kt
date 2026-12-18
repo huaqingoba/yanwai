@@ -16,10 +16,21 @@ class MomentsAnalysisPresentationTest {
         val full = MomentsAnalysisPresentation.content(mood, CardDisplaySettings(), expanded = true,
             imageStatus = "已读 2/3 张图 · 图片读取失败，点击重试")
         assertTrue(summary.lines.any { it.emotion })
+        assertEquals(setOf("开心", "平静"), summary.emotions.map { it.label }.toSet())
         assertTrue(summary.lines.any { it.text.startsWith("意图解析：") })
         assertTrue(summary.lines.any { it.text.contains("已读 2/3 张图") })
         assertFalse(summary.lines.any { it.text.startsWith("可能在意：") })
         assertTrue(full.lines.any { it.text.startsWith("可能在意：") })
+        assertTrue(full.lines.any { it.emotion })
+        assertEquals(summary.emotions, full.emotions)
+    }
+
+    @Test fun `loading presentation keeps the emotion row and normalized indicators`() {
+        val loading = MomentsAnalysisPresentation.content(mood, CardDisplaySettings(), expanded = false,
+            imageStatus = "", loading = true)
+        assertTrue(loading.loading)
+        assertTrue(loading.lines.first().emotion)
+        assertEquals(listOf("开心", "平静"), loading.emotions.map { it.label })
     }
 
     @Test fun `copied and shared result is text output only and omits archive raw text`() {

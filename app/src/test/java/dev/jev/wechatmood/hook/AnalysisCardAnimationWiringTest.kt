@@ -10,6 +10,22 @@ class AnalysisCardAnimationWiringTest {
         listOf(AnalysisCardContent.Line("", emotion = true), AnalysisCardContent.Line("解读")),
         listOf(EmotionIndicator("平静", percent, 0)))
 
+    @Test fun `MATCH_PARENT and measured inline widths reformat all emotion rings at real pixel widths`() {
+        val content = AnalysisCardMotion.Content(
+            listOf(AnalysisCardContent.Line("", emotion = true)),
+            listOf(EmotionIndicator("开心", 55, 0), EmotionIndicator("平静", 45, 0)))
+        RendererHarness(layoutWidth = -1).use { h ->
+            h.attach(); h.show(content); h.measure(900)
+            assertEquals(876, RenderText.widths.last())
+            assertEquals(2, (h.view.text as RenderString).spans.filterIsInstance<RenderRing>().size)
+        }
+        RendererHarness(layoutWidth = 658).use { h ->
+            h.attach(); h.show(content); h.measure(658)
+            assertEquals(634, RenderText.widths.last())
+            assertEquals(2, (h.view.text as RenderString).spans.filterIsInstance<RenderRing>().size)
+        }
+    }
+
     @Test fun `cached results and probability updates keep the mounted view and skip entrance`() {
         RendererHarness().use { h ->
             h.attach()

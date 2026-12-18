@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.hook
 
 import dev.jev.wechatmood.core.CardDisplaySettings
+import dev.jev.wechatmood.core.EmotionScore
 import dev.jev.wechatmood.core.Mood
 
 /** Fixed card schema; historical headers/decorations stay in cached detail, never in the overlay. */
@@ -21,7 +22,8 @@ object AnalysisCardContent {
         val analysis = original.take(split)
         fun value(prefix: String): String? = analysis.firstOrNull { it.startsWith(prefix) }
             ?.removePrefix(prefix)?.trim()?.takeIf(String::isNotEmpty)
-        val dominant = mood.distribution.maxByOrNull { it.percent }!!
+        val dominant = mood.distribution.maxByOrNull { it.percent }
+            ?: EmotionScore("不明确", 100)
         val tone = if (dominant.label == "不明确") "信息不足，无法判断文字情绪。"
             else "文字可能偏向${dominant.label}，仍需结合语境判断。"
         val legacyConcern = analysis.dropWhile { !it.startsWith("事件：") }.takeWhile { !it.startsWith("建议：") }

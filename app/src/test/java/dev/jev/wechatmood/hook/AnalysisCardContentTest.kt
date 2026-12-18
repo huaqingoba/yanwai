@@ -38,6 +38,17 @@ class AnalysisCardContentTest {
         assertEquals(full.distribution.filter { it.percent > 0 }.map { it.label }.toSet(), content.emotions.map { it.label }.toSet())
     }
 
+    @Test fun `negative layout directives resolve from measured or parent pixel widths`() {
+        assertEquals(876, AnalysisCardText.resolveAvailableWidth(-1, 900, 0, 1000,
+            12, 12, parentPaddingLeft = 20, parentPaddingRight = 20))
+        assertEquals(634, AnalysisCardText.resolveAvailableWidth(-2, 0, 0, 700,
+            12, 12, parentPaddingLeft = 16, parentPaddingRight = 16, marginLeft = 5, marginRight = 5))
+        assertEquals(276, AnalysisCardText.resolveAvailableWidth(-1, 0, 0, 0,
+            12, 12, fallbackWidth = 300))
+        assertEquals(1, AnalysisCardText.resolveAvailableWidth(-2, 0, 0, 0,
+            100, 100, fallbackWidth = 1))
+    }
+
     @Test fun `media fallback annotations remain visible beside the shared emotion row`() {
         val mood = full.copy(detail = "图片未能读取，已改用纯文字分析。\n" + full.detail)
         val lines = AnalysisCardContent.lines(mood, CardDisplaySettings())

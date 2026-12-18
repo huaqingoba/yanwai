@@ -8,43 +8,46 @@ import org.junit.Test
 class MomentsPopupLayoutTest {
     @Test fun `658 by 137 extension gives both actions full weighted cells around the aligned divider`() {
         val children = MomentsGlassBarLayout.measure(658, 137, MOMENTS_ACTION_OPTIONS.size,
-            dividerWidth = 1, dividerHeight = (137 * 0.48f).toInt())
+            dividerWidth = 3, dividerHeight = 65, nativeDividerCenter = 329)
         val actions = children.filter { it.actionIndex != null }
         val divider = children.single { it.actionIndex == null }
 
         assertEquals(listOf(0, 1), actions.map { it.actionIndex })
-        assertEquals(listOf(329, 328), actions.map { it.width })
+        assertEquals(listOf(328, 327), actions.map { it.width })
         assertEquals(137, actions.first().height)
         assertEquals(137, actions.last().height)
-        assertEquals(329, divider.left)
-        assertEquals(330, divider.right)
+        assertEquals(328, divider.left)
+        assertEquals(331, divider.right)
         assertTrue(kotlin.math.abs((divider.left + divider.right) / 2.0 - 329.0) <= 1.0)
         assertTrue(kotlin.math.abs((divider.top + divider.bottom) / 2.0 - 68.5) <= 0.5)
         assertTrue(MomentsGlassBarLayout.fits(658, 137, children))
 
         for (width in listOf(320, 658, 1080)) {
             val measured = MomentsGlassBarLayout.measure(width, 137, MOMENTS_ACTION_OPTIONS.size,
-                dividerWidth = 1, dividerHeight = (137 * 0.48f).toInt())
+                dividerWidth = 3, dividerHeight = 65, nativeDividerCenter = width / 2)
             val cells = measured.filter { it.actionIndex != null }
             assertTrue("width=$width", cells.all { it.width > 0 })
             assertTrue("width=$width", kotlin.math.abs(cells[0].width - cells[1].width) <= 1)
+            val divider = measured.single { it.actionIndex == null }
+            assertTrue("width=$width divider=$divider", kotlin.math.abs(
+                (divider.left + divider.right) / 2.0 - width / 2.0) <= 0.5)
             assertTrue("width=$width", MomentsGlassBarLayout.fits(width, 137, measured))
         }
     }
 
-    @Test fun `popup height includes the native row gap and measured glass row`() {
+    @Test fun `popup height joins the native row directly to the same height extension`() {
         val size = MomentsPopupLayout.measure(
             nativeWidth = 658,
             nativeHeight = 137,
             barHeight = 68,
-            gap = 4,
+            gap = 0,
         )
 
         assertEquals(658, size.width)
         assertEquals(137, size.nativeHeight)
         assertEquals(68, size.barHeight)
-        assertEquals(141, size.barTop)
-        assertEquals(209, size.totalHeight)
+        assertEquals(137, size.barTop)
+        assertEquals(205, size.totalHeight)
     }
 
     @Test fun `wrapped native content and row offsets are included before adding the extension`() {
@@ -52,7 +55,7 @@ class MomentsPopupLayoutTest {
             nativeWidth = 640,
             nativeHeight = 130,
             barHeight = 68,
-            gap = 4,
+            gap = 0,
             nativeLeft = 12,
             nativeTop = 8,
             contentTop = 0,
@@ -63,8 +66,8 @@ class MomentsPopupLayoutTest {
 
         assertEquals(658, size.width)
         assertEquals(12, size.barLeft)
-        assertEquals(154, size.barTop)
-        assertEquals(228, size.totalHeight)
+        assertEquals(150, size.barTop)
+        assertEquals(224, size.totalHeight)
     }
 
     @Test fun `popup position centers around the anchor and clamps to the visible frame`() {
@@ -79,33 +82,33 @@ class MomentsPopupLayoutTest {
         assertEquals(-130, MomentsPopupLayout.windowOffset(10, 100, 140, 100, MomentsPopupLayout.Alignment.END))
     }
 
-    @Test fun `bar stays adjacent when native menu is at top or bottom of resized decor`() {
-        val atTop = MomentsPopupLayout.placeBar(menuTop = 0, menuBottom = 137, hostHeight = 287,
-            barHeight = 137, gap = 13)
+    @Test fun `bar stays seam free when native menu is at top or bottom of resized decor`() {
+        val atTop = MomentsPopupLayout.placeBar(menuTop = 0, menuBottom = 137, hostHeight = 274,
+            barHeight = 137, gap = 0)
         assertEquals(MomentsPopupLayout.Side.BELOW, atTop.side)
-        assertEquals(150, atTop.top)
+        assertEquals(137, atTop.top)
         assertTrue(atTop.fits)
-        assertEquals(atTop.top, 137 + 13)
-        assertEquals(287, atTop.top + 137)
+        assertEquals(atTop.top, 137)
+        assertEquals(274, atTop.top + 137)
 
-        val atBottom = MomentsPopupLayout.placeBar(menuTop = 150, menuBottom = 287, hostHeight = 287,
-            barHeight = 137, gap = 13)
+        val atBottom = MomentsPopupLayout.placeBar(menuTop = 137, menuBottom = 274, hostHeight = 274,
+            barHeight = 137, gap = 0)
         assertEquals(MomentsPopupLayout.Side.ABOVE, atBottom.side)
         assertEquals(0, atBottom.top)
         assertTrue(atBottom.fits)
-        assertEquals(atBottom.top + 137 + 13, 150)
+        assertEquals(atBottom.top + 137, 137)
 
-        val measuredSecondOpen = MomentsPopupLayout.measure(658, 137, 143, 13)
-        assertEquals(293, measuredSecondOpen.totalHeight)
-        val reusedBottom = MomentsPopupLayout.placeBar(156, 293, 293, 143, 13)
+        val measuredSecondOpen = MomentsPopupLayout.measure(658, 137, 143, 0)
+        assertEquals(280, measuredSecondOpen.totalHeight)
+        val reusedBottom = MomentsPopupLayout.placeBar(143, 280, 280, 143, 0)
         assertEquals(MomentsPopupLayout.Side.ABOVE, reusedBottom.side)
         assertEquals(0, reusedBottom.top)
         assertTrue(reusedBottom.fits)
 
         // Reuse and repeated measurement are absolute placements, never accumulated margins.
         repeat(8) {
-            assertEquals(atBottom, MomentsPopupLayout.placeBar(150, 287, 287, 137, 13))
-            assertEquals(reusedBottom, MomentsPopupLayout.placeBar(156, 293, 293, 143, 13))
+            assertEquals(atBottom, MomentsPopupLayout.placeBar(137, 274, 274, 137, 0))
+            assertEquals(reusedBottom, MomentsPopupLayout.placeBar(143, 280, 280, 143, 0))
         }
     }
 

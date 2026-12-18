@@ -1,29 +1,28 @@
 package dev.jev.wechatmood.hook
 
-/** Select a readable frosted tint from the native action ink, not the host app's day/night flag. */
+/** Solid fallback palette for the extension row when the host drawable cannot be inspected. */
 internal object MomentsGlassPalette {
-    /** Neutral blue-gray on dark hosts, matching WeChat's native action popup material. */
     const val DARK_FILL = 0xFF202935.toInt()
     const val LIGHT_FILL = 0xFFF4F6F8.toInt()
-    // Keep enough sampled background visible to read as glass while preserving ink contrast.
-    const val DARK_TINT_ALPHA = .68f
-    const val LIGHT_TINT_ALPHA = .68f
+    const val DARK_INK = 0xFFFFFFFF.toInt()
+    const val LIGHT_INK = 0xFF343A40.toInt()
 
-    fun usesDarkSurface(textColor: Int) = luminance(textColor) >= .45
-    fun fillForText(textColor: Int) = if (usesDarkSurface(textColor)) DARK_FILL else LIGHT_FILL
-    fun tintAlphaForText(textColor: Int) = if (usesDarkSurface(textColor)) DARK_TINT_ALPHA else LIGHT_TINT_ALPHA
+    fun fill(nativeFill: Int?, darkTheme: Boolean): Int = nativeFill
+        ?.takeIf { (it ushr 24) >= 0xF0 }
+        ?: if (darkTheme) DARK_FILL else LIGHT_FILL
+
+    fun ink(nativeInk: Int?, darkTheme: Boolean): Int = nativeInk
+        ?.takeIf { (it ushr 24) >= 0xE0 }
+        ?: if (darkTheme) DARK_INK else LIGHT_INK
+
+    fun divider(nativeDivider: Int?, fill: Int, darkTheme: Boolean): Int = nativeDivider
+        ?.takeIf { (it ushr 24) != 0 }
+        ?: if (darkTheme) 0x66FFFFFF else 0x55767E82
 
     fun contrastRatio(first: Int, second: Int): Double {
         val a = luminance(first)
         val b = luminance(second)
         return (maxOf(a, b) + .05) / (minOf(a, b) + .05)
-    }
-
-    fun composite(foreground: Int, background: Int, alpha: Float): Int {
-        val amount = alpha.coerceIn(0f, 1f)
-        fun channel(shift: Int) = ((((foreground ushr shift) and 255) * amount +
-            ((background ushr shift) and 255) * (1f - amount) + .5f).toInt()).coerceIn(0, 255)
-        return (0xFF shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
     }
 
     private fun luminance(color: Int): Double {
