@@ -1,6 +1,9 @@
 package dev.jev.wechatmood.hook
 
 import dev.jev.wechatmood.core.AnalysisCacheKey
+import dev.jev.wechatmood.core.EmotionDistribution
+import dev.jev.wechatmood.core.EmotionScore
+import dev.jev.wechatmood.core.Mood
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -12,20 +15,42 @@ internal class MomentsAnalysisHistoryStore(
     private val maxEntriesPerPost: Int = MAX_ENTRIES_PER_POST,
     private val maxPosts: Int = MAX_POSTS,
 ) {
-    internal data class Record(val id: String, val result: String, val scope: String, val createdAt: Long)
+    internal data class Record(
+        val id: String,
+        val result: String,
+        val scope: String,
+        val createdAt: Long,
+        /** Normalized for both new records and legacy records without this field. */
+        val distribution: List<EmotionScore> = EmotionDistribution.normalize(),
+    ) {
+        /** Reconstruct the same card model used by the live result renderer. */
+        fun asMood(): Mood {
+            val detail = result.lineSequence().drop(1)
+                .filterNot { it.trimStart().startsWith("情绪：") || it.trimStart().startsWith("已读") ||
+                    it.startsWith("图片未能读取") || it.startsWith("部分配图未能读取") ||
+                    it.startsWith("模型不支持图片") || it.startsWith("图片分析已关闭") }
+                .joinToString("\n").trim()
+                .ifBlank { "意图解析：信息不足，无法判断意图。" }
+            return Mood("LLM 解读", 0.0, 0, "", detail,
+                emotions = distribution.associate { it.label to it.percent / 100.0 })
+        }
+    }
 
     init {
         require(maxEntriesPerPost > 0)
         require(maxPosts > 0)
     }
 
-    @Synchronized fun save(snsId: String, result: String, scope: String, createdAt: Long): Record? {
+    @Synchronized fun save(snsId: String, result: String, scope: String, createdAt: Long,
+        mood: Mood? = null): Record? {
         if (snsId.isBlank() || result.isBlank() || scope.isBlank() || createdAt <= 0) return null
         val root = root()
         val posts = root.optJSONObject(POSTS) ?: JSONObject().also { root.put(POSTS, it) }
         val key = postKey(snsId)
         val entries = posts.optJSONArray(key) ?: JSONArray()
-        val record = Record(UUID.randomUUID().toString(), result, scope, createdAt)
+        val distribution = mood?.distribution?.let(::normalizeDistribution)
+            ?: distributionFromResult(result)
+        val record = Record(UUID.randomUUID().toString(), result, scope, createdAt, distribution)
         val next = JSONArray().put(encode(record))
         for (index in 0 until minOf(entries.length(), maxEntriesPerPost - 1)) {
             entries.optJSONObject(index)?.let(next::put)
@@ -79,15 +104,52 @@ internal class MomentsAnalysisHistoryStore(
 
     private fun emptyRoot() = JSONObject().put(VERSION, 1).put(POSTS, JSONObject())
     private fun postKey(snsId: String) = AnalysisCacheKey.digest("moments-analysis-history", snsId)
-    private fun encode(record: Record) = JSONObject().put("id", record.id).put("result", record.result)
-        .put("scope", record.scope).put("created_at", record.createdAt)
+    private fun encode(record: Record): JSONObject {
+        val distribution = JSONArray()
+        record.distribution.forEach { score ->
+            distribution.put(JSONObject().put("label", score.label).put("percent", score.percent))
+        }
+        return JSONObject().put("id", record.id).put("result", record.result)
+            .put("scope", record.scope).put("created_at", record.createdAt)
+            .put("distribution", distribution)
+    }
 
     private fun decode(value: JSONObject?): Record? = value?.let {
         val id = it.optString("id").takeIf(String::isNotBlank) ?: return@let null
         val result = it.optString("result").takeIf(String::isNotBlank) ?: return@let null
         val scope = it.optString("scope").takeIf(String::isNotBlank) ?: return@let null
         val createdAt = it.optLong("created_at").takeIf { time -> time > 0 } ?: return@let null
-        Record(id, result, scope, createdAt)
+        val distribution = decodeDistribution(it.optJSONArray("distribution"), result)
+        Record(id, result, scope, createdAt, distribution)
+    }
+
+    private fun normalizeDistribution(scores: List<EmotionScore>): List<EmotionScore> =
+        EmotionDistribution.normalize(scores.associate { it.label to it.percent.toDouble() })
+
+    /** Parse the old text-only history format when no explicit distribution was stored. */
+    private fun distributionFromResult(result: String): List<EmotionScore> {
+        val line = result.lineSequence().firstOrNull { it.trimStart().startsWith("情绪：") }
+            ?: return EmotionDistribution.normalize(text = result)
+        val values = line.substringAfter("情绪：", "").split(Regex("[、,，]"))
+            .mapNotNull { item ->
+                Regex("^\\s*(.+?)\\s+(\\d+(?:\\.\\d+)?)\\s*%\\s*$").matchEntire(item)?.let { match ->
+                    match.groupValues[1].trim() to match.groupValues[2].toDoubleOrNull()
+                }
+            }.mapNotNull { (label, value) -> value?.let { label to it } }
+            .toMap()
+        return if (values.isEmpty()) EmotionDistribution.normalize(text = result)
+        else EmotionDistribution.normalize(values)
+    }
+
+    private fun decodeDistribution(value: JSONArray?, result: String): List<EmotionScore> {
+        if (value == null) return distributionFromResult(result)
+        val scores = (0 until value.length()).mapNotNull { index ->
+            val item = value.optJSONObject(index) ?: return@mapNotNull null
+            val label = item.optString("label").takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val percent = item.optInt("percent", -1).takeIf { it >= 0 } ?: return@mapNotNull null
+            EmotionScore(label, percent)
+        }
+        return if (scores.isEmpty()) distributionFromResult(result) else normalizeDistribution(scores)
     }
 
     private fun evictOldPosts(posts: JSONObject) {

@@ -918,6 +918,7 @@ internal class MomentsInlineAnalysisCard(
     private var analysisJob: Job? = null
     private var removed = false
     private var lastMood: Mood? = null
+    private var diagnosticMood: Mood? = null
     private var failureVisible = false
     private var profileBound = false
     var scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT
@@ -932,6 +933,17 @@ internal class MomentsInlineAnalysisCard(
     }
 
     init {
+        result.onContentApplied = { content, spanCount, width ->
+            diagnosticMood?.let { mood ->
+                val summary = mood.distribution.joinToString(",") { "${it.label}:${it.percent}%" }
+                val state = if (content.loading) "loading" else if (expanded) "expanded" else "summary"
+                MoodLog.i("MOMENTS_INLINE_RENDER snsId=$postId state=$state emotionsCount=${content.emotions.size} " +
+                    "distribution=$summary emotionSpanCount=$spanCount availableWidth=$width")
+                if (!content.loading && !mood.intentFailed)
+                    MoodLog.i("MOMENTS_INLINE_RESULT_READY snsId=$postId emotionsCount=${content.emotions.size} " +
+                        "distribution=$summary emotionSpanCount=$spanCount availableWidth=$width")
+            }
+        }
         sourceText?.addTextChangedListener(sourceWatcher)
         val heading = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -954,10 +966,13 @@ internal class MomentsInlineAnalysisCard(
     fun begin(): Long {
         analysisJob?.cancel(); analysisJob = null; generation++
         lastMood = null; failureVisible = false
+        diagnosticMood = Mood("不明确", 0.0, 0, "", "")
         expanded = false
         imageReadStatus = ""
         imageRetryButton.visibility = View.GONE
         updateExpandButton()
+        result.updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
+            ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
         result.render(AnalysisCardText.content(Mood("不明确", 0.0, 0, "", ""),
             ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings(), loading = true), AnalysisCardMotion.Change.ENTER)
         scopePicker.text = scopeLabel()
@@ -983,12 +998,13 @@ internal class MomentsInlineAnalysisCard(
         scopePicker.contentDescription = "分析范围：${scopeLabel()}，点击更改"
         if (!failureVisible) {
             val text = MomentsAnalysisPresentation.shareText(mood, scope.label(target.images.size), imageReadStatus)
-            history.save(postId, text, scope.label(target.images.size), System.currentTimeMillis())
+            history.save(postId, text, scope.label(target.images.size), System.currentTimeMillis(), mood)
             maybeShowFirstCardTip()
         }
         return true
     }
     private fun renderMood(mood: Mood, change: AnalysisCardMotion.Change) {
+        diagnosticMood = mood
         result.updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
             ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
         result.render(MomentsAnalysisPresentation.content(mood,
@@ -999,6 +1015,7 @@ internal class MomentsInlineAnalysisCard(
         imageRetryButton.visibility = if (imageReadStatus.contains("读取失败")) View.VISIBLE else View.GONE
         updateExpandButton()
     }
+
     private fun toggleExpanded() {
         if (lastMood == null || failureVisible) {
             if (failureVisible) requestAnalysis?.invoke()
@@ -1292,8 +1309,27 @@ internal class MomentsInlineAnalysisCard(
     private fun showHistoryRecord(record: MomentsAnalysisHistoryStore.Record) {
         val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
             .format(java.util.Date(record.createdAt))
+        val mood = record.asMood()
+        val imageStatus = record.result.lineSequence().drop(1)
+            .firstOrNull { it.startsWith("已读") || it.contains("图片") }.orEmpty()
+        val display = ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings()
+        val card = FrostedAnalysisView(hostActivity, momentsSurface = true).apply {
+            textSize = 13f
+            setPadding(theme.dp(12), theme.dp(7), theme.dp(12), theme.dp(7))
+            gravity = Gravity.TOP or Gravity.START
+            setLineSpacing(theme.dp(1).toFloat(), 1f)
+            setTextIsSelectable(true)
+            updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
+                ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
+            render(MomentsAnalysisPresentation.content(mood, display, expanded = true, imageStatus),
+                AnalysisCardMotion.Change.DIRECT)
+        }
+        val content = LinearLayout(hostActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(card, LinearLayout.LayoutParams(-1, -2))
+        }
         AppDialog.builder(hostActivity).setTitle("$time · ${record.scope}")
-            .setMessage(record.result).setPositiveButton("关闭", null).show()
+            .setView(content).setPositiveButton("关闭", null).show()
     }
 
     private fun confirmClearPostHistory() {
@@ -1454,7 +1490,7 @@ internal class MomentsInlineAnalysisCard(
                         exchangeLlm = { config, payload -> ReplyHttpClient().request(config, payload) { it } },
                         mediaEnabled = { ModulePrefs.analysisMediaEnabled })
                 }
-                if (updateMood(token, resultMood)) MoodLog.i("MOMENTS_INLINE_RESULT_READY snsId=$postId")
+                updateMood(token, resultMood)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 MoodLog.w("MOMENTS_ANALYSIS_FAILED ${error.javaClass.simpleName}")

@@ -10,6 +10,7 @@ import android.graphics.*
 import android.text.Spanned
 import android.view.Choreographer
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
 import android.widget.TextView
@@ -52,8 +53,10 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     private var targetHeight = 0
     private var loadingHeight = 0
     private var measuredCardWidth = 0
+    private var formattedAvailableWidth = 0
     private var smoothNextMeasure = false
     private var entrancePending = false
+    internal var onContentApplied: ((AnalysisCardMotion.Content, Int, Int) -> Unit)? = null
 
     init { updateTextPalette() }
 
@@ -100,6 +103,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
                 spans.zip(content.emotions).forEach { (span, emotion) -> span.update(emotion) }
                 rendered = content
                 updateDescription(content)
+                onContentApplied?.invoke(content, spans.size, formattedAvailableWidth)
                 invalidate()
                 return
             }
@@ -128,11 +132,47 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     private fun applyContent(content: AnalysisCardMotion.Content, smooth: Boolean) {
         loadingHeight = if (content.loading) maxOf(loadingHeight, displayedHeight) else 0
         smoothNextMeasure = smooth
-        text = AnalysisCardText.format(content, resources.displayMetrics.density,
-            (layoutParams?.width ?: measuredWidth) - paddingLeft - paddingRight, dark)
+        setFormattedContent(content, availableTextWidth())
         rendered = content
         updateDescription(content)
+        onContentApplied?.invoke(content, diagnosticEmotionSpanCount(), formattedAvailableWidth)
     }
+
+    private fun setFormattedContent(content: AnalysisCardMotion.Content, availableWidth: Int) {
+        formattedAvailableWidth = availableWidth.coerceAtLeast(1)
+        text = AnalysisCardText.format(content, resources.displayMetrics.density,
+            formattedAvailableWidth, dark)
+    }
+
+    /**
+     * MATCH_PARENT and WRAP_CONTENT are layout directives, not pixel widths.
+     * Before the first measure the parent column is the only reliable source;
+     * after measure, measuredWidth/width is authoritative. Keep a density
+     * sized fallback so the loading ring is never squeezed to a single pixel.
+     */
+    private fun availableTextWidth(): Int {
+        val parentView = parent as? ViewGroup
+        val parentWidth = parentView?.let { maxOf(it.width, it.measuredWidth) } ?: 0
+        val margins = (layoutParams as? ViewGroup.MarginLayoutParams)
+        return AnalysisCardText.resolveAvailableWidth(
+            layoutWidth = layoutParams?.width,
+            measuredWidth = measuredWidth,
+            viewWidth = width,
+            parentWidth = parentWidth,
+            paddingLeft = paddingLeft,
+            paddingRight = paddingRight,
+            parentPaddingLeft = parentView?.paddingLeft ?: 0,
+            parentPaddingRight = parentView?.paddingRight ?: 0,
+            marginLeft = margins?.leftMargin ?: 0,
+            marginRight = margins?.rightMargin ?: 0,
+            fallbackWidth = (AnalysisCardMotion.WIDTH_DP * resources.displayMetrics.density).toInt().coerceAtLeast(1),
+        )
+    }
+
+    internal fun diagnosticAvailableWidth(): Int = availableTextWidth()
+
+    internal fun diagnosticEmotionSpanCount(): Int =
+        (text as? Spanned)?.getSpans(0, text.length, EmotionRingSpan::class.java)?.size ?: 0
 
     private fun updateDescription(content: AnalysisCardMotion.Content) {
         contentDescription = content.lines.joinToString("\n") { line ->
@@ -162,6 +202,16 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        val actualWidth = availableTextWidth()
+        val current = rendered ?: desired
+        if (current != null && actualWidth != formattedAvailableWidth) {
+            setFormattedContent(current, actualWidth)
+            // The span metrics can change when MATCH_PARENT receives its real
+            // width. Measure once more so height/wrapping follows the mounted
+            // ring geometry instead of the pre-measure fallback.
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            onContentApplied?.invoke(current, diagnosticEmotionSpanCount(), formattedAvailableWidth)
+        }
         val natural = maxOf(measuredHeight, loadingHeight)
         val cardWidth = measuredWidth
         if (displayedHeight == 0 || measuredCardWidth != cardWidth || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) {

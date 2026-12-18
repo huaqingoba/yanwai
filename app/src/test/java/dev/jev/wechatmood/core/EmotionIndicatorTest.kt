@@ -33,4 +33,12 @@ class EmotionIndicatorTest {
         assertEquals(0.83, indicators.single { it.label == "生气" }.probability, 0.0)
         assertEquals("17%", indicators.single { it.label == "不明确" }.percent)
     }
+
+    @Test fun `empty and unnormalized distributions still produce visible normalized rings`() {
+        assertEquals(listOf("不明确"), EmotionIndicator.from(emptyList()).map { it.label })
+        assertEquals(listOf("100%"), EmotionIndicator.from(emptyList()).map { it.percent })
+        val unnormalized = EmotionIndicator.from(listOf(EmotionScore("开心", 8), EmotionScore("平静", 2)))
+        assertEquals(listOf("开心", "平静"), unnormalized.map { it.label })
+        assertEquals(listOf("80%", "20%"), unnormalized.map { it.percent })
+    }
 }

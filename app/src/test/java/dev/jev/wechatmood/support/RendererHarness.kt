@@ -20,7 +20,8 @@ import kotlin.math.roundToInt
  * the settings reader and native span formatting are replaced; render/draw/capture/animation
  * control flow is the application's bytecode. This is not an Android font or GPU emulator.
  */
-class RendererHarness(dark: Boolean = true, fontScale: Float = 1f) : AutoCloseable {
+class RendererHarness(dark: Boolean = true, fontScale: Float = 1f,
+    layoutWidth: Int = 300) : AutoCloseable {
     val context = RenderContext().apply {
         resources.configuration.uiMode = if (dark) 0x20 else 0x10
         resources.configuration.fontScale = fontScale
@@ -32,9 +33,11 @@ class RendererHarness(dark: Boolean = true, fontScale: Float = 1f) : AutoCloseab
 
     init {
         RenderClock.reset()
+        RenderText.widths.clear()
         RenderSettings.current = null
         RenderLog.errors.clear()
         view = type.getConstructor(RenderContext::class.java).newInstance(context) as RenderTextView
+        view.layoutParams = RenderLayoutParams(layoutWidth)
     }
 
     fun show(content: AnalysisCardMotion.Content, cached: Boolean = false): AnalysisCardMotion.Change {
@@ -92,8 +95,11 @@ private class RendererLoader(parent: ClassLoader) : ClassLoader(parent) {
         "android/content/res/Configuration" to RenderConfiguration::class.java,
         "android/util/DisplayMetrics" to RenderMetrics::class.java,
         "android/view/View" to RenderView::class.java,
+        "android/view/ViewParent" to RenderView::class.java,
+        "android/view/ViewGroup" to RenderViewGroup::class.java,
         "android/widget/TextView" to RenderTextView::class.java,
         "android/view/ViewGroup\$LayoutParams" to RenderLayoutParams::class.java,
+        "android/view/ViewGroup\$MarginLayoutParams" to RenderLayoutParams::class.java,
         "android/view/ViewPropertyAnimator" to RenderViewAnimator::class.java,
         "android/view/ViewTreeObserver" to RenderObserver::class.java,
         "android/view/ViewTreeObserver\$OnPreDrawListener" to RenderObserver.Listener::class.java,
@@ -147,7 +153,10 @@ class RenderConfiguration { @JvmField var uiMode = 0x20; @JvmField var fontScale
 class RenderMetrics { @JvmField var density = 1f }
 class RenderResources { val configuration = RenderConfiguration(); val displayMetrics = RenderMetrics() }
 class RenderContext { val resources = RenderResources() }
-class RenderLayoutParams(@JvmField var width: Int = 300)
+class RenderLayoutParams(@JvmField var width: Int = 300) {
+    @JvmField var leftMargin: Int = 0
+    @JvmField var rightMargin: Int = 0
+}
 
 open class RenderView(val context: RenderContext) {
     val resources get() = context.resources
@@ -159,6 +168,8 @@ open class RenderView(val context: RenderContext) {
     var alpha = 1f; var scaleX = 1f; var scaleY = 1f; var translationY = 0f
     var contentDescription: CharSequence = ""
     var layoutParams: RenderLayoutParams? = RenderLayoutParams()
+    var parentView: RenderView? = null
+    val parent: RenderView? get() = parentView
     var paddingLeft = 12; var paddingRight = 12
     var invalidations = 0; var layouts = 0; var attachments = 0
     var root: RenderView? = null
@@ -190,6 +201,8 @@ open class RenderView(val context: RenderContext) {
         onDraw(canvas)
     }
 }
+
+open class RenderViewGroup(context: RenderContext) : RenderView(context)
 
 open class RenderTextView(context: RenderContext) : RenderView(context) {
     var text: CharSequence = ""
@@ -401,9 +414,25 @@ class RenderString(private val value: String, val spans: List<Any>) : RenderSpan
 class RenderRing(var emotion: EmotionIndicator) { fun update(value: EmotionIndicator) { emotion = value } }
 class RenderLabel(var dark: Boolean)
 object RenderText {
+    val widths = mutableListOf<Int>()
+    fun resolveAvailableWidth(layoutWidth: Int?, measuredWidth: Int, viewWidth: Int,
+        parentWidth: Int, paddingLeft: Int, paddingRight: Int,
+        parentPaddingLeft: Int, parentPaddingRight: Int,
+        marginLeft: Int, marginRight: Int, fallbackWidth: Int): Int {
+        val outer = when {
+            measuredWidth > 0 -> measuredWidth
+            viewWidth > 0 -> viewWidth
+            layoutWidth != null && layoutWidth > 0 -> layoutWidth
+            parentWidth > 0 -> parentWidth - parentPaddingLeft - parentPaddingRight - marginLeft - marginRight
+            else -> fallbackWidth
+        }
+        return (outer - paddingLeft - paddingRight).coerceAtLeast(1)
+    }
     fun format(content: AnalysisCardMotion.Content, density: Float, width: Int, dark: Boolean): CharSequence = RenderString(
         content.lines.joinToString("\n") { if (it.emotion) content.emotions.joinToString(" ") { e -> e.label } else it.text },
-        content.emotions.map(::RenderRing) + content.lines.filter { it.label != null }.map { RenderLabel(dark) })
+        content.emotions.map(::RenderRing) + content.lines.filter { it.label != null }.map { RenderLabel(dark) }).also {
+        widths += width
+    }
 }
 object RenderSettings { var current: RuntimeSettings? = null; fun analysisSettings() = current }
 object RenderLog { val errors = mutableListOf<String>(); fun e(message: String, error: Throwable) { errors += message } }

@@ -29,6 +29,9 @@ class LlmEmotionTest {
         })
         assertEquals(1, calls)
         assertEquals(100, mood.distribution.sumOf { it.percent })
+        assertEquals(EmotionDistribution.labels.values.toList(), mood.distribution.map { it.label })
+        assertTrue(mood.distribution.any { it.percent > 0 })
+        assertTrue(mood.distribution.all { it.percent in 0..100 })
         assertFalse(mood.detail.contains("LLM 定性"))
         assertTrue(mood.detail.contains("可能在意："))
     }
