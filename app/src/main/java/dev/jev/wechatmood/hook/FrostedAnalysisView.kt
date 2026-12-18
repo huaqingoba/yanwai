@@ -88,8 +88,10 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     fun render(content: AnalysisCardMotion.Content, change: AnalysisCardMotion.Change) {
         if (change == AnalysisCardMotion.Change.NONE) return
-        snapshotState.render(change)
-        if (snapshotState.needsCapture) backdrop?.request(this)
+        if (!momentsSurface) {
+            snapshotState.render(change)
+            requestBackdropIfNeeded()
+        }
         desired = content
         if (change == AnalysisCardMotion.Change.RINGS && rendered?.lines == content.lines &&
             rendered?.emotions?.map { it.label } == content.emotions.map { it.label }) {
@@ -189,7 +191,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        if (snapshotState.needsCapture) backdrop?.request(this)
+        if (!momentsSurface) requestBackdropIfNeeded()
         if (entrancePending && isAttachedToWindow) {
             entrancePending = false
             animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
@@ -245,21 +247,27 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     /** Explicit reanalysis can take one new snapshot; routine content/scroll refreshes cannot. */
     fun refreshBackdrop() {
+        if (momentsSurface) return
         snapshotState.refresh()
-        if (snapshotState.needsCapture) backdrop?.request(this)
+        requestBackdropIfNeeded()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (momentsSurface) return
         snapshotState.attach()
         val root = rootView
         attachedRoot = root
         backdrop = backdrops.getOrPut(root) { Backdrop(root) }.also { it.users++ }
-        if (snapshotState.needsCapture) backdrop?.request(this)
+        requestBackdropIfNeeded()
     }
 
     override fun onDetachedFromWindow() {
         finishAnimations() // A recycled/detached card cannot return half faded or at an intermediate height.
+        if (momentsSurface) {
+            super.onDetachedFromWindow()
+            return
+        }
         snapshotState.detach()
         val root = attachedRoot
         backdrop?.let {
@@ -270,6 +278,10 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         super.onDetachedFromWindow()
     }
 
+    private fun requestBackdropIfNeeded() {
+        if (snapshotState.needsCapture) backdrop?.request(this)
+    }
+
     override fun draw(canvas: Canvas) {
         if (capturing) return // Exclude all analysis surfaces AND their text from the host snapshot.
         if (surface.readSettings(ModulePrefs.analysisSettings())) updateTextPalette()
@@ -278,7 +290,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         paint.style = Paint.Style.FILL
         paint.alpha = 255 // Reset the translucent stroke alpha left by the previous frame.
         paint.shader = null
-        val image = snapshot?.image?.takeUnless { it.isRecycled }
+        val image = snapshot?.image?.takeUnless { it.isRecycled }?.takeUnless { momentsSurface }
         val crop = image?.let { drawing.crop(it.width, it.height, bounds.width(), bounds.height()) }
         if (AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = crop != null, opacity = surface.opacity)) {
             val transform = requireNotNull(crop)

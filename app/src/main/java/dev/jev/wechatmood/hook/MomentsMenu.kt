@@ -10,6 +10,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.view.Gravity
 import android.view.MenuItem
 import android.view.View
@@ -574,31 +575,40 @@ internal object MomentsMenu {
         like in setOf("赞", "取消", "Like", "Unlike") && comment in setOf("评论", "Comment")
 
     internal fun findOrAttachInlineCard(activity: Activity, target: BoundTarget): MomentsInlineAnalysisCard? {
+        val bodyView = if (target.post.text.isBlank()) null else bodyTextView(target.row, target.post.text)
+        val timeView = timeTextView(target.row)
+        val contentColumn = contentColumn(target.row, bodyView, timeView, target.images)
+        val placement = timeView?.let { time -> verticalPlacement(target.row, contentColumn, time) }
+        val fallback = placement == null
+        val rowParent = target.row as? ViewGroup
+        val parent: ViewGroup? = placement?.first ?: when {
+            contentColumn is LinearLayout && contentColumn.orientation == LinearLayout.VERTICAL -> contentColumn
+            rowParent is LinearLayout && rowParent.orientation == LinearLayout.HORIZONTAL ->
+                contentColumn as? ViewGroup ?: rowParent
+            else -> rowParent
+        }
+        if (parent == null) {
+            MoodLog.w("MOMENTS_INLINE_ATTACH_FAILED snsId=${target.post.snsId} row=${target.row.javaClass.name}")
+            return null
+        }
         findInlineCards(target.row).firstOrNull { it.postId == target.post.snsId }?.let { existing ->
             if (existing.isCurrent()) {
+                existing.alignToContent(parent, contentColumn)
                 MoodLog.i("MOMENTS_INLINE_REUSED snsId=${target.post.snsId}")
                 return existing
             }
             existing.remove("recycled")
         }
-
-        val bodyView = if (target.post.text.isBlank()) null else bodyTextView(target.row, target.post.text)
-        val timeView = timeTextView(target.row)
-        val placement = timeView?.let { time -> verticalPlacement(target.row, time) }
-        val fallback = placement == null
-        val parent = placement?.first ?: target.row as? ViewGroup
-        if (parent == null) {
-            MoodLog.w("MOMENTS_INLINE_ATTACH_FAILED snsId=${target.post.snsId} row=${target.row.javaClass.name}")
-            return null
-        }
         val index = placement?.second ?: parent.childCount
         val state = MomentsInlineAnalysisCard(activity, target, bodyView)
-        val params = inlineLayoutParams(parent, timeView ?: bodyView, fallback, activity)
+        val params = inlineLayoutParams(parent, fallback, activity)
         return runCatching {
             parent.addView(state.root, index.coerceIn(0, parent.childCount), params)
+            state.alignToContent(parent, contentColumn)
             MoodLog.i(
-                "MOMENTS_INLINE_ATTACHED snsId=${target.post.snsId} placement=${if (fallback) "itemBottom" else "afterTime"} " +
-                    "timeFound=${timeView != null} bodyFound=${bodyView != null} parent=${parent.javaClass.name} index=$index",
+                "MOMENTS_INLINE_ATTACHED snsId=${target.post.snsId} placement=${if (fallback) "itemBottom" else "belowTime"} " +
+                    "timeFound=${timeView != null} bodyFound=${bodyView != null} contentColumn=${contentColumn.javaClass.name} " +
+                    "parent=${parent.javaClass.name} index=$index ${state.inlineLayoutDiagnostic()}",
             )
             state
         }.onFailure {
@@ -635,11 +645,13 @@ internal object MomentsMenu {
 
     private fun timeTextView(row: View): TextView? {
         val candidates = mutableListOf<TextView>()
-        val timePattern = Regex("""^(?:(?:\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)(?:[ T]\d{1,2}:\d{2})?|(?:今天|昨天|前天)?\s*\d{1,2}:\d{2}|刚刚|\d+\s*(?:秒|分钟|小时|天)前|星期[一二三四五六日天])$""")
+        val timePattern = Regex("""^(?:(?:\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}日?)(?:[ T]\d{1,2}:\d{2})?|(?:今天|昨天|前天)?\s*\d{1,2}:\d{2}|刚刚|\d+\s*(?:秒|分钟|小时|天)前|星期[一二三四五六日天])(?:\s*[·|丨].*)?$""")
         fun visit(view: View, depth: Int) {
             if (depth > 24 || candidates.size > 1000 || !view.isShown) return
             val text = (view as? TextView)?.text?.toString()?.trim().orEmpty()
-            if (text.isNotBlank() && timePattern.matches(text)) (view as? TextView)?.let(candidates::add)
+            val description = view.contentDescription?.toString()?.trim().orEmpty()
+            if ((text.isNotBlank() && timePattern.matches(text)) ||
+                (description.isNotBlank() && timePattern.matches(description))) (view as? TextView)?.let(candidates::add)
             if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index), depth + 1)
         }
         visit(row, 0)
@@ -649,38 +661,69 @@ internal object MomentsMenu {
         }
     }
 
-    private fun verticalPlacement(row: View, body: TextView): Pair<ViewGroup, Int>? {
-        var child: View = body
-        var parent = child.parent as? ViewGroup ?: return null
-        while (true) {
-            if (parent is LinearLayout && parent.orientation == LinearLayout.VERTICAL) {
-                val index = parent.indexOfChild(child)
-                if (index >= 0) return parent to (index + 1)
-            }
-            if (parent === row) return null
-            child = parent
-            parent = child.parent as? ViewGroup ?: return null
+    private fun contentColumn(row: View, body: TextView?, time: TextView?, images: List<View>): View {
+        val references = listOfNotNull(body, time, images.firstOrNull()).distinct()
+        val reference = references.firstOrNull() ?: row
+        val ancestors = mutableListOf<ViewGroup>()
+        var parent = reference.parent as? ViewGroup
+        while (parent != null) {
+            ancestors += parent
+            if (parent === row) break
+            parent = parent.parent as? ViewGroup
         }
+        fun contains(group: ViewGroup, child: View): Boolean {
+            var current: View? = child
+            while (current != null) {
+                if (current === group) return true
+                current = current.parent as? View
+            }
+            return false
+        }
+        return ancestors.asSequence().filter { it !== row }
+            .firstOrNull { group ->
+                group is LinearLayout && group.orientation == LinearLayout.VERTICAL &&
+                    references.all { contains(group, it) }
+            }
+            ?: ancestors.asSequence().filter { it !== row }
+                .firstOrNull { group -> references.size > 1 && references.all { contains(group, it) } }
+            ?: ancestors.firstOrNull { it !== row && it is LinearLayout && it.orientation == LinearLayout.VERTICAL }
+            ?: (row as? ViewGroup)
+            ?: (ancestors.firstOrNull() ?: reference)
     }
 
-    private fun inlineLayoutParams(parent: ViewGroup, body: TextView?, fallback: Boolean, activity: Activity): ViewGroup.LayoutParams {
+    private fun verticalPlacement(row: View, column: View, time: TextView): Pair<ViewGroup, Int>? {
+        val parent = column as? LinearLayout ?: return null
+        if (parent.orientation != LinearLayout.VERTICAL || !isDescendant(parent, time)) return null
+        var branch: View = time
+        while (branch.parent !== parent) branch = branch.parent as? View ?: return null
+        val index = parent.indexOfChild(branch)
+        return if (index >= 0) parent to (index + 1) else null
+    }
+
+    internal fun isDescendant(parent: ViewGroup, view: View): Boolean {
+        var current: View? = view
+        while (current != null) {
+            if (current === parent) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    private fun inlineLayoutParams(parent: ViewGroup, fallback: Boolean, activity: Activity): ViewGroup.LayoutParams {
         val density = activity.resources.displayMetrics.density
         val top = (8 * density).toInt()
         val bottom = (2 * density).toInt()
-        val sourceMargins = body?.layoutParams as? ViewGroup.MarginLayoutParams
-        val left = sourceMargins?.leftMargin ?: 0
-        val right = sourceMargins?.rightMargin ?: 0
         return when (parent) {
             is LinearLayout -> LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                if (sourceMargins != null) setMargins(left, top, right, bottom) else setMargins(0, top, 0, bottom)
+                setMargins(0, top, 0, bottom)
                 weight = 0f
             }
             is FrameLayout -> FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 gravity = if (fallback) Gravity.BOTTOM else Gravity.TOP
-                setMargins(left, top, right, bottom)
+                setMargins(0, top, 0, bottom)
             }
             else -> ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(left, top, right, bottom)
+                setMargins(0, top, 0, bottom)
             }
         }
     }
@@ -863,6 +906,13 @@ internal class MomentsInlineAnalysisCard(
         setAutoSizeTextTypeUniformWithConfiguration(10, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
     }
     private val sourceParent = sourceText?.parent
+    private var alignmentParent: ViewGroup? = null
+    private var alignmentColumn: View? = null
+    private var alignmentPosted = false
+    private var lastAlignmentLog: String? = null
+    private val alignmentListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        scheduleInlineAlignment()
+    }
     private val analysisScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var generation = 0L
     private var analysisJob: Job? = null
@@ -1152,6 +1202,7 @@ internal class MomentsInlineAnalysisCard(
         if (removed) return
         removed = true; generation++; analysisJob?.cancel(); analysisJob = null; analysisScope.cancel()
         sourceText?.removeTextChangedListener(sourceWatcher); root.tag = null
+        removeInlineAlignmentListeners()
         (root.parent as? ViewGroup)?.removeView(root)
         MoodLog.i("MOMENTS_INLINE_REMOVED snsId=$postId reason=$reason")
     }
@@ -1261,6 +1312,81 @@ internal class MomentsInlineAnalysisCard(
             }.show()
     }
 
+    fun alignToContent(parent: ViewGroup, column: View) {
+        if (alignmentParent !== parent || alignmentColumn !== column) {
+            removeInlineAlignmentListeners()
+            alignmentParent = parent
+            alignmentColumn = column
+            listOfNotNull(parent, column, root).distinct().forEach {
+                it.addOnLayoutChangeListener(alignmentListener)
+            }
+        }
+        scheduleInlineAlignment()
+    }
+
+    private fun removeInlineAlignmentListeners() {
+        listOfNotNull(alignmentParent, alignmentColumn, root).distinct().forEach {
+            it.removeOnLayoutChangeListener(alignmentListener)
+        }
+    }
+
+    private fun scheduleInlineAlignment() {
+        val parent = alignmentParent ?: return
+        if (alignmentPosted || removed) return
+        alignmentPosted = true
+        parent.post {
+            alignmentPosted = false
+            calibrateInlineAlignment()
+        }
+    }
+
+    private fun inlineGeometry(): Pair<Rect, MomentsInlineCardLayout.Alignment>? {
+        val parent = alignmentParent ?: return null
+        val column = alignmentColumn ?: return null
+        if (parent.width <= 0 || column.width <= 0 || !MomentsMenu.isDescendant(parent, column)) return null
+        val bounds = Rect(0, 0, column.width, column.height)
+        if (column !== parent) runCatching { parent.offsetDescendantRectToMyCoords(column, bounds) }
+            .onFailure { return null }
+        val contentLeft = bounds.left + column.paddingLeft
+        val contentRight = bounds.right - column.paddingRight
+        val alignment = MomentsInlineCardLayout.align(parent.width, parent.paddingLeft, parent.paddingRight,
+            contentLeft, contentRight)
+        return bounds to alignment
+    }
+
+    private fun calibrateInlineAlignment() {
+        val parent = alignmentParent ?: return
+        if (removed || root.parent !== parent) return
+        val geometry = inlineGeometry() ?: return // A parent or column layout change will retry.
+        val alignment = geometry.second
+        val params = root.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        if (params.leftMargin != alignment.leftMargin || params.rightMargin != alignment.rightMargin) {
+            params.leftMargin = alignment.leftMargin
+            params.rightMargin = alignment.rightMargin
+            root.layoutParams = params
+            root.requestLayout()
+            parent.requestLayout()
+        }
+        val diagnostic = inlineLayoutDiagnostic()
+        if (diagnostic != lastAlignmentLog) {
+            lastAlignmentLog = diagnostic
+            MoodLog.i("MOMENTS_INLINE_ALIGNED snsId=$postId $diagnostic")
+        }
+    }
+
+    fun inlineLayoutDiagnostic(): String {
+        val parent = alignmentParent
+        val column = alignmentColumn
+        val geometry = inlineGeometry()
+        val contentLeft = geometry?.first?.let { it.left + (column?.paddingLeft ?: 0) } ?: -1
+        val contentRight = geometry?.first?.let { it.right - (column?.paddingRight ?: 0) } ?: -1
+        val expectedWidth = geometry?.second?.width ?: -1
+        val params = root.layoutParams as? ViewGroup.MarginLayoutParams
+        return "parentWidth=${parent?.width ?: 0} contentLeft=$contentLeft contentRight=$contentRight " +
+            "cardLeftMargin=${params?.leftMargin ?: -1} cardRightMargin=${params?.rightMargin ?: -1} " +
+            "cardWidth=${root.width.takeIf { it > 0 } ?: expectedWidth} widthReady=${geometry != null}"
+    }
+
     fun analyze(activity: Activity) {
         if (removed || !isCurrent()) return
         val token = begin()
@@ -1358,6 +1484,12 @@ internal class MomentsActionCard(
     } else findExtensionHost(menuRoot, popupRoot)
     private val extensionHost = popupDecor
     private var extensionRow: MomentsGlassBar? = null
+    private var currentNativeStyle: MomentsNativeMenuStyle? = null
+    private var originalMenuBackground: Drawable? = menuRoot.background
+    private var installedMenuBackground: Drawable? = null
+    private var installedMenuStyle: Pair<Int, Float>? = null
+    private var originalMenuPadding = intArrayOf(menuRoot.paddingStart, menuRoot.paddingTop,
+        menuRoot.paddingEnd, menuRoot.paddingBottom)
     private var replyJob: Job? = null
     private var dismissed = false
     private var identity = ReplyIdentitySetting()
@@ -1383,55 +1515,91 @@ internal class MomentsActionCard(
     fun show() {
         dismissed = false
         val commentCell = menuRoot.findViewById<View>(0x7f0a02f8)
+        val likeLabel = menuRoot.findViewById<TextView>(0x7f0a031f)
         val commentLabel = menuRoot.findViewById<TextView>(0x7f0a02f9)
         val dividerTemplate = menuRoot.findViewById<View>(0x7f0a1a47)
+        val style = MomentsNativeMenuStyle.read(menuRoot, likeLabel, commentLabel, dividerTemplate,
+            dark, density)
+        applyNativeMenuBackground(style)
+        currentNativeStyle = style
         val height = commentCell?.height?.takeIf { it > 0 }
             ?: commentCell?.layoutParams?.height?.takeIf { it > 0 } ?: dp(42)
-        val textColor = commentLabel?.currentTextColor ?: if (dark) Color.WHITE else 0xFF343A40.toInt()
+        val dividerWidth = style.dividerWidth.coerceAtLeast(1)
+        val dividerHeight = style.dividerHeight.takeIf { it > 0 }
+            ?: (height * 0.48f).toInt().coerceAtLeast(dp(12))
         extensionRow?.let { existing ->
             if (existing.parent === extensionHost) {
-                existing.setNativeTextColor(textColor)
+                existing.setNativeStyle(style)
+                if (menuRoot.width > 0) existing.alignActionGeometry(menuRoot.width, dividerWidth,
+                    nativeDividerCenter(menuRoot.width), dividerHeight)
                 existing.ensureVisible(height)
                 positionExtension()
                 return
             }
         }
-        val bar = MomentsGlassBar(activity, activity.window.decorView, textColor, ::popupGeometryState).apply {
+        val bar = MomentsGlassBar(activity, style, ::popupGeometryState).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
             setPadding(0, 0, 0, 0)
+            elevation = menuRoot.elevation
         }
-        val dividerWidth = dividerTemplate?.layoutParams?.width?.takeIf { it > 0 } ?: dp(1)
+        val actionWidths = if (menuRoot.width > 0) {
+            MomentsGlassBarLayout.actionWidths(menuRoot.width, dividerWidth, nativeDividerCenter(menuRoot.width))
+        } else listOf(1, 1)
+        bar.weightSum = actionWidths.sum().toFloat()
         MOMENTS_ACTION_OPTIONS.forEachIndexed { index, option ->
             if (index > 0) {
                 bar.addView(View(activity).apply {
-                    background = ColorDrawable(if (dark) 0x66FFFFFF else 0x55767E82)
+                    tag = "moments-native-divider"
+                    background = ColorDrawable(style.dividerColor)
                     isClickable = false
                     isFocusable = false
-                }, LinearLayout.LayoutParams(dividerWidth.coerceAtLeast(dp(1)),
-                    (height * 0.48f).toInt().coerceAtLeast(dp(12))))
+                }, LinearLayout.LayoutParams(dividerWidth, dividerHeight))
             }
-            val button = TextView(activity).apply {
-                text = option.label
-                textSize = 13f
+            val textStyle = if (index == 0) style.likeText else style.commentText
+            val button = LinearLayout(activity).apply {
+                tag = index
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
-                includeFontPadding = false
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setHorizontallyScrolling(false)
-                setAutoSizeTextTypeUniformWithConfiguration(9, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-                setTextColor(textColor)
-                minWidth = dp(44)
-                setPadding(dp(3), 0, dp(3), 0)
-                background = android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(if (dark) 0x33FFFFFF else 0x22000000),
-                    ColorDrawable(Color.TRANSPARENT), ReplyTheme(activity).shape(Color.WHITE, 10))
+                isBaselineAligned = false
                 isClickable = true
                 isFocusable = true
+                contentDescription = option.label
+                val ripple = if (MomentsGlassPalette.contrastRatio(textStyle.color, style.fillColor) > 5.0) {
+                    if ((textStyle.color and 0x00FFFFFF) > 0x007F7F7F) 0x33FFFFFF else 0x22000000
+                } else 0x33000000
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(ripple), ColorDrawable(Color.TRANSPARENT),
+                    ReplyTheme(activity).shape(Color.WHITE, 8))
                 setOnClickListener { dispatch(option.action) }
+                val icon = ImageView(activity).apply {
+                    tag = "moments-native-icon"
+                    setImageDrawable(MomentsActionIconDrawable(density, option.action, textStyle.color))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                addView(icon, LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(4) })
+                val label = TextView(activity).apply {
+                    tag = "moments-native-label"
+                    text = option.label
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    maxLines = 1
+                    setTextColor(textStyle.color)
+                    typeface = textStyle.typeface
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textStyle.sizePx)
+                    setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE)
+                    setPadding(0, 0, 0, 0)
+                }
+                val availableLabelWidth = (actionWidths[index] - dp(16) - dp(4) - dp(2)).coerceAtLeast(1)
+                val nativeTextWidth = label.paint.measureText(option.label)
+                if (nativeTextWidth > availableLabelWidth) {
+                    label.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+                        textStyle.sizePx * availableLabelWidth / nativeTextWidth)
+                }
+                addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, -1))
             }
-            bar.addView(button, LinearLayout.LayoutParams(0, height, 1f))
+            bar.addView(button, LinearLayout.LayoutParams(0, height, actionWidths[index].toFloat()))
         }
         bar.tag = MOMENTS_ACTION_OPTIONS.map { it.label }
         extensionRow = bar
@@ -1444,6 +1612,44 @@ internal class MomentsActionCard(
         attachExtension(bar)
         positionExtension()
         bar.animateEntrance(height)
+        MoodLog.i("MOMENTS_NATIVE_MENU_STYLE fill=${Integer.toHexString(style.fillColor)} fillSource=${style.fillSource} " +
+            "ink=${Integer.toHexString(style.likeText.color)},${Integer.toHexString(style.commentText.color)} " +
+            "textSizePx=${style.likeText.sizePx},${style.commentText.sizePx} " +
+            "typeface=${style.likeText.typeface?.style},${style.commentText.typeface?.style} " +
+            "radiusPx=${style.cornerRadiusPx} radiusSource=${style.radiusSource} " +
+            "divider=${Integer.toHexString(style.dividerColor)} dividerSource=${style.dividerSource} " +
+            "dividerSize=${style.dividerWidth}x${dividerHeight} rowGap=${MomentsGlassBarLayout.ROW_GAP_DP}dp " +
+            "children=${bar.presentationState()}")
+    }
+
+    private fun applyNativeMenuBackground(style: MomentsNativeMenuStyle) {
+        if (installedMenuBackground == null || menuRoot.background !== installedMenuBackground) {
+            originalMenuBackground = menuRoot.background
+            originalMenuPadding = intArrayOf(menuRoot.paddingStart, menuRoot.paddingTop,
+                menuRoot.paddingEnd, menuRoot.paddingBottom)
+            installedMenuBackground = null
+            installedMenuStyle = null
+        }
+        val signature = style.fillColor to style.cornerRadiusPx
+        if (installedMenuBackground != null && menuRoot.background === installedMenuBackground &&
+            installedMenuStyle == signature) return
+        val replacement = style.joinedBackground(top = true)
+        menuRoot.background = replacement
+        menuRoot.setPaddingRelative(originalMenuPadding[0], originalMenuPadding[1],
+            originalMenuPadding[2], originalMenuPadding[3])
+        installedMenuBackground = replacement
+        installedMenuStyle = signature
+    }
+
+    private fun restoreNativeMenuBackground() {
+        val installed = installedMenuBackground ?: return
+        if (menuRoot.background === installed) {
+            menuRoot.background = originalMenuBackground
+            menuRoot.setPaddingRelative(originalMenuPadding[0], originalMenuPadding[1],
+                originalMenuPadding[2], originalMenuPadding[3])
+        }
+        installedMenuBackground = null
+        installedMenuStyle = null
     }
 
     fun dismiss() {
@@ -1455,6 +1661,8 @@ internal class MomentsActionCard(
         extensionHost.removeOnLayoutChangeListener(geometryListener)
         extensionRow?.let { (it.parent as? ViewGroup)?.removeView(it) }
         extensionRow = null
+        restoreNativeMenuBackground()
+        currentNativeStyle = null
         if (replyJob?.isActive != true) scope.cancel()
         MomentsMenu.onDismiss(menuRoot, this)
     }
@@ -1516,6 +1724,13 @@ internal class MomentsActionCard(
         val menuBounds = menuBoundsInPopup()
         val visibleRect = Rect()
         val visible = bar?.getGlobalVisibleRect(visibleRect) == true && !visibleRect.isEmpty
+        val barTop = bar?.top ?: -1
+        val barBottom = bar?.bottom ?: -1
+        val gap = when {
+            barTop >= menuBounds.bottom -> barTop - menuBounds.bottom
+            barBottom <= menuBounds.top -> menuBounds.top - barBottom
+            else -> -1
+        }
         val menuPath = generateSequence(menuRoot as View) { it.parent as? View }
             .takeWhile { it !== popupDecor }
             .joinToString(">") { view ->
@@ -1525,7 +1740,8 @@ internal class MomentsActionCard(
                     "h=${params?.height},gravity=$gravity]"
             }
         return "menuTop=${menuBounds.top} menuBottom=${menuBounds.bottom} nativeDividerCenter=${nativeDividerCenter(menuRoot.width)} " +
-            "barTop=${bar?.top ?: -1} barBottom=${bar?.bottom ?: -1} hostHeight=${popupDecor.height} " +
+            "barTop=$barTop barBottom=$barBottom gap=$gap rowGap=${MomentsGlassBarLayout.ROW_GAP_DP}dp " +
+            "contiguous=${gap == 0} hostHeight=${popupDecor.height} " +
             "visibleRect=$visible:${visibleRect.toShortString()} menuPath=$menuPath"
     }
 
@@ -1548,6 +1764,13 @@ internal class MomentsActionCard(
     private fun positionExtension() {
         val bar = extensionRow ?: return
         if (bar.parent !== extensionHost || menuRoot.width <= 0 || menuRoot.height <= 0) return
+        currentNativeStyle?.let { style ->
+            val rowHeight = bar.layoutParams?.height?.takeIf { it > 0 } ?: bar.measuredHeight
+            val dividerHeight = style.dividerHeight.takeIf { it > 0 }
+                ?: (rowHeight * 0.48f).toInt().coerceAtLeast(dp(12))
+            bar.alignActionGeometry(menuRoot.width, style.dividerWidth.coerceAtLeast(1),
+                nativeDividerCenter(menuRoot.width), dividerHeight)
+        }
         val branch = branchWithinHost(menuRoot, extensionHost)
         val menuBounds = if (extensionHost === popupDecor) menuBoundsInPopup() else Rect(0, 0, menuRoot.width, menuRoot.height).also {
             if (menuRoot !== extensionHost) extensionHost.offsetDescendantRectToMyCoords(menuRoot, it)
