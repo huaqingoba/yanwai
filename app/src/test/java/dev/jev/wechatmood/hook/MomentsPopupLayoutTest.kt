@@ -122,4 +122,36 @@ class MomentsPopupLayoutTest {
             sameWindow = false))
         assertFalse(MomentsPopupLayout.containsBar(287, 150, 288, visibleRectNonEmpty = true))
     }
+
+    @Test fun `fresh popup expansions cover first open dismiss reopen and cross-post reuse`() {
+        val expansion = MomentsPopupExpansion()
+        val firstOpen = expansion.begin(274)
+        assertTrue(expansion.needsRetry(firstOpen, attempt = 0, hostHeight = 137, barVisible = false))
+        assertTrue(expansion.needsRetry(firstOpen, attempt = 5, hostHeight = 137, barVisible = false))
+        assertFalse(expansion.needsRetry(firstOpen, attempt = 6, hostHeight = 274, barVisible = true))
+
+        val reopened = expansion.begin(274)
+        assertFalse(expansion.isCurrent(firstOpen))
+        assertTrue(expansion.isCurrent(reopened))
+        assertTrue(expansion.needsRetry(reopened, attempt = 0, hostHeight = 137, barVisible = false))
+        val differentPost = expansion.begin(286)
+        assertFalse(expansion.isCurrent(reopened))
+        assertTrue(expansion.needsRetry(differentPost, attempt = 1, hostHeight = 137, barVisible = true))
+        assertFalse(expansion.needsRetry(differentPost, attempt = MomentsPopupExpansion.MAX_RETRY_FRAMES,
+            hostHeight = 137, barVisible = false))
+    }
+
+    @Test fun `narrow action cells keep an icon and four visible label characters`() {
+        for (width in listOf(658, 320)) {
+            val cells = MomentsGlassBarLayout.measure(width, 137, actionCount = 2, dividerWidth = 2,
+                nativeDividerCenter = 0).filter { it.actionIndex != null }
+            cells.forEach { cell ->
+                val content = MomentsGlassBarLayout.actionContent(cell.width, 137, 4, density = 1f)
+                assertTrue(content.iconWidth > 0)
+                assertTrue(content.iconHeight > 0)
+                assertTrue(content.labelWidth > 0)
+                assertTrue(content.textSizePx * 4 <= content.labelWidth + .01f)
+            }
+        }
+    }
 }
