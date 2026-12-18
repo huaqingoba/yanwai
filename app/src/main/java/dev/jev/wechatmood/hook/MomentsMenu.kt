@@ -56,6 +56,7 @@ internal object MomentsMenu {
     private const val TARGET_EXTRA = "dev.jev.wechatmood.moments.target"
     private const val CLOSE_EXTRA = "dev.jev.wechatmood.moments.close"
     internal const val DETAIL_CLICK_CLASS_NAME = "com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\$64"
+    internal const val DETAIL_MENU_FIELD_NAME = "t"
     private const val DETAIL_ANCHOR_ID = 0x7f0a0348
     private const val DETAIL_OVERLAY_TAG = "dev.jev.wechatmood.moments.detail.overlay"
     private const val MENU_ROOT_ID = 0x7f0a02e9
@@ -68,6 +69,7 @@ internal object MomentsMenu {
     internal const val WINDOW_MANAGER_GLOBAL_VIEWS_FIELD = "mViews"
     internal val IMPROVE_POPUP_CLASS_CANDIDATES = listOf(IMPROVE_UTIL_CLASS, IMPROVE_OBFUSCATED_UTIL_CLASS)
     internal val IMPROVE_PANEL_RESOLUTION_SOURCES = listOf("utilityField", "windowManagerGlobal")
+    internal val DETAIL_PANEL_RESOLUTION_SOURCES = listOf("activityField", "activityViewTree", "windowManagerGlobal")
     internal val IMPROVE_PANEL_MARKER_IDS = listOf(MENU_ROOT_ID, LIKE_LABEL_ID, COMMENT_LABEL_ID)
 
     private enum class ImprovePanelSource(val logName: String) {
@@ -88,6 +90,11 @@ internal object MomentsMenu {
 
     private data class WindowManagerPanelLookup(
         val root: ViewGroup?,
+        val failure: String,
+    )
+
+    private data class WindowManagerViewsLookup(
+        val roots: List<View>,
         val failure: String,
     )
 
@@ -250,7 +257,7 @@ internal object MomentsMenu {
                                 lookupImprovePanel(anchor).panel
                             } else null
                             val currentDetailMenu = if (point.kind == HookKind.DETAIL) {
-                                detailMenuRoot(activity)
+                                detailMenuRoot(activity, anchor)
                             } else null
                             val isShowing = runCatching {
                                 currentPopup?.isShowing == true || currentPanel?.root?.isShown == true ||
@@ -339,7 +346,7 @@ internal object MomentsMenu {
                                 )
                             }
                             val detailMenu = if (point.kind == HookKind.DETAIL) {
-                                detailMenuRoot(bound.activity)?.takeIf(::hasNativeActions)
+                                detailMenuRoot(bound.activity, bound.anchor)?.takeIf(::hasNativeActions)
                             } else null
                             var content = when (point.kind) {
                                 HookKind.IMPROVE -> panel?.root
@@ -376,7 +383,7 @@ internal object MomentsMenu {
                                     }
                                     return
                                 }
-                                existing.dismiss()
+                                existing.dismissImmediately()
                                 if (point.kind == HookKind.DETAIL) {
                                     content = runCatching { attachDetailOverlay(menu).wrapper }.getOrElse {
                                         MoodLog.w("MOMENTS_DETAIL_OVERLAY_REATTACH_FAILED ${it.javaClass.simpleName}")
@@ -398,7 +405,7 @@ internal object MomentsMenu {
                             )
                             attached[menu] = card
                             runCatching { card.show() }.onFailure {
-                                card.dismiss()
+                                card.dismissImmediately()
                                 MoodLog.e("MOMENTS_CARD_FAILED kind=${point.kind} 原生赞/评论背板扩展失败，原生选项未拦截", it)
                                 return
                             }
@@ -446,9 +453,12 @@ internal object MomentsMenu {
             if (kind == HookKind.DETAIL) MoodLog.i("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL restored=false cardMissing=true")
             return
         }
-        card.dismiss()
-        MoodLog.i("MOMENTS_DISMISS_CLEANUP_DONE kind=$kind snsId=${card.postId} nativeActionsPreserved=true")
-        if (kind == HookKind.DETAIL) MoodLog.i("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL snsId=${card.postId} restored=true")
+        if (card.dismissAfterNativeClose()) {
+            MoodLog.i("MOMENTS_DISMISS_CLEANUP_DONE kind=$kind snsId=${card.postId} nativeActionsPreserved=true")
+        } else {
+            MoodLog.i("MOMENTS_DISMISS_CLEANUP_DEFERRED kind=$kind snsId=${card.postId} " +
+                "nativeStyleHeldUntilHidden=true popupResolved=${popup != null}")
+        }
     }
 
     private fun attachDetailOverlay(menu: LinearLayout): DetailOverlay {
@@ -504,6 +514,11 @@ internal object MomentsMenu {
         is FrameLayout -> FrameLayout.LayoutParams(params)
         is android.widget.RelativeLayout -> android.widget.RelativeLayout.LayoutParams(params)
         is LinearLayout -> LinearLayout.LayoutParams(params)
+        is android.widget.AbsoluteLayout -> {
+            val absolute = params as? android.widget.AbsoluteLayout.LayoutParams
+                ?: error("AbsoluteLayout child has no AbsoluteLayout.LayoutParams")
+            android.widget.AbsoluteLayout.LayoutParams(params.width, params.height, absolute.x, absolute.y)
+        }
         else -> ViewGroup.MarginLayoutParams(params)
     }
 
@@ -528,17 +543,92 @@ internal object MomentsMenu {
             ?: runCatching { activity.findViewById<View>(DETAIL_ANCHOR_ID) }.getOrNull()
             ?: clicked
 
-    private fun detailMenuRoot(activity: Activity): LinearLayout? = runCatching {
-        val found = activity.findViewById<View>(MENU_ROOT_ID) ?: return@runCatching null
-        if (found is LinearLayout) found
-        else (found as? ViewGroup)?.let { parent ->
-            (0 until parent.childCount).asSequence().mapNotNull { parent.getChildAt(it) as? LinearLayout }
-                .firstOrNull(::hasNativeActions)
+    private data class DetailMenuCandidate(
+        val menu: LinearLayout,
+        val owner: View,
+        val source: String,
+        val order: Int,
+    )
+
+    private fun detailMenuRoot(activity: Activity, anchor: View? = null): LinearLayout? {
+        val candidates = mutableListOf<DetailMenuCandidate>()
+        val seen = Collections.newSetFromMap(java.util.IdentityHashMap<LinearLayout, Boolean>())
+        val activityField = runCatching {
+            fields(activity.javaClass).firstOrNull { field ->
+                field.name == DETAIL_MENU_FIELD_NAME && View::class.java.isAssignableFrom(field.type)
+            }?.get(activity) as? View
+        }.getOrNull()
+        activityField?.let { owner ->
+            val menu = when (owner) {
+                is LinearLayout -> owner.takeIf(::hasNativeActions)
+                is ViewGroup -> nativeMenuRoot(owner)
+                else -> null
+            }
+            if (menu != null && seen.add(menu))
+                candidates += DetailMenuCandidate(menu, owner, "activityField:$DETAIL_MENU_FIELD_NAME", 1)
         }
-    }.getOrNull()
+        val activityMarker = runCatching { activity.findViewById<View>(MENU_ROOT_ID) }.getOrNull()
+        activityMarker?.let { marker ->
+            val menu = when (marker) {
+                is LinearLayout -> marker.takeIf(::hasNativeActions)
+                is ViewGroup -> nativeMenuRoot(marker)
+                else -> null
+            }
+            if (menu != null && seen.add(menu))
+                candidates += DetailMenuCandidate(menu, activity.window.decorView, "activityViewTree", 0)
+        }
+
+        val windowViews = windowManagerViewRoots()
+        windowViews.roots.forEachIndexed { index, view ->
+            val root = view as? ViewGroup ?: return@forEachIndexed
+            val menu = runCatching { nativeMenuRoot(root) }.getOrNull() ?: return@forEachIndexed
+            if (seen.add(menu)) candidates += DetailMenuCandidate(
+                menu, root, "windowManagerGlobal", windowViews.roots.size - index,
+            )
+        }
+
+        fun candidateActivity(candidate: DetailMenuCandidate): Activity? =
+            candidate.menu.context.activityOrNull() ?: candidate.owner.context.activityOrNull()
+        fun distance(candidate: DetailMenuCandidate): Long {
+            if (anchor == null) return Long.MAX_VALUE
+            val anchorLocation = IntArray(2)
+            val menuLocation = IntArray(2)
+            if (!runCatching { anchor.getLocationOnScreen(anchorLocation); candidate.menu.getLocationOnScreen(menuLocation) }
+                    .isSuccess) return Long.MAX_VALUE
+            val dx = anchorLocation[0] + anchor.width / 2 - menuLocation[0] - candidate.menu.width / 2
+            val dy = anchorLocation[1] + anchor.height / 2 - menuLocation[1] - candidate.menu.height / 2
+            return kotlin.math.abs(dx.toLong()) + kotlin.math.abs(dy.toLong())
+        }
+        val selected = candidates.sortedWith(
+            compareByDescending<DetailMenuCandidate> { candidateActivity(it) === activity }
+                .thenBy { distance(it) }
+                .thenByDescending { it.menu.isShown }
+                .thenByDescending { it.menu.isAttachedToWindow }
+                .thenByDescending { it.order },
+        ).firstOrNull()
+
+        if (selected == null) {
+            MoodLog.w("MOMENTS_DETAIL_ROOT_UNRESOLVED kind=DETAIL " +
+                "sources=${DETAIL_PANEL_RESOLUTION_SOURCES.joinToString(",")} " +
+                "activityField=${activityField?.javaClass?.name ?: "none"} " +
+                "activityMarker=${activityMarker?.javaClass?.name ?: "none"} " +
+                "windowRoots=${windowViews.roots.size} reason=${windowViews.failure.ifBlank { "nativeMarkersMissing" }}")
+            return null
+        }
+        val details = candidates.joinToString(";") { candidate ->
+            "${candidate.source}:${candidate.menu.javaClass.simpleName}[shown=${candidate.menu.isShown}," +
+                "attached=${candidate.menu.isAttachedToWindow},distance=${distance(candidate)}]@" +
+                "${candidate.owner.javaClass.simpleName}"
+        }
+        MoodLog.i("MOMENTS_DETAIL_ROOT_RESOLVED kind=DETAIL source=${selected.source} " +
+            "root=${selected.menu.javaClass.name} parent=${selected.menu.parent?.javaClass?.name ?: "none"} " +
+            "shown=${selected.menu.isShown} attached=${selected.menu.isAttachedToWindow} " +
+            "candidateCount=${candidates.size} candidates={$details}")
+        return selected.menu
+    }
 
     private fun detailMenuRoot(listener: Any): LinearLayout? =
-        detailActivity(listener)?.let(::detailMenuRoot)
+        detailActivity(listener)?.let { detailMenuRoot(it) }
 
     private fun detailActivity(listener: Any): Activity? {
         val values = fields(listener.javaClass).mapNotNull { field -> runCatching { field.get(listener) }.getOrNull() }
@@ -780,21 +870,9 @@ internal object MomentsMenu {
     }
 
     private fun findWindowManagerPanel(anchor: View?): WindowManagerPanelLookup {
-        val roots = runCatching {
-            val type = Class.forName(WINDOW_MANAGER_GLOBAL_CLASS)
-            val instance = type.getDeclaredMethod("getInstance").apply { isAccessible = true }.invoke(null)
-            val viewsField = generateSequence(type) { it.superclass }
-                .flatMap { it.declaredFields.asSequence() }
-                .firstOrNull { it.name == WINDOW_MANAGER_GLOBAL_VIEWS_FIELD }
-                ?: throw NoSuchFieldException(WINDOW_MANAGER_GLOBAL_VIEWS_FIELD)
-            viewsField.isAccessible = true
-            val values = viewsField.get(instance) as? Iterable<*>
-                ?: throw IllegalStateException("$WINDOW_MANAGER_GLOBAL_VIEWS_FIELD is not Iterable")
-            values.mapNotNull { it as? View }
-        }.getOrElse {
-            return WindowManagerPanelLookup(null, "reflection=${it.javaClass.simpleName}")
-        }
-        if (roots.isEmpty()) return WindowManagerPanelLookup(null, "mViewsEmpty")
+        val viewLookup = windowManagerViewRoots()
+        val roots = viewLookup.roots
+        if (roots.isEmpty()) return WindowManagerPanelLookup(null, viewLookup.failure.ifBlank { "mViewsEmpty" })
 
         val candidates = roots.asReversed().mapNotNull { value ->
             val root = value as? ViewGroup ?: return@mapNotNull null
@@ -811,6 +889,23 @@ internal object MomentsMenu {
         } ?: candidates.first()
         return WindowManagerPanelLookup(selected, "")
     }
+
+    private fun windowManagerViewRoots(): WindowManagerViewsLookup = runCatching {
+        val type = Class.forName(WINDOW_MANAGER_GLOBAL_CLASS)
+        val instance = type.getDeclaredMethod("getInstance").apply { isAccessible = true }.invoke(null)
+        val viewsField = generateSequence(type) { it.superclass }
+            .flatMap { it.declaredFields.asSequence() }
+            .firstOrNull { it.name == WINDOW_MANAGER_GLOBAL_VIEWS_FIELD }
+            ?: throw NoSuchFieldException(WINDOW_MANAGER_GLOBAL_VIEWS_FIELD)
+        viewsField.isAccessible = true
+        val values = viewsField.get(instance)
+        val roots = when (values) {
+            is Iterable<*> -> values.mapNotNull { it as? View }
+            is Array<*> -> values.mapNotNull { it as? View }
+            else -> throw IllegalStateException("$WINDOW_MANAGER_GLOBAL_VIEWS_FIELD is not Iterable or Array")
+        }
+        WindowManagerViewsLookup(roots, "")
+    }.getOrElse { error -> WindowManagerViewsLookup(emptyList(), "reflection=${error.javaClass.simpleName}") }
 
     private fun readImprovePopupWindow(): PopupWindow? = runCatching {
         improvePopupField?.get(null) as? PopupWindow
@@ -1833,6 +1928,7 @@ internal class MomentsActionCard(
         menuRoot.paddingEnd, menuRoot.paddingBottom)
     private var replyJob: Job? = null
     private var dismissed = false
+    private var dismissRequested = false
     private var detailPositionPosted = false
     private var identity = ReplyIdentitySetting()
     private var historyLimit = ReplyHistoryLimit.DEFAULT
@@ -1843,13 +1939,13 @@ internal class MomentsActionCard(
 
     private val detachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: View) = Unit
-        override fun onViewDetachedFromWindow(view: View) = dismiss()
+        override fun onViewDetachedFromWindow(view: View) = finishDismiss("detached")
     }
     private val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionExtension() }
     private val detailVisibilityListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
         if (detailPopup && !dismissed && !menuRoot.isShown) {
             MoodLog.i("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL reason=nativeVisibility snsId=$postId")
-            dismiss()
+            finishDismiss("nativeVisibility")
         }
     }
 
@@ -1864,6 +1960,7 @@ internal class MomentsActionCard(
 
     fun show() {
         dismissed = false
+        dismissRequested = false
         if (detailPopup) activity.window.decorView.viewTreeObserver
             .takeIf { it.isAlive }?.addOnGlobalLayoutListener(detailVisibilityListener)
         val commentCell = menuRoot.findViewById<View>(0x7f0a02f8)
@@ -2067,8 +2164,32 @@ internal class MomentsActionCard(
     }
 
     fun dismiss() {
+        if (dismissed || dismissRequested) return
+        if (hasVisibleNativeSurface()) {
+            dismissRequested = true
+            expansionRequest = null
+            MoodLog.i("MOMENTS_DISMISS_DEFERRED nativeVisible=true originalStyleHeldUntilHidden=true " +
+                "kind=${if (detailPopup) "DETAIL" else if (improvePopup) "IMPROVE" else "LEGACY"} snsId=$postId")
+            return
+        }
+        finishDismiss("immediate")
+    }
+
+    fun dismissAfterNativeClose(): Boolean {
+        dismiss()
+        return dismissed
+    }
+
+    fun dismissImmediately() = finishDismiss("replacementOrFailure")
+
+    private fun hasVisibleNativeSurface(): Boolean =
+        popupRoot.isAttachedToWindow && popupRoot.isShown &&
+            menuRoot.isAttachedToWindow && menuRoot.isShown
+
+    private fun finishDismiss(source: String) {
         if (dismissed) return
         dismissed = true
+        dismissRequested = false
         if (detailPopup) activity.window.decorView.viewTreeObserver
             .takeIf { it.isAlive }?.removeOnGlobalLayoutListener(detailVisibilityListener)
         popupRoot.removeOnAttachStateChangeListener(detachListener)
@@ -2091,10 +2212,12 @@ internal class MomentsActionCard(
         expansionRequest = null
         if (replyJob?.isActive != true) scope.cancel()
         MomentsMenu.onDismiss(menuRoot, this)
+        if (detailPopup) MoodLog.i("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL snsId=$postId " +
+            "restored=true source=$source nativeParentPreserved=true")
     }
 
     fun refresh(bound: MomentsMenu.BoundTarget) { if (bound.post.snsId == postId) target = bound }
-    fun isAttached() = !dismissed && extensionRow?.parent === extensionHost &&
+    fun isAttached() = !dismissed && !dismissRequested && extensionRow?.parent === extensionHost &&
         popupRoot.isAttachedToWindow && popupRoot.isShown && menuRoot.isAttachedToWindow && menuRoot.isShown &&
         (!improvePopup || extensionRow?.windowToken === menuRoot.windowToken)
 
@@ -2147,12 +2270,12 @@ internal class MomentsActionCard(
     }
 
     internal fun isPopupExpansionCurrent(request: MomentsPopupExpansion.Request) =
-        !dismissed && expansionRequest == request && currentExpansion.isCurrent(request)
+        !dismissed && !dismissRequested && expansionRequest == request && currentExpansion.isCurrent(request)
 
     internal fun popupExpansionNeedsRetry(request: MomentsPopupExpansion.Request, attempt: Int,
         hostHeight: Int, barVisible: Boolean) = currentExpansion.needsRetry(request, attempt, hostHeight, barVisible)
 
-    internal fun isPopupResizeReady(): Boolean = !dismissed && improvePopup &&
+    internal fun isPopupResizeReady(): Boolean = !dismissed && !dismissRequested && improvePopup &&
         extensionRow?.parent === popupDecor && menuRoot.parent != null
 
     internal fun isGlassBarInPopup(size: MomentsPopupLayout.Size): Boolean {
@@ -2224,6 +2347,7 @@ internal class MomentsActionCard(
     }
 
     private fun positionExtension() {
+        if (dismissed || dismissRequested) return
         val bar = extensionRow ?: return
         if (bar.parent !== extensionHost || menuRoot.width <= 0 || menuRoot.height <= 0) return
         currentNativeStyle?.let { style ->
@@ -2339,7 +2463,7 @@ internal class MomentsActionCard(
     }
 
     private fun scheduleDetailPosition() {
-        if (!detailPopup || detailPositionPosted || dismissed) return
+        if (!detailPopup || detailPositionPosted || dismissed || dismissRequested) return
         detailPositionPosted = true
         popupDecor.postOnAnimation {
             detailPositionPosted = false
@@ -2348,7 +2472,7 @@ internal class MomentsActionCard(
     }
 
     private fun positionDetailPopup() {
-        if (!detailPopup || dismissed || popupDecor.parent == null) return
+        if (!detailPopup || dismissed || dismissRequested || popupDecor.parent == null) return
         val snapshot = target.popupAnchor ?: return
         val bar = extensionRow ?: return
         val bounds = menuBoundsInPopup()

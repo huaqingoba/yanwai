@@ -63,6 +63,12 @@ class MomentsMenuPresentationTest {
         assertTrue(foreground.contains("installedCompoundDrawables"))
         assertTrue(foreground.contains("nativeIcons=[images={${'$'}imageDiagnostics};compound={${'$'}compoundDiagnostics}]"))
         assertTrue(foreground.contains("MomentsNativeIconTintPolicy.choose"))
+        assertTrue(foreground.contains("getIconColor"))
+        assertTrue(foreground.contains("setIconColor"))
+        assertTrue(foreground.contains("PorterDuff.Mode.SRC_ATOP"))
+        assertTrue(foreground.contains("renderedSample="))
+        assertTrue(foreground.contains("MOMENTS_NATIVE_ICON_RENDER"))
+        assertTrue(foreground.contains("MOMENTS_NATIVE_ICON_RESTORE"))
         assertTrue(source.contains("rowGap=${'$'}{MomentsGlassBarLayout.ROW_GAP_DP}dp"))
         val sharedMenu = File("src/main/java/dev/jev/wechatmood/hook/MessageMenu.kt").readText()
         val chatCardMenu = sharedMenu.substringAfter("fun showCardMenu(view: View, input: AnalysisInput)")
@@ -206,6 +212,8 @@ class MomentsMenuPresentationTest {
         assertTrue(source.contains("detailPopup = point.kind == HookKind.DETAIL"))
         assertTrue(source.contains("afterDismiss?.invoke()"))
         assertTrue(source.contains("removeDetailOverlay(menu)"))
+        assertTrue(source.contains("is android.widget.AbsoluteLayout"))
+        assertTrue(source.contains("absolute.x, absolute.y"))
         assertTrue(source.contains("MOMENTS_DETAIL_MENU_OPEN kind=DETAIL"))
         assertTrue(source.contains("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL"))
         assertTrue(source.contains("MOMENTS_DETAIL_POSITION kind=DETAIL"))
@@ -214,6 +222,40 @@ class MomentsMenuPresentationTest {
         assertTrue(source.contains("MomentsAction.ANALYZE -> analyze()"))
         assertTrue(source.contains("MomentsAction.REPLY -> launchReply()"))
         assertTrue(source.contains("findOrAttachInlineCard(activity, target)"))
+    }
+
+    @Test fun detailMenuIsResolvedAfterTheHostCallbackAcrossAttachedWindowRoots() {
+        val before = source.substringAfter("override fun beforeHookedMethod")
+            .substringBefore("override fun afterHookedMethod")
+        val after = source.substringAfter("override fun afterHookedMethod")
+            .substringBefore("}.onFailure { MoodLog.w(\"MOMENTS_HOOK_SKIPPED")
+
+        assertTrue(before.contains("detailMenuRoot(activity, anchor)"))
+        assertTrue(after.contains("detailMenuRoot(bound.activity, bound.anchor)"))
+        assertTrue(source.contains("DETAIL_PANEL_RESOLUTION_SOURCES"))
+        assertTrue(source.contains("DETAIL_MENU_FIELD_NAME = \"t\""))
+        assertTrue(source.contains("activityField:${'$'}DETAIL_MENU_FIELD_NAME"))
+        assertTrue(source.contains("private fun windowManagerViewRoots()"))
+        assertTrue(source.contains("MOMENTS_DETAIL_ROOT_RESOLVED kind=DETAIL"))
+        assertTrue(source.contains("parent=${'$'}{parent.javaClass.name} index=${'$'}index anchorRulesPreserved=true"))
+    }
+
+    @Test fun nativeSurfaceStylesStayInstalledUntilTheHostWindowIsHiddenOrDetached() {
+        val dismiss = source.substringAfter("fun dismiss() {")
+            .substringBefore("fun dismissAfterNativeClose()")
+        val finish = source.substringAfter("private fun finishDismiss(source: String)")
+            .substringBefore("fun refresh(")
+
+        assertTrue(dismiss.contains("hasVisibleNativeSurface()"))
+        assertTrue(dismiss.contains("dismissRequested = true"))
+        assertTrue(dismiss.contains("originalStyleHeldUntilHidden=true"))
+        assertTrue(finish.contains("foregroundAdapter?.restore()"))
+        assertTrue(finish.contains("restoreNativeMenuBackground()"))
+        assertTrue(finish.contains("restorePopupGlass()"))
+        assertTrue(finish.contains("afterDismiss?.invoke()"))
+        assertTrue(source.contains("finishDismiss(\"detached\")"))
+        assertTrue(source.contains("finishDismiss(\"nativeVisibility\")"))
+        assertTrue(source.contains("MOMENTS_DISMISS_CLEANUP_DEFERRED"))
     }
 
     @Test fun popupExpansionPinsOnlyTheNativeRowAndRestoresItsOriginalLayoutHeight() {
@@ -229,7 +271,7 @@ class MomentsMenuPresentationTest {
         assertTrue(pin.contains("nativeRowHeight.pin(params.height, measuredHeight)"))
         assertTrue(pin.contains("params.height = fixedHeight"))
         assertTrue(restore.contains("nativeRowHeight.restore(params.height)"))
-        assertTrue(source.substringAfter("fun dismiss() {").substringBefore("fun refresh(")
+        assertTrue(source.substringAfter("private fun finishDismiss(source: String)").substringBefore("fun refresh(")
             .contains("restoreNativeMenuHeight()"))
 
         val foreground = File("src/main/java/dev/jev/wechatmood/hook/MomentsNativeForeground.kt").readText()
