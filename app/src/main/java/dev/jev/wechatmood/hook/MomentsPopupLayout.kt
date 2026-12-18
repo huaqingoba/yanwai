@@ -74,6 +74,27 @@ internal object MomentsPopupLayout {
         }
 }
 
+/** Pins an intrinsically measured native row while its containing popup is expanded. */
+internal class MomentsPopupNativeRowHeight {
+    private var originalHeight: Int? = null
+    private var installedHeight: Int? = null
+
+    fun pin(currentHeight: Int, measuredHeight: Int): Int {
+        require(measuredHeight > 0)
+        if (installedHeight == null) originalHeight = currentHeight
+        installedHeight = measuredHeight
+        return measuredHeight
+    }
+
+    /** Restore only our own value so a later host-side layout change is preserved. */
+    fun restore(currentHeight: Int): Int {
+        val restored = if (currentHeight == installedHeight) originalHeight ?: currentHeight else currentHeight
+        originalHeight = null
+        installedHeight = null
+        return restored
+    }
+}
+
 /** A fresh generation per popup open prevents a previous post's delayed resize from winning. */
 internal class MomentsPopupExpansion {
     class Request internal constructor(val generation: Long, val targetHeight: Int)

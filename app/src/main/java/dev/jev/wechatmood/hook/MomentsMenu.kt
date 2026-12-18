@@ -1550,6 +1550,7 @@ internal class MomentsActionCard(
     private var glassDrawable: LiquidGlassDrawable? = null
     private var glassBackdropBinding: MomentsGlassBackdropBinding? = null
     private var foregroundAdapter: MomentsNativeForeground? = null
+    private val nativeRowHeight = MomentsPopupNativeRowHeight()
     private var currentExpansion = MomentsPopupExpansion()
     private var expansionRequest: MomentsPopupExpansion.Request? = null
     private var originalMenuPadding = intArrayOf(menuRoot.paddingStart, menuRoot.paddingTop,
@@ -1790,6 +1791,7 @@ internal class MomentsActionCard(
         if (!extensionHost.clipToPadding) extensionHost.clipToPadding = originalExtensionClipToPadding
         foregroundAdapter?.restore()
         foregroundAdapter = null
+        restoreNativeMenuHeight()
         restoreNativeMenuBackground()
         restorePopupGlass()
         currentNativeStyle = null
@@ -1809,10 +1811,11 @@ internal class MomentsActionCard(
         check(bar.parent === popupDecor) { "Moments glass row is outside the popup decor" }
         val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         menuRoot.measure(unspecified, unspecified)
+        val nativeHeight = menuRoot.measuredHeight
+        pinNativeMenuHeight(nativeHeight)
         if (popupRoot !== popupDecor) popupRoot.measure(unspecified, unspecified)
         val width = maxOf(menuRoot.measuredWidth, popupRoot.measuredWidth)
         bar.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), unspecified)
-        val nativeHeight = menuRoot.measuredHeight
         val contentHeight = popupRoot.measuredHeight
         val contentWidth = popupRoot.measuredWidth
         val barHeight = bar.layoutParams?.height?.takeIf { it > 0 } ?: bar.measuredHeight
@@ -1824,6 +1827,24 @@ internal class MomentsActionCard(
             contentHeight = contentHeight,
             contentWidth = contentWidth,
         )
+    }
+
+    private fun pinNativeMenuHeight(measuredHeight: Int) {
+        val params = requireNotNull(menuRoot.layoutParams) { "Native Moments row has no layout params" }
+        val fixedHeight = nativeRowHeight.pin(params.height, measuredHeight)
+        if (params.height != fixedHeight) {
+            params.height = fixedHeight
+            menuRoot.layoutParams = params
+        }
+    }
+
+    private fun restoreNativeMenuHeight() {
+        val params = menuRoot.layoutParams ?: return
+        val restoredHeight = nativeRowHeight.restore(params.height)
+        if (params.height != restoredHeight) {
+            params.height = restoredHeight
+            menuRoot.layoutParams = params
+        }
     }
 
     internal fun beginPopupExpansion(targetHeight: Int): MomentsPopupExpansion.Request {

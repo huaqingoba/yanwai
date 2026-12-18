@@ -50,6 +50,17 @@ class MomentsPopupLayoutTest {
         assertEquals(205, size.totalHeight)
     }
 
+    @Test fun `native MATCH_PARENT row stays at its measured height through popup expansion and restores`() {
+        val rowHeight = MomentsPopupNativeRowHeight()
+
+        assertEquals(137, rowHeight.pin(currentHeight = -1, measuredHeight = 137))
+        // A later decor relayout still cannot stretch the first row to the popup's 274px height.
+        assertEquals(137, rowHeight.pin(currentHeight = 274, measuredHeight = 137))
+        val popup = MomentsPopupLayout.measure(658, nativeHeight = 137, barHeight = 137, gap = 0)
+        assertEquals(274, popup.totalHeight)
+        assertEquals(-1, rowHeight.restore(currentHeight = 137))
+    }
+
     @Test fun `wrapped native content and row offsets are included before adding the extension`() {
         val size = MomentsPopupLayout.measure(
             nativeWidth = 640,
@@ -121,6 +132,42 @@ class MomentsPopupLayoutTest {
         assertFalse(MomentsPopupLayout.containsBar(287, 150, 287, visibleRectNonEmpty = true,
             sameWindow = false))
         assertFalse(MomentsPopupLayout.containsBar(287, 150, 288, visibleRectNonEmpty = true))
+    }
+
+    @Test fun `native and extension action hit regions stay inside the visible 274px popup`() {
+        val width = 658
+        val nativeHeight = 137
+        val barHeight = 137
+        val popup = MomentsPopupLayout.measure(width, nativeHeight, barHeight, gap = 0)
+        val placement = MomentsPopupLayout.placeBar(menuTop = 0, menuBottom = nativeHeight,
+            hostHeight = popup.totalHeight, barHeight = barHeight, gap = 0)
+
+        assertEquals(274, popup.totalHeight)
+        assertEquals(137, placement.top)
+        assertTrue(placement.fits)
+        assertTrue(MomentsPopupLayout.containsBar(popup.totalHeight, placement.top,
+            placement.top + barHeight, visibleRectNonEmpty = true))
+        val expansion = MomentsPopupExpansion()
+        val request = expansion.begin(popup.totalHeight)
+        assertFalse(expansion.needsRetry(request, attempt = 0, hostHeight = popup.totalHeight,
+            barVisible = placement.fits))
+
+        val nativeActions = MomentsGlassBarLayout.measure(width, nativeHeight, actionCount = 2,
+            dividerWidth = 3).filter { it.actionIndex != null }
+        val extensionActions = MomentsGlassBarLayout.measure(width, barHeight, actionCount = 2,
+            dividerWidth = 3).filter { it.actionIndex != null }
+        val hitPoints = nativeActions.map { (it.left + it.right) / 2 to (it.top + it.bottom) / 2 } +
+            extensionActions.map { (it.left + it.right) / 2 to placement.top + (it.top + it.bottom) / 2 }
+
+        assertEquals("native 赞/评论 plus extension 分析意图/帮我评论", 4, hitPoints.size)
+        assertTrue(hitPoints.all { (x, y) -> x in 0 until width && y in 0 until popup.totalHeight })
+        assertEquals(listOf(68, 68, 205, 205), hitPoints.map { it.second })
+    }
+
+    @Test fun `restoring the native row does not overwrite a later host height change`() {
+        val rowHeight = MomentsPopupNativeRowHeight()
+        assertEquals(137, rowHeight.pin(currentHeight = -1, measuredHeight = 137))
+        assertEquals(151, rowHeight.restore(currentHeight = 151))
     }
 
     @Test fun `fresh popup expansions cover first open dismiss reopen and cross-post reuse`() {
