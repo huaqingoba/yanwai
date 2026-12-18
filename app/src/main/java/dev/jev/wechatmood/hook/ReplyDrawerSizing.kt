@@ -50,3 +50,49 @@ internal object ReplyDrawerSizing {
         return height(page, available, available, expandResults) + navigationBarHeight
     }
 }
+
+/** Insets snapshot used to avoid repeating a window fit for page changes with the same layout. */
+internal data class ReplyDrawerFitInsets(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+internal data class ReplyDrawerFitEnvironment(
+    val hostWidth: Int,
+    val hostHeight: Int,
+    val orientation: Int,
+    val screenWidthDp: Int,
+    val screenHeightDp: Int,
+    val densityDpi: Int,
+    val visibleFrameTop: Int,
+    val visibleFrameBottom: Int,
+    val hostSystemBars: ReplyDrawerFitInsets,
+    val hostVisibleBars: ReplyDrawerFitInsets,
+    val drawerSystemBars: ReplyDrawerFitInsets,
+    val drawerVisibleBars: ReplyDrawerFitInsets,
+    val drawerIme: ReplyDrawerFitInsets,
+    val mandatoryGestures: ReplyDrawerFitInsets,
+)
+
+/** Only these states can change the Dialog's layout mode; MAIN/TOOLS and retained pages are absent. */
+internal data class ReplyDrawerFitMode(
+    val detail: Boolean,
+    val expandedResults: Boolean,
+    val fullscreen: Boolean,
+)
+
+internal data class ReplyDrawerAppliedFit(
+    val mode: ReplyDrawerFitMode,
+    val environment: ReplyDrawerFitEnvironment,
+    val surfaceHeight: Int,
+    val windowWidth: Int,
+    val windowHeight: Int,
+    val safeInsets: ReplyDrawerFitInsets,
+)
+
+internal object ReplyDrawerFitPolicy {
+    fun isNoOp(previous: ReplyDrawerAppliedFit?, mode: ReplyDrawerFitMode,
+        environment: ReplyDrawerFitEnvironment, actualWidth: Int, actualHeight: Int): Boolean =
+        previous != null && previous.mode == mode && previous.environment == environment &&
+            previous.windowWidth == actualWidth && previous.windowHeight == actualHeight
+
+    fun shouldSetLayout(actualWidth: Int, actualHeight: Int, targetWidth: Int, targetHeight: Int): Boolean =
+        actualWidth != targetWidth || actualHeight != targetHeight
+}

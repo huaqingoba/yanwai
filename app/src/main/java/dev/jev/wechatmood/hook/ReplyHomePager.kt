@@ -59,6 +59,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     private var settling = false
     private var animator: ValueAnimator? = null
     private var transitionPosted = false
+    private var transitionLayersActive = false
     var onTransitionSettled: (() -> Unit)? = null
     var onViewportFrame: ((visiblePageHeight: Int, reservedPageHeight: Int) -> Unit)? = null
     var onViewportSettled: (() -> Unit)? = null
@@ -221,6 +222,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
             finishTransition()
             return
         }
+        enableTransitionLayers()
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 240L
             interpolator = DecelerateInterpolator()
@@ -255,6 +257,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         viewportHeight = contentHeight
         settling = false
         if (heightChanged) requestLayout()
+        clearTransitionLayers()
         post {
             onViewportSettled?.invoke()
             onTransitionSettled?.invoke()
@@ -270,6 +273,20 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
             it.cancel()
         }
         animator = null
+        clearTransitionLayers()
+    }
+
+    /** Cache each static page while the rail moves; do not retain GPU textures after settlement. */
+    private fun enableTransitionLayers() {
+        if (transitionLayersActive || !isHardwareAccelerated) return
+        pages.forEach { it.setLayerType(View.LAYER_TYPE_HARDWARE, null) }
+        transitionLayersActive = true
+    }
+
+    private fun clearTransitionLayers() {
+        if (!transitionLayersActive) return
+        pages.forEach { it.setLayerType(View.LAYER_TYPE_NONE, null) }
+        transitionLayersActive = false
     }
 
     private fun resetTransition() {

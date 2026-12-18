@@ -55,6 +55,26 @@ class ReplyDrawerSizingTest {
         assertEquals(0, ReplyDrawerSizing.availableHeight(100, 60, 60))
     }
 
+    @Test fun `unchanged fit mode environment and window attributes skip all fitting and relayout`() {
+        val insets = ReplyDrawerFitInsets(0, 96, 0, 72)
+        val environment = ReplyDrawerFitEnvironment(
+            hostWidth = 1440, hostHeight = 3168, orientation = 1, screenWidthDp = 480,
+            screenHeightDp = 1056, densityDpi = 480, visibleFrameTop = 0, visibleFrameBottom = 0,
+            hostSystemBars = insets, hostVisibleBars = insets, drawerSystemBars = insets,
+            drawerVisibleBars = insets, drawerIme = ReplyDrawerFitInsets(0, 0, 0, 0),
+            mandatoryGestures = ReplyDrawerFitInsets(0, 0, 0, 72))
+        val mode = ReplyDrawerFitMode(detail = false, expandedResults = true, fullscreen = false)
+        val applied = ReplyDrawerAppliedFit(mode, environment, surfaceHeight = 2857,
+            windowWidth = -1, windowHeight = 2857, safeInsets = insets)
+
+        assertTrue(ReplyDrawerFitPolicy.isNoOp(applied, mode, environment, actualWidth = -1, actualHeight = 2857))
+        assertFalse(ReplyDrawerFitPolicy.isNoOp(applied, mode.copy(expandedResults = false), environment, -1, 2857))
+        assertFalse(ReplyDrawerFitPolicy.isNoOp(applied, mode, environment.copy(hostWidth = 1200), -1, 2857))
+        assertFalse(ReplyDrawerFitPolicy.isNoOp(applied, mode, environment, -1, -2))
+        assertFalse(ReplyDrawerFitPolicy.shouldSetLayout(-1, 2857, -1, 2857))
+        assertTrue(ReplyDrawerFitPolicy.shouldSetLayout(-1, -2, -1, 2857))
+    }
+
     @Test fun `only detail fills all available height regardless of content length`() {
         for (available in listOf(0, 300, 800, 1704, 3000)) {
             for (content in listOf(0, 360, 560, 4000)) {
@@ -462,7 +482,8 @@ class ReplyDrawerSizingTest {
         val frameUpdate = transition.substringAfter("addUpdateListener {").substringBefore("addListener(")
         assertTrue(frameUpdate.contains("scrollTo(frameX, 0)"))
         assertFalse(frameUpdate.contains("requestLayout()"))
-        assertFalse(frameUpdate.contains("fitWindow") || frameUpdate.contains("MoodLog"))
+        assertFalse(frameUpdate.contains("fitWindow") || frameUpdate.contains("MoodLog") ||
+            frameUpdate.contains("GlassBackdrop") || frameUpdate.contains("capture("))
         assertTrue(pager.contains("val isTransitionActive get() = settling || animator != null || transitionPosted"))
         assertTrue(pager.contains("onTransitionSettled: (() -> Unit)?") || pager.contains("var onTransitionSettled: (() -> Unit)?"))
         assertTrue(transition.contains("duration = 240L"))
@@ -474,7 +495,14 @@ class ReplyDrawerSizingTest {
         assertTrue(listener.contains("!drawer.homePager.isTransitionActive"))
         val fit = controller.substringAfter("private fun fitWindow(").substringBefore("private fun variantCount()")
         assertTrue(fit.contains("if (drawer.homePager.isTransitionActive)"))
-        assertTrue(fit.contains("val diagnosticKey = \"\$page/\$homePage/\$resultCount/\$expandedResults/\$windowHeight\""))
+        assertTrue(fit.contains("ReplyDrawerFitPolicy.isNoOp(lastAppliedFit, mode, environment"))
+        assertTrue(fit.contains("ReplyDrawerFitPolicy.shouldSetLayout("))
+        assertTrue(fit.indexOf("ReplyDrawerFitPolicy.isNoOp(") in 0 until fit.indexOf("currentWindowMetrics"))
+        assertTrue(fit.substringAfter("if (ReplyDrawerFitPolicy.isNoOp(").substringBefore("// Current Activity bounds")
+            .contains("return"))
+        assertFalse(fit.contains("WindowManager.updateViewLayout"))
+        assertFalse(fit.contains("val diagnosticKey = \"\$page/\$homePage/"))
+        assertTrue(fit.contains("val diagnosticKey = \"\$mode/\$resultCount/\$windowHeight/"))
         assertFalse(fit.contains("body=\${drawer.body.measuredWidth}x\${drawer.body.measuredHeight}"))
         assertTrue(controller.contains("drawer.homePager.onTransitionSettled ="))
         assertTrue(controller.contains("REPLY_DRAWER_WINDOW_FIT page=\$page home=\$homePage resultCount=\$resultCount"))
@@ -484,11 +512,29 @@ class ReplyDrawerSizingTest {
         assertFalse(update.contains("requestLayout()"))
         val view = source("ReplyDrawerView")
         assertTrue(view.contains("onViewportFrame = ::updateHomeViewport"))
-        assertTrue(view.contains("homeViewportClipPath.addRoundRect(homeViewportClipBounds"))
-        assertTrue(view.contains("canvas.clipPath(homeViewportClipPath)"))
-        assertTrue(view.contains("body.translationY = (reservedBodyHeight - visibleBodyHeight)"))
+        assertTrue(view.contains("outline.setRoundRect(0, 0, view.width, clipHeight, dp(24).toFloat())"))
+        assertTrue(view.contains("outlineProvider = homeViewportOutlineProvider"))
+        assertTrue(view.contains("clipToOutline = true"))
+        assertFalse(view.contains("canvas.clipPath") || view.contains("homeViewportClipPath"))
+        assertTrue(view.contains("val nextTranslationY = (reservedBodyHeight - visibleBodyHeight)"))
+        assertTrue(view.contains("body.translationY = nextTranslationY"))
         assertTrue(view.contains("override fun dispatchTouchEvent(event: android.view.MotionEvent)"))
         assertFalse(view.contains("setClipBounds("))
+
+        val frame = view.substringAfter("private fun updateHomeViewport(").substringBefore("private fun finishHomeViewport(")
+        assertTrue(frame.contains("body.invalidateOutline()"))
+        assertFalse(frame.contains("body.invalidate()") || frame.contains("requestLayout()") ||
+            frame.contains("GlassBackdrop.capture"))
+        val enable = pager.substringAfter("private fun enableTransitionLayers()").substringBefore("private fun clearTransitionLayers()")
+        val release = pager.substringAfter("private fun clearTransitionLayers()").substringBefore("private fun resetTransition()")
+        assertTrue(enable.contains("View.LAYER_TYPE_HARDWARE"))
+        assertTrue(release.contains("View.LAYER_TYPE_NONE"))
+        assertTrue(pager.substringAfter("private fun finishTransition()").substringBefore("private fun stopTransition()")
+            .contains("clearTransitionLayers()"))
+        assertTrue(pager.substringAfter("private fun stopTransition()").substringBefore("private fun enableTransitionLayers()")
+            .contains("clearTransitionLayers()"))
+        assertTrue(pager.substringAfter("override fun onDetachedFromWindow()")
+            .substringBefore("private fun dp(").contains("resetTransition()"))
     }
 
     @Test fun `gesture settlement is the only swipe target commit and cancels competing native flings`() {

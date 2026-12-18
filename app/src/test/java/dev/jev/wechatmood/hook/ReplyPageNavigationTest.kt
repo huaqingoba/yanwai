@@ -51,6 +51,15 @@ class ReplyPageNavigationTest {
         assertFalse(pages.contains("layoutParams.width"))
     }
 
+    @Test fun pageNavigationAvoidsInputMethodServiceCallsWhenTheKeyboardIsHidden() {
+        val host = replyDrawerSources()
+        val show = host.substringAfter("fun showPage(page: ReplyPage)").substringBefore("fun secondaryPage(")
+        assertTrue(show.contains("ViewCompat.getRootWindowInsets(body)?.isVisible(WindowInsetsCompat.Type.ime()) == true"))
+        assertTrue(show.contains("if (imeVisible)"))
+        assertTrue(show.contains("hideSoftInputFromWindow(focused?.windowToken ?: body.windowToken, 0)"))
+        assertFalse(show.contains("hideSoftInputFromWindow(body.windowToken, 0)"))
+    }
+
     @Test fun learningTracksKeepSeparateEditorsAndProgressMonitorsOutsideHome() {
         val host = replyDrawerSources()
         assertTrue(host.contains("mutableMapOf<LearningTrack, ManualTidyMenu>()"))
