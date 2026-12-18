@@ -75,4 +75,20 @@ class MomentsGlassPaletteTest {
         assertEquals(original, MomentsNativeForeground.restoreValue(installed, installed, original))
         assertEquals("host-updated", MomentsNativeForeground.restoreValue("host-updated", installed, original))
     }
+
+    @Test fun nativeIconTintUsesLightAndDarkInkButPreservesAColoredLikedHeart() {
+        val whiteHeart = listOf(0xFFFFFFFF.toInt(), 0xFFEEEEEE.toInt(), 0x00000000)
+        val lightTint = MomentsNativeIconTintPolicy.choose(whiteHeart, null, MomentsGlassPalette.LIGHT_INK)
+        val darkTint = MomentsNativeIconTintPolicy.choose(whiteHeart, null, MomentsGlassPalette.DARK_INK)
+        val semanticRed = MomentsNativeIconTintPolicy.choose(listOf(0xFFE53935.toInt()), null,
+            MomentsGlassPalette.LIGHT_INK)
+        val redStateTint = MomentsNativeIconTintPolicy.choose(whiteHeart, 0xFFE53935.toInt(),
+            MomentsGlassPalette.LIGHT_INK)
+
+        assertEquals(MomentsGlassPalette.LIGHT_INK, lightTint)
+        assertEquals(MomentsGlassPalette.DARK_INK, darkTint)
+        assertEquals(null, semanticRed)
+        assertEquals(null, redStateTint)
+        assertEquals(null, MomentsNativeIconTintPolicy.choose(emptyList(), null, MomentsGlassPalette.LIGHT_INK))
+    }
 }

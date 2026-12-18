@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.hook
 
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,8 +55,14 @@ class MomentsMenuPresentationTest {
         assertTrue(restore.contains("label.setTextColor(original.colors)"))
         assertTrue(restore.contains("image.imageTintList = original.tint"))
         assertTrue(restore.contains("image.colorFilter = original.colorFilter"))
+        assertTrue(restore.contains("label.setCompoundDrawablesRelative(restored[0], restored[1], restored[2], restored[3])"))
         assertTrue(restore.contains("divider.background = originalDividerBackground"))
         assertTrue(restore.contains("installedImageTintModes"))
+        assertTrue(foreground.contains("image.setColorFilter(filter)"))
+        assertTrue(foreground.contains("copy.colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)"))
+        assertTrue(foreground.contains("installedCompoundDrawables"))
+        assertTrue(foreground.contains("nativeIcons=[images={${'$'}imageDiagnostics};compound={${'$'}compoundDiagnostics}]"))
+        assertTrue(foreground.contains("MomentsNativeIconTintPolicy.choose"))
         assertTrue(source.contains("rowGap=${'$'}{MomentsGlassBarLayout.ROW_GAP_DP}dp"))
         val sharedMenu = File("src/main/java/dev/jev/wechatmood/hook/MessageMenu.kt").readText()
         val chatCardMenu = sharedMenu.substringAfter("fun showCardMenu(view: View, input: AnalysisInput)")
@@ -164,10 +171,14 @@ class MomentsMenuPresentationTest {
         assertTrue(source.contains("barInPopup=${'$'}barInPopup") && source.contains("host=${'$'}{decor.javaClass.name}"))
         assertTrue(source.contains("nativeHeight=${'$'}{size.nativeHeight} barHeight=${'$'}{size.barHeight}"))
         assertTrue(source.contains("popupDecor.offsetDescendantRectToMyCoords(menuRoot, bounds)"))
-        assertTrue(source.contains("val preserveNativeTop = requireNotNull(originalNativeMenuTop) - card.nativeMenuTopInPopup()"))
-        assertTrue(source.contains("card.nativeMenuScreenTop()"))
-        assertTrue(source.contains("anchor.postOnAnimation {"))
-        assertTrue(source.contains("MomentsPopupLayout.placeBar(menuBounds.top, menuBounds.bottom, extensionHost.height"))
+        assertFalse(source.contains("preserveNativeTop") || source.contains("originalNativeMenuTop"))
+        assertTrue(source.contains("MomentsPopupLayout.placePopup("))
+        assertTrue(source.contains("card.popupAnchorSnapshot"))
+        assertTrue(source.contains("decor.postOnAnimation { runAttempt(attempt + 1) }"))
+        assertTrue(source.contains("anchorMatchesSnapshot"))
+        assertTrue(source.contains("MOMENTS_ANCHOR_SNAPSHOT kind="))
+        assertTrue(source.contains("MomentsPopupLayout.placeBar(menuBounds.top, menuBounds.bottom,"))
+        assertTrue(source.contains("maxOf(extensionHost.height, predictedHeight)"))
         assertTrue(source.contains("params.topMargin = placement.top"))
         assertFalse("screen-space offsets cannot be fed back as host margins",
             source.substringAfter("private fun positionExtension()").substringBefore("private fun nativeDividerCenter")
@@ -181,6 +192,28 @@ class MomentsMenuPresentationTest {
         assertTrue(reposition.contains("if (changed)"))
         assertTrue(reposition.contains("extensionHost.requestLayout()"))
         assertFalse("unchanged geometry must not recursively request full layout", reposition.substringAfter("if (changed)").contains("bringToFront()"))
+    }
+
+    @Test fun detailPageUsesTheSharedActionsAndRestoresItsNativeMenuOverlay() {
+        assertEquals("com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\$64", MomentsMenu.DETAIL_CLICK_CLASS_NAME)
+        assertTrue(source.contains("locateDetailHook(loader)?.let(::add)"))
+        assertTrue(source.contains("private fun detailSnsInfo(listener: Any, activity: Activity)"))
+        assertTrue(source.contains("DETAIL_ANCHOR_ID = 0x7f0a0348"))
+        assertTrue(source.contains("attachDetailOverlay(menu).wrapper"))
+        assertTrue(source.contains("id = originalMenuId"))
+        assertTrue(source.contains("menu.id = View.NO_ID"))
+        assertTrue(source.contains("menu.id = state.originalMenuId"))
+        assertTrue(source.contains("detailPopup = point.kind == HookKind.DETAIL"))
+        assertTrue(source.contains("afterDismiss?.invoke()"))
+        assertTrue(source.contains("removeDetailOverlay(menu)"))
+        assertTrue(source.contains("MOMENTS_DETAIL_MENU_OPEN kind=DETAIL"))
+        assertTrue(source.contains("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL"))
+        assertTrue(source.contains("MOMENTS_DETAIL_POSITION kind=DETAIL"))
+        assertTrue(source.contains("nativeParentPreserved=true"))
+        assertTrue(source.contains("val card = MomentsActionCard("))
+        assertTrue(source.contains("MomentsAction.ANALYZE -> analyze()"))
+        assertTrue(source.contains("MomentsAction.REPLY -> launchReply()"))
+        assertTrue(source.contains("findOrAttachInlineCard(activity, target)"))
     }
 
     @Test fun popupExpansionPinsOnlyTheNativeRowAndRestoresItsOriginalLayoutHeight() {

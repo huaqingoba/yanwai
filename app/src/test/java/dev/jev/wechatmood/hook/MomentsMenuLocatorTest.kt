@@ -89,6 +89,13 @@ class MomentsMenuLocatorTest {
         assertFalse(MomentsMenu.improvePopupClosesCurrent(false))
     }
 
+    @Test fun detailLocatorMatchesOnlySnsCommentDetailUIOnClickView() {
+        val fixture = Class.forName(MomentsMenu.DETAIL_CLICK_CLASS_NAME)
+        assertTrue(MomentsMenu.isDetailTargetMethod(fixture.getDeclaredMethod("onClick", View::class.java)))
+        assertFalse(MomentsMenu.isDetailTargetMethod(fixture.getDeclaredMethod("onClick", String::class.java)))
+        assertEquals("com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\$64", MomentsMenu.DETAIL_CLICK_CLASS_NAME)
+    }
+
     @Suppress("unused")
     private fun a(view: View): Boolean = view.isShown
 }

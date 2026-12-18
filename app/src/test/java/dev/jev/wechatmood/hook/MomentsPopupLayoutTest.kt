@@ -81,10 +81,49 @@ class MomentsPopupLayoutTest {
         assertEquals(224, size.totalHeight)
     }
 
-    @Test fun `popup position centers around the anchor and clamps to the visible frame`() {
-        assertEquals(930, MomentsPopupLayout.popupTop(1000, 68, 209, 160, 3168))
-        assertEquals(2894, MomentsPopupLayout.popupTop(3100, 68, 274, 160, 3168))
-        assertEquals(160, MomentsPopupLayout.popupTop(100, 68, 274, 160, 3168))
+    @Test fun `popup prefers below and flips above before clamping to the visible frame`() {
+        assertEquals(1068, MomentsPopupLayout.popupTop(1000, 68, 209, 160, 3168))
+        assertEquals(2826, MomentsPopupLayout.popupTop(3100, 68, 274, 160, 3168))
+        assertEquals(168, MomentsPopupLayout.popupTop(100, 68, 274, 160, 3168))
+    }
+
+    @Test fun `popup uses click-time anchor and clamps both axes near top bottom and left edges`() {
+        val nearLeft = MomentsPopupLayout.placePopup(
+            anchorLeft = 8, anchorTop = 100, anchorWidth = 48, anchorHeight = 48,
+            popupWidth = 300, popupHeight = 274,
+            visibleLeft = 0, visibleTop = 80, visibleRight = 1440, visibleBottom = 3168,
+            horizontalGap = 4, verticalGap = 4,
+        )
+        assertEquals(0, nearLeft.left)
+        assertEquals(152, nearLeft.top)
+        assertEquals(MomentsPopupLayout.Side.BELOW, nearLeft.side)
+        assertTrue(nearLeft.fullyVisible)
+
+        val nearBottom = MomentsPopupLayout.placePopup(
+            anchorLeft = 1100, anchorTop = 3060, anchorWidth = 48, anchorHeight = 68,
+            popupWidth = 300, popupHeight = 274,
+            visibleLeft = 0, visibleTop = 80, visibleRight = 1440, visibleBottom = 3168,
+            horizontalGap = 4, verticalGap = 4,
+        )
+        assertEquals(796, nearBottom.left)
+        assertEquals(2782, nearBottom.top)
+        assertEquals(MomentsPopupLayout.Side.ABOVE, nearBottom.side)
+        assertTrue(nearBottom.fullyVisible)
+    }
+
+    @Test fun `off-screen recycled anchors fall back inside the captured visible frame`() {
+        for (staleTop in listOf(3335, 3707, 4201, 4557)) {
+            val placement = MomentsPopupLayout.placePopup(
+                anchorLeft = 782, anchorTop = staleTop, anchorWidth = 52, anchorHeight = 68,
+                popupWidth = 658, popupHeight = 274,
+                visibleLeft = 0, visibleTop = 0, visibleRight = 1440, visibleBottom = 3168,
+                horizontalGap = 4,
+            )
+            assertFalse("staleTop=$staleTop", placement.anchorTrusted)
+            assertTrue("staleTop=$staleTop $placement", placement.fullyVisible)
+            assertTrue("staleTop=$staleTop $placement", placement.left >= 0 && placement.left + 658 <= 1440)
+            assertTrue("staleTop=$staleTop $placement", placement.top >= 0 && placement.top + 274 <= 3168)
+        }
     }
 
     @Test fun `fallback window offsets preserve start center and end alignment`() {
