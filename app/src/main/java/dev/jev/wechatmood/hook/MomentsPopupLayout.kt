@@ -2,6 +2,8 @@ package dev.jev.wechatmood.hook
 
 /** Window bounds for an independent glass row hosted beside the native popup content. */
 internal object MomentsPopupLayout {
+    enum class DetailDetachAction { KEEP, REATTACH, WAIT_FOR_HOST, RESTORE_NATIVE }
+
     data class BarPlacement(val top: Int, val side: Side, val fits: Boolean)
 
     data class AnchorSnapshot(
@@ -36,6 +38,21 @@ internal object MomentsPopupLayout {
         val barTop: Int,
         val totalHeight: Int,
     )
+
+    /** Reserve the complete native row and extension row in a detail-page overlay host. */
+    fun twoRowHeight(nativeHeight: Int, extensionHeight: Int, gap: Int): Int? {
+        if (nativeHeight <= 0 || extensionHeight <= 0 || gap < 0) return null
+        return nativeHeight + gap + extensionHeight
+    }
+
+    /** Keep glass while the native menu is visible; wait across a transient host detach. */
+    fun detailDetachAction(nativeMenuVisible: Boolean, wrapperHasParent: Boolean,
+        wrapperAttached: Boolean, nativeHostAttached: Boolean, activityFinishing: Boolean = false): DetailDetachAction = when {
+        !nativeMenuVisible || activityFinishing -> DetailDetachAction.RESTORE_NATIVE
+        wrapperAttached || wrapperHasParent -> DetailDetachAction.KEEP
+        !nativeHostAttached -> DetailDetachAction.WAIT_FOR_HOST
+        else -> DetailDetachAction.REATTACH
+    }
 
     fun measure(
         nativeWidth: Int,

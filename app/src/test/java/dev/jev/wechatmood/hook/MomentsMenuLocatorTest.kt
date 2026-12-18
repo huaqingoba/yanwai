@@ -128,8 +128,37 @@ class MomentsMenuLocatorTest {
         assertFalse(MomentsMenu.isDetailTargetMethod(fixture.getDeclaredMethod("onClick", String::class.java)))
         assertEquals("com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\$64", MomentsMenu.DETAIL_CLICK_CLASS_NAME)
         assertEquals("t", MomentsMenu.DETAIL_MENU_FIELD_NAME)
-        assertEquals(listOf("activityField", "activityViewTree", "windowManagerGlobal"),
+        assertEquals(listOf("anchorViewTree", "anchorParentTree", "activityField", "activityViewTree", "windowManagerGlobal"),
             MomentsMenu.DETAIL_PANEL_RESOLUTION_SOURCES)
+    }
+
+    @Test fun detailResolverPrefersTheAttachedMenuInTheAnchorWindowOverAStaleActivityField() {
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val resolver = source.substringAfter("private fun detailMenuRoot(activity: Activity")
+            .substringBefore("private fun detailMenuRoot(listener: Any)")
+        assertTrue(resolver.indexOf("collectFromTree(anchorRoot") < resolver.indexOf("val activityField ="))
+        assertTrue(resolver.indexOf("candidateSharesAnchorWindow(it)") <
+            resolver.indexOf("it.menu.isAttachedToWindow"))
+        assertTrue(resolver.contains("thenByDescending { it.menu.isAttachedToWindow }"))
+        assertTrue(resolver.contains("sameAnchorWindow=${'$'}{candidateSharesAnchorWindow(candidate)}"))
+        assertTrue(source.contains("internal fun detailOverlayHostIsVisible(menu: LinearLayout)"))
+    }
+
+    @Test fun detailCloseCleanupUsesTheSameClickTimeAnchorAsTheNativeToggle() {
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val before = source.substringAfter("override fun beforeHookedMethod")
+            .substringBefore("override fun afterHookedMethod")
+        val after = source.substringAfter("override fun afterHookedMethod")
+            .substringBefore("}.onFailure { MoodLog.w(\"MOMENTS_HOOK_SKIPPED")
+
+        assertTrue(before.contains("DETAIL_MENU_FIELD_NAME = \"t\"") ||
+            source.contains("DETAIL_MENU_FIELD_NAME = \"t\""))
+        assertTrue(before.contains("param.setObjectExtra(CLOSE_ANCHOR_EXTRA, anchor)"))
+        assertTrue(after.contains("clearCurrentCard(param.thisObject, point.kind, closeAnchor)"))
+        assertTrue(source.contains("private val detailVisibilityListener"))
+        assertTrue(source.contains("scheduleDetailDetachCheck()"))
+        assertTrue(source.contains("if (!nativeVisible) \"nativeVisibility\""))
+        assertTrue(source.contains("finishDismiss(source)"))
     }
 
     @Suppress("unused")
