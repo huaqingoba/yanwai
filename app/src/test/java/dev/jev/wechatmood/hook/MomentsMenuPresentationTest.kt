@@ -183,6 +183,29 @@ class MomentsMenuPresentationTest {
         assertFalse("unchanged geometry must not recursively request full layout", reposition.substringAfter("if (changed)").contains("bringToFront()"))
     }
 
+    @Test fun popupExpansionPinsOnlyTheNativeRowAndRestoresItsOriginalLayoutHeight() {
+        val measure = source.substringAfter("internal fun measurePopupLayout()")
+            .substringBefore("private fun pinNativeMenuHeight")
+        val pin = source.substringAfter("private fun pinNativeMenuHeight(")
+            .substringBefore("private fun restoreNativeMenuHeight")
+        val restore = source.substringAfter("private fun restoreNativeMenuHeight(")
+            .substringBefore("internal fun beginPopupExpansion")
+
+        assertTrue(measure.contains("val nativeHeight = menuRoot.measuredHeight"))
+        assertTrue(measure.contains("pinNativeMenuHeight(nativeHeight)"))
+        assertTrue(pin.contains("nativeRowHeight.pin(params.height, measuredHeight)"))
+        assertTrue(pin.contains("params.height = fixedHeight"))
+        assertTrue(restore.contains("nativeRowHeight.restore(params.height)"))
+        assertTrue(source.substringAfter("fun dismiss() {").substringBefore("fun refresh(")
+            .contains("restoreNativeMenuHeight()"))
+
+        val foreground = File("src/main/java/dev/jev/wechatmood/hook/MomentsNativeForeground.kt").readText()
+        assertFalse(foreground.contains("setOnClickListener"))
+        assertFalse(foreground.contains("isClickable ="))
+        assertFalse(foreground.contains("visibility ="))
+        assertTrue(source.contains("setOnClickListener { dispatch(option.action) }"))
+    }
+
     @Test fun theRangeDialogScrollsAndDoesNotOwnOrDimThePopupWindow() {
         assertTrue(source.contains("maxDialogHeight = (activity.resources.displayMetrics.heightPixels * 0.58f).toInt()"))
         assertTrue(source.contains("View.MeasureSpec.AT_MOST"))
