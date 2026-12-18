@@ -37,14 +37,27 @@ import java.util.WeakHashMap
 
 /** Add target-bound Yanwai actions to WeChat's native Moments Like/Comment pop-up. */
 internal object MomentsMenu {
-    internal enum class HookKind { LEGACY, IMPROVE }
+    internal enum class HookKind { LEGACY, IMPROVE, DETAIL }
     internal data class HookPoint(val method: Method, val kind: HookKind)
     internal data class BoundTarget(val activity: Activity, val anchor: View, val row: View,
-        val image: View?, val images: List<View>, val post: MomentsContext)
+        val image: View?, val images: List<View>, val post: MomentsContext,
+        val popupAnchor: MomentsPopupLayout.AnchorSnapshot? = null)
     private val attached = Collections.synchronizedMap(WeakHashMap<ViewGroup, MomentsActionCard>())
+    private data class DetailOverlay(
+        val parent: ViewGroup,
+        val wrapper: FrameLayout,
+        val originalIndex: Int,
+        val originalLayoutParams: ViewGroup.LayoutParams,
+        val originalMenuId: Int,
+        val originalClipping: List<Triple<ViewGroup, Boolean, Boolean>>,
+    )
+    private val detailOverlays = Collections.synchronizedMap(WeakHashMap<LinearLayout, DetailOverlay>())
 
     private const val TARGET_EXTRA = "dev.jev.wechatmood.moments.target"
     private const val CLOSE_EXTRA = "dev.jev.wechatmood.moments.close"
+    internal const val DETAIL_CLICK_CLASS_NAME = "com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\$64"
+    private const val DETAIL_ANCHOR_ID = 0x7f0a0348
+    private const val DETAIL_OVERLAY_TAG = "dev.jev.wechatmood.moments.detail.overlay"
     private const val MENU_ROOT_ID = 0x7f0a02e9
     private const val LIKE_LABEL_ID = 0x7f0a031f
     private const val COMMENT_LABEL_ID = 0x7f0a02f9
@@ -115,6 +128,7 @@ internal object MomentsMenu {
             }
             find(LEGACY_LOCATE_STRING_CANDIDATES, HookKind.LEGACY)
             find(IMPROVE_LOCATE_STRING_CANDIDATES, HookKind.IMPROVE)
+            locateDetailHook(loader)?.let(::add)
         }.distinctBy { it.method }
         if (points.none { it.kind == HookKind.IMPROVE }) {
             MoodLog.w("MOMENTS_LOCATE_IMPROVE_UNAVAILABLE ImproveInteractionClick.click(View) 未定位")
@@ -126,13 +140,28 @@ internal object MomentsMenu {
         .getOrDefault(emptyList())
 
     internal fun isTargetMethod(method: Method, kind: HookKind): Boolean {
+        if (kind == HookKind.DETAIL) return isDetailTargetMethod(method)
         if (method.name != "a" || !method.parameterTypes.contentEquals(arrayOf(View::class.java))) return false
         return when (kind) {
             HookKind.LEGACY -> method.returnType == Boolean::class.javaPrimitiveType &&
                 method.declaringClass.name.startsWith("com.tencent.mm.plugin.sns.ui.")
             // The Improve method is found with all three identifying DexKit strings above.
             HookKind.IMPROVE -> method.returnType == Void.TYPE
+            HookKind.DETAIL -> false
         }
+    }
+
+    internal fun isDetailTargetMethod(method: Method): Boolean =
+        method.name == "onClick" && method.parameterTypes.contentEquals(arrayOf(View::class.java)) &&
+            method.declaringClass.name == DETAIL_CLICK_CLASS_NAME
+
+    private fun locateDetailHook(loader: ClassLoader): HookPoint? = runCatching {
+        val type = Class.forName(DETAIL_CLICK_CLASS_NAME, false, loader)
+        type.declaredMethods.firstOrNull(::isDetailTargetMethod)?.let { HookPoint(it, HookKind.DETAIL) }
+    }.onFailure {
+        MoodLog.w("MOMENTS_DETAIL_LOCATE_FAILED class=$DETAIL_CLICK_CLASS_NAME ${it.javaClass.simpleName}")
+    }.getOrNull()?.also {
+        MoodLog.i("MOMENTS_DETAIL_LOCATE_MATCH ${it.method.toGenericString()}")
     }
 
     internal fun improvePopupClosesCurrent(isShowing: Boolean): Boolean = isShowing
@@ -203,35 +232,54 @@ internal object MomentsMenu {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         try {
                             MoodLog.i("MOMENTS_CLICK_ENTER kind=${point.kind} owner=${method.declaringClass.name}")
-                            val anchor = param.args.firstOrNull() as? View
-                            if (anchor == null) {
+                            val clickedView = param.args.firstOrNull() as? View
+                            if (clickedView == null) {
                                 MoodLog.w("MOMENTS_ANCHOR_UNRESOLVED kind=${point.kind} expected=View")
+                                return
+                            }
+                            val activity = runCatching { clickedView.context.activityOrNull() }.getOrNull()
+                            val anchor = if (point.kind == HookKind.DETAIL && activity != null) {
+                                resolveDetailAnchor(activity, clickedView)
+                            } else clickedView
+                            if (activity == null) {
+                                MoodLog.w("MOMENTS_ACTIVITY_UNRESOLVED kind=${point.kind} context=${clickedView.context.javaClass.name}")
                                 return
                             }
                             val currentPopup = popupWindow(param.thisObject, point.kind)
                             val currentPanel = if (point.kind == HookKind.IMPROVE) {
                                 lookupImprovePanel(anchor).panel
                             } else null
+                            val currentDetailMenu = if (point.kind == HookKind.DETAIL) {
+                                detailMenuRoot(activity)
+                            } else null
                             val isShowing = runCatching {
-                                currentPopup?.isShowing == true || currentPanel?.root?.isShown == true
+                                currentPopup?.isShowing == true || currentPanel?.root?.isShown == true ||
+                                    currentDetailMenu?.isShown == true
                             }.getOrDefault(false)
                             if (point.kind == HookKind.IMPROVE && improvePopupClosesCurrent(isShowing)) {
                                 param.setObjectExtra(CLOSE_EXTRA, true)
                                 MoodLog.i("MOMENTS_IMPROVE_DISMISS_REQUEST popupShowing=true anchor=${anchor.javaClass.name}")
                                 return
                             }
-                            val activity = runCatching { anchor.context.activityOrNull() }.getOrNull()
-                            if (activity == null) {
-                                MoodLog.w("MOMENTS_ACTIVITY_UNRESOLVED kind=${point.kind} context=${anchor.context.javaClass.name}")
+                            if (point.kind == HookKind.DETAIL && isShowing) {
+                                param.setObjectExtra(CLOSE_EXTRA, true)
+                                MoodLog.i("MOMENTS_DETAIL_DISMISS_REQUEST kind=DETAIL anchor=${anchor.javaClass.name}")
                                 return
                             }
                             val snsActivity = activity.javaClass.name.contains("plugin.sns.ui")
                             MoodLog.i("MOMENTS_ACTIVITY kind=${point.kind} class=${activity.javaClass.name} pluginSnsUi=$snsActivity")
-                            val preferredInfo = if (point.kind == HookKind.IMPROVE) improveSnsInfo(param.thisObject) else null
+                            val preferredInfo = when (point.kind) {
+                                HookKind.IMPROVE -> improveSnsInfo(param.thisObject)
+                                HookKind.DETAIL -> detailSnsInfo(param.thisObject, activity)
+                                HookKind.LEGACY -> null
+                            }
                             if (point.kind == HookKind.IMPROVE && preferredInfo == null) {
                                 MoodLog.w("MOMENTS_IMPROVE_SNSINFO_UNRESOLVED click=${param.thisObject.javaClass.name} tryingAnchorTags=true")
                             }
-                            val bound = runCatching { bindTarget(activity, param.thisObject, anchor, preferredInfo) }
+                            if (point.kind == HookKind.DETAIL && preferredInfo == null) {
+                                MoodLog.w("MOMENTS_DETAIL_SNSINFO_UNRESOLVED click=${param.thisObject.javaClass.name} tryingActivityFields=true")
+                            }
+                            val bound = runCatching { bindTarget(activity, param.thisObject, anchor, preferredInfo, point.kind) }
                                 .onFailure { MoodLog.w("MOMENTS_BIND_FAILED kind=${point.kind} ${it.javaClass.simpleName}") }
                                 .getOrNull()
                             if (bound == null) {
@@ -290,14 +338,23 @@ internal object MomentsMenu {
                                         "source=${panel?.source?.logName} popup=${panel?.popup != null}",
                                 )
                             }
-                            val content = if (point.kind == HookKind.IMPROVE) {
-                                panel?.root
-                            } else commentPopup(param.thisObject)
+                            val detailMenu = if (point.kind == HookKind.DETAIL) {
+                                detailMenuRoot(bound.activity)?.takeIf(::hasNativeActions)
+                            } else null
+                            var content = when (point.kind) {
+                                HookKind.IMPROVE -> panel?.root
+                                HookKind.DETAIL -> detailMenu?.let { menu ->
+                                    runCatching { attachDetailOverlay(menu).wrapper }.onFailure {
+                                        MoodLog.w("MOMENTS_DETAIL_OVERLAY_FAILED kind=DETAIL ${it.javaClass.simpleName}")
+                                    }.getOrNull()
+                                }
+                                HookKind.LEGACY -> commentPopup(param.thisObject)
+                            }
                             if (content == null) {
                                 MoodLog.w("MOMENTS_POPUP_CONTENT_UNRESOLVED kind=${point.kind} nativePopupOrContent=null")
                                 return
                             }
-                            val menu = nativeMenuRoot(content)
+                            val menu = detailMenu ?: nativeMenuRoot(content)
                             if (menu == null) {
                                 MoodLog.w("MOMENTS_ACTION_ROOT_UNRESOLVED kind=${point.kind} 原生赞/评论条目未识别，保留微信原生行为")
                                 return
@@ -313,12 +370,32 @@ internal object MomentsMenu {
                                     }
                                     MoodLog.i("MOMENTS_ACTIONS_ATTACHED kind=${point.kind} snsId=${bound.post.snsId} " +
                                         "nativeActions=2 extensionActions=${MOMENTS_ACTION_OPTIONS.size} reused=true")
+                                    if (point.kind == HookKind.DETAIL) {
+                                        MoodLog.i("MOMENTS_DETAIL_MENU_OPEN kind=DETAIL snsId=${bound.post.snsId} " +
+                                            "anchorId=${bound.anchor.id} reused=true nativeActionsPreserved=true")
+                                    }
                                     return
                                 }
                                 existing.dismiss()
+                                if (point.kind == HookKind.DETAIL) {
+                                    content = runCatching { attachDetailOverlay(menu).wrapper }.getOrElse {
+                                        MoodLog.w("MOMENTS_DETAIL_OVERLAY_REATTACH_FAILED ${it.javaClass.simpleName}")
+                                        return
+                                    }
+                                }
                             }
-                            val card = MomentsActionCard(bound.activity, bound, menu, content,
-                                improvePopup = point.kind == HookKind.IMPROVE)
+                            val activeContent = content ?: return
+                            val card = MomentsActionCard(
+                                bound.activity,
+                                bound,
+                                menu,
+                                activeContent,
+                                improvePopup = point.kind == HookKind.IMPROVE,
+                                detailPopup = point.kind == HookKind.DETAIL,
+                                afterDismiss = if (point.kind == HookKind.DETAIL) {
+                                    { removeDetailOverlay(menu) }
+                                } else null,
+                            )
                             attached[menu] = card
                             runCatching { card.show() }.onFailure {
                                 card.dismiss()
@@ -333,6 +410,10 @@ internal object MomentsMenu {
                                 }
                             }
                             MoodLog.i("MOMENTS_ACTIONS_ATTACHED kind=${point.kind} snsId=${bound.post.snsId} nativeActions=2 extensionActions=${MOMENTS_ACTION_OPTIONS.size}")
+                            if (point.kind == HookKind.DETAIL) {
+                                MoodLog.i("MOMENTS_DETAIL_MENU_OPEN kind=DETAIL snsId=${bound.post.snsId} " +
+                                    "anchorId=${bound.anchor.id} wrapper=${activeContent.javaClass.name} nativeActionsPreserved=true")
+                            }
                         } catch (error: Throwable) {
                             runCatching { MoodLog.e("MOMENTS_HOOK_CALLBACK_FAILED_AFTER kind=${point.kind} 已保留微信原生赞/评论", error) }
                         }
@@ -348,8 +429,13 @@ internal object MomentsMenu {
         val panelLookup = if (kind == HookKind.IMPROVE) lookupImprovePanel() else null
         val panel = panelLookup?.panel
         val popup = panel?.popup ?: popupWindow(listener, kind)
-        val content = if (kind == HookKind.IMPROVE) panel?.root else commentPopup(listener)
-        val menu = content?.let(::nativeMenuRoot)
+        val detailMenu = if (kind == HookKind.DETAIL) detailMenuRoot(listener) else null
+        val content = when (kind) {
+            HookKind.IMPROVE -> panel?.root
+            HookKind.DETAIL -> detailMenu?.let { detailOverlays[it]?.wrapper ?: it.parent as? ViewGroup }
+            HookKind.LEGACY -> commentPopup(listener)
+        }
+        val menu = if (kind == HookKind.DETAIL) detailMenu else content?.let(::nativeMenuRoot)
         val card = menu?.let { attached[it] }
         if (menu == null || card == null) {
             MoodLog.i(
@@ -357,26 +443,182 @@ internal object MomentsMenu {
                     "rootResolved=${menu != null} source=${panel?.source?.logName ?: "none"} " +
                     "reason=${panelLookup?.failure ?: "notRequested"}",
             )
+            if (kind == HookKind.DETAIL) MoodLog.i("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL restored=false cardMissing=true")
             return
         }
         card.dismiss()
         MoodLog.i("MOMENTS_DISMISS_CLEANUP_DONE kind=$kind snsId=${card.postId} nativeActionsPreserved=true")
+        if (kind == HookKind.DETAIL) MoodLog.i("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL snsId=${card.postId} restored=true")
+    }
+
+    private fun attachDetailOverlay(menu: LinearLayout): DetailOverlay {
+        detailOverlays[menu]?.let { existing ->
+            if (existing.wrapper.parent === existing.parent) return existing
+            detailOverlays.remove(menu)
+        }
+        val parent = menu.parent as? ViewGroup ?: error("Detail native menu has no ViewGroup parent")
+        val params = menu.layoutParams ?: error("Detail native menu has no layout params")
+        val index = parent.indexOfChild(menu).takeIf { it >= 0 } ?: error("Detail native menu is not a parent child")
+        val clipping = generateSequence(parent as ViewGroup?) { it.parent as? ViewGroup }
+            .map { Triple(it, it.clipChildren, it.clipToPadding) }.toList()
+        val originalMenuId = menu.id
+        val overlayParams = copyLayoutParams(parent, params).apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+        val nativeHeight = menu.height.takeIf { it > 0 }
+            ?: menu.measuredHeight.takeIf { it > 0 }
+            ?: params.height.takeIf { it > 0 }
+            ?: ViewGroup.LayoutParams.WRAP_CONTENT
+        val nativeWidth = menu.width.takeIf { it > 0 }
+            ?: menu.measuredWidth.takeIf { it > 0 }
+            ?: params.width.takeIf { it > 0 }
+            ?: ViewGroup.LayoutParams.MATCH_PARENT
+        val wrapper = FrameLayout(menu.context).apply {
+            // Keep sibling RelativeLayout rules targeting the original menu id functional.
+            id = originalMenuId
+            tag = DETAIL_OVERLAY_TAG
+            background = ColorDrawable(Color.TRANSPARENT)
+            clipChildren = false
+            clipToPadding = false
+            isClickable = false
+            elevation = 0f
+        }
+        parent.removeViewAt(index)
+        parent.addView(wrapper, index, overlayParams)
+        menu.id = View.NO_ID
+        wrapper.addView(menu, FrameLayout.LayoutParams(
+            nativeWidth,
+            nativeHeight,
+            Gravity.TOP or Gravity.START,
+        ))
+        clipping.forEach { (view, _, _) ->
+            view.clipChildren = false
+            view.clipToPadding = false
+        }
+        val state = DetailOverlay(parent, wrapper, index, params, originalMenuId, clipping)
+        detailOverlays[menu] = state
+        MoodLog.i("MOMENTS_DETAIL_OVERLAY_ATTACHED kind=DETAIL menu=${menu.javaClass.name} " +
+            "parent=${parent.javaClass.name} index=$index anchorRulesPreserved=true")
+        return state
+    }
+
+    private fun copyLayoutParams(parent: ViewGroup, params: ViewGroup.LayoutParams): ViewGroup.LayoutParams = when (parent) {
+        is FrameLayout -> FrameLayout.LayoutParams(params)
+        is android.widget.RelativeLayout -> android.widget.RelativeLayout.LayoutParams(params)
+        is LinearLayout -> LinearLayout.LayoutParams(params)
+        else -> ViewGroup.MarginLayoutParams(params)
+    }
+
+    private fun removeDetailOverlay(menu: LinearLayout) {
+        val state = detailOverlays.remove(menu) ?: return
+        runCatching { (menu.parent as? ViewGroup)?.removeView(menu) }
+        runCatching { (state.wrapper.parent as? ViewGroup)?.removeView(state.wrapper) }
+        runCatching {
+            state.parent.addView(menu, state.originalIndex.coerceIn(0, state.parent.childCount), state.originalLayoutParams)
+        }.onFailure { MoodLog.w("MOMENTS_DETAIL_NATIVE_RESTORE_FAILED ${it.javaClass.simpleName}") }
+        menu.id = state.originalMenuId
+        state.originalClipping.forEach { (view, clipChildren, clipToPadding) ->
+            if (!view.clipChildren) view.clipChildren = clipChildren
+            if (!view.clipToPadding) view.clipToPadding = clipToPadding
+        }
+        MoodLog.i("MOMENTS_DETAIL_OVERLAY_REMOVED kind=DETAIL restoredParent=${state.parent.javaClass.name} " +
+            "originalIndex=${state.originalIndex} nativeParentPreserved=true")
+    }
+
+    private fun resolveDetailAnchor(activity: Activity, clicked: View): View =
+        clicked.takeIf { it.id == DETAIL_ANCHOR_ID }
+            ?: runCatching { activity.findViewById<View>(DETAIL_ANCHOR_ID) }.getOrNull()
+            ?: clicked
+
+    private fun detailMenuRoot(activity: Activity): LinearLayout? = runCatching {
+        val found = activity.findViewById<View>(MENU_ROOT_ID) ?: return@runCatching null
+        if (found is LinearLayout) found
+        else (found as? ViewGroup)?.let { parent ->
+            (0 until parent.childCount).asSequence().mapNotNull { parent.getChildAt(it) as? LinearLayout }
+                .firstOrNull(::hasNativeActions)
+        }
+    }.getOrNull()
+
+    private fun detailMenuRoot(listener: Any): LinearLayout? =
+        detailActivity(listener)?.let(::detailMenuRoot)
+
+    private fun detailActivity(listener: Any): Activity? {
+        val values = fields(listener.javaClass).mapNotNull { field -> runCatching { field.get(listener) }.getOrNull() }
+        return values.firstNotNullOfOrNull { value ->
+            when (value) {
+                is Activity -> value
+                is Context -> value.activityOrNull()
+                else -> null
+            }
+        }
+    }
+
+    private fun detailSnsInfo(listener: Any, activity: Activity): Any? {
+        fun snsInfo(values: Sequence<Any?>): Any? = values.filterNotNull().firstOrNull {
+            it.javaClass.name == "com.tencent.mm.plugin.sns.storage.SnsInfo"
+        }
+        snsInfo(fields(listener.javaClass).asSequence().map { field -> runCatching { field.get(listener) }.getOrNull() })
+            ?.let { return it }
+        return snsInfo(fields(activity.javaClass).asSequence().map { field -> runCatching { field.get(activity) }.getOrNull() })
+    }
+
+    private fun capturePopupAnchor(anchor: View, activity: Activity, kind: HookKind): MomentsPopupLayout.AnchorSnapshot {
+        val frame = Rect()
+        runCatching { anchor.getWindowVisibleDisplayFrame(frame) }
+        if (frame.width() <= 0 || frame.height() <= 0) {
+            runCatching { activity.window.decorView.getWindowVisibleDisplayFrame(frame) }
+        }
+        if (frame.width() <= 0 || frame.height() <= 0) {
+            val metrics = activity.resources.displayMetrics
+            frame.set(0, 0, metrics.widthPixels.coerceAtLeast(1), metrics.heightPixels.coerceAtLeast(1))
+        }
+
+        val location = IntArray(2)
+        val global = Rect()
+        val raw = runCatching {
+            anchor.getLocationOnScreen(location)
+            Rect(location[0], location[1], location[0] + anchor.width, location[1] + anchor.height)
+        }.getOrNull()
+        val hasGlobal = runCatching { anchor.getGlobalVisibleRect(global) && !global.isEmpty }.getOrDefault(false)
+        fun intersects(rect: Rect) = rect.right > frame.left && rect.left < frame.right &&
+            rect.bottom > frame.top && rect.top < frame.bottom
+        val anchorVisible = runCatching { anchor.isShown && anchor.width > 0 && anchor.height > 0 }.getOrDefault(false)
+        val candidate = when {
+            anchorVisible && raw != null && intersects(raw) -> "locationOnScreen" to raw
+            anchorVisible && hasGlobal && intersects(global) -> "globalVisibleFallback" to Rect(global)
+            else -> null
+        }
+        val trusted = candidate != null
+        val safe = candidate?.second ?: Rect(frame.centerX(), frame.centerY(), frame.centerX(), frame.centerY())
+        val snapshot = MomentsPopupLayout.AnchorSnapshot(
+            left = safe.left,
+            top = safe.top,
+            width = safe.width(),
+            height = safe.height(),
+            visibleLeft = frame.left,
+            visibleTop = frame.top,
+            visibleRight = frame.right,
+            visibleBottom = frame.bottom,
+            trusted = trusted,
+            source = candidate?.first ?: "visibleFrameCenterFallback",
+        )
+        MoodLog.i("MOMENTS_ANCHOR_SNAPSHOT kind=$kind anchor=${anchor.javaClass.name} " +
+            "screen=${snapshot.left},${snapshot.top},${snapshot.width}x${snapshot.height} " +
+            "visible=${frame.toShortString()} trusted=${snapshot.trusted} source=${snapshot.source}")
+        return snapshot
     }
 
     private fun resizeImprovePanel(panel: ImprovePanel, anchor: View, menu: ViewGroup, card: MomentsActionCard) {
-        var originalNativeMenuTop: Int? = null
         var request = card.beginPopupExpansion(card.measurePopupLayout().totalHeight)
         val decor = card.popupDecor
 
         fun runAttempt(attempt: Int) {
-            if (attached[menu] !== card || !card.isPopupResizeReady() || !anchor.isAttachedToWindow) return
+            if (attached[menu] !== card || !card.isPopupResizeReady()) return
             if (attempt > MomentsPopupExpansion.MAX_RETRY_FRAMES) return
             val popup = panel.popup?.takeIf { it.contentView?.rootView === decor }
             val popupReady = if (panel.popup == null) true else
                 runCatching { panel.popup.isShowing }.getOrDefault(false)
             if (!popupReady) {
                 if (attempt < MomentsPopupExpansion.MAX_RETRY_FRAMES) {
-                    anchor.postOnAnimation { runAttempt(attempt + 1) }
+                    decor.postOnAnimation { runAttempt(attempt + 1) }
                 } else {
                     MoodLog.w("MOMENTS_POPUP_RESIZE_WAIT_EXHAUSTED source=${panel.source.logName} " +
                         "hostHeight=${decor.height} expectedHeight=${request.targetHeight} ${card.popupGeometryState()}")
@@ -387,69 +629,90 @@ internal object MomentsMenu {
             // Re-measure on every opening/frame. PopupWindow reuse can restore its old native-only height.
             val size = runCatching { card.measurePopupLayout() }.getOrElse { error ->
                 MoodLog.w("MOMENTS_POPUP_MEASURE_RETRY source=${panel.source.logName} ${error.javaClass.simpleName}")
-                if (attempt < MomentsPopupExpansion.MAX_RETRY_FRAMES) anchor.postOnAnimation { runAttempt(attempt + 1) }
+                if (attempt < MomentsPopupExpansion.MAX_RETRY_FRAMES) decor.postOnAnimation { runAttempt(attempt + 1) }
                 return
             }
             if (!card.isPopupExpansionCurrent(request) || request.targetHeight != size.totalHeight) {
                 request = card.beginPopupExpansion(size.totalHeight)
             }
             val density = menu.resources.displayMetrics.density
-            val anchorHeight = anchor.height
-            val xOffset = -size.width - (4 * density).toInt()
-            val location = IntArray(2).also(anchor::getLocationOnScreen)
-            val visibleFrame = Rect().also(anchor::getWindowVisibleDisplayFrame)
-            val centeredPopupTop = MomentsPopupLayout.popupTop(location[1], anchorHeight, size.totalHeight,
-                visibleFrame.top, visibleFrame.bottom)
-            if (originalNativeMenuTop == null) originalNativeMenuTop = card.nativeMenuScreenTop()
-            val preserveNativeTop = requireNotNull(originalNativeMenuTop) - card.nativeMenuTopInPopup()
-            val preserveFits = preserveNativeTop >= visibleFrame.top &&
-                preserveNativeTop + size.totalHeight <= visibleFrame.bottom
-            val popupTop = if (preserveFits) preserveNativeTop else centeredPopupTop
-            // PopupWindow.update(anchor, …) measures y from the anchor's bottom edge.
-            val yOffset = popupTop - location[1] - anchorHeight
-            val windowLeft = location[0] + xOffset
+            val snapshot = card.popupAnchorSnapshot
+                ?: capturePopupAnchor(anchor, card.targetActivity, HookKind.IMPROVE)
+            val placement = MomentsPopupLayout.placePopup(
+                anchorLeft = snapshot.left,
+                anchorTop = snapshot.top,
+                anchorWidth = snapshot.width,
+                anchorHeight = snapshot.height,
+                popupWidth = size.width,
+                popupHeight = size.totalHeight,
+                visibleLeft = snapshot.visibleLeft,
+                visibleTop = snapshot.visibleTop,
+                visibleRight = snapshot.visibleRight,
+                visibleBottom = snapshot.visibleBottom,
+                horizontalGap = (4 * density).toInt(),
+            )
+            val visibleFrame = Rect(snapshot.visibleLeft, snapshot.visibleTop,
+                snapshot.visibleRight, snapshot.visibleBottom)
+            val windowLeft = placement.left
+            val popupTop = placement.top
+            val location = IntArray(2).also(decor::getLocationOnScreen)
+            val currentAnchor = IntArray(2).also(anchor::getLocationOnScreen)
+            val anchorMatchesSnapshot = anchor.isAttachedToWindow && anchor.width > 0 && anchor.height > 0 &&
+                kotlin.math.abs(currentAnchor[0] - snapshot.left) <= (8 * density).toInt() &&
+                kotlin.math.abs(currentAnchor[1] - snapshot.top) <= (8 * density).toInt()
+            val xOffset = windowLeft - currentAnchor[0]
+            val yOffset = popupTop - currentAnchor[1] - anchor.height
+            val positionDiffers = location[0] != windowLeft || location[1] != popupTop
             menu.requestLayout()
             decor.requestLayout()
             card.repositionExtension()
 
-            // Always reapply once for each opening, then correct subsequent host resets.
-            if (attempt == 0 || decor.height < size.totalHeight) {
-                if (popup != null) {
-                    popup.update(anchor, xOffset, yOffset, size.width, size.totalHeight)
-                } else {
-                    runCatching { resizePopupDecor(decor, size, windowLeft, popupTop) }
-                        .onFailure { MoodLog.w("MOMENTS_POPUP_WINDOWMANAGER_RESIZE_FAILED ${it.javaClass.simpleName}") }
-                }
+            // Re-anchor only while the clicked view still occupies its click-time position.
+            // A recycled/off-screen holder is handled by moving the attached window directly.
+            if (popup != null && anchorMatchesSnapshot && (attempt == 0 || decor.height < size.totalHeight || positionDiffers)) {
+                runCatching { popup.update(anchor, xOffset, yOffset, size.width, size.totalHeight) }
+                    .onFailure { MoodLog.w("MOMENTS_POPUP_ANCHOR_UPDATE_FAILED ${it.javaClass.simpleName}") }
+            } else if (popup == null || positionDiffers || decor.height < size.totalHeight) {
+                runCatching { resizePopupDecor(decor, size, windowLeft, popupTop) }
+                    .onFailure { MoodLog.w("MOMENTS_POPUP_WINDOWMANAGER_RESIZE_FAILED ${it.javaClass.simpleName}") }
             }
-            anchor.postOnAnimation {
+            decor.postOnAnimation {
                 if (attached[menu] !== card || !card.isPopupResizeReady() || !card.isPopupExpansionCurrent(request))
                     return@postOnAnimation
                 card.repositionExtension()
                 val barInPopup = card.isGlassBarInPopup(size)
                 val hostHeight = decor.height
-                if (hostHeight < size.totalHeight && popup != null) {
-                    // update() can be overwritten by a content-view relayout. Correct the attached
-                    // window itself, then verify it again on a later animation frame.
+                val actual = IntArray(2).also(decor::getLocationOnScreen)
+                if (hostHeight != size.totalHeight || actual[0] != windowLeft || actual[1] != popupTop) {
+                    // PopupWindow.update() can be overwritten by a content relayout. Correct the
+                    // attached window using the click-time screen target on every invalid frame.
                     runCatching { resizePopupDecor(decor, size, windowLeft, popupTop) }
-                        .onFailure { MoodLog.w("MOMENTS_POPUP_HEIGHT_FALLBACK_FAILED ${it.javaClass.simpleName}") }
+                        .onFailure { MoodLog.w("MOMENTS_POPUP_GEOMETRY_CORRECTION_FAILED ${it.javaClass.simpleName}") }
                 }
                 if (card.popupExpansionNeedsRetry(request, attempt, hostHeight, barInPopup)) {
-                    anchor.postOnAnimation { runAttempt(attempt + 1) }
+                    decor.postOnAnimation { runAttempt(attempt + 1) }
                     return@postOnAnimation
                 }
+                val finalLocation = IntArray(2).also(decor::getLocationOnScreen)
                 MoodLog.i(
                     "MOMENTS_POPUP_RESIZED source=${panel.source.logName} attempt=$attempt " +
                         "width=${size.width} height=${size.totalHeight} hostHeight=$hostHeight " +
                         "nativeHeight=${size.nativeHeight} barHeight=${size.barHeight} rowGap=${size.gap} " +
                         "plannedBarTop=${size.barTop} barInPopup=$barInPopup host=${decor.javaClass.name} " +
                         "contentView=${(popup?.contentView ?: panel.root).javaClass.name} " +
-                        "anchorHeight=$anchorHeight yOffset=$yOffset visibleTop=${visibleFrame.top} " +
-                        "visibleBottom=${visibleFrame.bottom} popup=${popup != null} " +
+                    "screen=${finalLocation[0]},${finalLocation[1]} fullyVisible=${placement.fullyVisible} " +
+                    "anchor=${snapshot.left},${snapshot.top},${snapshot.width}x${snapshot.height} " +
+                    "anchorTrusted=${snapshot.trusted && placement.anchorTrusted} anchorSource=${snapshot.source} " +
+                    "xOffset=$xOffset yOffset=$yOffset visibleLeft=${visibleFrame.left} " +
+                    "visibleTop=${visibleFrame.top} visibleRight=${visibleFrame.right} visibleBottom=${visibleFrame.bottom} " +
+                    "side=${placement.side} popup=${popup != null} " +
                         "windowManagerUpdate=${popup == null} ${card.popupGeometryState()} " +
                         "visual={${card.presentationState()}}",
                 )
-                if (!barInPopup || hostHeight < size.totalHeight)
+                if (!placement.fullyVisible || finalLocation[0] != windowLeft || finalLocation[1] != popupTop ||
+                    !barInPopup || hostHeight < size.totalHeight)
                     MoodLog.w("MOMENTS_POPUP_LAYOUT_INVALID source=${panel.source.logName} " +
+                        "screen=${finalLocation[0]},${finalLocation[1]} expected=$windowLeft,$popupTop " +
                         "hostHeight=$hostHeight expectedHeight=${size.totalHeight} ${card.popupGeometryState()}")
             }
         }
@@ -562,6 +825,7 @@ internal object MomentsMenu {
     private fun popupWindow(listener: Any, kind: HookKind): PopupWindow? = when (kind) {
         HookKind.LEGACY -> null
         HookKind.IMPROVE -> readImprovePopupWindow()
+        HookKind.DETAIL -> null
     }
 
     private fun improveSnsInfo(click: Any): Any? {
@@ -745,8 +1009,17 @@ internal object MomentsMenu {
         }
     }
 
-    private fun bindTarget(activity: Activity, listener: Any, anchor: View, preferredSnsInfo: Any? = null): BoundTarget? {
-        val snsInfo = preferredSnsInfo ?: findSnsInfo(listener, anchor) ?: return null
+    private fun bindTarget(
+        activity: Activity,
+        listener: Any,
+        anchor: View,
+        preferredSnsInfo: Any? = null,
+        popupKind: HookKind = HookKind.LEGACY,
+    ): BoundTarget? {
+        val snsInfo = preferredSnsInfo
+            ?: (if (popupKind == HookKind.DETAIL) detailSnsInfo(listener, activity) else null)
+            ?: findSnsInfo(listener, anchor)
+            ?: return null
         val timeline = invokeNoArg(snsInfo, "getTimeLine") ?: return null
         val snsId = invokeNoArg(snsInfo, "getSnsId")?.toString().orEmpty()
             .ifBlank { readString(timeline, "Id").orEmpty() }.takeIf(String::isNotBlank) ?: return null
@@ -772,7 +1045,8 @@ internal object MomentsMenu {
         val post = MomentsContext(snsId, author, body, comments, time, hasPhoto, authorId,
             images.size)
         if (authorId.isBlank()) MoodLog.w("MOMENTS_PROFILE_BOUND snsId=$snsId author=empty talker=${post.talker} hasProfile=false hasVoiceStyle=false")
-        return BoundTarget(activity, anchor, row, image, images, post)
+        return BoundTarget(activity, anchor, row, image, images, post,
+            popupAnchor = capturePopupAnchor(anchor, activity, popupKind))
     }
 
     private fun findSnsInfo(listener: Any, anchor: View): Any? {
@@ -1527,6 +1801,8 @@ internal class MomentsActionCard(
     private val menuRoot: LinearLayout,
     private val popupRoot: ViewGroup,
     private val improvePopup: Boolean = false,
+    private val detailPopup: Boolean = false,
+    private val afterDismiss: (() -> Unit)? = null,
 ) {
     private val density = activity.resources.displayMetrics.density
     private val dark = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -1534,7 +1810,7 @@ internal class MomentsActionCard(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     internal val popupDecor: ViewGroup = if (improvePopup) {
         popupRoot.rootView as? ViewGroup ?: findExtensionHost(menuRoot, popupRoot)
-    } else findExtensionHost(menuRoot, popupRoot)
+    } else if (detailPopup) popupRoot else findExtensionHost(menuRoot, popupRoot)
     private val extensionHost = popupDecor
     private val originalExtensionClipChildren = extensionHost.clipChildren
     private val originalExtensionClipToPadding = extensionHost.clipToPadding
@@ -1557,16 +1833,25 @@ internal class MomentsActionCard(
         menuRoot.paddingEnd, menuRoot.paddingBottom)
     private var replyJob: Job? = null
     private var dismissed = false
+    private var detailPositionPosted = false
     private var identity = ReplyIdentitySetting()
     private var historyLimit = ReplyHistoryLimit.DEFAULT
     private var knowledgeLabel = "知识库：读取中…"
     val postId: String get() = target.post.snsId
+    internal val targetActivity: Activity get() = activity
+    internal val popupAnchorSnapshot: MomentsPopupLayout.AnchorSnapshot? get() = target.popupAnchor
 
     private val detachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: View) = Unit
         override fun onViewDetachedFromWindow(view: View) = dismiss()
     }
     private val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionExtension() }
+    private val detailVisibilityListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+        if (detailPopup && !dismissed && !menuRoot.isShown) {
+            MoodLog.i("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL reason=nativeVisibility snsId=$postId")
+            dismiss()
+        }
+    }
 
     private val analysisEffort = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
         { ModulePrefs.saveEffort(ModulePrefs.EffortScope.ANALYSIS, it) },
@@ -1579,6 +1864,8 @@ internal class MomentsActionCard(
 
     fun show() {
         dismissed = false
+        if (detailPopup) activity.window.decorView.viewTreeObserver
+            .takeIf { it.isAlive }?.addOnGlobalLayoutListener(detailVisibilityListener)
         val commentCell = menuRoot.findViewById<View>(0x7f0a02f8)
         val likeLabel = menuRoot.findViewById<TextView>(0x7f0a031f)
         val commentLabel = menuRoot.findViewById<TextView>(0x7f0a02f9)
@@ -1750,7 +2037,8 @@ internal class MomentsActionCard(
         ).also { installedPopupDecorBackground = it }
         popupDecor.background = installed
         popupDecor.clipToOutline = false
-        popupDecor.elevation = maxOf(popupDecor.elevation, dp(4).toFloat())
+        popupDecor.elevation = if (detailPopup) originalPopupDecorElevation
+            else maxOf(popupDecor.elevation, dp(4).toFloat())
         popupDecor.invalidate()
     }
 
@@ -1781,6 +2069,8 @@ internal class MomentsActionCard(
     fun dismiss() {
         if (dismissed) return
         dismissed = true
+        if (detailPopup) activity.window.decorView.viewTreeObserver
+            .takeIf { it.isAlive }?.removeOnGlobalLayoutListener(detailVisibilityListener)
         popupRoot.removeOnAttachStateChangeListener(detachListener)
         menuRoot.removeOnAttachStateChangeListener(detachListener)
         menuRoot.removeOnLayoutChangeListener(geometryListener)
@@ -1794,6 +2084,9 @@ internal class MomentsActionCard(
         restoreNativeMenuHeight()
         restoreNativeMenuBackground()
         restorePopupGlass()
+        runCatching { afterDismiss?.invoke() }.onFailure {
+            MoodLog.w("MOMENTS_DETAIL_OVERLAY_RESTORE_FAILED kind=DETAIL ${it.javaClass.simpleName}")
+        }
         currentNativeStyle = null
         expansionRequest = null
         if (replyJob?.isActive != true) scope.cancel()
@@ -1944,8 +2237,20 @@ internal class MomentsActionCard(
             if (menuRoot !== extensionHost) extensionHost.offsetDescendantRectToMyCoords(menuRoot, it)
         }
         val rowHeight = bar.height.takeIf { it > 0 } ?: bar.layoutParams?.height?.takeIf { it > 0 } ?: bar.measuredHeight
-        val placement = MomentsPopupLayout.placeBar(menuBounds.top, menuBounds.bottom, extensionHost.height,
-            rowHeight.coerceAtLeast(1), dp(MomentsGlassBarLayout.ROW_GAP_DP))
+        val gap = dp(MomentsGlassBarLayout.ROW_GAP_DP)
+        if (detailPopup) {
+            val targetHeight = menuRoot.height + gap + rowHeight.coerceAtLeast(1)
+            val hostParams = popupDecor.layoutParams
+            if (hostParams != null && (hostParams.width != menuRoot.width || hostParams.height != targetHeight)) {
+                hostParams.width = menuRoot.width
+                hostParams.height = targetHeight
+                popupDecor.layoutParams = hostParams
+            }
+            scheduleDetailPosition()
+        }
+        val predictedHeight = if (detailPopup) menuRoot.height + gap + rowHeight.coerceAtLeast(1) else extensionHost.height
+        val placement = MomentsPopupLayout.placeBar(menuBounds.top, menuBounds.bottom,
+            maxOf(extensionHost.height, predictedHeight), rowHeight.coerceAtLeast(1), gap)
         val width = menuRoot.width
         var changed = false
         var params = bar.layoutParams
@@ -2022,8 +2327,58 @@ internal class MomentsActionCard(
 
     private fun menuBoundsInPopup() = Rect(0, 0, menuRoot.width, menuRoot.height).also { bounds ->
         if (menuRoot !== popupDecor && menuRoot.isAttachedToWindow) {
-            runCatching { popupDecor.offsetDescendantRectToMyCoords(menuRoot, bounds) }
+            val descendant = MomentsMenu.isDescendant(popupDecor, menuRoot)
+            if (descendant) {
+                runCatching { popupDecor.offsetDescendantRectToMyCoords(menuRoot, bounds) }
+            } else {
+                val menuLocation = IntArray(2).also(menuRoot::getLocationOnScreen)
+                val popupLocation = IntArray(2).also(popupDecor::getLocationOnScreen)
+                bounds.offset(menuLocation[0] - popupLocation[0], menuLocation[1] - popupLocation[1])
+            }
         }
+    }
+
+    private fun scheduleDetailPosition() {
+        if (!detailPopup || detailPositionPosted || dismissed) return
+        detailPositionPosted = true
+        popupDecor.postOnAnimation {
+            detailPositionPosted = false
+            positionDetailPopup()
+        }
+    }
+
+    private fun positionDetailPopup() {
+        if (!detailPopup || dismissed || popupDecor.parent == null) return
+        val snapshot = target.popupAnchor ?: return
+        val bar = extensionRow ?: return
+        val bounds = menuBoundsInPopup()
+        val barHeight = bar.height.takeIf { it > 0 } ?: bar.layoutParams?.height?.takeIf { it > 0 }
+            ?: bar.measuredHeight
+        if (bounds.width() <= 0 || bounds.height() <= 0 || barHeight <= 0) return
+        val width = menuRoot.width
+        val height = menuRoot.height + dp(MomentsGlassBarLayout.ROW_GAP_DP) + barHeight
+        val placement = MomentsPopupLayout.placePopup(
+            anchorLeft = snapshot.left,
+            anchorTop = snapshot.top,
+            anchorWidth = snapshot.width,
+            anchorHeight = snapshot.height,
+            popupWidth = width,
+            popupHeight = height,
+            visibleLeft = snapshot.visibleLeft,
+            visibleTop = snapshot.visibleTop,
+            visibleRight = snapshot.visibleRight,
+            visibleBottom = snapshot.visibleBottom,
+            horizontalGap = dp(4),
+        )
+        val wrapperLocation = IntArray(2).also(popupDecor::getLocationOnScreen)
+        val wrapperDeltaX = placement.left - wrapperLocation[0]
+        val wrapperDeltaY = placement.top - wrapperLocation[1]
+        popupDecor.translationX += wrapperDeltaX
+        popupDecor.translationY += wrapperDeltaY
+        MoodLog.i("MOMENTS_DETAIL_POSITION kind=DETAIL screen=${placement.left},${placement.top} " +
+            "size=${width}x$height side=${placement.side} fullyVisible=${placement.fullyVisible} " +
+            "anchorTrusted=${snapshot.trusted && placement.anchorTrusted} anchorSource=${snapshot.source} " +
+            "visible=${snapshot.visibleLeft},${snapshot.visibleTop},${snapshot.visibleRight},${snapshot.visibleBottom}")
     }
 
     private fun nativeDividerCenter(width: Int): Int {

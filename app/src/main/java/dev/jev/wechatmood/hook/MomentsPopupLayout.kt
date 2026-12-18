@@ -4,6 +4,27 @@ package dev.jev.wechatmood.hook
 internal object MomentsPopupLayout {
     data class BarPlacement(val top: Int, val side: Side, val fits: Boolean)
 
+    data class AnchorSnapshot(
+        val left: Int,
+        val top: Int,
+        val width: Int,
+        val height: Int,
+        val visibleLeft: Int,
+        val visibleTop: Int,
+        val visibleRight: Int,
+        val visibleBottom: Int,
+        val trusted: Boolean,
+        val source: String,
+    )
+
+    data class PopupPlacement(
+        val left: Int,
+        val top: Int,
+        val side: Side,
+        val fullyVisible: Boolean,
+        val anchorTrusted: Boolean,
+    )
+
     enum class Side { BELOW, ABOVE }
 
     data class Size(
@@ -56,11 +77,81 @@ internal object MomentsPopupLayout {
         sameParent && sameWindow && visibleRectNonEmpty && hostHeight > 0 &&
             barTop >= 0 && barTop < barBottom && barBottom <= hostHeight
 
+    /**
+     * Place the complete native-plus-extension card against the click-time anchor snapshot.
+     * Prefer below, flip above when the lower side is short, and clamp both axes to the
+     * captured visible frame. An anchor that has gone off-screen falls back to the frame center.
+     */
+    fun placePopup(
+        anchorLeft: Int,
+        anchorTop: Int,
+        anchorWidth: Int,
+        anchorHeight: Int,
+        popupWidth: Int,
+        popupHeight: Int,
+        visibleLeft: Int,
+        visibleTop: Int,
+        visibleRight: Int,
+        visibleBottom: Int,
+        horizontalGap: Int = 0,
+        verticalGap: Int = 0,
+    ): PopupPlacement {
+        require(anchorWidth >= 0 && anchorHeight >= 0 && popupWidth > 0 && popupHeight > 0)
+        require(visibleRight >= visibleLeft && visibleBottom >= visibleTop)
+        require(horizontalGap >= 0 && verticalGap >= 0)
+
+        val frameWidth = visibleRight - visibleLeft
+        val frameHeight = visibleBottom - visibleTop
+        val anchorRight = anchorLeft + anchorWidth
+        val anchorBottom = anchorTop + anchorHeight
+        val anchorTrusted = anchorWidth == 0 || anchorHeight == 0 ||
+            (anchorRight > visibleLeft && anchorLeft < visibleRight &&
+                anchorBottom > visibleTop && anchorTop < visibleBottom)
+        val effectiveLeft = if (anchorTrusted) anchorLeft else visibleLeft + frameWidth / 2
+        val effectiveTop = if (anchorTrusted) anchorTop else visibleTop + frameHeight / 2
+        val effectiveWidth = if (anchorTrusted) anchorWidth else 0
+        val effectiveHeight = if (anchorTrusted) anchorHeight else 0
+
+        val below = effectiveTop + effectiveHeight + verticalGap
+        val above = effectiveTop - verticalGap - popupHeight
+        val latestTop = (visibleBottom - popupHeight).coerceAtLeast(visibleTop)
+        val side: Side
+        val requestedTop: Int
+        when {
+            below + popupHeight <= visibleBottom -> {
+                side = Side.BELOW
+                requestedTop = below
+            }
+            above >= visibleTop -> {
+                side = Side.ABOVE
+                requestedTop = above
+            }
+            else -> {
+                side = Side.BELOW
+                requestedTop = below
+            }
+        }
+        val top = requestedTop.coerceIn(visibleTop, latestTop)
+
+        // Preserve the existing left-of-anchor preference; clamp it when the anchor is near
+        // the left edge, and keep the card's left edge at the frame edge if it is wider than it.
+        val desiredLeft = effectiveLeft - popupWidth - horizontalGap
+        val latestLeft = visibleRight - popupWidth
+        val left = if (latestLeft < visibleLeft) visibleLeft else desiredLeft.coerceIn(visibleLeft, latestLeft)
+        val fullyVisible = popupWidth <= frameWidth && popupHeight <= frameHeight &&
+            left >= visibleLeft && top >= visibleTop && left + popupWidth <= visibleRight &&
+            top + popupHeight <= visibleBottom
+        return PopupPlacement(left, top, side, fullyVisible, anchorTrusted)
+    }
+
     fun popupTop(anchorTop: Int, anchorHeight: Int, totalHeight: Int, visibleTop: Int, visibleBottom: Int): Int {
         require(anchorHeight >= 0 && totalHeight > 0 && visibleBottom >= visibleTop)
-        val desiredTop = anchorTop + (anchorHeight - totalHeight) / 2
+        val below = anchorTop + anchorHeight
+        if (below + totalHeight <= visibleBottom) return below
+        val above = anchorTop - totalHeight
+        if (above >= visibleTop) return above
         val latestTop = (visibleBottom - totalHeight).coerceAtLeast(visibleTop)
-        return desiredTop.coerceIn(visibleTop, latestTop)
+        return below.coerceIn(visibleTop, latestTop)
     }
 
     enum class Alignment { START, CENTER, END }
