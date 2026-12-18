@@ -12,7 +12,7 @@ class MomentsMenuPresentationTest {
     @Test fun nativeActionsStayInPlaceBelowOneSharedAppGlassCard() {
         val show = source.substringAfter("fun show() {").substringBefore("private fun applyNativeMenuBackground")
         assertTrue(show.contains("MomentsGlassBar(activity, style, ::popupGeometryState)"))
-        assertTrue(show.contains("attachExtension(bar)"))
+        assertTrue(show.contains("attachExtension(bar, height)"))
         assertFalse(show.contains("nativeDividerCenter(menuRoot.width)"))
         assertTrue(show.contains("MOMENTS_ACTION_OPTIONS.forEachIndexed"))
         assertTrue(show.contains("LinearLayout.LayoutParams(0, height, actionWidths[index].toFloat())"))
@@ -167,7 +167,8 @@ class MomentsMenuPresentationTest {
         assertTrue(source.contains("popupRoot.rootView as? ViewGroup"))
         assertTrue(show.contains("extensionHost.addOnLayoutChangeListener(geometryListener)"))
         assertTrue(show.contains("extensionHost.clipChildren = false"))
-        assertTrue(show.contains("attachExtension(bar)"))
+        assertTrue(show.contains("attachExtension(bar, height)"))
+        assertTrue(source.contains("private fun attachExtension(bar: LinearLayout, rowHeight: Int)"))
         assertTrue(source.contains("check(bar.parent === popupDecor)"))
         assertTrue(source.contains("bar.windowToken === menuRoot.windowToken"))
         assertTrue(source.contains("resizeImprovePanel(requireNotNull(panel), bound.anchor, menu, existing)"))
@@ -272,7 +273,8 @@ class MomentsMenuPresentationTest {
         assertTrue(finish.contains("restorePopupGlass()"))
         assertTrue(finish.contains("afterDismiss?.invoke()"))
         assertTrue(source.contains("finishDismiss(\"detached\")"))
-        assertTrue(source.contains("finishDismiss(\"nativeVisibility\")"))
+        assertTrue(source.contains("if (!nativeVisible) \"nativeVisibility\""))
+        assertTrue(source.contains("finishDismiss(source)"))
         assertTrue(source.contains("MOMENTS_DISMISS_CLEANUP_DEFERRED"))
     }
 

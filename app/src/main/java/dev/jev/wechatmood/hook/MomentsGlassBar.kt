@@ -25,6 +25,9 @@ internal class MomentsGlassBar(
     private var entranceAnimator: ValueAnimator? = null
     private var entranceTargetHeight = 0
     private var entranceGeneration = 0
+    private var preparedWidth = 0
+    private var preparedRowHeight = 0
+    private var preparingGeometry = false
     private var presentationOpenPhase = "initial"
     private val layoutListener = OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
         if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)
@@ -85,7 +88,33 @@ internal class MomentsGlassBar(
 
     fun alignActionGeometry(width: Int, dividerWidth: Int, dividerHeight: Int) {
         if (width <= 0 || childCount == 0) return
-        val widths = MomentsGlassBarLayout.actionWidths(width, dividerWidth)
+        applyActionGeometry(width, dividerWidth, dividerHeight, requestLayout = true)
+    }
+
+    /**
+     * Configure action cells before LinearLayout measures its children.  On the first
+     * detail/list opening the host has not laid out the native row yet, so waiting for
+     * positionExtension() leaves weighted labels with their construction-time width for
+     * one frame.  An exact width is already available in the parent measure spec; use it
+     * to install the cell-local label width before super.onMeasure().
+     */
+    private fun applyActionGeometry(width: Int, dividerWidth: Int, dividerHeight: Int,
+        requestLayout: Boolean) {
+        if (width <= 0 || childCount == 0) return
+        val actionViews = (0 until childCount).mapNotNull { index ->
+            getChildAt(index).takeIf { it.tag is Int } as? LinearLayout
+        }
+        if (actionViews.isEmpty()) return
+        val labels = actionViews.map { button ->
+            button.findViewWithTag<TextView>(LABEL_TAG)?.text?.toString().orEmpty()
+        }
+        val rowHeight = actionViews.firstOrNull()?.let { button ->
+            button.height.takeIf { it > 0 }
+                ?: (button.layoutParams as? LayoutParams)?.height?.takeIf { it > 0 }
+        } ?: preparedRowHeight.takeIf { it > 0 } ?: 1
+        val preparedActions = MomentsGlassBarLayout.prepareActions(width, rowHeight, dividerWidth,
+            labels, resources.displayMetrics.density)
+        val widths = preparedActions.map { it.cellWidth }
         val nextWeightSum = widths.sum().toFloat()
         var actionIndex = 0
         var changed = weightSum != nextWeightSum
@@ -116,7 +145,36 @@ internal class MomentsGlassBar(
                 (child as? LinearLayout)?.let { configureAction(it, cellWidth, rowHeight.coerceAtLeast(1)) }
             }
         }
-        if (changed) requestLayout()
+        preparedWidth = width
+        if (requestLayout && changed && !preparingGeometry) requestLayout()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val widthMode = MeasureSpec.getMode(widthMeasureSpec)
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        if (widthMode == MeasureSpec.EXACTLY && width > 0 && childCount > 0 && !preparingGeometry) {
+            val heightMode = MeasureSpec.getMode(heightMeasureSpec)
+            val measuredRowHeight = when {
+                heightMode != MeasureSpec.UNSPECIFIED && MeasureSpec.getSize(heightMeasureSpec) > 0 ->
+                    MeasureSpec.getSize(heightMeasureSpec)
+                else -> (0 until childCount).asSequence()
+                    .mapNotNull { (getChildAt(it).layoutParams as? LayoutParams)?.height }
+                    .firstOrNull { it > 0 } ?: preparedRowHeight
+            }
+            val dividerHeight = nativeStyle.dividerHeight.takeIf { it > 0 }
+                ?: (measuredRowHeight * 0.48f).toInt().coerceAtLeast(1)
+            if (preparedWidth != width || preparedRowHeight != measuredRowHeight) {
+                preparingGeometry = true
+                try {
+                    applyActionGeometry(width, nativeStyle.dividerWidth.coerceAtLeast(1),
+                        dividerHeight, requestLayout = false)
+                    preparedRowHeight = measuredRowHeight
+                } finally {
+                    preparingGeometry = false
+                }
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
     private fun configureAction(button: LinearLayout, cellWidth: Int, rowHeight: Int) {

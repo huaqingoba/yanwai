@@ -241,16 +241,19 @@ class MomentsPopupLayoutTest {
         }
     }
 
-    @Test fun firstAndReusedRowsKeepEveryLabelInsideItsButtonAtObservedWidths() {
+    @Test fun firstExactMeasurePreparesEveryLabelInsideItsButtonAtObservedWidths() {
         for (width in listOf(658, 320)) {
-            val cells = MomentsGlassBarLayout.actionWidths(width, dividerWidth = 3)
-            cells.forEach { cellWidth ->
-                val first = MomentsGlassBarLayout.actionContent(cellWidth, 137, 4, density = 3.375f)
+            val firstRows = MomentsGlassBarLayout.prepareActions(width, 137, dividerWidth = 3,
+                labels = listOf("分析意图", "帮我评论"), density = 3.375f)
+            firstRows.forEach { prepared ->
+                val cellWidth = prepared.cellWidth
+                val first = prepared.content
                 val firstBounds = MomentsGlassBarLayout.actionLabelBounds(cellWidth, first)
                 assertTrue("first width=$width cell=$cellWidth bounds=$firstBounds", firstBounds.left >= 0)
                 assertTrue("first width=$width cell=$cellWidth bounds=$firstBounds", firstBounds.right <= cellWidth)
                 assertTrue("first text width=$width cell=$cellWidth", MomentsGlassBarLayout.labelVisible(
                     cellWidth, first, first.textSizePx * 4))
+                assertEquals(width == 320, first.vertical)
 
                 // A reused bar receives the same exact cell geometry before it is shown again.
                 val reused = MomentsGlassBarLayout.actionContent(cellWidth, 137, 4, density = 3.375f)
@@ -262,8 +265,63 @@ class MomentsPopupLayoutTest {
         }
 
         val bar = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsGlassBar.kt").readText()
+        val measure = bar.substringAfter("override fun onMeasure(").substringBefore("private fun configureAction(")
+        assertTrue(measure.contains("widthMode == MeasureSpec.EXACTLY"))
+        assertTrue(measure.indexOf("applyActionGeometry") < measure.indexOf("super.onMeasure"))
+        assertTrue(measure.contains("requestLayout = false"))
+        assertFalse(measure.contains("requestLayout()"))
+        val applyGeometry = bar.substringAfter("private fun applyActionGeometry(")
+            .substringBefore("override fun onMeasure(")
+        assertTrue(applyGeometry.contains("MomentsGlassBarLayout.prepareActions("))
         assertTrue(bar.contains("val nextLabelWidth = content.labelWidth"))
         assertTrue(bar.contains("val nextLabelWeight = 0f"))
         assertTrue(bar.contains("labelInsideButton=${'$'}labelInsideButton"))
+    }
+
+    @Test fun detailOverlayReservesTwoRowsBeforeItsFirstLayoutAndDefersDetachRecovery() {
+        assertEquals(274, MomentsPopupLayout.twoRowHeight(137, 137, 0))
+        assertEquals(282, MomentsPopupLayout.twoRowHeight(137, 137, 8))
+        assertTrue(MomentsPopupLayout.twoRowHeight(0, 137, 0) == null)
+
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val overlay = source.substringAfter("private fun attachDetailOverlay(menu: LinearLayout)")
+            .substringBefore("private fun dpForMenu")
+        assertTrue(overlay.contains("MomentsPopupLayout.twoRowHeight(nativeHeight, extensionHeight ?: 0"))
+        assertTrue(overlay.contains("height = initialOverlayHeight"))
+
+        val show = source.substringAfter("fun show() {").substringBefore("private fun applyNativeMenuBackground")
+        val freshOpen = show.substringAfter("extensionRow = bar")
+        assertTrue(freshOpen.indexOf("attachExtension(bar, height)") < freshOpen.indexOf("positionExtension()"))
+        assertTrue(show.contains("commentCell?.measuredHeight?.takeIf { it > 0 }"))
+        val attach = source.substringAfter("private fun attachExtension(bar: LinearLayout, rowHeight: Int)")
+            .substringBefore("private fun positionExtension()")
+        assertTrue(attach.contains("val reservedHeight = if (detailPopup) rowHeight"))
+
+        val detach = source.substringAfter("private val detachListener")
+            .substringBefore("private val geometryListener")
+        assertTrue(detach.contains("detachDiagnostic(view)"))
+        assertTrue(detach.contains("if (detailPopup) scheduleDetailDetachCheck()"))
+        assertFalse(detach.contains("if (detailPopup) finishDismiss"))
+        val check = source.substringAfter("private fun scheduleDetailDetachCheck()")
+            .substringBefore("private fun glassDiagnostic()")
+        assertTrue(check.contains("hasVisibleDetailNativeMenu()"))
+        assertTrue(check.contains("reattachDetailOverlay(menuRoot, popupRoot)"))
+        assertTrue(check.contains("dismissRequested"))
+        assertTrue(check.contains("nativeVisibility"))
+        assertTrue(source.contains("MOMENTS_ACTION_DETACH kind="))
+        assertTrue(source.contains("parentParentAttached="))
+
+        assertEquals(MomentsPopupLayout.DetailDetachAction.KEEP,
+            MomentsPopupLayout.detailDetachAction(true, wrapperHasParent = true,
+                wrapperAttached = true, nativeHostAttached = true))
+        assertEquals(MomentsPopupLayout.DetailDetachAction.REATTACH,
+            MomentsPopupLayout.detailDetachAction(true, wrapperHasParent = false,
+                wrapperAttached = false, nativeHostAttached = true))
+        assertEquals(MomentsPopupLayout.DetailDetachAction.WAIT_FOR_HOST,
+            MomentsPopupLayout.detailDetachAction(true, wrapperHasParent = false,
+                wrapperAttached = false, nativeHostAttached = false))
+        assertEquals(MomentsPopupLayout.DetailDetachAction.RESTORE_NATIVE,
+            MomentsPopupLayout.detailDetachAction(false, wrapperHasParent = true,
+                wrapperAttached = false, nativeHostAttached = true))
     }
 }

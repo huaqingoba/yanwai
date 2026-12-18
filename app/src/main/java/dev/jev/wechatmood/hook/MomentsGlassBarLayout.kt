@@ -31,6 +31,8 @@ internal object MomentsGlassBarLayout {
         val textSizePx: Float,
     )
 
+    data class PreparedAction(val cellWidth: Int, val content: ActionContent)
+
     data class LabelBounds(val left: Int, val right: Int) {
         val width get() = right - left
     }
@@ -70,6 +72,17 @@ internal object MomentsGlassBarLayout {
     fun actionWidths(width: Int, dividerWidth: Int, nativeDividerCenter: Int? = null): List<Int> =
         measure(width, 1, actionCount = 2, dividerWidth = dividerWidth, dividerHeight = 1,
             nativeDividerCenter = nativeDividerCenter).filter { it.actionIndex != null }.map { it.width }
+
+    /** Geometry installed synchronously before the first exact-width view measurement. */
+    fun prepareActions(width: Int, rowHeight: Int, dividerWidth: Int, labels: List<String>, density: Float): List<PreparedAction> {
+        require(labels.isNotEmpty())
+        val widths = actionWidths(width, dividerWidth)
+        require(widths.size == labels.size) { "Action labels and action cells differ" }
+        return labels.indices.map { index ->
+            PreparedAction(widths[index], actionContent(widths[index], rowHeight,
+                labels[index].length.coerceAtLeast(1), density))
+        }
+    }
 
     /** Keep 14sp text and 16dp icons at normal widths; use a stacked compact cell when needed. */
     fun actionContent(cellWidth: Int, rowHeight: Int, labelLength: Int, density: Float,

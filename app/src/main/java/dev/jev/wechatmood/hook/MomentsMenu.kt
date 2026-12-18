@@ -55,6 +55,7 @@ internal object MomentsMenu {
 
     private const val TARGET_EXTRA = "dev.jev.wechatmood.moments.target"
     private const val CLOSE_EXTRA = "dev.jev.wechatmood.moments.close"
+    private const val CLOSE_ANCHOR_EXTRA = "dev.jev.wechatmood.moments.close.anchor"
     internal const val DETAIL_CLICK_CLASS_NAME = "com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\$64"
     internal const val DETAIL_MENU_FIELD_NAME = "t"
     private const val DETAIL_ANCHOR_ID = 0x7f0a0348
@@ -68,7 +69,9 @@ internal object MomentsMenu {
     internal const val WINDOW_MANAGER_GLOBAL_VIEWS_FIELD = "mViews"
     internal val IMPROVE_POPUP_CLASS_CANDIDATES = listOf(IMPROVE_UTIL_CLASS, IMPROVE_OBFUSCATED_UTIL_CLASS)
     internal val IMPROVE_PANEL_RESOLUTION_SOURCES = listOf("utilityField", "windowManagerGlobal")
-    internal val DETAIL_PANEL_RESOLUTION_SOURCES = listOf("activityField", "activityViewTree", "windowManagerGlobal")
+    internal val DETAIL_PANEL_RESOLUTION_SOURCES = listOf(
+        "anchorViewTree", "anchorParentTree", "activityField", "activityViewTree", "windowManagerGlobal",
+    )
     internal val IMPROVE_PANEL_MARKER_IDS = listOf(MENU_ROOT_ID, LIKE_LABEL_ID,
         MomentsNativeMenuLayouts.timeline.commentLabel, MomentsNativeMenuLayouts.detail.commentLabel)
 
@@ -281,6 +284,7 @@ internal object MomentsMenu {
                             }
                             if (point.kind == HookKind.DETAIL && isShowing) {
                                 param.setObjectExtra(CLOSE_EXTRA, true)
+                                param.setObjectExtra(CLOSE_ANCHOR_EXTRA, anchor)
                                 MoodLog.i("MOMENTS_DETAIL_DISMISS_REQUEST kind=DETAIL anchor=${anchor.javaClass.name}")
                                 return
                             }
@@ -326,7 +330,8 @@ internal object MomentsMenu {
                                 return
                             }
                             if (param.getObjectExtra(CLOSE_EXTRA) == true) {
-                                clearCurrentCard(param.thisObject, point.kind)
+                                val closeAnchor = param.getObjectExtra(CLOSE_ANCHOR_EXTRA) as? View
+                                clearCurrentCard(param.thisObject, point.kind, closeAnchor)
                                 return
                             }
                             if (point.kind == HookKind.LEGACY && param.result != true) {
@@ -443,11 +448,11 @@ internal object MomentsMenu {
         if (installed > 0) MoodLog.i("MOMENTS_HOOK_READY 朋友圈原生赞/评论浮条已连接 methods=$installed")
     }
 
-    private fun clearCurrentCard(listener: Any, kind: HookKind) {
+    private fun clearCurrentCard(listener: Any, kind: HookKind, anchor: View? = null) {
         val panelLookup = if (kind == HookKind.IMPROVE) lookupImprovePanel() else null
         val panel = panelLookup?.panel
         val popup = panel?.popup ?: popupWindow(listener, kind)
-        val detailMenu = if (kind == HookKind.DETAIL) detailMenuRoot(listener) else null
+        val detailMenu = if (kind == HookKind.DETAIL) detailActivity(listener)?.let { detailMenuRoot(it, anchor) } else null
         val content = when (kind) {
             HookKind.IMPROVE -> panel?.root
             HookKind.DETAIL -> detailMenu?.let { detailOverlays[it]?.wrapper ?: it.parent as? ViewGroup }
@@ -483,15 +488,23 @@ internal object MomentsMenu {
         val clipping = generateSequence(parent as ViewGroup?) { it.parent as? ViewGroup }
             .map { Triple(it, it.clipChildren, it.clipToPadding) }.toList()
         val originalMenuId = menu.id
-        val overlayParams = copyLayoutParams(parent, params).apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+        val nativeViews = nativeMenuViews(menu)
         val nativeHeight = menu.height.takeIf { it > 0 }
             ?: menu.measuredHeight.takeIf { it > 0 }
+            ?: nativeViews?.commentCell?.height?.takeIf { it > 0 }
+            ?: nativeViews?.commentCell?.measuredHeight?.takeIf { it > 0 }
             ?: params.height.takeIf { it > 0 }
             ?: ViewGroup.LayoutParams.WRAP_CONTENT
         val nativeWidth = menu.width.takeIf { it > 0 }
             ?: menu.measuredWidth.takeIf { it > 0 }
             ?: params.width.takeIf { it > 0 }
             ?: ViewGroup.LayoutParams.MATCH_PARENT
+        val extensionHeight = nativeViews?.commentCell?.let { cell ->
+            cell.height.takeIf { it > 0 } ?: cell.measuredHeight.takeIf { it > 0 }
+        } ?: nativeHeight.takeIf { it > 0 }
+        val initialOverlayHeight = MomentsPopupLayout.twoRowHeight(nativeHeight, extensionHeight ?: 0,
+            dpForMenu(menu, MomentsGlassBarLayout.ROW_GAP_DP)) ?: ViewGroup.LayoutParams.WRAP_CONTENT
+        val overlayParams = copyLayoutParams(parent, params).apply { height = initialOverlayHeight }
         val wrapper = FrameLayout(menu.context).apply {
             // Keep sibling RelativeLayout rules targeting the original menu id functional.
             id = originalMenuId
@@ -521,6 +534,9 @@ internal object MomentsMenu {
         return state
     }
 
+    private fun dpForMenu(menu: View, value: Int): Int =
+        (value * menu.resources.displayMetrics.density).toInt().coerceAtLeast(0)
+
     private fun copyLayoutParams(parent: ViewGroup, params: ViewGroup.LayoutParams): ViewGroup.LayoutParams = when (parent) {
         is FrameLayout -> FrameLayout.LayoutParams(params)
         is android.widget.RelativeLayout -> android.widget.RelativeLayout.LayoutParams(params)
@@ -549,6 +565,26 @@ internal object MomentsMenu {
             "originalIndex=${state.originalIndex} nativeParentPreserved=true")
     }
 
+    /** Reinsert a detail wrapper after a transient host detach while native `t` is visible. */
+    internal fun reattachDetailOverlay(menu: LinearLayout, wrapper: ViewGroup): Boolean {
+        val state = detailOverlays[menu] ?: return false
+        if (state.wrapper !== wrapper || menu.parent !== wrapper || menu.visibility != View.VISIBLE) return false
+        if (wrapper.parent != null) return true
+        val parent = state.parent
+        if (!parent.isAttachedToWindow || parent.visibility != View.VISIBLE) return false
+        val params = wrapper.layoutParams ?: copyLayoutParams(parent, state.originalLayoutParams).apply {
+            height = MomentsPopupLayout.twoRowHeight(
+                menu.height.takeIf { it > 0 } ?: menu.measuredHeight,
+                menu.height.takeIf { it > 0 } ?: menu.measuredHeight,
+                dpForMenu(menu, MomentsGlassBarLayout.ROW_GAP_DP),
+            ) ?: ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        return runCatching {
+            parent.addView(wrapper, state.originalIndex.coerceIn(0, parent.childCount), params)
+            true
+        }.getOrDefault(false)
+    }
+
     private fun resolveDetailAnchor(activity: Activity, clicked: View): View =
         clicked.takeIf { it.id == DETAIL_ANCHOR_ID }
             ?: runCatching { activity.findViewById<View>(DETAIL_ANCHOR_ID) }.getOrNull()
@@ -564,6 +600,32 @@ internal object MomentsMenu {
     private fun detailMenuRoot(activity: Activity, anchor: View? = null): LinearLayout? {
         val candidates = mutableListOf<DetailMenuCandidate>()
         val seen = Collections.newSetFromMap(java.util.IdentityHashMap<LinearLayout, Boolean>())
+        fun addCandidate(menu: LinearLayout, owner: View, source: String, order: Int) {
+            if (seen.add(menu)) candidates += DetailMenuCandidate(menu, owner, source, order)
+        }
+        fun collectFromTree(root: View?, source: String, order: Int) {
+            if (root == null) return
+            fun visit(view: View) {
+                when (view) {
+                    is LinearLayout -> if (nativeMenuViews(view) != null)
+                        addCandidate(view, root, source, order)
+                    is ViewGroup -> if (view.tag == DETAIL_OVERLAY_TAG)
+                        nativeMenuRoot(view)?.let { addCandidate(it, view, source, order) }
+                }
+                (view as? ViewGroup)?.let { group ->
+                    for (index in 0 until group.childCount) visit(group.getChildAt(index))
+                }
+            }
+            runCatching { visit(root) }
+        }
+
+        // The detail page's header is hosted by a ListView.  The activity field `t` can
+        // retain a recycled header instance whose marker structure is valid but whose
+        // window attachment is already gone.  Search the click-time tree first so the
+        // candidate represents the menu that can actually be drawn and clicked.
+        val anchorRoot = runCatching { anchor?.rootView }.getOrNull()
+        collectFromTree(anchorRoot, "anchorViewTree", 3)
+        collectFromTree(runCatching { anchor?.parent as? View }.getOrNull(), "anchorParentTree", 2)
         val activityField = runCatching {
             fields(activity.javaClass).firstOrNull { field ->
                 field.name == DETAIL_MENU_FIELD_NAME && View::class.java.isAssignableFrom(field.type)
@@ -575,8 +637,7 @@ internal object MomentsMenu {
                 is ViewGroup -> nativeMenuRoot(owner)
                 else -> null
             }
-            if (menu != null && seen.add(menu))
-                candidates += DetailMenuCandidate(menu, owner, "activityField:$DETAIL_MENU_FIELD_NAME", 1)
+            if (menu != null) addCandidate(menu, owner, "activityField:$DETAIL_MENU_FIELD_NAME", 1)
         }
         val activityMarker = runCatching { activity.findViewById<View>(MENU_ROOT_ID) }.getOrNull()
         activityMarker?.let { marker ->
@@ -585,21 +646,22 @@ internal object MomentsMenu {
                 is ViewGroup -> nativeMenuRoot(marker)
                 else -> null
             }
-            if (menu != null && seen.add(menu))
-                candidates += DetailMenuCandidate(menu, activity.window.decorView, "activityViewTree", 0)
+            if (menu != null) addCandidate(menu, activity.window.decorView, "activityViewTree", 0)
         }
 
         val windowViews = windowManagerViewRoots()
         windowViews.roots.forEachIndexed { index, view ->
             val root = view as? ViewGroup ?: return@forEachIndexed
             val menu = runCatching { nativeMenuRoot(root) }.getOrNull() ?: return@forEachIndexed
-            if (seen.add(menu)) candidates += DetailMenuCandidate(
-                menu, root, "windowManagerGlobal", windowViews.roots.size - index,
-            )
+            addCandidate(menu, root, "windowManagerGlobal", windowViews.roots.size - index)
         }
 
         fun candidateActivity(candidate: DetailMenuCandidate): Activity? =
             candidate.menu.context.activityOrNull() ?: candidate.owner.context.activityOrNull()
+        fun candidateSharesAnchorWindow(candidate: DetailMenuCandidate): Boolean {
+            val anchorToken = anchor?.windowToken ?: return false
+            return candidate.menu.windowToken === anchorToken
+        }
         fun distance(candidate: DetailMenuCandidate): Long {
             if (anchor == null) return Long.MAX_VALUE
             val anchorLocation = IntArray(2)
@@ -612,9 +674,10 @@ internal object MomentsMenu {
         }
         val selected = candidates.sortedWith(
             compareByDescending<DetailMenuCandidate> { candidateActivity(it) === activity }
-                .thenBy { distance(it) }
-                .thenByDescending { it.menu.isShown }
+                .thenByDescending { candidateSharesAnchorWindow(it) }
                 .thenByDescending { it.menu.isAttachedToWindow }
+                .thenByDescending { it.menu.isShown }
+                .thenBy { distance(it) }
                 .thenByDescending { it.order },
         ).firstOrNull()
 
@@ -628,7 +691,8 @@ internal object MomentsMenu {
         }
         val details = candidates.joinToString(";") { candidate ->
             "${candidate.source}:${candidate.menu.javaClass.simpleName}[shown=${candidate.menu.isShown}," +
-                "attached=${candidate.menu.isAttachedToWindow},distance=${distance(candidate)}]@" +
+                "attached=${candidate.menu.isAttachedToWindow},sameAnchorWindow=${candidateSharesAnchorWindow(candidate)}," +
+                "distance=${distance(candidate)}]@" +
                 "${candidate.owner.javaClass.simpleName}"
         }
         MoodLog.i("MOMENTS_DETAIL_ROOT_RESOLVED kind=DETAIL source=${selected.source} " +
@@ -996,6 +1060,19 @@ internal object MomentsMenu {
 
     internal fun isNativeActionLabels(like: String?, comment: String?): Boolean =
         like in setOf("赞", "取消", "Like", "Unlike") && comment in setOf("评论", "Comment")
+
+    internal fun detailOverlayHostIsVisible(menu: LinearLayout): Boolean {
+        val parent = detailOverlays[menu]?.parent ?: return false
+        var current: View? = parent
+        while (current != null) {
+            if (current.visibility != View.VISIBLE) return false
+            current = current.parent as? View
+        }
+        return true
+    }
+
+    internal fun detailOverlayHostIsAttached(menu: LinearLayout): Boolean =
+        detailOverlays[menu]?.parent?.isAttachedToWindow == true
 
     internal fun findOrAttachInlineCard(activity: Activity, target: BoundTarget): MomentsInlineAnalysisCard? {
         val bodyView = if (target.post.text.isBlank()) null else bodyTextView(target.row, target.post.text)
@@ -1980,6 +2057,7 @@ internal class MomentsActionCard(
     private var dismissed = false
     private var dismissRequested = false
     private var detailPositionPosted = false
+    private var detailDetachCheckPosted = false
     private var identity = ReplyIdentitySetting()
     private var historyLimit = ReplyHistoryLimit.DEFAULT
     private var knowledgeLabel = "知识库：读取中…"
@@ -1988,14 +2066,29 @@ internal class MomentsActionCard(
     internal val popupAnchorSnapshot: MomentsPopupLayout.AnchorSnapshot? get() = target.popupAnchor
 
     private val detachListener = object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(view: View) = Unit
-        override fun onViewDetachedFromWindow(view: View) = finishDismiss("detached")
+        override fun onViewAttachedToWindow(view: View) {
+            if (!detailPopup || dismissed) return
+            MoodLog.i("MOMENTS_ACTION_ATTACH kind=DETAIL ${detachDiagnostic(view)}")
+            if (view === popupRoot) {
+                popupRoot.postOnAnimation {
+                    if (!dismissed) {
+                        ensureDetailPopupInitialSize(menuRoot.height.takeIf { it > 0 } ?: dp(42))
+                        positionExtension()
+                    }
+                }
+            }
+        }
+        override fun onViewDetachedFromWindow(view: View) {
+            MoodLog.i("MOMENTS_ACTION_DETACH kind=${if (detailPopup) "DETAIL" else if (improvePopup) "IMPROVE" else "LEGACY"} " +
+                detachDiagnostic(view))
+            if (detailPopup) scheduleDetailDetachCheck() else finishDismiss("detached")
+        }
     }
     private val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionExtension() }
     private val detailVisibilityListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
-        if (detailPopup && !dismissed && !menuRoot.isShown) {
+        if (detailPopup && !dismissed && !hasVisibleDetailNativeMenu()) {
             MoodLog.i("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL reason=nativeVisibility snsId=$postId")
-            finishDismiss("nativeVisibility")
+            scheduleDetailDetachCheck()
         }
     }
 
@@ -2029,10 +2122,16 @@ internal class MomentsActionCard(
         glassBackdropBinding?.request()
         currentNativeStyle = style
         val height = commentCell?.height?.takeIf { it > 0 }
-            ?: commentCell?.layoutParams?.height?.takeIf { it > 0 } ?: dp(42)
+            ?: commentCell?.measuredHeight?.takeIf { it > 0 }
+            ?: menuRoot.height.takeIf { it > 0 }
+            ?: menuRoot.measuredHeight.takeIf { it > 0 }
+            ?: commentCell?.layoutParams?.height?.takeIf { it > 0 }
+            ?: menuRoot.layoutParams?.height?.takeIf { it > 0 }
+            ?: dp(42)
         val dividerWidth = style.dividerWidth.coerceAtLeast(1)
         val dividerHeight = style.dividerHeight.takeIf { it > 0 }
             ?: (height * 0.48f).toInt().coerceAtLeast(dp(12))
+        if (detailPopup) ensureDetailPopupInitialSize(height)
         extensionRow?.let { existing ->
             if (existing.parent === extensionHost) {
                 existing.setNativeStyle(style)
@@ -2113,7 +2212,7 @@ internal class MomentsActionCard(
         extensionHost.addOnLayoutChangeListener(geometryListener)
         extensionHost.clipChildren = false
         extensionHost.clipToPadding = false
-        attachExtension(bar)
+        attachExtension(bar, height)
         positionExtension()
         bar.animateEntrance(height)
         if (improvePopup) beginPopupExpansion(measurePopupLayout().totalHeight)
@@ -2205,6 +2304,92 @@ internal class MomentsActionCard(
         installedPopupDecorBackground = null
         popupDecor.clipToOutline = originalPopupDecorClipToOutline
         popupDecor.elevation = originalPopupDecorElevation
+    }
+
+    private fun ensureDetailPopupInitialSize(nativeRowHeight: Int) {
+        if (!detailPopup || popupDecor !== popupRoot) return
+        val extensionHeight = extensionRow?.layoutParams?.height?.takeIf { it > 0 } ?: nativeRowHeight
+        val nativeHeight = menuRoot.height.takeIf { it > 0 }
+            ?: menuRoot.measuredHeight.takeIf { it > 0 } ?: nativeRowHeight
+        val targetHeight = MomentsPopupLayout.twoRowHeight(nativeHeight, extensionHeight,
+            dp(MomentsGlassBarLayout.ROW_GAP_DP)) ?: return
+        val params = popupDecor.layoutParams ?: return
+        var changed = false
+        if (params.width != menuRoot.width && menuRoot.width > 0) {
+            params.width = menuRoot.width
+            changed = true
+        }
+        if (params.height != targetHeight) {
+            params.height = targetHeight
+            changed = true
+        }
+        if (changed) popupDecor.layoutParams = params
+    }
+
+    private fun detachDiagnostic(view: View): String {
+        val parent = view.parent as? View
+        val parentParent = parent?.parent as? View
+        return "view=${view.javaClass.name} id=${view.id} tag=${view.tag} " +
+            "isWrapper=${view === popupRoot} isMenu=${view === menuRoot} " +
+            "isExtension=${view === extensionRow} attached=${view.isAttachedToWindow} " +
+            "windowToken=${view.windowToken != null} " +
+            "shown=${view.isShown} parent=${parent?.javaClass?.name ?: "none"} " +
+            "parentParent=${parentParent?.javaClass?.name ?: "none"} " +
+            "parentAttached=${parent?.isAttachedToWindow == true} " +
+            "parentParentAttached=${parentParent?.isAttachedToWindow == true}"
+    }
+
+    // WeChat 8.0.78's $64 opens `t` by setting VISIBLE; its $65 close-animation listener
+    // sets GONE. A detached wrapper can make isShown false without that native hide path.
+    private fun hasVisibleDetailNativeMenu(): Boolean = detailPopup &&
+        menuRoot.visibility == View.VISIBLE && menuRoot.parent === popupRoot &&
+        popupRoot.visibility == View.VISIBLE && MomentsMenu.detailOverlayHostIsVisible(menuRoot)
+
+    private fun scheduleDetailDetachCheck() {
+        if (!detailPopup || dismissed || detailDetachCheckPosted) return
+        detailDetachCheckPosted = true
+        activity.window.decorView.postDelayed({
+            detailDetachCheckPosted = false
+            if (dismissed) return@postDelayed
+            val nativeVisible = hasVisibleDetailNativeMenu()
+            val activityFinishing = activity.isFinishing || activity.isDestroyed
+            val hostAttached = MomentsMenu.detailOverlayHostIsAttached(menuRoot)
+            when (MomentsPopupLayout.detailDetachAction(nativeVisible, popupRoot.parent != null,
+                popupRoot.isAttachedToWindow, hostAttached, activityFinishing)) {
+                MomentsPopupLayout.DetailDetachAction.RESTORE_NATIVE -> {
+                    val source = if (!nativeVisible) "nativeVisibility" else if (dismissRequested)
+                        "detachedAfterDismissRequest" else "activityFinishing"
+                    finishDismiss(source)
+                }
+                MomentsPopupLayout.DetailDetachAction.WAIT_FOR_HOST -> {
+                    MoodLog.i("MOMENTS_DETAIL_DETACH_WAIT_HOST kind=DETAIL nativeVisible=true " +
+                        "dismissRequested=$dismissRequested ${detachDiagnostic(popupRoot)}")
+                    scheduleDetailDetachCheck()
+                }
+                MomentsPopupLayout.DetailDetachAction.REATTACH -> {
+                    val reattached = MomentsMenu.reattachDetailOverlay(menuRoot, popupRoot)
+                    MoodLog.i("MOMENTS_DETAIL_DETACH_DEFERRED kind=DETAIL " +
+                        "nativeVisible=true wrapperReattached=$reattached dismissRequested=$dismissRequested " +
+                        "${detachDiagnostic(popupRoot)}")
+                    if (reattached) {
+                        ensureDetailPopupInitialSize(menuRoot.height.takeIf { it > 0 } ?: dp(42))
+                        popupRoot.requestLayout()
+                        popupRoot.postOnAnimation { positionDetailPopup() }
+                    } else if (MomentsMenu.detailOverlayHostIsAttached(menuRoot)) {
+                        scheduleDetailDetachCheck()
+                    } else {
+                        MoodLog.i("MOMENTS_DETAIL_DETACH_WAIT_HOST kind=DETAIL nativeVisible=true " +
+                            "dismissRequested=$dismissRequested ${detachDiagnostic(popupRoot)}")
+                        scheduleDetailDetachCheck()
+                    }
+                }
+                MomentsPopupLayout.DetailDetachAction.KEEP -> {
+                    MoodLog.i("MOMENTS_DETAIL_DETACH_DEFERRED kind=DETAIL nativeVisible=true " +
+                        "dismissRequested=$dismissRequested ${detachDiagnostic(popupRoot)} ${detachDiagnostic(menuRoot)}")
+                    if (!popupRoot.isAttachedToWindow) scheduleDetailDetachCheck()
+                }
+            }
+        }, DETAIL_DETACH_GRACE_MS)
     }
 
     private fun glassDiagnostic(): String {
@@ -2387,16 +2572,17 @@ internal class MomentsActionCard(
 
     internal fun presentationState(): String = extensionRow?.presentationState() ?: "missing"
 
-    private fun attachExtension(bar: LinearLayout) {
+    private fun attachExtension(bar: LinearLayout, rowHeight: Int) {
+        val reservedHeight = if (detailPopup) rowHeight.coerceAtLeast(1) else ViewGroup.LayoutParams.WRAP_CONTENT
         val params = when (val host = extensionHost) {
             is LinearLayout -> LinearLayout.LayoutParams(menuRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(MomentsGlassBarLayout.ROW_GAP_DP) }
+                reservedHeight).apply { topMargin = dp(MomentsGlassBarLayout.ROW_GAP_DP) }
             is FrameLayout -> FrameLayout.LayoutParams(menuRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
+                reservedHeight, Gravity.TOP or Gravity.START)
             is android.widget.RelativeLayout -> android.widget.RelativeLayout.LayoutParams(
                 menuRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT)
-            else -> ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                reservedHeight)
+            else -> ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, reservedHeight)
         }
         extensionHost.addView(bar, params)
     }
@@ -2418,7 +2604,7 @@ internal class MomentsActionCard(
         val rowHeight = bar.height.takeIf { it > 0 } ?: bar.layoutParams?.height?.takeIf { it > 0 } ?: bar.measuredHeight
         val gap = dp(MomentsGlassBarLayout.ROW_GAP_DP)
         if (detailPopup) {
-            val targetHeight = menuRoot.height + gap + rowHeight.coerceAtLeast(1)
+            val targetHeight = MomentsPopupLayout.twoRowHeight(menuRoot.height, rowHeight, gap) ?: return
             val hostParams = popupDecor.layoutParams
             if (hostParams != null && (hostParams.width != menuRoot.width || hostParams.height != targetHeight)) {
                 hostParams.width = menuRoot.width
@@ -2723,4 +2909,6 @@ internal class MomentsActionCard(
 
     private fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
     private fun dp(value: Int) = (value * density).toInt()
+
+    private companion object { const val DETAIL_DETACH_GRACE_MS = 32L }
 }
