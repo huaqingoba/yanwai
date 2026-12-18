@@ -31,11 +31,12 @@ internal class ReplyPageHost(context: Context) : FrameLayout(context) {
         view.visibility = if (page == navigation.current) View.VISIBLE else View.GONE
     }
 
-    fun show(page: ReplyPage, beforeDisplay: () -> Unit = {}) {
+    fun show(page: ReplyPage, beforeDisplay: () -> Unit = {}, afterDisplay: () -> Unit = {}) {
         check(page in pages)
         navigation.open(page)
         beforeDisplay()
         display(page)
+        afterDisplay()
     }
 
     private fun display(page: ReplyPage) {

@@ -51,3 +51,47 @@ internal data class MomentsNativeMenuStyle(
         }
     }
 }
+
+/** The two WeChat 8.0.78 menu trees share icons and divider, but swap the comment cell/label IDs. */
+internal data class MomentsNativeMenuIds(
+    val name: String,
+    val root: Int,
+    val likeCell: Int,
+    val likeIcon: Int,
+    val likeLabel: Int,
+    val commentCell: Int,
+    val commentIcon: Int,
+    val commentLabel: Int,
+    val divider: Int,
+) {
+    fun matches(rootId: Int, likeCellId: Int, likeIconId: Int, likeLabelId: Int,
+        commentCellId: Int, commentIconId: Int, commentLabelId: Int, dividerId: Int): Boolean =
+        root == rootId && likeCell == likeCellId && likeIcon == likeIconId && likeLabel == likeLabelId &&
+            commentCell == commentCellId && commentIcon == commentIconId && commentLabel == commentLabelId &&
+            divider == dividerId
+}
+
+internal object MomentsNativeMenuLayouts {
+    val timeline = MomentsNativeMenuIds(
+        name = "timeline",
+        root = 0x7f0a02e9,
+        likeCell = 0x7f0a031e,
+        likeIcon = 0x7f0a031d,
+        likeLabel = 0x7f0a031f,
+        commentCell = 0x7f0a02f8,
+        commentIcon = 0x7f0a02ee,
+        commentLabel = 0x7f0a02f9,
+        divider = 0x7f0a1a47,
+    )
+    val detail = timeline.copy(
+        name = "detail",
+        commentCell = 0x7f0a02ef,
+        commentLabel = 0x7f0a02f8,
+    )
+    val all = listOf(timeline, detail)
+
+    fun resolve(rootId: Int, likeCellId: Int, likeIconId: Int, likeLabelId: Int,
+        commentCellId: Int, commentIconId: Int, commentLabelId: Int, dividerId: Int): MomentsNativeMenuIds? =
+        all.firstOrNull { ids -> ids.matches(rootId, likeCellId, likeIconId, likeLabelId,
+            commentCellId, commentIconId, commentLabelId, dividerId) }
+}

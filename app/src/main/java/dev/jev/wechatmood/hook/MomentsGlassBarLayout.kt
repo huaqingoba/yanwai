@@ -31,6 +31,10 @@ internal object MomentsGlassBarLayout {
         val textSizePx: Float,
     )
 
+    data class LabelBounds(val left: Int, val right: Int) {
+        val width get() = right - left
+    }
+
     /** Pixel-equivalent of the horizontal LinearLayout weights used by MomentsGlassBar. */
     fun measure(width: Int, height: Int, actionCount: Int, dividerWidth: Int,
         dividerHeight: Int = height, nativeDividerCenter: Int? = null): List<ChildBounds> {
@@ -92,6 +96,23 @@ internal object MomentsGlassBarLayout {
         val textSizePx = minOf(requestedPx, widthFitPx, heightFitPx).coerceAtLeast(1f)
         return ActionContent(compact, iconSide, iconSide, labelWidth, gap,
             horizontalPadding, verticalPadding, textSizePx)
+    }
+
+    /** Expected button-local label bounds after the first exact-width measure. */
+    fun actionLabelBounds(cellWidth: Int, content: ActionContent): LabelBounds {
+        require(cellWidth > 0)
+        val left = if (content.vertical) {
+            content.horizontalPadding + ((cellWidth - 2 * content.horizontalPadding - content.labelWidth) / 2)
+        } else {
+            content.horizontalPadding + content.iconWidth + content.contentGap
+        }
+        return LabelBounds(left, left + content.labelWidth)
+    }
+
+    fun labelVisible(cellWidth: Int, content: ActionContent, measuredTextWidth: Float): Boolean {
+        val bounds = actionLabelBounds(cellWidth, content)
+        return content.labelWidth > 0 && measuredTextWidth > 0f && bounds.left >= 0 &&
+            bounds.right <= cellWidth && measuredTextWidth <= bounds.width + 1f
     }
 
     private fun dp(value: Float, density: Float) = (value * density + .5f).toInt().coerceAtLeast(0)

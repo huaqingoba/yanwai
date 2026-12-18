@@ -32,13 +32,18 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
             return GlassBackdrop(levels, area)
         }
 
-        /** Only the target + bleed is rasterized. Source must not contain the target. */
-        fun capture(source: View, target: View): GlassBackdrop? {
+        /** Only the target + bleed is rasterized; same-window callers can omit the target subtree. */
+        fun capture(source: View, target: View, excludeTarget: Boolean = false): GlassBackdrop? {
             if (!GlassMaterial.supportsBlur(Build.VERSION.SDK_INT) || source.width <= 0 || source.height <= 0 ||
                 target.width <= 0 || target.height <= 0 || !target.isAttachedToWindow) return null
             var ancestor: View? = target
+            var targetInsideSource = false
             while (ancestor != null) {
-                if (ancestor === source) return null // Never sample a surface into itself.
+                if (ancestor === source) {
+                    targetInsideSource = true
+                    if (!excludeTarget) return null // Never sample a surface into itself.
+                    break
+                }
                 ancestor = ancestor.parent as? View
             }
             var bitmap: Bitmap? = null
@@ -61,7 +66,16 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
                 val canvas = Canvas(bitmap)
                 canvas.scale(w / area.width(), h / area.height())
                 canvas.translate(-area.left, -area.top)
-                source.draw(canvas)
+                val originalAlpha = target.alpha.takeIf { excludeTarget && targetInsideSource }
+                try {
+                    // Inline glass surfaces share the Activity window. Omit the complete target
+                    // subtree during this one synchronous snapshot so its labels/icons cannot
+                    // appear as a blurred ghost behind the newly installed surface.
+                    if (originalAlpha != null) target.alpha = 0f
+                    source.draw(canvas)
+                } finally {
+                    if (originalAlpha != null) target.alpha = originalAlpha
+                }
                 area.offset(-x, -y) // Store in target-local coordinates, including bleed.
                 prepare(bitmap, area)
             } catch (_: Exception) {

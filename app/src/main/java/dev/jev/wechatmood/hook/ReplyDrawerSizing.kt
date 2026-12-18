@@ -10,6 +10,10 @@ internal object ReplyDrawerSizing {
     /** Generated reply choices expand the drawer; topic batches keep their existing compact behavior. */
     fun expandsResults(hasResult: Boolean, hasTopicBatch: Boolean) = hasResult && !hasTopicBatch
 
+    /** Only the mounted reply page needs the tall result viewport; retained secondary pages stay compact. */
+    fun expandsHomeResults(isHomePage: Boolean, isMainHomePage: Boolean, hasResult: Boolean,
+        hasTopicBatch: Boolean) = isHomePage && isMainHomePage && expandsResults(hasResult, hasTopicBatch)
+
     /** Two-line tool labels keep room to wrap even when system fonts are enlarged. */
     fun toolControlHeight(fontScale: Float): Int =
         kotlin.math.ceil(TOOL_CONTROL_HEIGHT_DP * fontScale.coerceAtLeast(1f)).toInt()

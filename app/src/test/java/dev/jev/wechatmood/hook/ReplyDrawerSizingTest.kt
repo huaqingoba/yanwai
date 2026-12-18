@@ -140,8 +140,40 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("homePageDots.visibility = View.GONE"))
         assertTrue(view.contains("if (!momentsOnly) homePager.addPage(toolsPage)"))
         val controller = source("ReplyDrawerController")
-        assertTrue(controller.contains("ReplyDrawerSizing.expandsResults(composition.result != null,"))
+        assertTrue(controller.contains("ReplyDrawerSizing.expandsHomeResults("))
         assertTrue(controller.contains("ReplyDrawerSizing.windowHeight(page, screenHeight, bars.top, bars.bottom, fullscreen, expandedResults)"))
+    }
+
+    @Test fun resultHeightIsScopedToTheVisibleReplyPageAndRetainedPagesCollapseAfterDisplay() {
+        assertTrue(ReplyDrawerSizing.expandsHomeResults(isHomePage = true, isMainHomePage = true,
+            hasResult = true, hasTopicBatch = false))
+        assertFalse(ReplyDrawerSizing.expandsHomeResults(isHomePage = false, isMainHomePage = true,
+            hasResult = true, hasTopicBatch = false))
+        assertFalse(ReplyDrawerSizing.expandsHomeResults(isHomePage = true, isMainHomePage = false,
+            hasResult = true, hasTopicBatch = false))
+        assertFalse(ReplyDrawerSizing.expandsHomeResults(isHomePage = true, isMainHomePage = true,
+            hasResult = true, hasTopicBatch = true))
+
+        val host = source("ReplyPageHost")
+        val show = host.substringAfter("fun show(").substringBefore("private fun display(")
+        assertTrue(show.indexOf("beforeDisplay()") < show.indexOf("display(page)"))
+        assertTrue(show.indexOf("display(page)") < show.indexOf("afterDisplay()"))
+
+        val view = source("ReplyDrawerView")
+        val navigation = view.substringAfter("fun showPage(page: ReplyPage)").substringBefore("fun secondaryPage(")
+        assertTrue(navigation.contains("pageHost.show(page, beforeDisplay ="))
+        assertTrue(navigation.contains("afterDisplay ="))
+        assertTrue(navigation.contains("deferWindowFit()"))
+        assertTrue(navigation.indexOf("pageHost.show(") < navigation.indexOf("deferWindowFit()"))
+
+        val controller = source("ReplyDrawerController")
+        val fit = controller.substringAfter("private fun fitWindow(").substringBefore("private fun cancelDeferredPageFit")
+        assertTrue(fit.contains("ReplyDrawerSizing.expandsHomeResults("))
+        assertTrue(fit.contains("if (deferredPageFit != null) return"))
+        val deferred = controller.substringAfter("private fun scheduleDeferredPageFit()").substringBefore("private fun variantCount()")
+        assertTrue(deferred.contains("postOnAnimation(fit)"))
+        assertTrue(deferred.contains("deferredPageFit = null"))
+        assertTrue(controller.substringAfter("private fun close()").contains("cancelDeferredPageFit()"))
     }
 
     @Test fun `candidate and action labels draw above opaque fills with readable foreground colors`() {
@@ -234,7 +266,8 @@ class ReplyDrawerSizingTest {
         assertTrue(fit.contains("else ViewGroup.LayoutParams.WRAP_CONTENT"))
         assertTrue(fit.contains("panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)"))
         assertTrue(fit.contains("maxOf(bars.bottom, imeBottom, gestureBottom)"))
-        assertTrue(controller.contains("drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen, momentsOnly,"))
+        assertTrue(controller.contains("drawerScope, ::ownsDrawer, openSettings, showEvidence,"))
+        assertTrue(controller.contains("{ cancelDeferredPageFit(); fitWindow() }, { scheduleDeferredPageFit() }, ::setReportFullscreen"))
         assertTrue(controller.contains("live.momentsVisibleComments)"))
         val opening = controller.substringAfter("fun open(): Boolean")
         assertTrue(opening.indexOf("fitWindow()") in 0 until opening.indexOf("window.show()"))
@@ -302,7 +335,9 @@ class ReplyDrawerSizingTest {
 
     @Test fun `page switches resize synchronously before revealing retained content`() {
         val show = source("ReplyDrawerView").substringAfter("fun showPage(").substringBefore("fun secondaryPage(")
-        assertTrue(show.contains("pageHost.show(page) {"))
+        assertTrue(show.contains("pageHost.show(page, beforeDisplay ="))
+        assertTrue(show.contains("afterDisplay ="))
+        assertTrue(show.contains("deferWindowFit()"))
         assertTrue(show.contains("fitWindow()"))
         assertTrue(show.indexOf("updatePageWidth()") < show.indexOf("fitWindow()"))
         assertFalse(show.contains("post") || show.contains("delay(") || show.contains("dismiss("))
@@ -529,9 +564,14 @@ class ReplyDrawerSizingTest {
         val release = pager.substringAfter("private fun clearTransitionLayers()").substringBefore("private fun resetTransition()")
         assertTrue(enable.contains("View.LAYER_TYPE_HARDWARE"))
         assertTrue(release.contains("View.LAYER_TYPE_NONE"))
-        assertTrue(pager.substringAfter("private fun finishTransition()").substringBefore("private fun stopTransition()")
-            .contains("clearTransitionLayers()"))
+        val finish = pager.substringAfter("private fun finishTransition()").substringBefore("private fun stopTransition()")
+        assertTrue(finish.contains("releaseTransitionLayersAfterFrame()"))
+        assertTrue(pager.contains("private val releaseTransitionLayers = Runnable"))
+        assertTrue(pager.contains("postOnAnimation(releaseTransitionLayers)"))
+        assertTrue(release.contains("setLayerType(View.LAYER_TYPE_NONE, null)"))
         assertTrue(pager.substringAfter("private fun stopTransition()").substringBefore("private fun enableTransitionLayers()")
+            .contains("releaseTransitionLayersAfterFrame()"))
+        assertTrue(pager.substringAfter("private fun resetTransition()").substringBefore("override fun onVisibilityChanged")
             .contains("clearTransitionLayers()"))
         assertTrue(pager.substringAfter("override fun onDetachedFromWindow()")
             .substringBefore("private fun dp(").contains("resetTransition()"))

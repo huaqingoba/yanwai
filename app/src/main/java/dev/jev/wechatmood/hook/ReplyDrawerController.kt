@@ -111,7 +111,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var fullscreenWindow: ReplyReportFullscreenWindow? = null
     private val drawer = ReplyDrawerView(activity, style, composition, instructionDraft, effortControl.label,
         analysisEffortControl.label, memoryEffortControl.label, variantsLabel(),
-        drawerScope, ::ownsDrawer, openSettings, showEvidence, { fitWindow() }, ::setReportFullscreen, momentsOnly,
+        drawerScope, ::ownsDrawer, openSettings, showEvidence,
+        { cancelDeferredPageFit(); fitWindow() }, { scheduleDeferredPageFit() }, ::setReportFullscreen, momentsOnly,
         live.momentsVisibleComments)
     private val searchView = ConversationSearchView(activity, drawer.theme, group, ::searchMessages,
         ::confirmSearchAnswer, ::showSearchOriginal, ::jumpToSearchHit)
@@ -125,6 +126,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var contentFitPosted = false
     private var lastFitDiagnostic: String? = null
     private var lastAppliedFit: ReplyDrawerAppliedFit? = null
+    private var deferredPageFit: Runnable? = null
     private val fitAfterContentLayout = Runnable {
         contentFitPosted = false
         if (window.isShowing && !drawer.homePager.isTransitionActive) fitWindow()
@@ -192,11 +194,16 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (drawer.homePager.isTransitionActive) {
             return
         }
+        if (deferredPageFit != null) return
         val panelWindow = window.window ?: return
         val host = activity.window.decorView
         val page = drawer.pageHost.navigation.current
-        val expandedResults = ReplyDrawerSizing.expandsResults(composition.result != null,
-            composition.result?.topics != null)
+        val expandedResults = ReplyDrawerSizing.expandsHomeResults(
+            isHomePage = page == ReplyPage.HOME,
+            isMainHomePage = drawer.homePager.navigation.current == ReplyHomePage.MAIN,
+            hasResult = composition.result != null,
+            hasTopicBatch = composition.result?.topics != null,
+        )
         val fullscreen = page == ReplyPage.DETAIL && drawer.reportFullscreen.isFullscreen
         val mode = ReplyDrawerFitMode(page == ReplyPage.DETAIL, expandedResults, fullscreen)
         val barsTypes = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -269,6 +276,21 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     "expanded=$expandedResults windowHeight=$windowHeight attrsHeight=${panelWindow.attributes.height}",
             )
         }
+    }
+    private fun cancelDeferredPageFit() {
+        deferredPageFit?.let(drawer.body::removeCallbacks)
+        deferredPageFit = null
+    }
+    private fun scheduleDeferredPageFit() {
+        cancelDeferredPageFit()
+        lateinit var fit: Runnable
+        fit = Runnable {
+            if (deferredPageFit !== fit) return@Runnable
+            deferredPageFit = null
+            if (window.isShowing && ownsDrawer()) fitWindow()
+        }
+        deferredPageFit = fit
+        drawer.body.postOnAnimation(fit)
     }
     private fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
     private fun variantsLabel() = "回复 ${variantCount()} 条"
@@ -1376,6 +1398,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         fullscreenWindow?.restore()
         activity.window.decorView.removeOnLayoutChangeListener(hostLayoutListener)
         drawer.body.removeCallbacks(fitAfterContentLayout)
+        cancelDeferredPageFit()
         drawer.homePager.onTransitionSettled = null
         contentFitPosted = false
         ViewCompat.setOnApplyWindowInsetsListener(body, null)
