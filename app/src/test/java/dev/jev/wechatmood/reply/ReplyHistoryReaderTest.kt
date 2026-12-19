@@ -16,6 +16,24 @@ class ReplyHistoryReaderTest {
             if (sql.contains("msgId = ?")) listOf(row(200)) else rows
         }
 
+    private fun focusedPage(target: MessageMetadata = row(150)) =
+        loaded.copy(focusAnchor = ReplyHistoryAnchor.from(target))
+
+    private fun focusedSource(target: MessageMetadata = row(150), before: List<Int> = listOf(148, 149),
+        after: List<Int> = listOf(151, 152, 153)): ReplyHistoryQuery = ReplyHistoryQuery { sql, args ->
+        assertEquals("friend", args.first())
+        when {
+            sql.contains("msgId = ?") -> when (args[1].toLong()) {
+                200L -> listOf(row(200))
+                150L -> listOf(target)
+                else -> emptyList()
+            }
+            sql.contains("msgId < ?") -> before.asReversed().map { row(it) }
+            sql.contains("msgId > ?") -> after.map { row(it) }
+            else -> error("Unexpected focus SQL: $sql")
+        }
+    }
+
     @Test fun firstPageOf17ExpandsToLatest100InChronologicalOrder() {
         val result = ReplyHistoryReader.read(loaded, listOf(source()))
         assertEquals(100, result.messages.size)
@@ -45,6 +63,121 @@ class ReplyHistoryReaderTest {
             assertEquals(limit, input.getInt("requested_message_count"))
             assertEquals(limit, input.getInt("actual_message_count"))
         }
+    }
+
+    @Test fun focusWindowLoadsOlderTargetWithBothSidesAndKeepsTheLivePageAnchor() {
+        val window = ReplyFocusWindow(150, ReplyFocusRange(2, 3))
+        val result = ReplyHistoryReader.read(focusedPage(), listOf(focusedSource()), focusWindow = window)
+        assertEquals(ReplyContextSource.LOCAL_HISTORY, result.source)
+        assertEquals(listOf(148L, 149L, 150L, 151L, 152L, 153L), result.messages.map { it.id })
+        assertEquals(150L, result.messages[2].id)
+        assertEquals(150L, result.focusWindow?.focusMessageId)
+        assertEquals(ReplyHistoryAnchor.from(row(200)), result.historyAnchor)
+        assertEquals(200L, result.latestLoadedId)
+        assertEquals(6, result.requestedMessages)
+        assertNull(result.historyFailure)
+    }
+
+    @Test fun focusSqlUsesBoundPositionAndIndependentAscendingAndDescendingLimits() {
+        val window = ReplyFocusWindow(150, ReplyFocusRange(2, 3))
+        var beforeSeen = false
+        var afterSeen = false
+        val db = ReplyHistoryQuery { sql, args ->
+            when {
+                sql.contains("msgId = ?") && args[1] == "200" -> listOf(row(200))
+                sql.contains("msgId = ?") && args[1] == "150" -> listOf(row(150))
+                sql.contains("msgId < ?") -> {
+                    beforeSeen = true
+                    assertTrue(sql.contains("type = 1 OR type = 34"))
+                    assertTrue(sql.contains("ORDER BY createTime DESC, msgId DESC LIMIT 2"))
+                    assertEquals(listOf("friend", "150000", "150000", "150"), args.toList())
+                    listOf(row(149), row(148))
+                }
+                sql.contains("msgId > ?") -> {
+                    afterSeen = true
+                    assertTrue(sql.contains("ORDER BY createTime ASC, msgId ASC LIMIT 3"))
+                    assertEquals(listOf("friend", "150000", "150000", "150"), args.toList())
+                    listOf(row(151), row(152), row(153))
+                }
+                else -> error("Unexpected focus SQL: $sql")
+            }
+        }
+        val result = ReplyHistoryReader.read(focusedPage(), listOf(db), focusWindow = window)
+        assertTrue(beforeSeen)
+        assertTrue(afterSeen)
+        assertEquals(ReplyContextSource.LOCAL_HISTORY, result.source)
+        assertEquals(150L, result.messages[2].id)
+    }
+
+    @Test fun focusWindowTruncatesAtConversationEdgesWithoutInventingMessages() {
+        val window = ReplyFocusWindow(2, ReplyFocusRange(5, 5))
+        val db = ReplyHistoryQuery { sql, args ->
+            when {
+                sql.contains("msgId = ?") && args[1] == "200" -> listOf(row(200))
+                sql.contains("msgId = ?") && args[1] == "2" -> listOf(row(2))
+                sql.contains("msgId < ?") -> listOf(row(1))
+                sql.contains("msgId > ?") -> listOf(row(3), row(4))
+                else -> error("Unexpected focus SQL: $sql")
+            }
+        }
+        val result = ReplyHistoryReader.read(focusedPage(row(2)), listOf(db), focusWindow = window)
+        assertEquals(listOf(1L, 2L, 3L, 4L), result.messages.map { it.id })
+        assertEquals(11, result.requestedMessages)
+        assertEquals(ReplyContextSource.LOCAL_HISTORY, result.source)
+        assertNull(result.historyFailure)
+    }
+
+    @Test fun focusAndCurrentPageAnchorsMustBothMatchBeforeReadingSides() {
+        for (changedId in listOf(150L, 200L)) {
+            var calls = 0
+            val db = ReplyHistoryQuery { sql, args ->
+                calls++
+                when {
+                    sql.contains("msgId = ?") && args[1] == "200" ->
+                        listOf(if (changedId == 200L) row(200, text = "已变化") else row(200))
+                    sql.contains("msgId = ?") && args[1] == "150" ->
+                        listOf(if (changedId == 150L) row(150, text = "已变化") else row(150))
+                    else -> error("Side query must not run after anchor mismatch")
+                }
+            }
+            val result = ReplyHistoryReader.read(focusedPage(), listOf(db),
+                focusWindow = ReplyFocusWindow(150, ReplyFocusRange(2, 2)))
+            assertEquals(ReplyContextSource.LOADED_PAGE, result.source)
+            assertTrue(result.messages.isEmpty())
+            assertNotNull(result.historyFailure)
+            assertEquals(if (changedId == 200L) 1 else 2, calls)
+        }
+    }
+
+    @Test fun focusWindowKeepsTheTargetAndTrimsTheFarthestMessagesToCharacterBudget() {
+        val rows = (1..5).map { id -> row(id, text = if (id == 3) "目标" else "字".repeat(14_000)) }
+        val result = ReplyContext.collectFocused("friend", rows.take(2), rows[2], rows.drop(3),
+            ReplyFocusWindow(3, ReplyFocusRange(2, 2)), focusedPage(rows[2]))
+        assertTrue(result.trimmed)
+        assertTrue(result.messages.sumOf { it.text.length } <= ReplyContext.MAX_CHARACTERS)
+        assertTrue(result.messages.any { it.id == 3L && it.text == "目标" })
+        assertFalse(result.messages.any { it.id == 1L })
+        assertTrue(result.messages.any { it.id == 2L })
+    }
+
+    @Test fun expandedFocusEvidenceReappliesTheCharacterCapAndClipsOnlyTheTargetWhenAlone() {
+        val window = ReplyFocusWindow(2, ReplyFocusRange(1, 1))
+        val expanded = ReplyContext("friend", listOf(
+            ReplyMessage(1, "对方", 1, "远端".repeat(20_000)),
+            ReplyMessage(2, "我", 2, "目标"),
+            ReplyMessage(3, "对方", 3, "远端".repeat(20_000))),
+            requestedMessages = 3, focusWindow = window)
+        val trimmed = expanded.enforceFocusCharacterBudget()
+        assertTrue(trimmed.trimmed)
+        assertTrue(trimmed.messages.sumOf { it.text.length } <= ReplyContext.MAX_CHARACTERS)
+        assertTrue(trimmed.messages.any { it.id == 2L && it.text == "目标" })
+
+        val oversizedTarget = expanded.copy(messages = listOf(
+            ReplyMessage(2, "我", 2, "目标".repeat(ReplyContext.MAX_CHARACTERS))))
+            .copy(focusWindow = ReplyFocusWindow(2, ReplyFocusRange(0, 0)), requestedMessages = 1)
+            .enforceFocusCharacterBudget()
+        assertEquals(ReplyContext.MAX_CHARACTERS, oversizedTarget.messages.single().text.length)
+        assertTrue(oversizedTarget.trimmed)
     }
 
     @Test fun pageFallbackAndShortHistoryNeverInventTheSelectedCount() {

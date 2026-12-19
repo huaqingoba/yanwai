@@ -137,6 +137,35 @@ class ReplyConversationCacheTest {
         assertNull(cache.tryContinuation(key, settings, context("在吗", "在", "新"), "", "", ""))
     }
 
+    @Test fun `focus id and both sides separate cache sessions and travel with continuation`() {
+        val cache = ReplyConversationCache()
+        val range = ReplyFocusRange(1, 1)
+        val focused = context("旧上文", "选中目标", "后续回应").copy(
+            requestedMessages = range.requestedMessages,
+            focusWindow = ReplyFocusWindow(101, range))
+        val key = cache.keyFor(settings, focused, relationship, "")
+        val changedFocus = focused.copy(focusWindow = ReplyFocusWindow(100, range))
+        val changedRange = focused.copy(focusWindow = ReplyFocusWindow(101, ReplyFocusRange(0, 2)))
+        assertNotEquals(key, cache.keyFor(settings, changedFocus, relationship, ""))
+        assertNotEquals(key, cache.keyFor(settings, changedRange, relationship, ""))
+        assertNotEquals(key, cache.keyFor(settings, context("旧上文", "选中目标", "后续回应"), relationship, ""))
+
+        val payload = ReplyProtocol.payload(settings, focused, "", "", "", focusMessageId = 101,
+            relationship = relationship)
+        cache.recordInitial(key, payload, focused, assistant(listOf("接住这句")))
+        val continuation = requireNotNull(cache.tryContinuation(key, settings, focused, "", "",
+            focusMessageId = 101))
+        val user = JSONObject(continuation.userContent)
+        assertTrue(user.getBoolean("focus_mode"))
+        assertEquals(101L, user.getLong("focus_message_id"))
+        assertEquals(1, user.getInt("focus_before_count"))
+        assertEquals(1, user.getInt("focus_after_count"))
+        assertNull(cache.tryContinuation(key, settings,
+            focused.copy(messages = focused.messages.mapIndexed { index, message ->
+                if (index == 1) message.copy(text = "已编辑的目标") else message
+            }), "", "", focusMessageId = 101))
+    }
+
     @Test fun `continuation coach budget shares the five variant output rule`() {
         val cache = ReplyConversationCache()
         val selected = settings.withVariants(5)

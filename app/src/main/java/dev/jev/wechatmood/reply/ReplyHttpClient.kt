@@ -45,11 +45,12 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         relationship: ReplyRelationship = ReplyRelationship.UNSPECIFIED, customRelationship: String = "",
         generalStyle: String = "", memory: MemoryTurn? = null, accountScope: String = ""): ReplySuggestion {
         check(settings.isConfigured) { "请先在言外的「回复建议」中保存地址、API Key 和模型名" }
+        val effectiveFocusMessageId = context.focusWindow?.focusMessageId ?: focusMessageId
         val activeMemory = memory?.forReply()?.takeIf { it.known.isNotEmpty() }
         // 联系人专属口吻为空、通用口吻非空时，真正进系统提示词的是通用口吻；
         // 缓存键里的口吻指纹也要按「实际生效的口吻」算，否则改了通用口吻还会命中旧前缀。
         // 两者都为空时 styled 与 context 相同，键与请求体都不变。
-        val current = context.withCurrentWeather()
+        val current = context.withCurrentWeather().enforceFocusCharacterBudget()
         val styled = if (current.personalStyle.isBlank() && generalStyle.isNotBlank())
             current.copy(personalStyle = generalStyle) else current
         // 先看同会话前缀能不能复用；任何不确定都退回下面的一次性完整请求。
@@ -57,9 +58,9 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         val cache = sessionCache.takeIf { !styled.momentsMode && styled.targetImage == null &&
             styled.ambient.city.isBlank() && styled.ambient.weather == null }
         val key = cache?.keyFor(settings, styled, relationship, customRelationship,
-            activeMemory?.fingerprint().orEmpty(), accountScope)
+            activeMemory?.fingerprint().orEmpty(), accountScope, effectiveFocusMessageId)
         if (cache != null && key != null) {
-            val continuation = cache.tryContinuation(key, settings, styled, draft, direction, knowledge, previous, focusMessageId,
+            val continuation = cache.tryContinuation(key, settings, styled, draft, direction, knowledge, previous, effectiveFocusMessageId,
                 includeCoach = true)
             if (continuation != null) {
                 var assistantContent = ""
@@ -79,7 +80,7 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
                 }
             }
         }
-        val payload = ReplyProtocol.payload(settings, styled, draft, direction, knowledge, previous, focusMessageId,
+        val payload = ReplyProtocol.payload(settings, styled, draft, direction, knowledge, previous, effectiveFocusMessageId,
             relationship, customRelationship, generalStyle, activeMemory, includeCoach = true)
         var assistantContent = ""
         val generated = try {
@@ -88,7 +89,7 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
             if (!styled.momentsMode || styled.targetImages.isEmpty() && styled.targetImage == null ||
                 error.kind != ReplyFailureKind.IMAGE_UNSUPPORTED) throw error
             val textOnly = styled.copy(targetImage = null, targetImages = emptyList(), momentsImageUnavailable = true)
-            val fallback = ReplyProtocol.payload(settings, textOnly, draft, direction, knowledge, previous, focusMessageId,
+            val fallback = ReplyProtocol.payload(settings, textOnly, draft, direction, knowledge, previous, effectiveFocusMessageId,
                 relationship, customRelationship, generalStyle, activeMemory, includeCoach = true)
             generateReply(settings, fallback).let { result ->
                 result.copy(suggestion = result.suggestion.copy(imageFallback = true,
@@ -188,7 +189,7 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         previous: List<TopicSuggestion> = emptyList(), customRelationship: String = "",
         memory: MemoryTurn? = null): List<TopicSuggestion> {
         check(settings.isConfigured) { "请先配置回复模型" }
-        val current = context.withCurrentWeather()
+        val current = context.withCurrentWeather().enforceFocusCharacterBudget()
         val activeMemory = memory?.forReply()?.takeIf { it.hasContext }
         return request(settings, TopicProtocol.payload(settings, current, draft, notes, knowledge, relationship, time,
             previous, customRelationship, activeMemory), TopicProtocol::parse)

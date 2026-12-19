@@ -10,6 +10,25 @@ class ReplyHistoryLimitTest {
             assertThrows(IllegalArgumentException::class.java) { ReplyHistoryLimit.parse(input) }
         assertNull(ReplyHistoryLimit.parse(null)) // dialog cancel never supplies a new selection
         assertEquals(listOf(10, 30, 50, 100), ReplyHistorySelection.OPTIONS)
+        assertEquals(0, parseMessageCount("0", 99, 0))
+        assertThrows(IllegalArgumentException::class.java) { parseMessageCount("-1", 99, 0) }
+    }
+
+    @Test fun `focus range defaults stay within the old hundred message cap and persist per account and caller`() {
+        val disk = mutableMapOf<String, Int>()
+        fun store(caller: Int = 123) = ReplyLimitPreferences(caller, disk::get) { key, value -> disk[key] = value }
+        val alice = "a".repeat(64); val bob = "b".repeat(64)
+        assertEquals(ReplyFocusRange(99, 0), store().loadFocusRange(alice))
+        val selected = ReplyFocusRange(22, 7)
+        assertTrue(selected.valid())
+        store().saveFocusRange(alice, selected)
+        assertEquals(selected, store().loadFocusRange(alice))
+        assertEquals(ReplyFocusRange.DEFAULT, store().loadFocusRange(bob))
+        assertEquals(ReplyFocusRange.DEFAULT, store(456).loadFocusRange(alice))
+        for (invalid in listOf(ReplyFocusRange(-1, 0), ReplyFocusRange(100, 0), ReplyFocusRange(60, 40))) {
+            assertFalse(invalid.valid())
+            assertThrows(IllegalArgumentException::class.java) { store().saveFocusRange(alice, invalid) }
+        }
     }
 
     @Test fun `saved account selection survives reopen without taking a count from old replies`() {

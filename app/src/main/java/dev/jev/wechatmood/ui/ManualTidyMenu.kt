@@ -571,7 +571,7 @@ internal fun tidyRepeatConfirmation(calls: Int, tokens: Long, label: String): St
 }
 
 internal fun messageCountDialog(activity: Activity, title: String, maximum: Int, initial: Int,
-    estimate: ((Int) -> String)? = null, select: (Int) -> Unit): AlertDialog {
+    estimate: ((Int) -> String)? = null, minimum: Int = 1, select: (Int) -> Unit): AlertDialog {
     val style = AppDialog(activity)
     val builder = style.builder()
     val input = EditText(builder.context).apply {
@@ -580,8 +580,8 @@ internal fun messageCountDialog(activity: Activity, title: String, maximum: Int,
         setRawInputType(InputType.TYPE_CLASS_NUMBER)
         setSingleLine(true)
         isSaveEnabled = false
-        hint = "1–$maximum"
-        contentDescription = "$title，1 到 $maximum"
+        hint = "$minimum–$maximum"
+        contentDescription = "$title，$minimum 到 $maximum"
         setText(initial.toString())
         selectAll()
     }
@@ -590,11 +590,11 @@ internal fun messageCountDialog(activity: Activity, title: String, maximum: Int,
     }
         .setNegativeButton("取消", null).setPositiveButton("确定", null).show()
     if (estimate != null) input.doAfterTextChanged { text ->
-        val count = text.toString().trim().toIntOrNull()?.takeIf { it in 1..maximum }
-        dialog.setMessage(count?.let(estimate) ?: "输入 1–$maximum 条可查看预估")
+        val count = text.toString().trim().toIntOrNull()?.takeIf { it in minimum..maximum }
+        dialog.setMessage(count?.let(estimate) ?: "输入 $minimum–$maximum 条可查看预估")
     }
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-        val count = try { parseMessageCount(input.text.toString(), maximum) }
+        val count = try { parseMessageCount(input.text.toString(), maximum, minimum) }
             catch (e: IllegalArgumentException) { input.error = e.message; return@setOnClickListener }
         select(count)
         dialog.dismiss()

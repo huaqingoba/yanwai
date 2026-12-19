@@ -41,6 +41,45 @@ class ReplyProtocolTest {
         }
     }
 
+    @Test fun `focus request marks the selected row and explains the centered context`() {
+        val focused = ReplyContext("a", listOf(
+            ReplyMessage(9, "对方", 1700000000000, "很早的上文"),
+            ReplyMessage(10, "我", 1700000060000, "选中的旧消息"),
+            ReplyMessage(11, "对方", 1700000120000, "之后的回应")),
+            source = ReplyContextSource.LOCAL_HISTORY, requestedMessages = 3,
+            focusWindow = ReplyFocusWindow(10, ReplyFocusRange(1, 1)))
+        val payload = ReplyProtocol.payload(settings, focused, "", "", "", focusMessageId = 10)
+        val messages = payload.getJSONArray("messages")
+        assertTrue(messages.getJSONObject(0).getString("content").contains(
+            "focus_message_id 是用户长按选中的重点消息"))
+        val evidence = JSONObject(messages.getJSONObject(1).getString("content"))
+        assertEquals(10L, evidence.getLong("focus_message_id"))
+        assertTrue(evidence.getBoolean("focus_mode"))
+        assertEquals(1, evidence.getInt("focus_before_count"))
+        assertEquals(1, evidence.getInt("focus_after_count"))
+        val rows = evidence.getJSONArray("messages")
+        assertFalse(rows.getJSONObject(0).has("is_focus"))
+        assertTrue(rows.getJSONObject(1).getBoolean("is_focus"))
+        assertEquals(10L, rows.getJSONObject(1).getLong("id"))
+        assertEquals(1, rows.getJSONObject(2).getLong("id") - rows.getJSONObject(1).getLong("id"))
+
+        val followUp = JSONObject(ReplyProtocol.followUpUserContent(emptyList(), "", "",
+            focusMessageId = 10, focusWindow = focused.focusWindow))
+        assertEquals(10L, followUp.getLong("focus_message_id"))
+        assertTrue(followUp.getBoolean("focus_mode"))
+        assertEquals(1, followUp.getInt("focus_before_count"))
+        assertEquals(1, followUp.getInt("focus_after_count"))
+    }
+
+    @Test fun `focused evidence refuses to omit its selected message`() {
+        val window = ReplyFocusWindow(99, ReplyFocusRange(1, 1))
+        val context = ReplyContext("a", listOf(ReplyMessage(1, "对方", 1, "only other message")),
+            focusWindow = window, requestedMessages = 3)
+        assertThrows(IllegalArgumentException::class.java) {
+            ReplyProtocol.payload(settings, context, "", "", "", focusMessageId = 99)
+        }
+    }
+
     @Test fun `Moments request is a single comment with every attached image`() {
         val images = (1..3).map { ReplyImage(9, "对方", 1700000000000, "data:image/jpeg;base64,$it") }
         val moments = ReplyContext("wxid_author", listOf(ReplyMessage(9, "对方", 1700000000000, "朋友圈正文")),

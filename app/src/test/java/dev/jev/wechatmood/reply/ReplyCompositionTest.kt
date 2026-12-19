@@ -107,4 +107,22 @@ class ReplyCompositionTest {
         // A result is evidence of an older request, not the account's current preference.
         assertEquals(100, ReplyComposition(composer.result).historyLimit)
     }
+
+    @Test fun `focused reply evidence must match the selected target and both range counts`() {
+        val range = ReplyFocusRange(2, 3)
+        val focused = ReplyContext("alice", listOf(
+            ReplyMessage(8, "对方", 1, "上文"),
+            ReplyMessage(9, "对方", 2, "目标"),
+            ReplyMessage(10, "我", 3, "后文")),
+            requestedMessages = range.requestedMessages,
+            focusWindow = ReplyFocusWindow(9, range))
+        val composer = ReplyComposition(identity = ReplyIdentitySetting(ReplyRelationship.FRIEND),
+            preferredFocusRange = range)
+        assertTrue(composer.accept(focused, suggestion, "", 9, ReplyRelationship.FRIEND))
+        assertTrue(composer.canUse)
+        composer.focusRange = ReplyFocusRange(1, 4)
+        assertFalse(composer.canUse)
+        assertFalse(composer.accept(focused, suggestion, "", 9, ReplyRelationship.FRIEND))
+        assertFalse(composer.accept(focused, suggestion, "", 10, ReplyRelationship.FRIEND))
+    }
 }

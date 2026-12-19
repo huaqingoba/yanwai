@@ -31,6 +31,9 @@ class ReplyConversationCache(
         val customRelationship: String,
         val backgroundRevision: String,
         val requestedMessages: Int,
+        val focusMessageId: Long?,
+        val focusBeforeCount: Int?,
+        val focusAfterCount: Int?,
         val variants: Int,
         /** 口吻说明变了就不能复用旧前缀，否则续写请求会沿用不带口吻的系统提示词。 */
         val styleHash: String,
@@ -44,6 +47,7 @@ class ReplyConversationCache(
         val messages: List<MessageEntry>,
         val sentIds: Set<Long>,
         val lastMessageId: Long,
+        val contextFingerprint: String,
         val turns: Int,
         val updatedAtMs: Long,
     )
@@ -54,6 +58,7 @@ class ReplyConversationCache(
         val userContent: String,
         val newMessageIds: Set<Long>,
         val latestMessageId: Long,
+        val contextFingerprint: String,
     )
 
     private val lock = Any()
@@ -61,7 +66,8 @@ class ReplyConversationCache(
 
     internal fun keyFor(settings: ReplySettings, context: ReplyContext,
         relationship: ReplyRelationship, customRelationship: String,
-        memoryFingerprint: String = "", accountScope: String = ""): Key = Key(
+        memoryFingerprint: String = "", accountScope: String = "",
+        focusMessageId: Long? = context.focusWindow?.focusMessageId): Key = Key(
         endpoint = settings.endpoint,
         model = settings.model,
         connectionFingerprint = settings.connectionFingerprint,
@@ -70,6 +76,9 @@ class ReplyConversationCache(
         customRelationship = relationship.customValue(customRelationship),
         backgroundRevision = context.background.revision,
         requestedMessages = context.requestedMessages,
+        focusMessageId = focusMessageId,
+        focusBeforeCount = context.focusWindow?.beforeCount,
+        focusAfterCount = context.focusWindow?.afterCount,
         variants = settings.variants,
         styleHash = dev.jev.wechatmood.core.AnalysisCacheKey.digest(context.personalStyle.take(2000)),
         accountScope = accountScope,
@@ -84,12 +93,18 @@ class ReplyConversationCache(
         val session = synchronized(lock) {
             sessions[key]?.takeIf { nowMs - it.updatedAtMs <= ttlMs && it.turns < maxTurns }
         } ?: return null
+        if (key.focusMessageId != context.focusWindow?.focusMessageId ||
+            key.focusBeforeCount != context.focusWindow?.beforeCount ||
+            key.focusAfterCount != context.focusWindow?.afterCount) return null
+        if (key.focusMessageId != null && session.contextFingerprint != context.fingerprint) return null
         // A mode change or newly relevant passages can change either group in the system message.
         val system = ReplyProtocol.systemPrompt(knowledge, settings.variants, key.relationship, context.personalStyle,
-            includeMemory = key.memoryFingerprint.isNotEmpty(), includeCoach = includeCoach)
+            includeMemory = key.memoryFingerprint.isNotEmpty(), includeCoach = includeCoach,
+            focusMode = key.focusMessageId != null)
         if (session.messages.first().content != system) return null
         val newMessages = incrementalMessages(session, context.messages) ?: return null
-        val userContent = ReplyProtocol.followUpUserContent(newMessages, draft, direction, previous, focusMessageId)
+        val userContent = ReplyProtocol.followUpUserContent(newMessages, draft, direction, previous, focusMessageId,
+            context.focusWindow)
         val messages = JSONArray()
         for (entry in session.messages) {
             messages.put(JSONObject().put("role", entry.role).put("content", entry.content))
@@ -107,6 +122,7 @@ class ReplyConversationCache(
             userContent = userContent,
             newMessageIds = newMessages.mapNotNull { message -> message.id.takeIf { it > 0 } }.toSet(),
             latestMessageId = maxOf(session.lastMessageId, newMessages.maxOfOrNull { it.id } ?: 0L),
+            contextFingerprint = context.fingerprint,
         )
     }
 
@@ -131,6 +147,7 @@ class ReplyConversationCache(
                 ),
                 sentIds = ids,
                 lastMessageId = context.messages.maxOfOrNull { it.id } ?: 0L,
+                contextFingerprint = context.fingerprint,
                 turns = 1,
                 updatedAtMs = nowMs,
             )
@@ -156,6 +173,7 @@ class ReplyConversationCache(
                 messages = messages,
                 sentIds = previous.sentIds + continuation.newMessageIds,
                 lastMessageId = maxOf(previous.lastMessageId, continuation.latestMessageId),
+                contextFingerprint = continuation.contextFingerprint,
                 turns = previous.turns + 1,
                 updatedAtMs = nowMs,
             )
