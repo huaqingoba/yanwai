@@ -113,7 +113,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
 
     private fun updateHomeViewport(visiblePageHeight: Int, reservedPageHeight: Int) {
         if (body.width <= 0 || body.height <= 0 || reservedPageHeight <= 0) return
-        val baseHeight = (body.measuredHeight - homePager.measuredHeight).coerceAtLeast(0)
+        // pageHost can receive unused weighted space when the body is EXACTLY-sized. Exclude
+        // that space from the stable chrome height, then add the fixed page dots explicitly.
+        val baseHeight = ReplyHomeViewportFrame.chromeHeight(
+            body.measuredHeight, pageHost.measuredHeight, homePageDots.measuredHeight,
+        )
         val frame = ReplyHomeViewportFrame.at(baseHeight, visiblePageHeight, reservedPageHeight, body.height)
         val nextClipHeight = frame.clipHeight
         val nextTranslationY = frame.translationY
