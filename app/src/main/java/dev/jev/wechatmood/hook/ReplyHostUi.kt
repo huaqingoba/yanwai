@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import android.widget.*
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.core.ReplyContextScope
 import dev.jev.wechatmood.memory.HostVoiceStyle
 import dev.jev.wechatmood.core.ReplyIdentityBridge
 import dev.jev.wechatmood.core.ReplyLimitBridge
@@ -124,13 +125,13 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 val background = if (owner.key != null) ReplyIdentityBridge.loadBackground(activity, owner.key!!) else live.background
                 val styleUsage = ModulePrefs.styleUsage
                 val profileUsage = ModulePrefs.profileUsage
-                val hasVoiceStyle = styleUsage.includesReply() && owner.key != null && runCatching {
+                val hasVoiceStyle = styleUsage.includes(ReplyContextScope.MOMENTS_REPLY) && owner.key != null && runCatching {
                     withContext(Dispatchers.IO) {
                         HostVoiceStyle.read(activity, account, owner.talker).ifBlank { HostVoiceStyle.readGeneral(activity) }.isNotBlank()
                     }
                 }.getOrDefault(false)
                 MoodLog.i("MOMENTS_REPLY_CONTEXT snsId=${live.momentsSnsId.orEmpty()} author=${live.talker} talker=${owner.talker} " +
-                    "profileUsage=${profileUsage.name} styleUsage=${styleUsage.name} " +
+                    "profileScopes=${profileUsage.wire} styleScopes=${styleUsage.wire} " +
                     "hasIdentityBackground=${owner.key != null && (boundIdentity.relationship != ReplyRelationship.UNSPECIFIED || background.text.isNotBlank())} " +
                     "hasVoiceStyle=$hasVoiceStyle")
                 openResolved(null, live.copy(background = background, momentsMode = true), owner, boundIdentity,

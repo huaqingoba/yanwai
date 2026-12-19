@@ -1,33 +1,46 @@
 package dev.jev.wechatmood.reply
 
-import dev.jev.wechatmood.core.ReplyContextUsage
+import dev.jev.wechatmood.core.ReplyContextScope
+import dev.jev.wechatmood.core.ReplyContextSwitches
 import dev.jev.wechatmood.memory.MemoryTurn
 import org.junit.Assert.*
 import org.junit.Test
 
 class ReplyContextUsageRoutingTest {
-    @Test fun replyOnlyRoutesStyleAndProfileButAnalysisOnlyDoesNot() {
-        for (usage in ReplyContextUsage.entries) {
-            val personal = if (usage.includesReply()) "专属口吻" else ""
-            val general = if (usage.includesReply()) "通用口吻" else ""
-            val prompt = ReplyProtocol.systemPrompt("资料", 1, ReplyRelationship.FRIEND,
-                personalStyle = personal, generalStyle = general)
-            assertEquals(usage.includesReply(), prompt.contains("【我的口吻"))
-            assertEquals(usage.includesReply(), prompt.contains("专属口吻") || prompt.contains("通用口吻"))
-        }
-        assertTrue(ReplyContextUsage.REPLY.includesReply())
-        assertFalse(ReplyContextUsage.REPLY.includesAnalysis())
-        assertFalse(ReplyContextUsage.ANALYSIS.includesReply())
-        assertTrue(ReplyContextUsage.ANALYSIS.includesAnalysis())
+    @Test fun replyPromptIncludesStyleOnlyForTheSelectedReplyScope() {
+        val style = ReplyContextSwitches.of(setOf(ReplyContextScope.CHAT_REPLY))
+        val chat = ReplyContextSwitches.routeReply(style, ReplyContextSwitches.NONE,
+            ReplyContextScope.CHAT_REPLY, "专属口吻", "通用口吻", null)
+        val moments = ReplyContextSwitches.routeReply(style, ReplyContextSwitches.NONE,
+            ReplyContextScope.MOMENTS_REPLY, "专属口吻", "通用口吻", null)
+        val chatPrompt = ReplyProtocol.systemPrompt("资料", 1, ReplyRelationship.FRIEND,
+            personalStyle = chat.personalStyle, generalStyle = chat.generalStyle)
+        val momentsPrompt = ReplyProtocol.systemPrompt("资料", 1, ReplyRelationship.FRIEND,
+            personalStyle = moments.personalStyle, generalStyle = moments.generalStyle)
+
+        assertTrue(chatPrompt.contains("【我的口吻"))
+        assertTrue(chatPrompt.contains("专属口吻"))
+        assertFalse(momentsPrompt.contains("【我的口吻"))
+        assertFalse(momentsPrompt.contains("专属口吻") || momentsPrompt.contains("通用口吻"))
     }
 
-    @Test fun replySelectionDropsBothMaterialsForAnalysisOnlyAndNone() {
+    @Test fun replySelectionRoutesStyleAndProfileIndependentlyForAllScopes() {
         val archive = MemoryTurn(emptyList(), emptyList())
-        for (styleUsage in ReplyContextUsage.entries) for (profileUsage in ReplyContextUsage.entries) {
-            val routed = ReplyContextUsage.routeReply(styleUsage, profileUsage, "专属口吻", "通用口吻", archive)
-            assertEquals(styleUsage.includesReply(), routed.personalStyle.isNotBlank())
-            assertEquals(styleUsage.includesReply(), routed.generalStyle.isNotBlank())
-            assertEquals(profileUsage.includesReply(), routed.profile === archive)
+        val all = ReplyContextScope.entries.toSet()
+        for (styleMask in 0 until (1 shl all.size)) for (profileMask in 0 until (1 shl all.size)) {
+            val style = ReplyContextSwitches.of(ReplyContextScope.entries.filterIndexed { index, _ ->
+                styleMask and (1 shl index) != 0
+            })
+            val profile = ReplyContextSwitches.of(ReplyContextScope.entries.filterIndexed { index, _ ->
+                profileMask and (1 shl index) != 0
+            })
+            for (scope in ReplyContextScope.entries) {
+                val routed = ReplyContextSwitches.routeReply(style, profile, scope,
+                    "专属口吻", "通用口吻", archive)
+                assertEquals(style.includes(scope), routed.personalStyle.isNotBlank())
+                assertEquals(style.includes(scope), routed.generalStyle.isNotBlank())
+                assertEquals(profile.includes(scope), routed.profile === archive)
+            }
         }
     }
 }

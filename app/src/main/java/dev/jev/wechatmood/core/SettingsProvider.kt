@@ -212,12 +212,14 @@ class SettingsProvider : ContentProvider() {
                 CardDisplaySettings.KEYS.forEach { putBoolean(it, prefs.getBoolean(it, true)) }
                 putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })
                 putString(CardPalette.KEY, CardPalette.load { prefs.all[it] }.id)
-                putString(ReplyContextUsage.STYLE_KEY,
-                    ReplyContextUsage.parse(prefs.getString(ReplyContextUsage.STYLE_KEY, null),
-                        ReplyContextUsage.DEFAULT_STYLE).wire)
-                putString(ReplyContextUsage.PROFILE_KEY,
-                    ReplyContextUsage.parse(prefs.getString(ReplyContextUsage.PROFILE_KEY, null),
-                        ReplyContextUsage.DEFAULT_PROFILE).wire)
+                val styleScopes = contextSwitches(prefs, ReplyContextSwitches.STYLE_KEY,
+                    ReplyContextSwitches.LEGACY_STYLE_KEY, ReplyContextSwitches.DEFAULT_STYLE)
+                val profileScopes = contextSwitches(prefs, ReplyContextSwitches.PROFILE_KEY,
+                    ReplyContextSwitches.LEGACY_PROFILE_KEY, ReplyContextSwitches.DEFAULT_PROFILE)
+                putString(ReplyContextSwitches.STYLE_KEY, styleScopes.wire)
+                putString(ReplyContextSwitches.PROFILE_KEY, profileScopes.wire)
+                styleScopes.legacyWireOrNull()?.let { putString(ReplyContextSwitches.LEGACY_STYLE_KEY, it) }
+                profileScopes.legacyWireOrNull()?.let { putString(ReplyContextSwitches.LEGACY_PROFILE_KEY, it) }
                 val replyEffort = dev.jev.wechatmood.reply.ReplySettings.readEffort { prefs.getString(it, null) }
                 listOf(dev.jev.wechatmood.reply.ReplySettings.KEY_ENDPOINT,
                     dev.jev.wechatmood.reply.ReplySettings.KEY_API_KEY,
@@ -275,18 +277,51 @@ class SettingsProvider : ContentProvider() {
                 }
             }.onFailure { MoodLog.w("SETTINGS_ENCRYPTED_SAVE_FAILED ${it.javaClass.simpleName}") }.getOrDefault(false)
             MoodLog.i("SETTINGS_DISK_SAVE saved=$saved revision=${prefs.getLong(KEY_REVISION, 0L)}")
-            if (saved) publish(context)
+            if (saved) {
+                syncLegacyContextUsage(prefs)
+                publish(context)
+            }
             return saved
         }
 
         private fun contextUsageSnapshot(context: Context): Bundle {
             val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
+            val style = contextSwitches(prefs, ReplyContextSwitches.STYLE_KEY,
+                ReplyContextSwitches.LEGACY_STYLE_KEY, ReplyContextSwitches.DEFAULT_STYLE)
+            val profile = contextSwitches(prefs, ReplyContextSwitches.PROFILE_KEY,
+                ReplyContextSwitches.LEGACY_PROFILE_KEY, ReplyContextSwitches.DEFAULT_PROFILE)
             return Bundle().apply {
-                putString("style", ReplyContextUsage.parse(prefs.getString(ReplyContextUsage.STYLE_KEY, null),
-                    ReplyContextUsage.DEFAULT_STYLE).wire)
-                putString("profile", ReplyContextUsage.parse(prefs.getString(ReplyContextUsage.PROFILE_KEY, null),
-                    ReplyContextUsage.DEFAULT_PROFILE).wire)
+                // Keep the GET response readable by an already-running older drawer where possible.
+                putString("style", style.legacyWireOrNull() ?: style.wire)
+                putString("profile", profile.legacyWireOrNull() ?: profile.wire)
             }
+        }
+
+        private fun contextSwitches(prefs: SharedPreferences, key: String, legacyKey: String,
+            default: ReplyContextSwitches): ReplyContextSwitches = if (prefs.contains(key)) {
+            ReplyContextSwitches.parse(prefs.getString(key, null), default)
+        } else {
+            ReplyContextSwitches.fromLegacy(prefs.getString(legacyKey, null), default)
+        }
+
+        /** Older live hosts still read the legacy keys from the complete settings snapshot. */
+        private fun syncLegacyContextUsage(prefs: SharedPreferences) {
+            runCatching {
+                val editor = prefs.edit()
+                listOf(
+                    Triple(ReplyContextSwitches.STYLE_KEY, ReplyContextSwitches.LEGACY_STYLE_KEY,
+                        ReplyContextSwitches.DEFAULT_STYLE),
+                    Triple(ReplyContextSwitches.PROFILE_KEY, ReplyContextSwitches.LEGACY_PROFILE_KEY,
+                        ReplyContextSwitches.DEFAULT_PROFILE),
+                ).forEach { (key, legacyKey, default) ->
+                    if (prefs.contains(key)) {
+                        val value = ReplyContextSwitches.parse(prefs.getString(key, null), default)
+                        value.legacyWireOrNull()?.let { editor.putString(legacyKey, it) }
+                            ?: editor.remove(legacyKey)
+                    }
+                }
+                check(editor.commit())
+            }.onFailure { MoodLog.w("CONTEXT_USAGE_LEGACY_SYNC_FAILED ${it.javaClass.simpleName}") }
         }
 
         private fun saveAnalysisSetting(context: Context, key: String, extras: Bundle): Bundle {
@@ -326,12 +361,12 @@ class SettingsProvider : ContentProvider() {
         @Synchronized private fun saveContextUsage(context: Context, extras: Bundle): Bundle {
             val field = extras.getString("field").orEmpty()
             val key = when (field) {
-                "style" -> ReplyContextUsage.STYLE_KEY
-                "profile" -> ReplyContextUsage.PROFILE_KEY
+                "style" -> ReplyContextSwitches.STYLE_KEY
+                "profile" -> ReplyContextSwitches.PROFILE_KEY
                 else -> throw IllegalArgumentException("Unknown reply context usage field")
             }
-            val default = if (field == "style") ReplyContextUsage.DEFAULT_STYLE else ReplyContextUsage.DEFAULT_PROFILE
-            val value = ReplyContextUsage.parse(extras.getString("value"), default)
+            val default = if (field == "style") ReplyContextSwitches.DEFAULT_STYLE else ReplyContextSwitches.DEFAULT_PROFILE
+            val value = ReplyContextSwitches.parse(extras.getString("value"), default)
             val before = snapshot(context)
             val expectedGeneration = extras.getString(KEY_GENERATION)
             if (expectedGeneration.isNullOrBlank() || expectedGeneration != before.getString(KEY_GENERATION)) {

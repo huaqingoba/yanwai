@@ -14,11 +14,14 @@ object SettingsSync {
     private const val EXTRA = "config"
     private var registered = false
 
-    internal data class ContextUsages(val style: ReplyContextUsage, val profile: ReplyContextUsage)
+    internal data class ContextUsages(val style: ReplyContextSwitches, val profile: ReplyContextSwitches)
 
-    internal fun contextUsages(style: String?, profile: String?) = ContextUsages(
-        ReplyContextUsage.parse(style, ReplyContextUsage.DEFAULT_STYLE),
-        ReplyContextUsage.parse(profile, ReplyContextUsage.DEFAULT_PROFILE))
+    internal fun contextUsages(style: String?, profile: String?, legacyStyle: String? = null,
+        legacyProfile: String? = null) = ContextUsages(
+        style?.let { ReplyContextSwitches.parse(it, ReplyContextSwitches.DEFAULT_STYLE) }
+            ?: ReplyContextSwitches.fromLegacy(legacyStyle, ReplyContextSwitches.DEFAULT_STYLE),
+        profile?.let { ReplyContextSwitches.parse(it, ReplyContextSwitches.DEFAULT_PROFILE) }
+            ?: ReplyContextSwitches.fromLegacy(legacyProfile, ReplyContextSwitches.DEFAULT_PROFILE))
 
     internal fun analysisSettings(read: (String) -> Any?) = AnalysisSettings.read(read)
 
@@ -67,7 +70,10 @@ object SettingsSync {
         val memoryReuseReply = bundle.getBoolean(dev.jev.wechatmood.memory.MemorySettings.KEY_REUSE_REPLY,
             dev.jev.wechatmood.memory.MemorySettings.DEFAULT_REUSE_REPLY)
         val memoryEffort = dev.jev.wechatmood.memory.MemorySettings.effort(memoryReuseReply) { bundle.getString(it) }
-        val usages = contextUsages(bundle.getString(ReplyContextUsage.STYLE_KEY), bundle.getString(ReplyContextUsage.PROFILE_KEY))
+        val usages = contextUsages(bundle.getString(ReplyContextSwitches.STYLE_KEY),
+            bundle.getString(ReplyContextSwitches.PROFILE_KEY),
+            bundle.getString(ReplyContextSwitches.LEGACY_STYLE_KEY),
+            bundle.getString(ReplyContextSwitches.LEGACY_PROFILE_KEY))
         val analysis = analysisSettings { bundle.get(it) }
         RuntimeSettings(revision = bundle.getLong(SettingsProvider.KEY_REVISION, 0L),
             exploreMode = bundle.getBoolean(ModulePrefs.KEY_EXPLORE), generation = generation,

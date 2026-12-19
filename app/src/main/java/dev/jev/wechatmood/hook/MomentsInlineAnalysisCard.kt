@@ -505,13 +505,13 @@ internal class MomentsInlineAnalysisCard(
                 if (key != null) {
                     val profile = withContext(Dispatchers.IO) {
                         val background = runCatching { ReplyIdentityBridge.loadBackground(activity, key) }.getOrDefault(ContactBackground())
-                        val facts = if (settings.profileUsage.includesAnalysis()) {
+                        val facts = if (settings.profileUsage.includes(ReplyContextScope.MOMENTS_ANALYSIS)) {
                             val page = target.post.replyContext(1).let { current ->
                                 if (scope.text) current else current.copy(messages = emptyList())
                             }
                             HostMemory.reply(activity, account, page, includeStyle = false)?.turn?.forReply()?.analysisContactProfile().orEmpty()
                         } else ""
-                        val voiceStyle = if (settings.styleUsage.includesAnalysis()) {
+                        val voiceStyle = if (settings.styleUsage.includes(ReplyContextScope.MOMENTS_ANALYSIS)) {
                             HostVoiceStyle.read(activity, account, target.post.authorUsername)
                                 .ifBlank { HostVoiceStyle.readGeneral(activity) }
                         } else ""
@@ -521,7 +521,7 @@ internal class MomentsInlineAnalysisCard(
                         contactVoiceStyle = profile.third)
                     setProfileBound(profile.second.isNotBlank())
                     MoodLog.i("MOMENTS_PROFILE_BOUND snsId=$postId author=${target.post.authorUsername} " +
-                        "talker=${target.post.talker} profileUsage=${settings.profileUsage.name} styleUsage=${settings.styleUsage.name} " +
+                        "talker=${target.post.talker} profileScopes=${settings.profileUsage.wire} styleScopes=${settings.styleUsage.wire} " +
                         "hasProfile=${profile.second.isNotBlank()} hasVoiceStyle=${profile.third.isNotBlank()}")
                 } else setProfileBound(false)
                 val resultMood = withContext(Dispatchers.IO) {

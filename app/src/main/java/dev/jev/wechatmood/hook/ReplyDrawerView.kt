@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.graphics.Insets
 import dev.jev.wechatmood.BuildConfig
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.core.ReplyContextScope
 import dev.jev.wechatmood.glass.GlassMaterial
 import dev.jev.wechatmood.glass.LiquidGlass
 import dev.jev.wechatmood.memory.LearningTrack
@@ -529,16 +530,46 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     val styleThreshold = thresholdButton("口吻")
     val profileThreshold = thresholdButton("档案")
-    private fun usageButton(label: String) = action("读取中…", quiet = true).apply {
-        isEnabled = false
-        textSize = 13f
-        minHeight = dp(48)
-        setSingleLine(true)
-        setPadding(dp(3), 0, dp(3), 0)
-        contentDescription = "设置${label}用于回复或分析"
+    private data class UsageSwitchSet(val container: LinearLayout, val switches: Map<ReplyContextScope, Switch>)
+    private fun usageSwitches(trackKey: String, trackLabel: String, accent: Int, soft: Int, card: Int): UsageSwitchSet {
+        val switches = linkedMapOf<ReplyContextScope, Switch>()
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "reply_${trackKey}_usage"
+        }
+        ReplyContextScope.entries.chunked(2).forEach { scopes ->
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            scopes.forEach { scope ->
+                val toggle = Switch(activity).apply {
+                    text = scope.label
+                    textSize = 11f
+                    setTextColor(theme.ink)
+                    minHeight = dp(38)
+                    setPadding(dp(2), 0, dp(2), 0)
+                    showText = false
+                    isEnabled = false
+                    tag = "reply_${trackKey}_scope_${scope.wire}"
+                    contentDescription = "${trackLabel}用于${scope.label}"
+                    val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                    thumbTintList = ColorStateList(states, intArrayOf(accent, theme.muted))
+                    trackTintList = ColorStateList(states, intArrayOf(soft, theme.border))
+                }
+                switches[scope] = toggle
+                row.addView(toggle, LinearLayout.LayoutParams(0, dp(38), 1f))
+            }
+            if (scopes.size == 1) row.addView(View(activity), LinearLayout.LayoutParams(0, dp(38), 1f))
+            container.addView(row, LinearLayout.LayoutParams(-1, dp(38)))
+        }
+        // Captured by the cell backgrounds to keep each independent switch visibly tappable.
+        switches.values.forEach { it.background = theme.shape(card, 10, theme.border) }
+        return UsageSwitchSet(container, switches)
     }
-    val styleUsage = usageButton("口吻")
-    val profileUsage = usageButton("档案")
+    private val styleUsageViews = usageSwitches("style", "口吻", theme.accent, theme.soft, theme.card)
+    private val profileUsageViews = usageSwitches("profile", "档案", theme.accent, theme.soft, theme.card)
+    val styleUsage = styleUsageViews.container
+    val styleUsageSwitches = styleUsageViews.switches
+    val profileUsage = profileUsageViews.container
+    val profileUsageSwitches = profileUsageViews.switches
     val profileCapture = action("读取中…").apply { isEnabled = false }
     val profileTidy = action("整理", chevron = true)
     val profileClear = action("清空")
@@ -555,7 +586,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         profileClear.tag = "reply_profile_clear"
     }
     private fun learningSection(label: String, accent: Int, fill: Int, capture: TextView, tidy: TextView,
-        clear: TextView, threshold: TextView, usage: TextView) = LinearLayout(activity).apply {
+        clear: TextView, threshold: TextView, usage: View) = LinearLayout(activity).apply {
         isBaselineAligned = false
         setPadding(dp(4), dp(4), dp(4), dp(4))
         background = theme.shape(fill, 12, theme.border)
@@ -566,9 +597,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         column.addView(buttonRow(capture, tidy, clear, height = 48, weighted = true),
             LinearLayout.LayoutParams(-1, dp(48)))
         column.addView(threshold, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = gap })
-        column.addView(usage, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = gap })
+        column.addView(usage, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })
         addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) })
-        listOf(capture, tidy, clear, threshold, usage).forEach { button ->
+        listOf(capture, tidy, clear, threshold).forEach { button ->
             // Fit the full label inside its cell even with large system fonts.
             button.setHorizontallyScrolling(false)
             button.setAutoSizeTextTypeUniformWithConfiguration(11, 13, 1, TypedValue.COMPLEX_UNIT_SP)
