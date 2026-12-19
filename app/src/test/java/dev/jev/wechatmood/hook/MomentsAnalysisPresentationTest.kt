@@ -36,7 +36,8 @@ class MomentsAnalysisPresentationTest {
     @Test fun `copied and shared result is text output only and omits archive raw text`() {
         val text = MomentsAnalysisPresentation.shareText(mood, "文字 + 图1", "已读 1/1 张图")
         assertTrue(text.startsWith("朋友圈分析 · 文字 + 图1"))
-        assertTrue(text.contains("情绪：开心"))
+        assertTrue(text.contains("情绪：开心 70%、平静 30%"))
+        assertFalse(text.contains("%%"))
         assertTrue(text.contains("意图解析：分享春游照片"))
         assertTrue(text.contains("已读 1/1 张图"))
         assertFalse(text.contains("PRIVATE_PROFILE_SENTINEL"))
