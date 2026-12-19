@@ -8,7 +8,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReplyProtocolTest {
-    private val settings = ReplySettings.fromInput("https://example.com", "key", "test-model")
+    private val settings = ReplySettings.fromInput("https://example.com", "key", "test-model", variants = 1)
     private val context = ReplyContext("a", listOf(ReplyMessage(1, "对方", 1700000000000, "周末想去哪？")))
 
     @Test fun `protocol includes evidence draft and user direction separately from instructions`() {
@@ -59,7 +59,7 @@ class ReplyProtocolTest {
             server.enqueue(MockResponse().setResponseCode(400)
                 .setBody("""{"error":{"code":"image_input_not_supported","message":"image input not supported"}}"""))
             server.enqueue(MockResponse().setBody(envelope("""{"replies":["拍得真好看"],"reason":"回应风景照"}""")))
-            val config = ReplySettings.fromInput(server.url("/v1").toString(), "key", "m")
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "key", "m", variants = 1)
             val image = ReplyImage(9, "对方", 1700000000000, "data:image/jpeg;base64,AA==")
             val moments = ReplyContext("wxid_author", listOf(ReplyMessage(9, "对方", 1700000000000, "朋友圈正文")),
                 targetImage = image, targetImages = listOf(image), momentsMode = true, momentsImageCount = 1)
@@ -95,7 +95,7 @@ class ReplyProtocolTest {
     @Test fun `coach is included in the same request and does not create an extra call`() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody(envelope("""{"replies":["周六一起看电影吗？"],"reason":"回应周末邀约","coaching":[{"scene":"INVITE","goal":"发出明确邀请","anchor":"对方提到周末","risk":"不要默认对方有空","alternative":"你周末有空的话，要不要一起看电影？","practice":"把活动换成你真心想提议的安排。"}]}""")))
-            val config = ReplySettings.fromInput(server.url("/v1").toString(), "key", "m")
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "key", "m", variants = 1)
             val result = ReplyHttpClient(sessionCache = null).generate(config, context, "想看电影", "自然一点", "资料")
             assertEquals(ReplyScene.INVITE, result.coaching.single()!!.scene)
             val request = JSONObject(server.takeRequest().body.readUtf8())
@@ -120,7 +120,7 @@ class ReplyProtocolTest {
     @Test fun `http carries selected relationship and returns individual messages`() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody(envelope("""{"replies":["嗯好","你也早点休息"],"reason":"关心家人"}""")))
-            val config = ReplySettings.fromInput(server.url("/v1").toString(), "secret", "m")
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "secret", "m", variants = 1)
             val result = ReplyHttpClient().generate(config, context, "", "别太正式", "家庭资料",
                 relationship = ReplyRelationship.YOUNGER_SIBLING)
             assertEquals(listOf("嗯好", "你也早点休息"), result.parts)
@@ -135,7 +135,7 @@ class ReplyProtocolTest {
     @Test fun `http detects business errors and never returns raw sensitive service body`() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody(envelope("{\"reply\":\"好的\",\"reason\":\"确认\"}")))
-            val config = ReplySettings.fromInput(server.url("/v1").toString(), "secret", "m")
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "secret", "m", variants = 1)
             val client = ReplyHttpClient()
             assertEquals("好的", client.generate(config, context, "", "", "").text)
             val request = server.takeRequest()

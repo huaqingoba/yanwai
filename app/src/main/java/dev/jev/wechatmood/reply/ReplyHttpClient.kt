@@ -5,6 +5,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import dev.jev.wechatmood.analysis.AnalysisThinking
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.memory.MemoryTurn
 import dev.jev.wechatmood.usage.TokenUsage
 import dev.jev.wechatmood.usage.UsageScope
@@ -63,12 +64,10 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
             if (continuation != null) {
                 var assistantContent = ""
                 try {
-                    val result = request(settings, continuation.payload) { body ->
-                        assistantContent = runCatching { ReplyProtocol.responseObject(body).toString() }.getOrDefault("")
-                        ReplyProtocol.parse(body, settings.variants)
-                    }
+                    val generated = generateReply(settings, continuation.payload)
+                    assistantContent = generated.assistantContent
                     cache.recordContinuation(key, continuation, assistantContent)
-                    return result
+                    return generated.suggestion
                 } catch (error: kotlinx.coroutines.CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -83,27 +82,106 @@ class ReplyHttpClient(private val client: Call.Factory = dev.jev.wechatmood.core
         val payload = ReplyProtocol.payload(settings, styled, draft, direction, knowledge, previous, focusMessageId,
             relationship, customRelationship, generalStyle, activeMemory, includeCoach = true)
         var assistantContent = ""
-        val result = try {
-            request(settings, payload) { body ->
-                assistantContent = runCatching { ReplyProtocol.responseObject(body).toString() }.getOrDefault("")
-                ReplyProtocol.parse(body, settings.variants)
-            }
+        val generated = try {
+            generateReply(settings, payload).also { assistantContent = it.assistantContent }
         } catch (error: ReplyRequestFailure) {
             if (!styled.momentsMode || styled.targetImages.isEmpty() && styled.targetImage == null ||
                 error.kind != ReplyFailureKind.IMAGE_UNSUPPORTED) throw error
             val textOnly = styled.copy(targetImage = null, targetImages = emptyList(), momentsImageUnavailable = true)
             val fallback = ReplyProtocol.payload(settings, textOnly, draft, direction, knowledge, previous, focusMessageId,
                 relationship, customRelationship, generalStyle, activeMemory, includeCoach = true)
-            request(settings, fallback) { body ->
-                val parsed = ReplyProtocol.parse(body, settings.variants)
-                parsed.copy(imageFallback = true,
-                    reason = listOf(parsed.reason, "当前模型不支持图片，已改用朋友圈文字和可见评论生成。")
-                        .filter(String::isNotBlank).joinToString(" "))
+            generateReply(settings, fallback).let { result ->
+                result.copy(suggestion = result.suggestion.copy(imageFallback = true,
+                    reason = listOf(result.suggestion.reason, "当前模型不支持图片，已改用朋友圈文字和可见评论生成。")
+                        .filter(String::isNotBlank).joinToString(" ")))
             }
         }
         if (cache != null && key != null) cache.recordInitial(key, payload, styled, assistantContent)
-        return result
+        return generated.suggestion
     }
+
+    private data class GeneratedReply(val suggestion: ReplySuggestion, val assistantContent: String)
+    private data class Candidate(val text: String, val coaching: ReplyCoaching?)
+
+    /** Parse a normal successful answer, then make at most one completion call for missing alternatives. */
+    private suspend fun generateReply(settings: ReplySettings, payload: JSONObject): GeneratedReply {
+        var assistantContent = ""
+        val initial = request(settings, payload) { body ->
+            assistantContent = runCatching { ReplyProtocol.responseObject(body).toString() }.getOrDefault("")
+            ReplyProtocol.parse(body, settings.variants)
+        }
+        val requested = settings.variants
+        if (requested <= 1) return GeneratedReply(initial, assistantContent)
+
+        val candidates = mutableListOf<Candidate>()
+        fun add(suggestion: ReplySuggestion) {
+            suggestion.parts.forEachIndexed { index, part ->
+                val trimmed = part.trim()
+                if (trimmed.isNotEmpty() && candidates.none { it.text == trimmed }) {
+                    candidates += Candidate(trimmed, suggestion.coaching.getOrNull(index))
+                }
+            }
+        }
+        add(initial)
+        val remaining = requested - candidates.size
+        if (remaining <= 0) {
+            val kept = candidates.take(requested)
+            val coaching = if (kept.any { it.coaching != null }) kept.map { it.coaching } else emptyList()
+            return GeneratedReply(initial.copy(parts = kept.map { it.text }, coaching = coaching), assistantContent)
+        }
+
+        var completionParsed = false
+        try {
+            val supplementPayload = completionPayload(payload, assistantContent, candidates.map { it.text }, requested, remaining)
+            val supplement = request(settings, supplementPayload) { body ->
+                ReplyProtocol.parseSupplement(body, remaining)
+            }
+            completionParsed = true
+            add(supplement)
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // A completion failure must not discard the valid candidates from the first response.
+        }
+
+        val kept = candidates.take(requested)
+        val short = kept.size < requested
+        val reason = if (short) {
+            MoodLog.i("REPLY_VARIANTS_SHORT result=${kept.size} requested=$requested")
+            val note = "本次模型只返回 ${kept.size}/$requested 条候选"
+            val separatorLength = if (initial.reason.isBlank()) 0 else 1
+            val prefixLength = (2000 - note.length - separatorLength).coerceAtLeast(0)
+            listOf(initial.reason.take(prefixLength).trimEnd(), note)
+                .filter(String::isNotBlank).joinToString(" ")
+        } else initial.reason
+        val coaching = if (kept.any { it.coaching != null }) kept.map { it.coaching } else emptyList()
+        val result = initial.copy(parts = kept.map { it.text }, reason = reason, coaching = coaching)
+        val cachedAssistant = if (completionParsed) assistantJson(result).toString() else assistantContent
+        return GeneratedReply(result, cachedAssistant)
+    }
+
+    private fun completionPayload(payload: JSONObject, assistantContent: String, candidates: List<String>,
+        requested: Int, remaining: Int): JSONObject {
+        val copy = JSONObject(payload.toString())
+        val messages = copy.optJSONArray("messages") ?: error("Reply payload has no messages")
+        messages.put(JSONObject().put("role", "assistant").put("content",
+            assistantContent.ifBlank { JSONObject().put("replies", org.json.JSONArray(candidates)).toString() }))
+        val supplied = org.json.JSONArray(candidates)
+        val instruction = "上一轮只返回了 ${candidates.size} 条不同候选，还差 $remaining 条才能达到请求的 $requested 条。" +
+            "已给候选如下：${JSONObject().put("replies", supplied)}。请不要重复或改写这些候选，只补充新的 $remaining 条。" +
+            "沿用原任务与口吻，回复只能是同一 JSON 格式的对象，包含 replies 数组（1 到 $remaining 条新候选）和简短 reason；coaching 可以省略。"
+        messages.put(JSONObject().put("role", "user").put("content", instruction))
+        return copy
+    }
+
+    private fun assistantJson(suggestion: ReplySuggestion): JSONObject = JSONObject()
+        .put("replies", org.json.JSONArray(suggestion.parts))
+        .put("reason", suggestion.reason)
+        .apply {
+            if (suggestion.coaching.isNotEmpty()) put("coaching", org.json.JSONArray().also { rows ->
+                suggestion.coaching.forEach { rows.put(it?.json() ?: JSONObject.NULL) }
+            })
+        }
 
     suspend fun findTopics(settings: ReplySettings, context: ReplyContext, draft: String, notes: String,
         knowledge: String, relationship: ReplyRelationship, time: TopicTimeContext,

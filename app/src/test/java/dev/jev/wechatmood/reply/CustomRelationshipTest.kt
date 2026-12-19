@@ -11,7 +11,7 @@ import java.time.ZonedDateTime
 
 class CustomRelationshipTest {
     private val context = ReplyContext("a", listOf(ReplyMessage(1, "对方", 1, "周末有空吗")))
-    private val settings = ReplySettings.fromInput("https://example.com", "key", "m")
+    private val settings = ReplySettings.fromInput("https://example.com", "key", "m", variants = 1)
     private val time = TopicTimeContext(ZonedDateTime.parse("2026-09-26T12:00:00+08:00[Asia/Shanghai]"))
     private val topics = (1..5).map { TopicSuggestion("话题$it", "聊聊$it", "理由") }
     private fun input(payload: JSONObject) = JSONObject(payload.getJSONArray("messages").getJSONObject(1).getString("content"))
@@ -85,7 +85,7 @@ class CustomRelationshipTest {
             server.enqueue(MockResponse().setBody(envelope(JSONObject().put("topics", JSONArray(topics.map {
                 JSONObject().put("title", it.title).put("replies", JSONArray(it.parts)).put("reason", it.reason)
             })))))
-            val config = ReplySettings.fromInput(server.url("/v1").toString(), "fake", "m")
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "fake", "m", variants = 1)
             ReplyHttpClient().generate(config, context, "", "", "", relationship = ReplyRelationship.OTHER, customRelationship = "相亲对象")
             ReplyHttpClient().findTopics(config, context, "", "", "", ReplyRelationship.OTHER, time, customRelationship = "前同事")
             listOf("相亲对象", "前同事").forEach {

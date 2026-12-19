@@ -11,7 +11,7 @@ import org.junit.Test
 
 /** 同会话复用：命中只追加新消息，任何不确定都必须退回与无缓存时一致的完整请求。 */
 class ReplyConversationCacheTest {
-    private val settings = ReplySettings.fromInput("https://example.com/v1", "key", "m")
+    private val settings = ReplySettings.fromInput("https://example.com/v1", "key", "m", variants = 1)
     private val relationship = ReplyRelationship.FRIEND
 
     private fun context(vararg texts: String, talker: String = "wxid_a") = ReplyContext(talker,
@@ -137,6 +137,20 @@ class ReplyConversationCacheTest {
         assertNull(cache.tryContinuation(key, settings, context("在吗", "在", "新"), "", "", ""))
     }
 
+    @Test fun `continuation coach budget shares the five variant output rule`() {
+        val cache = ReplyConversationCache()
+        val selected = settings.withVariants(5)
+        val first = context("在吗")
+        val key = cache.keyFor(selected, first, relationship, "")
+        val payload = ReplyProtocol.payload(selected, first, "", "", "", relationship = relationship, includeCoach = true)
+        cache.recordInitial(key, payload, first, assistant(listOf("嗯好")))
+
+        val continuation = requireNotNull(cache.tryContinuation(key, selected, context("在吗", "周末有空吗？"),
+            "", "", "", includeCoach = true))
+        assertEquals(8000, continuation.payload.getInt("max_tokens"))
+        assertEquals(ReplyProtocol.outputTokens(5, includeCoach = true), continuation.payload.getInt("max_tokens"))
+    }
+
     @Test fun `edited archive and account scope use separate continuation prefixes`() {
         val cache = ReplyConversationCache()
         val chat = context("在吗", "在")
@@ -165,7 +179,7 @@ class ReplyConversationCacheTest {
                         .put("reason", "理由").toString())))).toString()
             server.enqueue(MockResponse().setBody(envelope("嗯好")))
             server.enqueue(MockResponse().setBody(envelope("叫我英杰")))
-            val config = ReplySettings.fromInput(server.url("/v1").toString(), "secret", "m")
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "secret", "m", variants = 1)
             val client = ReplyHttpClient(sessionCache = ReplyConversationCache())
             val chat = context("在吗", "在")
             val original = MemoryFact("称呼", "称呼我老大", "叫我老大", "对方", 1, chat.messages.last().time)
@@ -193,7 +207,7 @@ class ReplyConversationCacheTest {
                         .put("reason", "理由").toString())))).toString()
             server.enqueue(MockResponse().setBody(envelope("嗯好")))
             server.enqueue(MockResponse().setBody(envelope("周六下午可以")))
-            val config = ReplySettings.fromInput(server.url("/v1").toString(), "secret", "m")
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "secret", "m", variants = 1)
             val cache = ReplyConversationCache()
             val client = ReplyHttpClient(sessionCache = cache)
             val first = context("周末想去哪？")
