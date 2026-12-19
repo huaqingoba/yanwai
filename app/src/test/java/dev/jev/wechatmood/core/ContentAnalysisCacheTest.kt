@@ -51,6 +51,16 @@ class ContentAnalysisCacheTest {
         assertNotEquals(AnalysisCacheKey.of(input, config(ThinkingEffort.MINIMAL)), AnalysisCacheKey.of(input, config(ThinkingEffort.MINIMAL, 1)))
     }
 
+    @Test fun `archive and voice style changes isolate durable analysis results`() {
+        val profile = input.copy(contactProfile = "{\"contact_memory\":[{\"topic\":\"城市\",\"text\":\"上海\"}]}")
+        val changedProfile = profile.copy(contactProfile = "{\"contact_memory\":[{\"topic\":\"城市\",\"text\":\"杭州\"}]}")
+        val style = input.copy(contactVoiceStyle = "习惯短句")
+        assertNotEquals(AnalysisCacheKey.of(input, settings), AnalysisCacheKey.of(profile, settings))
+        assertNotEquals(AnalysisCacheKey.of(profile, settings), AnalysisCacheKey.of(changedProfile, settings))
+        assertNotEquals(AnalysisCacheKey.of(input, settings), AnalysisCacheKey.of(style, settings))
+        assertEquals(AnalysisCacheKey.of(input, settings), AnalysisCacheKey.of(input.copy(contactProfile = "", contactVoiceStyle = ""), settings))
+    }
+
     @Test fun `new key wins over older results and performs no promotion`() {
         SqliteAnalysisCache(jdbc()).use { store ->
             store.save(key(), mood, "new")

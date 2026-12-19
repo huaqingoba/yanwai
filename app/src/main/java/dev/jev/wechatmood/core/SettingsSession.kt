@@ -16,7 +16,11 @@ class RuntimeSettings(val revision: Long,
     /** 「口吻与档案」总开关（MemoryStorage.enabled）；关闭时宿主不采集、不读取口吻。 */
     val conversationLearning: Boolean = false,
     val analysisMediaEnabled: Boolean = AnalysisMedia.DEFAULT_ENABLED,
-    val memoryEffort: dev.jev.wechatmood.reply.ThinkingEffort = dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL) {
+    val memoryEffort: dev.jev.wechatmood.reply.ThinkingEffort = dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL,
+    /** Learned voice style usage; legacy snapshots default to reply-only behavior. */
+    val styleUsage: ReplyContextUsage = ReplyContextUsage.DEFAULT_STYLE,
+    /** Learned contact profile usage; legacy snapshots used it for replies and Moments analysis. */
+    val profileUsage: ReplyContextUsage = ReplyContextUsage.DEFAULT_PROFILE) {
 
     val cardOpacity = CardOpacity.normalize(cardOpacity)
     val emotionLlm get() = intent.llm
@@ -30,18 +34,21 @@ class RuntimeSettings(val revision: Long,
         if (normalized == reply.variants) return this
         return RuntimeSettings(revision, exploreMode, generation, reply.withVariants(normalized), replyConsent,
             intent, cardDisplay, emotion, rolesRevision, cardOpacity, cardPalette, conversationLearning, analysisMediaEnabled,
-            memoryEffort)
+            memoryEffort, styleUsage, profileUsage)
     }
     val canAnalyze get() = intent.llm.isConfigured
     // Media permission affects new requests, never invalidates or re-analyzes completed results.
     private val fingerprint: String by lazy {
-        AnalysisCacheKey.digest("analysis-llm-v3", generation, intent.llm.endpoint, intent.llm.apiKey,
+        val base = AnalysisCacheKey.digest("analysis-llm-v3", generation, intent.llm.endpoint, intent.llm.apiKey,
             intent.llm.model, intent.llm.effort.name)
+        if (styleUsage == ReplyContextUsage.DEFAULT_STYLE && profileUsage == ReplyContextUsage.DEFAULT_PROFILE) base
+        else AnalysisCacheKey.digest(base, "learned-context-usage-v1", styleUsage.wire, profileUsage.wire)
     }
     private val scopedFingerprint by lazy { AnalysisCacheKey.digest(fingerprint, rolesRevision.toString()) }
     fun analysisFingerprint(): String = scopedFingerprint
     /** Before thinking controls existed, the default fingerprint did not contain an effort. */
     internal fun legacyAnalysisFingerprint(): String? {
+        if (styleUsage != ReplyContextUsage.DEFAULT_STYLE || profileUsage != ReplyContextUsage.DEFAULT_PROFILE) return null
         val effort = intent.llm.effort
         if (effort != dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL) return null
         val old = AnalysisCacheKey.digest("analysis-llm-v2", generation,

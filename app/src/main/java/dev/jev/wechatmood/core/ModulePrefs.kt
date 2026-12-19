@@ -15,13 +15,21 @@ object ModulePrefs {
     @Volatile private var context: Context? = null
     @Volatile private var conversations: ConversationSwitches? = null
     @Volatile private var accounts: AnalysisAccountAccess? = null
+    @Volatile private var onAnalysisInputsReady: () -> Unit = {}
     internal fun bindAccounts(access: AnalysisAccountAccess) { accounts = access }
+    internal fun bindAnalysisRefresh(refresh: () -> Unit) { onAnalysisInputsReady = refresh }
     private fun pendingAccountScope() = accounts?.pendingAccountScope() ?: "pending:unbound"
     private val manualAnalysis = ManualAnalysis()
     private val analysisSnapshots = AnalysisSnapshots()
+    private val learnedContextWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "yanwai-analysis-context") }
+    private val learnedContexts = AnalysisLearnedContextCache({ learnedContextWorker.execute(it) }, {
+        analysisSnapshots.clear()
+        runCatching { onAnalysisInputsReady() }
+    })
     private val session: SettingsSession = SettingsSession {
         dev.jev.wechatmood.analysis.SignalAnalyzer.resetSettings()
         analysisSnapshots.clear()
+        learnedContexts.clear()
     }.apply {
         onCardOpacityChanged = {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -245,6 +253,9 @@ object ModulePrefs {
 
     /** 口吻/档案总开关：没连上设置服务时按关闭处理，宿主因此不采集、不注入。 */
     val conversationLearning get() = session.current?.conversationLearning == true
+    /** Per-context routing switches. Legacy snapshots intentionally use the 2.19.3 defaults. */
+    val styleUsage get() = session.current?.styleUsage ?: ReplyContextUsage.DEFAULT_STYLE
+    val profileUsage get() = session.current?.profileUsage ?: ReplyContextUsage.DEFAULT_PROFILE
     val exploreMode get() = session.current?.exploreMode == true
     fun isChatEnabled(talker: String?) = conversations?.isEnabled(
         accounts?.analysisAccount(talker), talker) == true
@@ -270,20 +281,49 @@ object ModulePrefs {
             latest.settingsFingerprint == input.settingsFingerprint
     }
     fun analysisInput(input: AnalysisInput): AnalysisInput {
-        val current = scoped(input)
+        val base = scoped(input)
+        val needsAnalysis = isChatEnabled(base) || manualAnalysis.selectedInput(base) != null
+        val current = if (needsAnalysis) enrichAnalysis(base)
+            else base.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = true)
         if (!current.accountScope.startsWith("pending:")) {
             manualAnalysis.resolveAccount(current, pendingAccountScope())
             if (!current.accountScope.startsWith("memory:"))
                 manualAnalysis.resolveAccount(current, pendingAccountScope().replace("pending:", "memory:"))
         }
         val selected = manualAnalysis.selectedInput(current)?.copy(background = current.background, backgroundReady = current.backgroundReady,
-            settingsFingerprint = current.settingsFingerprint)
+            settingsFingerprint = current.settingsFingerprint, contactProfile = current.contactProfile,
+            contactVoiceStyle = current.contactVoiceStyle, learnedContextReady = current.learnedContextReady)
         return selected ?: if (isChatEnabled(current)) analysisSnapshots.resolve(current) else current
+    }
+
+    /** Attach only the learned material routed to analysis. Role/background identity remains separate. */
+    private fun enrichAnalysis(input: AnalysisInput): AnalysisInput {
+        val settings = session.current ?: return input.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = true)
+        val useProfile = settings.profileUsage.includesAnalysis()
+        val useStyle = settings.styleUsage.includesAnalysis()
+        if (!useProfile && !useStyle) return input.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = true)
+        val ctx = context ?: return input.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = false)
+        val cacheKey = input.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = true).key
+        val loaded = learnedContexts.getOrLoad(cacheKey) {
+            val memory = if (useProfile) runCatching {
+                dev.jev.wechatmood.memory.HostMemory.analysis(input, includeStyle = false)
+                    ?.turn?.forReply()?.analysisContactProfile().orEmpty()
+            }.getOrDefault("") else ""
+            val style = if (useStyle && input.accountScope.matches(Regex("[0-9a-f]{64}"))) runCatching {
+                dev.jev.wechatmood.memory.HostVoiceStyle.read(ctx, input.accountScope, input.talker)
+                    .ifBlank { dev.jev.wechatmood.memory.HostVoiceStyle.readGeneral(ctx) }
+            }.getOrDefault("") else if (useStyle) runCatching {
+                dev.jev.wechatmood.memory.HostVoiceStyle.readGeneral(ctx)
+            }.getOrDefault("") else ""
+            AnalysisLearnedContextCache.Value(memory, style)
+        }
+        return if (loaded == null) input.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = false)
+        else input.copy(contactProfile = loaded.profile, contactVoiceStyle = loaded.voiceStyle, learnedContextReady = true)
     }
     fun shouldDisplay(input: AnalysisInput): Boolean =
         input.accountScope == accounts?.accountScope(input) &&
             manualAnalysis.allows(input, isChatEnabled(input))
-    fun canAnalyze(input: AnalysisInput): Boolean = input.backgroundReady && backgroundCurrent(input) && !input.accountScope.startsWith("pending:") &&
+    fun canAnalyze(input: AnalysisInput): Boolean = input.backgroundReady && input.learnedContextReady && backgroundCurrent(input) && !input.accountScope.startsWith("pending:") &&
         shouldDisplay(input) && session.current?.canAnalyze == true
     fun selectMessage(input: AnalysisInput): Boolean = manualAnalysis.select(scoped(input))
     fun hideMessage(input: AnalysisInput): Boolean = manualAnalysis.hide(input)

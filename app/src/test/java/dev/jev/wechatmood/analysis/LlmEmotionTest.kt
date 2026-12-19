@@ -44,6 +44,23 @@ class LlmEmotionTest {
         }
     }
 
+    @Test fun analysisPromptIncludesRoutedVoiceStyleWithoutTreatingItAsProfile() {
+        val payload = LlmEmotionProtocol.payload(input.copy(contactVoiceStyle = "习惯短句、少用感叹号"), analysis)
+        val prompt = payload.getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue(prompt.contains("联系人表达口吻"))
+        assertTrue(prompt.contains("习惯短句、少用感叹号"))
+        assertFalse(prompt.contains("contact_voice_style"))
+    }
+
+    @Test fun contactProfileGuidanceNamesTheCorrectAnalysisTarget() {
+        val chat = LlmEmotionProtocol.payload(input.copy(contactProfile = "{\"contact_memory\":[]}"), analysis)
+            .getJSONArray("messages").getJSONObject(0).getString("content")
+        val moments = LlmEmotionProtocol.payload(input.copy(talker = "moments:post", contactProfile = "{\"contact_memory\":[]}"), analysis)
+            .getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue(chat.contains("目标消息发送者的当前心理"))
+        assertTrue(moments.contains("本条朋友圈作者的当前心理"))
+    }
+
     @Test fun cancellationPropagatesWithoutFallbackOrDuplicateRequest() = runBlocking {
         var calls = 0
         try {

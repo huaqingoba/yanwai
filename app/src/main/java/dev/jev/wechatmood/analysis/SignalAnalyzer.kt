@@ -125,6 +125,8 @@ object SignalAnalyzer {
         }
         check(snapshot.canAnalyze) { "请先配置所选分析模型" }
         if (!active()) throw CancellationException("分析已关闭或配置已改变")
+        MoodLog.i("ANALYSIS_CONTEXT profileUsage=${snapshot.profileUsage.name} styleUsage=${snapshot.styleUsage.name} " +
+            "usedProfile=${input.contactProfile.isNotBlank()} usedVoiceStyle=${input.contactVoiceStyle.isNotBlank()}")
         val verifiedAccount = dev.jev.wechatmood.hook.ReplyDatabaseHistory.matchesAnalysisAccount(input)
         val bypassCache = forced.remove(input.key)
         if (verifiedAccount && !bypassCache) {

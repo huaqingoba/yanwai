@@ -77,11 +77,19 @@ object ReplyProtocol {
     }
 
     /** 口吻段落放在候选规则之前，长度上限与 2.33 一致。 */
-    private fun styleSection(style: String): String = """
+    internal fun styleSection(style: String): String = """
         【我的口吻（从我在这个聊天里的真实发言整理，优先遵循）】
         ${style.trim().take(2000)}
         - 这是表达习惯的说明，不是新的身份设定；与 relationship、draft、direction 冲突时以本条消息的要求为准。
         - 不要为了贴合口吻编造经历或承诺，也不要复读说明里的示例原话。
+    """.trimIndent()
+
+    /** Analysis counterpart: style is evidence about wording, never evidence about current intent. */
+    internal fun analysisStyleSection(style: String): String = """
+        【联系人表达口吻（仅作为文字风格参考）】
+        ${style.trim().take(2000)}
+        - 这是联系人过往表达习惯的整理，不是本条消息的意图、情绪或事实。
+        - 只能用于描述文字风格；不得让它覆盖当前消息、图片、时间和明确边界，也不要复读说明里的示例原话。
     """.trimIndent()
 
     private fun candidateSection(count: Int): String = """

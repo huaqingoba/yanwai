@@ -50,6 +50,10 @@ data class AnalysisInput(
     val analysisScope: String = "",
     /** Small privacy-filtered archive summary, populated only for verified contact-bound analysis. */
     val contactProfile: String = "",
+    /** Learned contact voice style, routed independently from the archive summary. */
+    val contactVoiceStyle: String = "",
+    /** False only while learned context is being loaded off the UI thread. */
+    val learnedContextReady: Boolean = true,
 ) {
     val selectedImageDataUris: List<String> get() = imageDataUris.ifEmpty { imageDataUri?.let(::listOf).orEmpty() }
     val key: String get() = MoodStore.keyOf(text, talker, context, messageId, speaker, createdAt, coverage,
@@ -57,6 +61,7 @@ data class AnalysisInput(
             "|image:$it:${imageAccompaniesText}:$imageUnavailable" + if (analysisScope.isBlank()) "" else ":$analysisScope:$imageExpectedCount"
         }.orEmpty() + (analysisScope.takeIf(String::isNotBlank)?.let { "|scope:$it" }.orEmpty()) +
             (contactProfile.takeIf(String::isNotBlank)?.let { "|profile:${dev.jev.wechatmood.core.AnalysisCacheKey.digest(it)}" }.orEmpty()) +
+            (contactVoiceStyle.takeIf(String::isNotBlank)?.let { "|voice-style:${dev.jev.wechatmood.core.AnalysisCacheKey.digest(it)}" }.orEmpty()) +
             "|background:${background.revision}:$backgroundReady|settings:$settingsFingerprint", quoted, accountScope)
 }
 
