@@ -32,9 +32,20 @@ class MomentsCommentFilterTest {
     @Test fun rejectsAuthorBodyAndActionLabels() {
         assertFalse(MomentsCommentFilter.isVisibleComment("小周", "小周", "正文内容"))
         assertFalse(MomentsCommentFilter.isVisibleComment("正文内容", "小周", "正文内容"))
+        assertFalse(MomentsCommentFilter.isVisibleComment("高欣_240805", "帖子作者", "正文内容"))
         listOf("点赞", "评论", "删除", "转发", "全文", "收起", "展开").forEach { label ->
             assertFalse("should reject action label: $label",
                 MomentsCommentFilter.isVisibleComment(label, "小周", "正文内容"))
+        }
+    }
+
+    @Test fun rejectsLikesSummaryAndKeepsAuthorPrefixedComments() {
+        assertFalse(MomentsCommentFilter.isVisibleComment(
+            "高欣_240805，徐东旭 18115826880 等 2 人觉得很赞", "帖子作者", "正文内容",
+        ))
+        listOf("昵称：正文", "昵称: 正文", "回复X: 内容").forEach { comment ->
+            assertTrue("should keep structured comment: $comment",
+                MomentsCommentFilter.isVisibleComment(comment, "帖子作者", "正文内容"))
         }
     }
 

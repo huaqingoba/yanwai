@@ -15,13 +15,24 @@ internal object MomentsCommentFilter {
         "· 已选", "已选0图", "展开全文", "收起全文", "朋友圈分析", "分析范围", "意图解析",
     )
 
+    private val likeSummaryPattern = Regex("等\\s*\\d+\\s*人(?:觉得很赞|点赞)?")
+    private val bareProfileIdentifierPattern = Regex("""^[\p{IsHan}A-Za-z][\p{IsHan}A-Za-z0-9_@.-]{1,48}$""")
+
     internal fun isTimeText(value: String): Boolean = timeTextPattern.matches(value.trim())
 
     internal fun isVisibleComment(value: String, author: String, body: String): Boolean {
         val text = value.trim()
         return text.length in 2..180 && text != author.trim() && text != body.trim() &&
             text !in nonCommentLabels && !isTimeText(text) &&
+            !isLikeSummary(text) && !isBareProfileIdentifier(text) &&
             !moduleTextMarkers.any(text::contains) &&
             !Regex("^评论\\s*\\d+\\s*[·•]").containsMatchIn(text)
     }
+
+    private fun isLikeSummary(text: String): Boolean =
+        text.contains("觉得很赞") || likeSummaryPattern.containsMatchIn(text)
+
+    /** Compact account-style labels are common in likes/nickname rows, but not comment bodies. */
+    private fun isBareProfileIdentifier(text: String): Boolean =
+        (text.any(Char::isDigit) || '_' in text || '@' in text) && bareProfileIdentifierPattern.matches(text)
 }

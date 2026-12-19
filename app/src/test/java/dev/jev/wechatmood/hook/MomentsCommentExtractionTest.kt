@@ -1,0 +1,70 @@
+package dev.jev.wechatmood.hook
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MomentsCommentExtractionTest {
+    @Test fun detailCommentJoinsNicknameAndBodyWithoutRepeatingNickname() {
+        assertEquals("高欣_240805：祝你周一来了上班✌",
+            MomentsCommentExtraction.detailComment("高欣_240805", "祝你周一来了上班✌"))
+        assertEquals("高欣_240805: 祝你周一来了上班✌",
+            MomentsCommentExtraction.detailComment("高欣_240805", "高欣_240805: 祝你周一来了上班✌"))
+        assertEquals("正文内容", MomentsCommentExtraction.detailComment("", "正文内容"))
+        assertNull(MomentsCommentExtraction.detailComment("昵称", "  "))
+    }
+
+    @Test fun timelineCommentTextSplitsIntoTrimmedNonemptyLines() {
+        assertEquals(
+            listOf("昵称: 第一条", "回复X: 第二条"),
+            MomentsCommentExtraction.listCommentLines("  昵称: 第一条  \n\n 回复X: 第二条 \n"),
+        )
+    }
+
+    @Test fun presentStructuredContainerSuppressesFallbackEvenWhenItHasNoComments() {
+        assertEquals(emptyList<String>(), MomentsCommentExtraction.visibleCandidates(
+            structuredCandidates = emptyList(),
+            fallbackCandidates = listOf("昵称", "正文内容", "高欣_240805，徐东旭 18115826880 等 2 人觉得很赞"),
+            author = "帖子作者",
+            body = "正文内容",
+        ))
+        assertEquals(listOf("结构评论：保留"), MomentsCommentExtraction.visibleCandidates(
+            structuredCandidates = listOf("结构评论：保留"),
+            fallbackCandidates = listOf("不应读取的回退文本"),
+            author = "帖子作者",
+            body = "正文内容",
+        ))
+        assertEquals(listOf("旧版评论文本"), MomentsCommentExtraction.visibleCandidates(
+            structuredCandidates = null,
+            fallbackCandidates = listOf("旧版评论文本"),
+            author = "帖子作者",
+            body = "正文内容",
+        ))
+    }
+
+    @Test fun hostResolverReadsOnlyObservedDetailAndTimelineCommentFields() {
+        val source = MomentsMenuTestSource.read("MomentsMenuTargetResolver.kt")
+        val detail = source.substringAfter("private fun detailPageComments(")
+            .substringBefore("private fun improveTimelineComments(")
+        val timeline = source.substringAfter("private fun improveTimelineComments(")
+            .substringBefore("private fun textById(")
+        val exclusions = source.substringAfter("private fun isExcludedCommentSubtree(")
+            .substringBefore("private fun viewIdName(")
+
+        assertTrue(detail.contains("viewIdName(item) != \"c8b\""))
+        assertTrue(detail.contains("textById(item, \"p_\")"))
+        assertTrue(detail.contains("textById(item, \"p2\")"))
+        assertFalse(detail.contains("\"pc\"") || detail.contains("\"n7c\""))
+        assertTrue(timeline.contains("endsWith(\"ImproveCommentView\")"))
+        assertTrue(timeline.contains("textById(view, \"c6p\")"))
+        assertTrue(timeline.contains("MomentsCommentExtraction.listCommentLines"))
+        assertTrue(exclusions.contains("MomentsInlineAnalysisCard"))
+        assertTrue(exclusions.contains("SnsLikesTextView"))
+        assertTrue(exclusions.contains("id == \"hbr\" || id == \"n9v\""))
+        assertTrue(source.contains("MomentsCommentExtraction.visibleCandidates("))
+        assertTrue(source.contains("structuredCandidates == null"))
+        assertTrue(source.contains("MOMENTS_COMMENTS snsId=\$snsId count=\${comments.size}"))
+    }
+}
