@@ -303,6 +303,27 @@ class MomentsMenuPresentationTest {
         assertTrue(source.contains("MOMENTS_DISMISS_CLEANUP_DEFERRED"))
     }
 
+    @Test fun successfulReplyPostsTheNativeAnchorClickAndKeepsDeferredStyleRestoration() {
+        val launch = source.substringAfter("private fun launchReply()")
+            .substringBefore("private fun closeNativeMenuAfterReply()")
+        val close = source.substringAfter("private fun closeNativeMenuAfterReply()")
+            .substringBefore("private fun showParameters()")
+        val dismiss = source.substringAfter("fun dismiss() {")
+            .substringBefore("fun dismissAfterNativeClose()")
+
+        assertTrue(launch.indexOf("dismiss()") < launch.indexOf("closeNativeMenuAfterReply()"))
+        assertTrue(close.contains("anchor.postOnAnimation"))
+        assertTrue(close.contains("anchor.performClick()"))
+        assertTrue(close.contains("MOMENTS_REPLY_MENU_CLOSE kind=${'$'}kind"))
+        assertTrue(close.contains("MomentsMenuPopup.lookupImprovePanel(anchor)"))
+        assertTrue(close.contains("checkedAfterMs=200"))
+        assertTrue(close.contains("MomentsMenu.HookKind.DETAIL"))
+        assertFalse(close.contains("anchor.visibility ="))
+        assertTrue(dismiss.contains("hasVisibleNativeSurface()"))
+        assertTrue(dismiss.contains("originalStyleHeldUntilHidden=true"))
+        assertTrue(source.contains("DETAIL_ANCHOR_ID = 0x7f0a0348"))
+    }
+
     @Test fun popupExpansionPinsOnlyTheNativeRowAndRestoresItsOriginalLayoutHeight() {
         val measure = source.substringAfter("internal fun measurePopupLayout()")
             .substringBefore("private fun pinNativeMenuHeight")

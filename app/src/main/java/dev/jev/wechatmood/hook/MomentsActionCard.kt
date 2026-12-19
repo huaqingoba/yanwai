@@ -947,12 +947,54 @@ internal class MomentsActionCard(
             val host = withContext(Dispatchers.Main.immediate) {
                 MessageSniffer.suggestMomentsReply(context, identity, historyLimit)
             }
-            if (host) dismiss()
-            else if (!dismissed) {
+            if (host) {
+                dismiss()
+                if (!dismissed) closeNativeMenuAfterReply()
+            } else if (!dismissed) {
                 Toast.makeText(activity, "帮我评论面板暂不可用，请在微信中重试。", Toast.LENGTH_LONG).show()
             }
         }
         replyJob?.invokeOnCompletion { if (dismissed) scope.cancel() }
+    }
+
+    private fun closeNativeMenuAfterReply() {
+        val anchor = target.anchor
+        val kind = when {
+            detailPopup -> MomentsMenu.HookKind.DETAIL
+            improvePopup -> MomentsMenu.HookKind.IMPROVE
+            else -> MomentsMenu.HookKind.LEGACY
+        }
+        val anchorId = if (anchor.id == View.NO_ID) "none" else "0x${anchor.id.toString(16)}"
+        val improvePopupToClose = if (improvePopup) {
+            MomentsMenuPopup.lookupImprovePanel(anchor).panel?.popup
+        } else null
+        anchor.postOnAnimation {
+            if (dismissed || !hasVisibleNativeSurface()) {
+                MoodLog.i("MOMENTS_REPLY_MENU_CLOSE kind=$kind anchor=${anchor.javaClass.name} " +
+                    "anchorId=$anchorId via=skipped nativeVisible=${hasVisibleNativeSurface()} dismissed=$dismissed")
+                return@postOnAnimation
+            }
+            val clicked = runCatching { anchor.performClick() }.onFailure {
+                MoodLog.w("MOMENTS_REPLY_MENU_CLOSE kind=$kind anchor=${anchor.javaClass.name} " +
+                    "anchorId=$anchorId via=performClick failed=${it.javaClass.simpleName}")
+            }.getOrDefault(false)
+            MoodLog.i("MOMENTS_REPLY_MENU_CLOSE kind=$kind anchor=${anchor.javaClass.name} " +
+                "anchorId=$anchorId via=performClick invoked=$clicked")
+
+            if (improvePopup && improvePopupToClose != null) anchor.postDelayed({
+                val popup = improvePopupToClose
+                val stillShowing = runCatching { popup.isShowing }.getOrDefault(false)
+                if (stillShowing) {
+                    val dismissedPopup = runCatching { popup.dismiss(); true }.getOrDefault(false)
+                    MoodLog.i("MOMENTS_REPLY_MENU_CLOSE kind=IMPROVE anchor=${anchor.javaClass.name} " +
+                        "anchorId=$anchorId via=popupFallback checkedAfterMs=200 stillShowing=true " +
+                        "dismissed=$dismissedPopup")
+                } else {
+                    MoodLog.i("MOMENTS_REPLY_MENU_CLOSE kind=IMPROVE anchor=${anchor.javaClass.name} " +
+                        "anchorId=$anchorId via=performClick checkedAfterMs=200 stillShowing=false")
+                }
+            }, 200L)
+        }
     }
 
     private fun showParameters() {

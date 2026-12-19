@@ -134,9 +134,7 @@ internal object MomentsMenuTargetResolver {
             !it.matches(Regex(".*(分钟前|小时前|昨天|刚刚|\u5206\u949f).*")) }.orEmpty()
 
     private fun visibleComments(row: View, author: String, body: String): List<String> = textViews(row)
-        .asSequence().map(String::trim).filter { it.length in 2..180 && it != author && it != body }
-        .filterNot { it in setOf("赞", "点赞", "评论", "删除", "转发", "全文", "收起", "展开") }
-        .filterNot { it.matches(Regex("(\u521a\u521a|\u6628\u5929|\\d{1,2}:\\d{2}|\\d+\u5206\u949f\u524d).*")) }
+        .asSequence().filter { MomentsCommentFilter.isVisibleComment(it, author, body) }
         .distinct().take(6).toList()
 
     private fun textViews(root: View): List<String> = buildList {
