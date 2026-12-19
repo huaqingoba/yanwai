@@ -134,12 +134,14 @@ class MomentsMenuPresentationTest {
     }
 
     @Test fun imageRangePickerUsesARealNineCellGridAndCapturesOnlyTheSelectedSubset() {
-        assertTrue(source.contains("images.indices.chunked(3)"))
-        assertTrue(source.contains("MediaImage.thumbnail(source"))
+        val scopeDialog = File("src/main/java/dev/jev/wechatmood/hook/MomentsScopeDialog.kt").readText()
+        assertTrue(scopeDialog.contains("toList().chunked(3)"))
+        assertTrue(source.contains("MediaImage.thumbnail(it"))
         assertTrue(source.contains("chip(\"全部\""))
         assertTrue(source.contains("chip(\"仅文字\""))
         assertTrue(source.contains("chip(\"仅图片\""))
-        assertTrue(source.contains("setPositiveButton(\"开始分析\", null)"))
+        assertTrue(source.contains("positive = \"开始分析\""))
+        assertTrue(scopeDialog.contains("setPositiveButton(positive, null)"))
         assertTrue(source.contains("val selected = scope.selectedIndices(target.images.size)"))
         assertTrue(source.contains("if (mediaEnabled) selected.forEach"))
         assertTrue(source.contains("imageDataUris = captures, imageUnavailable = unavailable, scope = scope"))
@@ -348,7 +350,7 @@ class MomentsMenuPresentationTest {
     }
 
     @Test fun theRangeDialogScrollsAndDoesNotOwnOrDimThePopupWindow() {
-        assertTrue(source.contains("maxDialogHeight = (activity.resources.displayMetrics.heightPixels * 0.58f).toInt()"))
+        assertTrue(source.contains("maxDialogHeight = (activity.resources.displayMetrics.heightPixels * 0.58f).roundToInt()"))
         assertTrue(source.contains("View.MeasureSpec.AT_MOST"))
         assertFalse(source.contains("analysisDialog"))
         assertFalse(source.contains("import android.app.Dialog"))

@@ -10,11 +10,18 @@ internal object MomentsCommentFilter {
         "赞", "点赞", "评论", "删除", "转发", "全文", "收起", "展开",
     )
 
+    /** Text emitted by the module's inline analysis card and range controls. */
+    private val moduleTextMarkers = listOf(
+        "· 已选", "已选0图", "展开全文", "收起全文", "朋友圈分析", "分析范围", "意图解析",
+    )
+
     internal fun isTimeText(value: String): Boolean = timeTextPattern.matches(value.trim())
 
     internal fun isVisibleComment(value: String, author: String, body: String): Boolean {
         val text = value.trim()
         return text.length in 2..180 && text != author.trim() && text != body.trim() &&
-            text !in nonCommentLabels && !isTimeText(text)
+            text !in nonCommentLabels && !isTimeText(text) &&
+            !moduleTextMarkers.any(text::contains) &&
+            !Regex("^评论\\s*\\d+\\s*[·•]").containsMatchIn(text)
     }
 }

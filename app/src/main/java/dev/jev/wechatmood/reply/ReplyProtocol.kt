@@ -132,7 +132,9 @@ object ReplyProtocol {
         val variants = settings.variants
         // 直接用有序序列化结果当 user 消息，顺序在 Android 与 JVM 上都稳定。
         val evidence = orderedEvidence(context, draft, direction, previous, focusMessageId, relationship, customRelationship)
-        val attachedCount = context.targetImages.ifEmpty { context.targetImage?.let(::listOf).orEmpty() }.size
+        val attachedImages = context.targetImages.ifEmpty { context.targetImage?.let(::listOf).orEmpty() }
+            .filter { it.dataUri.isNotBlank() }
+        val attachedCount = attachedImages.size
         val prompt = systemPrompt(knowledge, variants, relationship, context.personalStyle, generalStyle,
             includeMemory = memory != null, includeCoach = includeCoach, momentsMode = context.momentsMode,
             focusMode = context.focusWindow != null || focusMessageId != null) +
@@ -147,7 +149,7 @@ object ReplyProtocol {
         val payload = AnalysisThinking.apply(settings, request.put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", prompt))
             .put(JSONObject().put("role", "user").put("content", imagePayload(evidence.toString(),
-                context.targetImages.ifEmpty { context.targetImage?.let(::listOf).orEmpty() }.map { it.dataUri })))))
+                attachedImages.map { it.dataUri })))))
         return memory?.decorate(payload, includeStyle = false) ?: payload
     }
 

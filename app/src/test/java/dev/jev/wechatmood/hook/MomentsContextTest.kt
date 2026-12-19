@@ -96,4 +96,14 @@ class MomentsContextTest {
         assertTrue(context.momentsMode)
         assertEquals(1, context.messages.size)
     }
+
+    @Test fun failedMomentsCaptureKeepsItsImageSlotForLaterSelections() {
+        val context = post().copy(imageCount = 3).replyContext(1,
+            imageDataUris = listOf("data:image/jpeg;base64,one", null, "data:image/jpeg;base64,three"))
+        assertEquals(3, context.targetImages.size)
+        assertEquals("", context.targetImages[1].dataUri)
+        assertEquals("data:image/jpeg;base64,three", context.targetImages[2].dataUri)
+        assertEquals("data:image/jpeg;base64,one", context.targetImage?.dataUri)
+        assertTrue(context.momentsImageUnavailable)
+    }
 }

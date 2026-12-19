@@ -133,13 +133,27 @@ internal object MomentsMenuTargetResolver {
         .firstOrNull { it != username && it != body && it.length in 1..60 && !it.contains(':') &&
             !it.matches(Regex(".*(分钟前|小时前|昨天|刚刚|\u5206\u949f).*")) }.orEmpty()
 
-    private fun visibleComments(row: View, author: String, body: String): List<String> = textViews(row)
+    private fun visibleComments(row: View, author: String, body: String): List<String> = buildList {
+        addAll(textViews(row))
+        // SnsCommentDetailUI keeps the post header in one ListView item and places actual
+        // comments in the other visible items. Improve/legacy timeline rows remain self-contained.
+        (row.parent as? android.widget.ListView)?.let { list ->
+            for (index in 0 until list.childCount) {
+                val sibling = list.getChildAt(index)
+                if (sibling !== row && sibling.isShown) addAll(textViews(sibling))
+            }
+        }
+    }
         .asSequence().filter { MomentsCommentFilter.isVisibleComment(it, author, body) }
         .distinct().take(6).toList()
 
     private fun textViews(root: View): List<String> = buildList {
         fun visit(view: View, depth: Int) {
             if (depth > 24 || size > 1000 || !view.isShown) return
+            // The card, glass extension, detail wrapper and frosted result each own a complete
+            // subtree of TextViews. None of those labels are host comments.
+            if (view.tag is MomentsInlineAnalysisCard || view is MomentsGlassBar ||
+                view is FrostedAnalysisView || view.tag == MomentsDetailOverlay.DETAIL_OVERLAY_TAG) return
             (view as? TextView)?.text?.toString()?.trim()?.takeIf(String::isNotBlank)?.let(::add)
             if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index), depth + 1)
         }

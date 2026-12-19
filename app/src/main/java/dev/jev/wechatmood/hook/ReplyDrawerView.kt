@@ -37,7 +37,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private val onEvidence: (ReplyContext) -> Unit, private val fitWindow: () -> Unit,
     private val deferWindowFit: () -> Unit = fitWindow,
     private val onReportFullscreen: (Boolean) -> Unit = {}, private val momentsOnly: Boolean = false,
-    private val momentsComments: List<String> = emptyList()) {
+    private val momentsComments: List<String> = emptyList(),
+    private val momentsImages: List<ReplyImage> = emptyList(),
+    private val momentsImageCount: Int = momentsImages.size) {
     val theme = style.theme
     fun onCopy(click: () -> Unit) { copy.setOnClickListener { attempt(click) } }
     private fun attempt(click: () -> Unit) =
@@ -345,6 +347,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         private set
     var selectedMomentsComment: String? = null
         private set
+    var selectedMomentsScope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT
+        private set
     var onMomentsOptionsChanged: (() -> Unit)? = null
     val selectors = listOf(rolePicker, effortButton, historyPicker)
     val selectorGrid = object : LinearLayout(activity) {
@@ -398,7 +402,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             momentsTargetPicker.textSize = 11.5f
             momentsTargetPicker.gravity = Gravity.START or Gravity.CENTER_VERTICAL
             momentsTargetPicker.setPadding(dp(7), dp(3), dp(5), dp(3))
-            momentsTargetPicker.contentDescription = "选择朋友圈评论对象，默认评论整条朋友圈"
+            momentsTargetPicker.isSingleLine = true
+            momentsTargetPicker.ellipsize = android.text.TextUtils.TruncateAt.END
             momentsLengthPicker.textSize = 11.5f
             momentsLengthPicker.setPadding(dp(5), dp(3), dp(5), dp(3))
             momentsLengthPicker.contentDescription = "选择评论候选长度，默认简短"
@@ -444,12 +449,18 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         updateMomentsOptions()
         onMomentsOptionsChanged?.invoke()
     }
+    fun setMomentsScope(scope: MomentsAnalysisScope) {
+        if (selectedMomentsScope == scope) return
+        selectedMomentsScope = scope
+        updateMomentsOptions()
+        onMomentsOptionsChanged?.invoke()
+    }
     fun setMomentsDensity(density: MomentsCandidateDensity) {
         momentsDensity = density
         updateMomentsOptions()
     }
     fun setMomentsControlsEnabled(enabled: Boolean) {
-        momentsTargetPicker.isEnabled = enabled && momentsComments.isNotEmpty()
+        momentsTargetPicker.isEnabled = enabled && momentsOnly
         momentsLengthPicker.isEnabled = enabled
         toneChipButtons.values.forEach { it.isEnabled = enabled }
         momentsDensityButton.isEnabled = enabled
@@ -457,10 +468,25 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private fun updateMomentsOptions() {
         if (!momentsOnly) return
         val selectedComment = selectedMomentsComment
-        momentsTargetPicker.text = pickerLabel(selectedComment?.let { "回复：${it.replace(Regex("\\s+"), " ").take(18)}" }
-            ?: "回复对象：整条朋友圈")
-        momentsTargetPicker.contentDescription = selectedComment?.let { "当前针对评论：$it，点击更换评论对象或选择整条朋友圈" }
-            ?: "当前回复对象为整条朋友圈，点击选择一条可见评论"
+        val availableCount = momentsImages.size
+        val totalCount = momentsImageCount.coerceAtMost(MAX_MOMENTS_IMAGES)
+        val selectedCount = selectedMomentsScope.selectedIndices(availableCount).size
+        val scopeLabel = when {
+            totalCount > 0 && selectedMomentsScope.imageIndices == null ->
+                if (selectedMomentsScope.text) "全部" else "仅图片"
+            totalCount > 0 && selectedMomentsScope.text && selectedCount == availableCount &&
+                selectedCount == totalCount -> "全部"
+            selectedMomentsScope.text && selectedCount == 0 -> "仅文字"
+            !selectedMomentsScope.text && selectedCount > 0 && selectedCount == availableCount &&
+                selectedCount == totalCount -> "仅图片"
+            else -> selectedMomentsScope.label(availableCount)
+        }
+        val objectLabel = selectedComment?.replace(Regex("\\s+"), " ")?.take(18) ?: "整条朋友圈"
+        val pickerText = "回复：$objectLabel · $scopeLabel · 已选${selectedCount}图"
+        momentsTargetPicker.text = pickerLabel(pickerText)
+        momentsTargetPicker.contentDescription = selectedComment?.let {
+            "当前针对评论：$it；回复范围：$scopeLabel，已选${selectedCount}张图片，点击更改"
+        } ?: "当前回复对象为整条朋友圈；回复范围：$scopeLabel，已选${selectedCount}张图片，点击更改"
         momentsLengthPicker.text = pickerLabel("长度：${selectedMomentsLength.label}")
         momentsLengthPicker.contentDescription = "评论候选长度：${selectedMomentsLength.label}"
         toneChipButtons.forEach { (tone, button) ->

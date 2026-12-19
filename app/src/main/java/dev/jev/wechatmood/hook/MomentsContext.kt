@@ -98,14 +98,16 @@ internal data class MomentsContext(
             analysisScope = scope.label(imageCount))
     }
 
-    fun replyContext(limit: Int, imageDataUri: String? = null, imageDataUris: List<String> = imageDataUri?.let(::listOf).orEmpty()): ReplyContext {
+    fun replyContext(limit: Int, imageDataUri: String? = null, imageDataUris: List<String?> = imageDataUri?.let(::listOf).orEmpty()): ReplyContext {
         require(limit in 1..ReplyContext.MAX_MESSAGES)
-        val images = imageDataUris.map { ReplyImage(messageId, author.ifBlank { "朋友圈作者" }, createdAt, it) }
+        // Keep one ReplyImage slot per host image. An empty URI marks a failed capture without
+        // shifting every later image to the wrong visual index.
+        val images = imageDataUris.map { ReplyImage(messageId, author.ifBlank { "朋友圈作者" }, createdAt, it.orEmpty()) }
         return ReplyContext(talker, listOf(ReplyMessage(messageId, "对方", createdAt,
             evidenceText())), latestLoadedId = messageId, source = ReplyContextSource.LOADED_PAGE,
-            requestedMessages = limit, targetImage = images.firstOrNull(), targetImages = images,
+            requestedMessages = limit, targetImage = images.firstOrNull { it.dataUri.isNotBlank() }, targetImages = images,
             momentsMode = true, momentsSnsId = snsId, momentsImageCount = imageCount,
-            momentsImageUnavailable = hasPhoto && imageDataUris.size < imageCount,
+            momentsImageUnavailable = hasPhoto && (imageDataUris.size < imageCount || imageDataUris.any { it.isNullOrBlank() }),
             momentsVisibleComments = comments.toList())
     }
 }

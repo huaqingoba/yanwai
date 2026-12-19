@@ -37,4 +37,18 @@ class MomentsCommentFilterTest {
                 MomentsCommentFilter.isVisibleComment(label, "小周", "正文内容"))
         }
     }
+
+    @Test fun rejectsInlineAnalysisCardLabelsButKeepsRealComments() {
+        listOf(
+            "评论 1 · 朋友圈 · 何一明 15837538115_240806",
+            "评论 2 · 仅文字 · 已选0图",
+            "评论 3 · 开心 平静 失落 委屈 生气 缓和…",
+            "评论 4 · 展开全文",
+        ).forEach { value ->
+            assertFalse("analysis card text must not become a comment: $value",
+                MomentsCommentFilter.isVisibleComment(value, "何一明", "正文内容"))
+        }
+        assertTrue(MomentsCommentFilter.isVisibleComment("周末一起吃饭吗？", "何一明", "正文内容"))
+        assertTrue(MomentsCommentFilter.isVisibleComment("这张照片拍得真好", "何一明", "正文内容"))
+    }
 }
