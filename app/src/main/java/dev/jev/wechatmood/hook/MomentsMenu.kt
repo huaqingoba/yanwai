@@ -15,7 +15,9 @@ import android.view.Gravity
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.view.animation.ScaleAnimation
 import android.graphics.Rect
 import android.widget.*
 import de.robv.android.xposed.XC_MethodHook
@@ -50,6 +52,7 @@ internal object MomentsMenu {
         val originalLayoutParams: ViewGroup.LayoutParams,
         val originalMenuId: Int,
         val originalClipping: List<Triple<ViewGroup, Boolean, Boolean>>,
+        val openingAnimationCaptured: Boolean,
     )
 
     /** A host that can restore a ViewGroup child detached while its parent stays attached. */
@@ -514,6 +517,8 @@ internal object MomentsMenu {
         val clipping = generateSequence(parent as ViewGroup?) { it.parent as? ViewGroup }
             .map { Triple(it, it.clipChildren, it.clipToPadding) }.toList()
         val originalMenuId = menu.id
+        val nativeOpeningAnimation = menu.animation as? ScaleAnimation
+        val nativeAnimationType = nativeOpeningAnimation?.javaClass?.name ?: "none"
         val nativeViews = nativeMenuViews(menu)
         val nativeHeight = menu.height.takeIf { it > 0 }
             ?: menu.measuredHeight.takeIf { it > 0 }
@@ -547,6 +552,7 @@ internal object MomentsMenu {
         val parentLayoutTransition = parent.layoutTransition
         if (parentLayoutTransition != null) parent.layoutTransition = null
         try {
+            menu.clearAnimation()
             parent.removeViewAt(index)
             parent.addView(wrapper, index, overlayParams)
             menu.id = View.NO_ID
@@ -562,10 +568,13 @@ internal object MomentsMenu {
             view.clipChildren = false
             view.clipToPadding = false
         }
-        val state = DetailOverlay(parent, wrapper, index, params, originalMenuId, clipping)
+        val state = DetailOverlay(parent, wrapper, index, params, originalMenuId, clipping,
+            nativeOpeningAnimation != null)
         detailOverlays[menu] = state
         MoodLog.i("MOMENTS_DETAIL_OVERLAY_ATTACHED kind=DETAIL menu=${menu.javaClass.name} " +
             "parent=${parent.javaClass.name} index=$index anchorRulesPreserved=true " +
+            "nativeAnimationType=$nativeAnimationType nativeAnimationCaptured=${nativeOpeningAnimation != null} " +
+            "nativeAnimationClearedBeforeReparent=true " +
             "layoutTransitionSuppressed=${parentLayoutTransition != null} " +
             "layoutTransition=${parentLayoutTransition?.javaClass?.name ?: "none"}")
         return state
@@ -627,6 +636,9 @@ internal object MomentsMenu {
         if (state.wrapper !== wrapper) return false
         return state.wrapper.reattachNativeMenu(menu)
     }
+
+    internal fun detailPopupNativeAnimationCaptured(menu: LinearLayout): Boolean =
+        detailOverlays[menu]?.openingAnimationCaptured == true
 
     private fun resolveDetailAnchor(activity: Activity, clicked: View): View =
         clicked.takeIf { it.id == DETAIL_ANCHOR_ID }
@@ -2155,11 +2167,45 @@ internal class MomentsActionCard(
         }
     }
     private val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionExtension() }
+    private var detailFirstDrawPositionListener: ViewTreeObserver.OnPreDrawListener? = null
+    private var detailInitiallyPositioned = false
     private val detailVisibilityListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
         if (detailPopup && !dismissed && !hasVisibleDetailNativeMenu()) {
             MoodLog.i("MOMENTS_DETAIL_MENU_DISMISS kind=DETAIL reason=nativeVisibility snsId=$postId")
             scheduleDetailDetachCheck()
         }
+    }
+
+    private fun installDetailFirstDrawPositioning() {
+        if (!detailPopup || detailInitiallyPositioned || detailFirstDrawPositionListener != null) return
+        val observer = popupDecor.viewTreeObserver
+        if (!observer.isAlive) return
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (dismissed) {
+                    removeDetailFirstDrawPositioning()
+                    return true
+                }
+                if (!positionDetailPopup()) {
+                    popupDecor.requestLayout()
+                    return false
+                }
+                detailInitiallyPositioned = true
+                removeDetailFirstDrawPositioning()
+                val location = IntArray(2).also(popupDecor::getLocationOnScreen)
+                MoodLog.i("MOMENTS_DETAIL_FIRST_DRAW_POSITION kind=DETAIL " +
+                    "screen=${location[0]},${location[1]} positioned=true")
+                return true
+            }
+        }
+        detailFirstDrawPositionListener = listener
+        observer.addOnPreDrawListener(listener)
+    }
+
+    private fun removeDetailFirstDrawPositioning() {
+        val listener = detailFirstDrawPositionListener ?: return
+        detailFirstDrawPositionListener = null
+        popupDecor.viewTreeObserver.takeIf { it.isAlive }?.removeOnPreDrawListener(listener)
     }
 
     private val analysisEffort = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
@@ -2201,7 +2247,10 @@ internal class MomentsActionCard(
         val dividerWidth = style.dividerWidth.coerceAtLeast(1)
         val dividerHeight = style.dividerHeight.takeIf { it > 0 }
             ?: (height * 0.48f).toInt().coerceAtLeast(dp(12))
-        if (detailPopup) ensureDetailPopupInitialSize(height)
+        if (detailPopup) {
+            ensureDetailPopupInitialSize(height)
+            installDetailFirstDrawPositioning()
+        }
         extensionRow?.let { existing ->
             if (existing.parent === extensionHost) {
                 existing.setNativeStyle(style)
@@ -2284,7 +2333,12 @@ internal class MomentsActionCard(
         extensionHost.clipToPadding = false
         attachExtension(bar, height)
         positionExtension()
-        if (improvePopup) bar.animateImprovePopupEntrance(height) else bar.animateEntrance(height)
+        when {
+            detailPopup -> bar.animateDetailPopupEntrance(height, menuRoot,
+                MomentsMenu.detailPopupNativeAnimationCaptured(menuRoot))
+            improvePopup -> bar.animateImprovePopupEntrance(height)
+            else -> bar.animateEntrance(height)
+        }
         if (improvePopup) beginPopupExpansion(measurePopupLayout().totalHeight)
         bar.logOpened("first")
         MoodLog.i("MOMENTS_NATIVE_MENU_LAYOUT kind=${nativeActions.layout.name} root=${menuRoot.id} " +
@@ -2522,6 +2576,7 @@ internal class MomentsActionCard(
         if (dismissed) return
         dismissed = true
         dismissRequested = false
+        removeDetailFirstDrawPositioning()
         if (detailPopup) activity.window.decorView.viewTreeObserver
             .takeIf { it.isAlive }?.removeOnGlobalLayoutListener(detailVisibilityListener)
         popupRoot.removeOnAttachStateChangeListener(detachListener)
@@ -2808,14 +2863,14 @@ internal class MomentsActionCard(
         }
     }
 
-    private fun positionDetailPopup() {
-        if (!detailPopup || dismissed || dismissRequested || popupDecor.parent == null) return
-        val snapshot = target.popupAnchor ?: return
-        val bar = extensionRow ?: return
+    private fun positionDetailPopup(): Boolean {
+        if (!detailPopup || dismissed || dismissRequested || popupDecor.parent == null) return false
+        val snapshot = target.popupAnchor ?: return false
+        val bar = extensionRow ?: return false
         val bounds = menuBoundsInPopup()
         val barHeight = bar.height.takeIf { it > 0 } ?: bar.layoutParams?.height?.takeIf { it > 0 }
             ?: bar.measuredHeight
-        if (bounds.width() <= 0 || bounds.height() <= 0 || barHeight <= 0) return
+        if (bounds.width() <= 0 || bounds.height() <= 0 || barHeight <= 0) return false
         val width = menuRoot.width
         val height = menuRoot.height + dp(MomentsGlassBarLayout.ROW_GAP_DP) + barHeight
         val placement = MomentsPopupLayout.placePopup(
@@ -2832,14 +2887,15 @@ internal class MomentsActionCard(
             horizontalGap = dp(4),
         )
         val wrapperLocation = IntArray(2).also(popupDecor::getLocationOnScreen)
-        val wrapperDeltaX = placement.left - wrapperLocation[0]
-        val wrapperDeltaY = placement.top - wrapperLocation[1]
-        popupDecor.translationX += wrapperDeltaX
-        popupDecor.translationY += wrapperDeltaY
+        val wrapperOffset = MomentsPopupLayout.translationTo(wrapperLocation[0], wrapperLocation[1],
+            placement.left, placement.top)
+        popupDecor.translationX += wrapperOffset.x
+        popupDecor.translationY += wrapperOffset.y
         MoodLog.i("MOMENTS_DETAIL_POSITION kind=DETAIL screen=${placement.left},${placement.top} " +
             "size=${width}x$height side=${placement.side} fullyVisible=${placement.fullyVisible} " +
             "anchorTrusted=${snapshot.trusted && placement.anchorTrusted} anchorSource=${snapshot.source} " +
             "visible=${snapshot.visibleLeft},${snapshot.visibleTop},${snapshot.visibleRight},${snapshot.visibleBottom}")
+        return true
     }
 
     private fun nativeDividerCenter(width: Int): Int {

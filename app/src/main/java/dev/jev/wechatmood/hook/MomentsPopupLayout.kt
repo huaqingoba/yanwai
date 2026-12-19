@@ -27,6 +27,8 @@ internal object MomentsPopupLayout {
         val anchorTrusted: Boolean,
     )
 
+    data class ScreenOffset(val x: Int, val y: Int)
+
     enum class Side { BELOW, ABOVE }
 
     data class Size(
@@ -44,6 +46,9 @@ internal object MomentsPopupLayout {
         if (nativeHeight <= 0 || extensionHeight <= 0 || gap < 0) return null
         return nativeHeight + gap + extensionHeight
     }
+
+    fun translationTo(currentLeft: Int, currentTop: Int, targetLeft: Int, targetTop: Int) =
+        ScreenOffset(targetLeft - currentLeft, targetTop - currentTop)
 
     /** A detached child is still part of the visible native menu while its overlay host is attached. */
     fun detailMenuIsVisible(nativeMenuVisible: Boolean, menuInOverlay: Boolean, wrapperVisible: Boolean,
@@ -195,6 +200,19 @@ internal object MomentsImprovePopupEntrance {
     const val DURATION_MS = 200L
     const val FROM_X = 1f
     const val TO_X = 0f
+}
+
+internal object MomentsDetailPopupEntrance {
+    const val START_OFFSET_MS = 100L
+    const val DURATION_MS = 200L
+    const val FROM_X = 0f
+    const val TO_X = 1f
+    const val FROM_Y = 1f
+    const val TO_Y = 1f
+    const val PIVOT_TYPE_RELATIVE_TO_SELF = 1
+    const val PIVOT_X = 1f
+    const val PIVOT_Y = 0f
+    const val INTERPOLATOR = "AccelerateDecelerateInterpolator"
 }
 
 /** Pins an intrinsically measured native row while its containing popup is expanded. */
