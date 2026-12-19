@@ -1,0 +1,169 @@
+package dev.jev.wechatmood.hook
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.view.Gravity
+import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.WindowManager
+import android.view.animation.ScaleAnimation
+import android.graphics.Rect
+import android.widget.*
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
+import dev.jev.wechatmood.analysis.AnalysisRouter
+import dev.jev.wechatmood.usage.UsageScope
+import dev.jev.wechatmood.core.*
+import dev.jev.wechatmood.reply.*
+import dev.jev.wechatmood.memory.HostMemory
+import dev.jev.wechatmood.memory.HostVoiceStyle
+import dev.jev.wechatmood.glass.LiquidGlass
+import dev.jev.wechatmood.glass.LiquidGlassDrawable
+import kotlinx.coroutines.*
+import org.luckypray.dexkit.DexKitBridge
+import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.util.Collections
+import java.util.WeakHashMap
+
+internal object MomentsMenuTargetResolver {
+    internal fun improveSnsInfo(click: Any): Any? {
+        val model = invokeNoArg(click, "c") ?: return null
+        return invokeNoArg(model, "Z0")?.takeIf {
+            it.javaClass.name == "com.tencent.mm.plugin.sns.storage.SnsInfo"
+        }
+    }
+
+    internal fun bindTarget(
+        activity: Activity,
+        listener: Any,
+        anchor: View,
+        preferredSnsInfo: Any? = null,
+        popupKind: MomentsMenu.HookKind = MomentsMenu.HookKind.LEGACY,
+    ): MomentsMenu.BoundTarget? {
+        val snsInfo = preferredSnsInfo
+            ?: (if (popupKind == MomentsMenu.HookKind.DETAIL) MomentsDetailOverlay.detailSnsInfo(listener, activity) else null)
+            ?: findSnsInfo(listener, anchor)
+            ?: return null
+        val timeline = invokeNoArg(snsInfo, "getTimeLine") ?: return null
+        val snsId = invokeNoArg(snsInfo, "getSnsId")?.toString().orEmpty()
+            .ifBlank { readString(timeline, "Id").orEmpty() }.takeIf(String::isNotBlank) ?: return null
+        val authorId = invokeNoArg(snsInfo, "getUserName")?.toString().orEmpty()
+            .ifBlank { readString(timeline, "UserName").orEmpty() }
+        val name = readString(timeline, "publicPhotoAccountNickName").orEmpty()
+        val body = readString(timeline, "ContentDesc").orEmpty().trim()
+        val author = name.ifBlank { visibleAuthor(anchor, authorId, body) }.ifBlank { authorId.ifBlank { "朋友圈作者" } }
+        val row = rowFor(anchor)
+        val images = MediaImage.momentsImageViewsIn(row)
+        val image = images.firstOrNull()
+        val type = (invokeNoArg(snsInfo, "getTypeFlag") as? Number)?.toInt()
+        // The host type flag is only a hint. Count/render only photo views found inside this post row.
+        val hasPhoto = images.isNotEmpty()
+        val time = ((invokeNoArg(snsInfo, "getCreateTime") as? Number)?.toLong() ?: 0L) * 1000L
+        val comments = visibleComments(row, author, body)
+        MoodLog.i("MOMENTS_IMAGE_DETECT snsId=$snsId hasPhoto=$hasPhoto candidates=${images.size} " +
+            "classes=${images.joinToString(",") { view ->
+                val resource = if (view.id == View.NO_ID) "" else runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
+                "${view.javaClass.simpleName}[${view.width}x${view.height},id=$resource,desc=${view.contentDescription?.toString()?.take(32).orEmpty()},drawable=${MediaImage.drawableOf(view)?.javaClass?.simpleName}]"
+            }}")
+        if (type == 2 && images.isEmpty()) MoodLog.w("MOMENTS_IMAGE_DETECT_EMPTY snsId=$snsId typeFlag=2 reason=no_post_media_view")
+        val post = MomentsContext(snsId, author, body, comments, time, hasPhoto, authorId,
+            images.size)
+        if (authorId.isBlank()) MoodLog.w("MOMENTS_PROFILE_BOUND snsId=$snsId author=empty talker=${post.talker} hasProfile=false hasVoiceStyle=false")
+        return MomentsMenu.BoundTarget(activity, anchor, row, image, images, post,
+            popupAnchor = MomentsMenuPopup.capturePopupAnchor(anchor, activity, popupKind))
+    }
+
+    private fun findSnsInfo(listener: Any, anchor: View): Any? {
+        val visited = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+        fun visit(value: Any?, depth: Int): Any? {
+            if (value == null || depth > 5 || !visited.add(value)) return null
+            val name = value.javaClass.name
+            if (name == "com.tencent.mm.plugin.sns.storage.SnsInfo") return value
+            if (value is View) {
+                visit(runCatching { value.tag }.getOrNull(), depth + 1)?.let { return it }
+                visit(runCatching { value.getTag(0x7f0a6c41) }.getOrNull(), depth + 1)?.let { return it }
+            }
+            if (name.startsWith("com.tencent.mm.plugin.sns.ui.item.") ||
+                name == "com.tencent.mm.plugin.sns.storage.AdSnsInfo" || name.endsWith("BaseViewHolder")) {
+                for (field in fields(value.javaClass)) {
+                    val type = field.type.name
+                    if (type == "com.tencent.mm.plugin.sns.storage.SnsInfo" ||
+                        type == "com.tencent.mm.plugin.sns.storage.AdSnsInfo" ||
+                        type.endsWith("BaseViewHolder") || type.startsWith("com.tencent.mm.plugin.sns.ui.item.")) {
+                        visit(runCatching { field.get(value) }.getOrNull(), depth + 1)?.let { return it }
+                    }
+                    if (View::class.java.isAssignableFrom(field.type))
+                        visit(runCatching { field.get(value) }.getOrNull(), depth + 1)?.let { return it }
+                }
+            }
+            return null
+        }
+        visit(listener, 0)?.let { return it }
+        return generateSequence(anchor) { it.parent as? View }.mapNotNull { current ->
+            visit(runCatching { current.tag }.getOrNull(), 0)
+        }.firstOrNull()
+    }
+
+    private fun rowFor(anchor: View): View {
+        var result = anchor
+        var current: View = anchor
+        while (true) {
+            val parent = current.parent as? View ?: break
+            if (parent is android.widget.ListView || parent.javaClass.name.endsWith("RecyclerView")) break
+            result = parent
+            current = parent
+        }
+        return result
+    }
+
+    private fun visibleAuthor(anchor: View, username: String, body: String): String = textViews(rowFor(anchor))
+        .firstOrNull { it != username && it != body && it.length in 1..60 && !it.contains(':') &&
+            !it.matches(Regex(".*(分钟前|小时前|昨天|刚刚|\u5206\u949f).*")) }.orEmpty()
+
+    private fun visibleComments(row: View, author: String, body: String): List<String> = textViews(row)
+        .asSequence().map(String::trim).filter { it.length in 2..180 && it != author && it != body }
+        .filterNot { it in setOf("赞", "点赞", "评论", "删除", "转发", "全文", "收起", "展开") }
+        .filterNot { it.matches(Regex("(\u521a\u521a|\u6628\u5929|\\d{1,2}:\\d{2}|\\d+\u5206\u949f\u524d).*")) }
+        .distinct().take(6).toList()
+
+    private fun textViews(root: View): List<String> = buildList {
+        fun visit(view: View, depth: Int) {
+            if (depth > 24 || size > 1000 || !view.isShown) return
+            (view as? TextView)?.text?.toString()?.trim()?.takeIf(String::isNotBlank)?.let(::add)
+            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index), depth + 1)
+        }
+        visit(root, 0)
+    }
+
+    private fun invokeNoArg(receiver: Any, name: String): Any? = runCatching {
+        receiver.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 0 }?.invoke(receiver)
+    }.getOrNull()
+
+    internal fun readString(receiver: Any, name: String): String? = runCatching {
+        generateSequence(receiver.javaClass) { it.superclass }.flatMap { it.declaredFields.asSequence() }
+            .firstOrNull { it.name == name }?.apply { isAccessible = true }?.get(receiver) as? String
+    }.getOrNull()
+
+    internal fun fields(type: Class<*>): List<Field> = generateSequence(type) { it.superclass }
+        .takeWhile { it != Any::class.java }.flatMap { it.declaredFields.asSequence() }
+        .filterNot { Modifier.isStatic(it.modifiers) }.onEach { runCatching { it.isAccessible = true } }.toList()
+
+    internal fun activityOrNull(context: Context): Activity? = when (context) {
+        is Activity -> context
+        is ContextWrapper -> activityOrNull(context.baseContext)
+        else -> null
+    }
+}

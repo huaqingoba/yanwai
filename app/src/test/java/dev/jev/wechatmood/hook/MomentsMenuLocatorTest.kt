@@ -84,7 +84,7 @@ class MomentsMenuLocatorTest {
         assertNull(MomentsNativeMenuLayouts.resolve(root,
             likeCell, likeIcon, likeLabel, 0x7f0a02ef, commentIcon, 0x7f0a02f9, divider))
 
-        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val source = MomentsMenuTestSource.readAll()
         val resolver = source.substringAfter("internal fun nativeMenuViews(").substringBefore("internal fun isNativeActionLabels")
         assertTrue(resolver.contains("MomentsNativeMenuLayouts.all"))
         assertTrue(resolver.contains("isDescendant(commentCell, commentIcon)"))
@@ -104,7 +104,7 @@ class MomentsMenuLocatorTest {
             ))
         }
 
-        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val source = MomentsMenuTestSource.readAll()
         val resolver = source.substringAfter("internal fun nativeMenuViews(")
             .substringBefore("internal fun isNativeActionLabels")
         assertTrue(resolver.contains("isNativeActionLabels(likeLabel.text?.toString(), commentLabel.text?.toString())"))
@@ -149,9 +149,9 @@ class MomentsMenuLocatorTest {
     }
 
     @Test fun detailResolverPrefersTheAttachedMenuInTheAnchorWindowOverAStaleActivityField() {
-        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
-        val resolver = source.substringAfter("private fun detailMenuRoot(activity: Activity")
-            .substringBefore("private fun detailMenuRoot(listener: Any)")
+        val source = MomentsMenuTestSource.read("MomentsDetailOverlay.kt")
+        val resolver = source.substringAfter("internal fun detailMenuRoot(activity: Activity")
+            .substringBefore("internal fun detailMenuRoot(listener: Any)")
         assertTrue(resolver.indexOf("collectFromTree(anchorRoot") < resolver.indexOf("val activityField ="))
         assertTrue(resolver.indexOf("candidateSharesAnchorWindow(it)") <
             resolver.indexOf("it.menu.isAttachedToWindow"))
@@ -161,7 +161,7 @@ class MomentsMenuLocatorTest {
     }
 
     @Test fun detailCloseCleanupUsesTheSameClickTimeAnchorAsTheNativeToggle() {
-        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val source = MomentsMenuTestSource.readAll()
         val before = source.substringAfter("override fun beforeHookedMethod")
             .substringBefore("override fun afterHookedMethod")
         val after = source.substringAfter("override fun afterHookedMethod")

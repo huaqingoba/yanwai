@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MomentsMenuPresentationTest {
-    private val source = File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+    private val source = MomentsMenuTestSource.readAll()
 
     @Test fun nativeActionsStayInPlaceBelowOneSharedAppGlassCard() {
         val show = source.substringAfter("fun show() {").substringBefore("private fun applyNativeMenuBackground")
@@ -211,15 +211,15 @@ class MomentsMenuPresentationTest {
     @Test fun detailPageUsesTheSharedActionsAndRestoresItsNativeMenuOverlay() {
         assertEquals("com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\$64", MomentsMenu.DETAIL_CLICK_CLASS_NAME)
         assertTrue(source.contains("locateDetailHook(loader)?.let(::add)"))
-        assertTrue(source.contains("private fun detailSnsInfo(listener: Any, activity: Activity)"))
+        assertTrue(source.contains("internal fun detailSnsInfo(listener: Any, activity: Activity)"))
         assertTrue(source.contains("DETAIL_ANCHOR_ID = 0x7f0a0348"))
-        assertTrue(source.contains("attachDetailOverlay(menu).wrapper"))
+        assertTrue(source.contains("MomentsDetailOverlay.attachDetailOverlay(menu)"))
         assertTrue(source.contains("id = originalMenuId"))
         assertTrue(source.contains("menu.id = View.NO_ID"))
         assertTrue(source.contains("menu.id = state.originalMenuId"))
         assertTrue(source.contains("detailPopup = point.kind == HookKind.DETAIL"))
         assertTrue(source.contains("afterDismiss?.invoke()"))
-        assertTrue(source.contains("removeDetailOverlay(menu)"))
+        assertTrue(source.contains("MomentsDetailOverlay.remove(menu)"))
         assertTrue(source.contains("is android.widget.AbsoluteLayout"))
         assertTrue(source.contains("absolute.x, absolute.y"))
         assertTrue(source.contains("MOMENTS_DETAIL_MENU_OPEN kind=DETAIL"))
@@ -249,8 +249,8 @@ class MomentsMenuPresentationTest {
         assertTrue(after.contains("detailMenuRoot(bound.activity, bound.anchor)"))
         assertTrue(source.contains("DETAIL_PANEL_RESOLUTION_SOURCES"))
         assertTrue(source.contains("DETAIL_MENU_FIELD_NAME = \"t\""))
-        assertTrue(source.contains("activityField:${'$'}DETAIL_MENU_FIELD_NAME"))
-        assertTrue(source.contains("private fun windowManagerViewRoots()"))
+        assertTrue(source.contains("activityField:${'$'}MomentsMenu.DETAIL_MENU_FIELD_NAME"))
+        assertTrue(source.contains("internal fun windowManagerViewRoots()"))
         assertTrue(source.contains("MOMENTS_DETAIL_ROOT_RESOLVED kind=DETAIL"))
         assertTrue(source.contains("parent=${'$'}{parent.javaClass.name} index=${'$'}index anchorRulesPreserved=true"))
         assertTrue(source.contains("private fun hasNativeMenuIdentity(root: LinearLayout)"))
