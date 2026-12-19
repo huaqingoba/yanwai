@@ -45,12 +45,38 @@ internal object MomentsMenu {
     private val attached = Collections.synchronizedMap(WeakHashMap<ViewGroup, MomentsActionCard>())
     private data class DetailOverlay(
         val parent: ViewGroup,
-        val wrapper: FrameLayout,
+        val wrapper: DetailOverlayFrameLayout,
         val originalIndex: Int,
         val originalLayoutParams: ViewGroup.LayoutParams,
         val originalMenuId: Int,
         val originalClipping: List<Triple<ViewGroup, Boolean, Boolean>>,
     )
+
+    /** A host that can restore a ViewGroup child detached while its parent stays attached. */
+    private class DetailOverlayFrameLayout(context: Context) : FrameLayout(context) {
+        fun reattachNativeMenu(menu: View): Boolean {
+            if (menu.parent !== this || visibility != View.VISIBLE || menu.visibility != View.VISIBLE ||
+                !isAttachedToWindow) return false
+            if (menu.isAttachedToWindow) return true
+
+            val params = menu.layoutParams ?: FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+            val index = indexOfChild(menu)
+            if (index >= 0) {
+                removeViewAt(index)
+                addView(menu, index, params)
+            } else {
+                // detachViewFromParent keeps the parent pointer but removes the child from the
+                // active child array. Reuse Android's matching attach path to avoid a duplicate.
+                attachViewToParent(menu, 0, params)
+            }
+            requestLayout()
+            invalidate()
+            return menu.isAttachedToWindow
+        }
+    }
+
     private val detailOverlays = Collections.synchronizedMap(WeakHashMap<LinearLayout, DetailOverlay>())
 
     private const val TARGET_EXTRA = "dev.jev.wechatmood.moments.target"
@@ -275,7 +301,7 @@ internal object MomentsMenu {
                             } else null
                             val isShowing = runCatching {
                                 currentPopup?.isShowing == true || currentPanel?.root?.isShown == true ||
-                                    currentDetailMenu?.isShown == true
+                                    currentDetailMenu?.let(::detailMenuIsShowing) == true
                             }.getOrDefault(false)
                             if (point.kind == HookKind.IMPROVE && improvePopupClosesCurrent(isShowing)) {
                                 param.setObjectExtra(CLOSE_EXTRA, true)
@@ -505,7 +531,7 @@ internal object MomentsMenu {
         val initialOverlayHeight = MomentsPopupLayout.twoRowHeight(nativeHeight, extensionHeight ?: 0,
             dpForMenu(menu, MomentsGlassBarLayout.ROW_GAP_DP)) ?: ViewGroup.LayoutParams.WRAP_CONTENT
         val overlayParams = copyLayoutParams(parent, params).apply { height = initialOverlayHeight }
-        val wrapper = FrameLayout(menu.context).apply {
+        val wrapper = DetailOverlayFrameLayout(menu.context).apply {
             // Keep sibling RelativeLayout rules targeting the original menu id functional.
             id = originalMenuId
             tag = DETAIL_OVERLAY_TAG
@@ -515,14 +541,23 @@ internal object MomentsMenu {
             isClickable = false
             elevation = 0f
         }
-        parent.removeViewAt(index)
-        parent.addView(wrapper, index, overlayParams)
-        menu.id = View.NO_ID
-        wrapper.addView(menu, FrameLayout.LayoutParams(
-            nativeWidth,
-            nativeHeight,
-            Gravity.TOP or Gravity.START,
-        ))
+        // Do not let a parent LayoutTransition retain the removed native menu as a disappearing
+        // child. Reparenting that same View while its old transition is active can detach it from
+        // the new wrapper when the old animation completes, and can briefly draw a second row.
+        val parentLayoutTransition = parent.layoutTransition
+        if (parentLayoutTransition != null) parent.layoutTransition = null
+        try {
+            parent.removeViewAt(index)
+            parent.addView(wrapper, index, overlayParams)
+            menu.id = View.NO_ID
+            wrapper.addView(menu, FrameLayout.LayoutParams(
+                nativeWidth,
+                nativeHeight,
+                Gravity.TOP or Gravity.START,
+            ))
+        } finally {
+            parent.layoutTransition = parentLayoutTransition
+        }
         clipping.forEach { (view, _, _) ->
             view.clipChildren = false
             view.clipToPadding = false
@@ -530,7 +565,9 @@ internal object MomentsMenu {
         val state = DetailOverlay(parent, wrapper, index, params, originalMenuId, clipping)
         detailOverlays[menu] = state
         MoodLog.i("MOMENTS_DETAIL_OVERLAY_ATTACHED kind=DETAIL menu=${menu.javaClass.name} " +
-            "parent=${parent.javaClass.name} index=$index anchorRulesPreserved=true")
+            "parent=${parent.javaClass.name} index=$index anchorRulesPreserved=true " +
+            "layoutTransitionSuppressed=${parentLayoutTransition != null} " +
+            "layoutTransition=${parentLayoutTransition?.javaClass?.name ?: "none"}")
         return state
     }
 
@@ -583,6 +620,12 @@ internal object MomentsMenu {
             parent.addView(wrapper, state.originalIndex.coerceIn(0, parent.childCount), params)
             true
         }.getOrDefault(false)
+    }
+
+    internal fun reattachDetachedDetailMenu(menu: LinearLayout, wrapper: ViewGroup): Boolean {
+        val state = detailOverlays[menu] ?: return false
+        if (state.wrapper !== wrapper) return false
+        return state.wrapper.reattachNativeMenu(menu)
     }
 
     private fun resolveDetailAnchor(activity: Activity, clicked: View): View =
@@ -1069,6 +1112,17 @@ internal object MomentsMenu {
             current = current.parent as? View
         }
         return true
+    }
+
+    internal fun detailMenuIsShowing(menu: LinearLayout): Boolean {
+        val state = detailOverlays[menu] ?: return menu.isAttachedToWindow && menu.isShown
+        return MomentsPopupLayout.detailMenuIsVisible(
+            nativeMenuVisible = menu.visibility == View.VISIBLE,
+            menuInOverlay = menu.parent === state.wrapper,
+            wrapperVisible = state.wrapper.visibility == View.VISIBLE,
+            wrapperInHostTree = state.wrapper.parent === state.parent && detailOverlayHostIsVisible(menu),
+            wrapperAttached = state.wrapper.isAttachedToWindow,
+        )
     }
 
     internal fun detailOverlayHostIsAttached(menu: LinearLayout): Boolean =
@@ -2066,7 +2120,7 @@ internal class MomentsActionCard(
         override fun onViewAttachedToWindow(view: View) {
             if (!detailPopup || dismissed) return
             MoodLog.i("MOMENTS_ACTION_ATTACH kind=DETAIL ${detachDiagnostic(view)}")
-            if (view === popupRoot) {
+            if (view === popupRoot || view === menuRoot) {
                 popupRoot.postOnAnimation {
                     if (!dismissed) {
                         ensureDetailPopupInitialSize(menuRoot.height.takeIf { it > 0 } ?: dp(42))
@@ -2076,9 +2130,28 @@ internal class MomentsActionCard(
             }
         }
         override fun onViewDetachedFromWindow(view: View) {
+            val stack = if (detailPopup && view === menuRoot) {
+                Throwable().stackTrace.drop(1).take(8).joinToString(">") {
+                    "${it.className}.${it.methodName}:${it.lineNumber}"
+                }
+            } else ""
             MoodLog.i("MOMENTS_ACTION_DETACH kind=${if (detailPopup) "DETAIL" else if (improvePopup) "IMPROVE" else "LEGACY"} " +
-                detachDiagnostic(view))
-            if (detailPopup) scheduleDetailDetachCheck() else finishDismiss("detached")
+                detachDiagnostic(view) + if (stack.isNotBlank()) " caller={$stack}" else "")
+            if (detailPopup) {
+                if (view === menuRoot) popupRoot.postOnAnimation {
+                    if (!dismissed && !menuRoot.isAttachedToWindow && hasVisibleDetailNativeMenu()) {
+                        val reattached = MomentsMenu.reattachDetachedDetailMenu(menuRoot, popupRoot)
+                        MoodLog.i("MOMENTS_DETAIL_NATIVE_MENU_REATTACH attached=$reattached " +
+                            "dismissRequested=$dismissRequested ${detachDiagnostic(menuRoot)}")
+                        if (reattached) {
+                            ensureDetailPopupInitialSize(menuRoot.height.takeIf { it > 0 } ?: dp(42))
+                            popupRoot.requestLayout()
+                            positionExtension()
+                        }
+                    }
+                }
+                scheduleDetailDetachCheck()
+            } else finishDismiss("detached")
         }
     }
     private val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionExtension() }
@@ -2211,7 +2284,7 @@ internal class MomentsActionCard(
         extensionHost.clipToPadding = false
         attachExtension(bar, height)
         positionExtension()
-        bar.animateEntrance(height)
+        if (improvePopup) bar.animateImprovePopupEntrance(height) else bar.animateEntrance(height)
         if (improvePopup) beginPopupExpansion(measurePopupLayout().totalHeight)
         bar.logOpened("first")
         MoodLog.i("MOMENTS_NATIVE_MENU_LAYOUT kind=${nativeActions.layout.name} root=${menuRoot.id} " +
@@ -2331,16 +2404,16 @@ internal class MomentsActionCard(
             "isExtension=${view === extensionRow} attached=${view.isAttachedToWindow} " +
             "windowToken=${view.windowToken != null} " +
             "shown=${view.isShown} parent=${parent?.javaClass?.name ?: "none"} " +
+            "childIndex=${(parent as? ViewGroup)?.indexOfChild(view) ?: -1} " +
             "parentParent=${parentParent?.javaClass?.name ?: "none"} " +
             "parentAttached=${parent?.isAttachedToWindow == true} " +
             "parentParentAttached=${parentParent?.isAttachedToWindow == true}"
     }
 
-    // WeChat 8.0.78's $64 opens `t` by setting VISIBLE; its $65 close-animation listener
-    // sets GONE. A detached wrapper can make isShown false without that native hide path.
+    // WeChat 8.0.78's $64 opens `t`; $65 sets it GONE only after the native close animation.
+    // The wrapper can remain attached while `t` is transiently detached from its child array.
     private fun hasVisibleDetailNativeMenu(): Boolean = detailPopup &&
-        menuRoot.visibility == View.VISIBLE && menuRoot.parent === popupRoot &&
-        popupRoot.visibility == View.VISIBLE && MomentsMenu.detailOverlayHostIsVisible(menuRoot)
+        MomentsMenu.detailMenuIsShowing(menuRoot)
 
     private fun scheduleDetailDetachCheck() {
         if (!detailPopup || dismissed || detailDetachCheckPosted) return
@@ -2351,8 +2424,14 @@ internal class MomentsActionCard(
             val nativeVisible = hasVisibleDetailNativeMenu()
             val activityFinishing = activity.isFinishing || activity.isDestroyed
             val hostAttached = MomentsMenu.detailOverlayHostIsAttached(menuRoot)
-            when (MomentsPopupLayout.detailDetachAction(nativeVisible, popupRoot.parent != null,
-                popupRoot.isAttachedToWindow, hostAttached, activityFinishing)) {
+            when (MomentsPopupLayout.detailDetachAction(
+                nativeMenuVisible = nativeVisible,
+                wrapperHasParent = popupRoot.parent != null,
+                wrapperAttached = popupRoot.isAttachedToWindow,
+                nativeHostAttached = hostAttached,
+                nativeMenuAttached = menuRoot.isAttachedToWindow,
+                activityFinishing = activityFinishing,
+            )) {
                 MomentsPopupLayout.DetailDetachAction.RESTORE_NATIVE -> {
                     val source = if (!nativeVisible) "nativeVisibility" else if (dismissRequested)
                         "detachedAfterDismissRequest" else "activityFinishing"
@@ -2377,6 +2456,21 @@ internal class MomentsActionCard(
                     } else {
                         MoodLog.i("MOMENTS_DETAIL_DETACH_WAIT_HOST kind=DETAIL nativeVisible=true " +
                             "dismissRequested=$dismissRequested ${detachDiagnostic(popupRoot)}")
+                        scheduleDetailDetachCheck()
+                    }
+                }
+                MomentsPopupLayout.DetailDetachAction.REATTACH_MENU -> {
+                    val reattached = MomentsMenu.reattachDetachedDetailMenu(menuRoot, popupRoot)
+                    MoodLog.i("MOMENTS_DETAIL_NATIVE_MENU_REATTACH attached=$reattached " +
+                        "dismissRequested=$dismissRequested ${detachDiagnostic(menuRoot)}")
+                    if (reattached) {
+                        ensureDetailPopupInitialSize(menuRoot.height.takeIf { it > 0 } ?: dp(42))
+                        popupRoot.requestLayout()
+                        popupRoot.postOnAnimation {
+                            positionExtension()
+                            positionDetailPopup()
+                        }
+                    } else {
                         scheduleDetailDetachCheck()
                     }
                 }
@@ -2419,9 +2513,10 @@ internal class MomentsActionCard(
 
     fun dismissImmediately() = finishDismiss("replacementOrFailure")
 
-    private fun hasVisibleNativeSurface(): Boolean =
-        popupRoot.isAttachedToWindow && popupRoot.isShown &&
-            menuRoot.isAttachedToWindow && menuRoot.isShown
+    private fun hasVisibleNativeSurface(): Boolean = if (detailPopup) {
+        hasVisibleDetailNativeMenu()
+    } else popupRoot.isAttachedToWindow && popupRoot.isShown &&
+        menuRoot.isAttachedToWindow && menuRoot.isShown
 
     private fun finishDismiss(source: String) {
         if (dismissed) return
@@ -2454,9 +2549,13 @@ internal class MomentsActionCard(
     }
 
     fun refresh(bound: MomentsMenu.BoundTarget) { if (bound.post.snsId == postId) target = bound }
-    fun isAttached() = !dismissed && !dismissRequested && extensionRow?.parent === extensionHost &&
-        popupRoot.isAttachedToWindow && popupRoot.isShown && menuRoot.isAttachedToWindow && menuRoot.isShown &&
-        (!improvePopup || extensionRow?.windowToken === menuRoot.windowToken)
+    fun isAttached(): Boolean {
+        val nativeVisible = if (detailPopup) MomentsMenu.detailMenuIsShowing(menuRoot)
+            else menuRoot.isAttachedToWindow && menuRoot.isShown
+        return !dismissed && !dismissRequested && extensionRow?.parent === extensionHost &&
+            popupRoot.isAttachedToWindow && popupRoot.isShown && nativeVisible &&
+            (!improvePopup || extensionRow?.windowToken === menuRoot.windowToken)
+    }
 
     internal fun measurePopupLayout(): MomentsPopupLayout.Size {
         check(improvePopup) { "Only Improve popup cards have a popup window layout" }

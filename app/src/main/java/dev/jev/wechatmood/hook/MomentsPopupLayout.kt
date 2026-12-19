@@ -2,7 +2,7 @@ package dev.jev.wechatmood.hook
 
 /** Window bounds for an independent glass row hosted beside the native popup content. */
 internal object MomentsPopupLayout {
-    enum class DetailDetachAction { KEEP, REATTACH, WAIT_FOR_HOST, RESTORE_NATIVE }
+    enum class DetailDetachAction { KEEP, REATTACH_MENU, REATTACH, WAIT_FOR_HOST, RESTORE_NATIVE }
 
     data class BarPlacement(val top: Int, val side: Side, val fits: Boolean)
 
@@ -45,12 +45,19 @@ internal object MomentsPopupLayout {
         return nativeHeight + gap + extensionHeight
     }
 
-    /** Keep glass while the native menu is visible; wait across a transient host detach. */
+    /** A detached child is still part of the visible native menu while its overlay host is attached. */
+    fun detailMenuIsVisible(nativeMenuVisible: Boolean, menuInOverlay: Boolean, wrapperVisible: Boolean,
+        wrapperInHostTree: Boolean, wrapperAttached: Boolean): Boolean =
+        nativeMenuVisible && menuInOverlay && wrapperVisible && wrapperInHostTree && wrapperAttached
+
+    /** Keep glass until the native menu hides; repair the child or wrapper after transient detaches. */
     fun detailDetachAction(nativeMenuVisible: Boolean, wrapperHasParent: Boolean,
-        wrapperAttached: Boolean, nativeHostAttached: Boolean, activityFinishing: Boolean = false): DetailDetachAction = when {
+        wrapperAttached: Boolean, nativeHostAttached: Boolean, nativeMenuAttached: Boolean = true,
+        activityFinishing: Boolean = false): DetailDetachAction = when {
         !nativeMenuVisible || activityFinishing -> DetailDetachAction.RESTORE_NATIVE
-        wrapperAttached || wrapperHasParent -> DetailDetachAction.KEEP
         !nativeHostAttached -> DetailDetachAction.WAIT_FOR_HOST
+        !nativeMenuAttached && wrapperAttached -> DetailDetachAction.REATTACH_MENU
+        wrapperAttached || wrapperHasParent -> DetailDetachAction.KEEP
         else -> DetailDetachAction.REATTACH
     }
 
@@ -180,6 +187,14 @@ internal object MomentsPopupLayout {
             Alignment.CENTER -> screenDelta + (newSize - oldSize) / 2
             Alignment.END -> -screenDelta - (newSize - oldSize)
         }
+}
+
+/** WeChat 8.0.78's Improve content view uses this same delayed 200ms right-to-left entrance. */
+internal object MomentsImprovePopupEntrance {
+    const val START_OFFSET_MS = 100L
+    const val DURATION_MS = 200L
+    const val FROM_X = 1f
+    const val TO_X = 0f
 }
 
 /** Pins an intrinsically measured native row while its containing popup is expanded. */

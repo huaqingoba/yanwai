@@ -10,7 +10,9 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.animation.Animation
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.TranslateAnimation
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.jev.wechatmood.core.MoodLog
@@ -23,6 +25,7 @@ internal class MomentsGlassBar(
 ) : LinearLayout(context) {
     private var nativeStyle = initialStyle
     private var entranceAnimator: ValueAnimator? = null
+    private var popupEntranceAnimation: Animation? = null
     private var entranceTargetHeight = 0
     private var entranceGeneration = 0
     private var preparedWidth = 0
@@ -255,6 +258,8 @@ internal class MomentsGlassBar(
         entranceGeneration++
         entranceAnimator?.let { runCatching { it.cancel() } }
         entranceAnimator = null
+        popupEntranceAnimation = null
+        clearAnimation()
         if (entranceTargetHeight > 0) applyFinalEntranceState(entranceTargetHeight)
         super.onDetachedFromWindow()
     }
@@ -265,6 +270,8 @@ internal class MomentsGlassBar(
         val generation = ++entranceGeneration
         entranceAnimator?.let { runCatching { it.cancel() } }
         entranceAnimator = null
+        popupEntranceAnimation = null
+        clearAnimation()
         entranceTargetHeight = targetHeight
         applyFinalEntranceState(targetHeight)
         if (!isAttachedToWindow || parent == null) return
@@ -328,12 +335,62 @@ internal class MomentsGlassBar(
         }
     }
 
+    /** Match the native Improve contentView's delayed right-to-left entrance exactly. */
+    fun animateImprovePopupEntrance(targetHeight: Int) {
+        if (targetHeight <= 0) return
+        val generation = ++entranceGeneration
+        entranceAnimator?.let { runCatching { it.cancel() } }
+        entranceAnimator = null
+        popupEntranceAnimation?.let { runCatching { clearAnimation() } }
+        popupEntranceAnimation = null
+        entranceTargetHeight = targetHeight
+        applyFinalEntranceState(targetHeight)
+
+        val animation = TranslateAnimation(
+            Animation.RELATIVE_TO_SELF, MomentsImprovePopupEntrance.FROM_X,
+            Animation.RELATIVE_TO_SELF, MomentsImprovePopupEntrance.TO_X,
+            Animation.RELATIVE_TO_SELF, 0f,
+            Animation.RELATIVE_TO_SELF, 0f,
+        ).apply {
+            startOffset = MomentsImprovePopupEntrance.START_OFFSET_MS
+            duration = MomentsImprovePopupEntrance.DURATION_MS
+            setAnimationListener(object : Animation.AnimationListener {
+                override fun onAnimationStart(animation: Animation?) = Unit
+                override fun onAnimationRepeat(animation: Animation?) = Unit
+                override fun onAnimationEnd(animation: Animation?) {
+                    if (generation == entranceGeneration && popupEntranceAnimation === this@apply) {
+                        popupEntranceAnimation = null
+                        clearAnimation()
+                        applyFinalEntranceState(targetHeight)
+                        post { logPresentation("popupEntranceComplete") }
+                    }
+                }
+            })
+        }
+        popupEntranceAnimation = animation
+        startAnimation(animation)
+        postDelayed({
+            if (generation == entranceGeneration && popupEntranceAnimation === animation) {
+                popupEntranceAnimation = null
+                clearAnimation()
+                applyFinalEntranceState(targetHeight)
+                logPresentation("popupEntranceWatchdog")
+            }
+        }, MomentsImprovePopupEntrance.START_OFFSET_MS + MomentsImprovePopupEntrance.DURATION_MS +
+            ENTRANCE_WATCHDOG_GRACE_MS)
+        MoodLog.i("MOMENTS_GLASS_POPUP_ENTRANCE startOffset=${MomentsImprovePopupEntrance.START_OFFSET_MS} " +
+            "duration=${MomentsImprovePopupEntrance.DURATION_MS} fromX=${MomentsImprovePopupEntrance.FROM_X} " +
+            "toX=${MomentsImprovePopupEntrance.TO_X} sameAsNativeImproveContent=true")
+    }
+
     /** Reused popup rows skip the entrance animation but still recover their complete render state. */
     fun ensureVisible(targetHeight: Int) {
         if (targetHeight <= 0) return
         entranceGeneration++
         entranceAnimator?.let { runCatching { it.cancel() } }
         entranceAnimator = null
+        popupEntranceAnimation = null
+        clearAnimation()
         entranceTargetHeight = targetHeight
         applyFinalEntranceState(targetHeight)
         logPresentation("ensureVisible")

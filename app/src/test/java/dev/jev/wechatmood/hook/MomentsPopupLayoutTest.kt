@@ -300,8 +300,9 @@ class MomentsPopupLayoutTest {
         val detach = source.substringAfter("private val detachListener")
             .substringBefore("private val geometryListener")
         assertTrue(detach.contains("detachDiagnostic(view)"))
-        assertTrue(detach.contains("if (detailPopup) scheduleDetailDetachCheck()"))
-        assertFalse(detach.contains("if (detailPopup) finishDismiss"))
+        assertTrue(detach.contains("if (detailPopup) {"))
+        assertTrue(detach.contains("scheduleDetailDetachCheck()"))
+        assertTrue(detach.contains("else finishDismiss(\"detached\")"))
         val check = source.substringAfter("private fun scheduleDetailDetachCheck()")
             .substringBefore("private fun glassDiagnostic()")
         assertTrue(check.contains("hasVisibleDetailNativeMenu()"))
@@ -323,5 +324,101 @@ class MomentsPopupLayoutTest {
         assertEquals(MomentsPopupLayout.DetailDetachAction.RESTORE_NATIVE,
             MomentsPopupLayout.detailDetachAction(false, wrapperHasParent = true,
                 wrapperAttached = false, nativeHostAttached = true))
+    }
+
+    @Test fun detachedDetailMenuStaysOpenUntilNativeCloseAndRepairsItsChildAttachment() {
+        val visibleWhileDetached = MomentsPopupLayout.detailMenuIsVisible(
+            nativeMenuVisible = true,
+            menuInOverlay = true,
+            wrapperVisible = true,
+            wrapperInHostTree = true,
+            wrapperAttached = true,
+        )
+        assertTrue("the wrapper remains the visible surface while its child is detached", visibleWhileDetached)
+        assertEquals(MomentsPopupLayout.DetailDetachAction.REATTACH_MENU,
+            MomentsPopupLayout.detailDetachAction(
+                nativeMenuVisible = visibleWhileDetached,
+                wrapperHasParent = true,
+                wrapperAttached = true,
+                nativeHostAttached = true,
+                nativeMenuAttached = false,
+            ))
+
+        val afterWeChatCloseAnimation = MomentsPopupLayout.detailMenuIsVisible(
+            nativeMenuVisible = false,
+            menuInOverlay = true,
+            wrapperVisible = true,
+            wrapperInHostTree = true,
+            wrapperAttached = true,
+        )
+        assertFalse(afterWeChatCloseAnimation)
+        assertEquals(MomentsPopupLayout.DetailDetachAction.RESTORE_NATIVE,
+            MomentsPopupLayout.detailDetachAction(
+                nativeMenuVisible = afterWeChatCloseAnimation,
+                wrapperHasParent = true,
+                wrapperAttached = true,
+                nativeHostAttached = true,
+                nativeMenuAttached = false,
+            ))
+
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val before = source.substringAfter("override fun beforeHookedMethod")
+            .substringBefore("override fun afterHookedMethod")
+        val dismiss = source.substringAfter("fun dismiss() {")
+            .substringBefore("fun dismissAfterNativeClose()")
+        val repair = source.substringAfter("fun reattachNativeMenu(menu: View)")
+            .substringBefore("private val detailOverlays")
+        assertTrue(before.contains("currentDetailMenu?.let(::detailMenuIsShowing)"))
+        assertTrue(dismiss.contains("if (hasVisibleNativeSurface())"))
+        assertTrue(dismiss.contains("dismissRequested = true"))
+        val nativeSurface = source.substringAfter("private fun hasVisibleNativeSurface()")
+            .substringBefore("private fun finishDismiss")
+        assertTrue(nativeSurface.contains("if (detailPopup)"))
+        assertTrue(nativeSurface.contains("hasVisibleDetailNativeMenu()"))
+        assertTrue(repair.contains("indexOfChild(menu)"))
+        assertTrue(repair.contains("attachViewToParent(menu, 0, params)"))
+        assertTrue(source.contains("MOMENTS_DETAIL_NATIVE_MENU_REATTACH attached="))
+    }
+
+    @Test fun detailOverlayAndNativeRowAreReusedRatherThanDrawingDuplicateMenus() {
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val overlay = source.substringAfter("private fun attachDetailOverlay(menu: LinearLayout)")
+            .substringBefore("private fun dpForMenu")
+        val show = source.substringAfter("fun show() {")
+            .substringBefore("private fun applyNativeMenuBackground")
+        val repair = source.substringAfter("fun reattachNativeMenu(menu: View)")
+            .substringBefore("private val detailOverlays")
+        assertTrue(overlay.contains("detailOverlays[menu]?.let { existing ->"))
+        assertTrue(overlay.contains("if (existing.wrapper.parent === existing.parent) return existing"))
+        assertTrue(overlay.contains("val parentLayoutTransition = parent.layoutTransition"))
+        assertTrue(overlay.contains("if (parentLayoutTransition != null) parent.layoutTransition = null"))
+        assertTrue(overlay.contains("parent.layoutTransition = parentLayoutTransition"))
+        assertTrue(overlay.contains("layoutTransitionSuppressed=${'$'}{parentLayoutTransition != null}"))
+        assertTrue(repair.contains("if (menu.isAttachedToWindow) return true"))
+        assertFalse(repair.contains("addView(menu, index + 1"))
+        assertTrue(show.contains("if (existing.parent === extensionHost)"))
+        assertTrue(show.contains("existing.ensureVisible(height)"))
+        assertTrue(show.contains("return"))
+    }
+
+    @Test fun improveExtensionUsesTheSameRightToLeftMotionAsTheNativePopupContent() {
+        assertEquals(100L, MomentsImprovePopupEntrance.START_OFFSET_MS)
+        assertEquals(200L, MomentsImprovePopupEntrance.DURATION_MS)
+        assertEquals(1f, MomentsImprovePopupEntrance.FROM_X)
+        assertEquals(0f, MomentsImprovePopupEntrance.TO_X)
+
+        val menu = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val show = menu.substringAfter("fun show() {").substringBefore("private fun applyNativeMenuBackground")
+        assertTrue(show.contains("if (improvePopup) bar.animateImprovePopupEntrance(height) else bar.animateEntrance(height)"))
+
+        val bar = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsGlassBar.kt").readText()
+        val animation = bar.substringAfter("fun animateImprovePopupEntrance(targetHeight: Int)")
+            .substringBefore("fun ensureVisible")
+        assertTrue(animation.contains("TranslateAnimation("))
+        assertTrue(animation.contains("Animation.RELATIVE_TO_SELF, MomentsImprovePopupEntrance.FROM_X"))
+        assertTrue(animation.contains("startOffset = MomentsImprovePopupEntrance.START_OFFSET_MS"))
+        assertTrue(animation.contains("duration = MomentsImprovePopupEntrance.DURATION_MS"))
+        assertTrue(animation.contains("startAnimation(animation)"))
+        assertTrue(animation.contains("sameAsNativeImproveContent=true"))
     }
 }
