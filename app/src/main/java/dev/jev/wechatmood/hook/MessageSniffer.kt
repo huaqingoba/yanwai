@@ -19,6 +19,7 @@ import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.AnalysisMedia
 import dev.jev.wechatmood.core.ManualAnalysis
+import dev.jev.wechatmood.core.HookHealth
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.ReplyContext
 import dev.jev.wechatmood.search.SearchHit
@@ -110,6 +111,20 @@ object MessageSniffer {
         if (installed) return
         val loader = context.classLoader
         val paths = listOf(context.applicationInfo.sourceDir) + context.applicationInfo.splitSourceDirs.orEmpty()
+        fun reportNativeLayout(key: String, ids: MomentsNativeMenuIds) {
+            val values = listOf(ids.root, ids.likeCell, ids.likeIcon, ids.likeLabel,
+                ids.commentCell, ids.commentIcon, ids.commentLabel, ids.divider)
+            val ok = values.all { it != View.NO_ID && it != 0 } && values.distinct().size == values.size
+            HookHealth.record(
+                key,
+                ok,
+                if (ok) "静态 ID 已核对：${ids.name}" else "静态 ID 核对失败：${ids.name}",
+                "${ids.name} root=${ids.root.toString(16)} like=${ids.likeLabel.toString(16)} " +
+                    "comment=${ids.commentLabel.toString(16)} divider=${ids.divider.toString(16)}",
+            )
+        }
+        reportNativeLayout(HookHealth.KEY_MOMENTS_TIMELINE_IDS, MomentsNativeMenuLayouts.timeline)
+        reportNativeLayout(HookHealth.KEY_MOMENTS_DETAIL_IDS, MomentsNativeMenuLayouts.detail)
         Thread({
             runCatching {
                 System.loadLibrary("dexkit")
@@ -190,10 +205,22 @@ object MessageSniffer {
                     })
                 }
                 adapterStatus = "新版聊天监听已连接"
+                HookHealth.record(
+                    HookHealth.KEY_MESSAGE_BIND,
+                    true,
+                    "LOCATE_MATCH；hook 已安装 methods=${methods.size}",
+                    methods.joinToString("\n") { it.toGenericString() }.ifBlank { "xl5.g.h / MvvmChattingItem.onBindView" },
+                )
                 MoodLog.i("新版消息绑定点已连接：${methods.size} 个")
                 main.post { active.get()?.let { refreshVisibleAdapters(it) } }
             }.onFailure {
                 adapterStatus = "新版聊天未适配（${it.javaClass.simpleName}），可重新进入聊天后查看"
+                HookHealth.record(
+                    HookHealth.KEY_MESSAGE_BIND,
+                    false,
+                    "未命中或 hook 安装失败：${it.javaClass.simpleName}",
+                    "xl5.g.h / MvvmChattingItem.onBindView",
+                )
                 MoodLog.e("CHAT_BIND_FAILED 新版聊天连接失败", it)
             }
         }, "yanwai-chat-hook").start()

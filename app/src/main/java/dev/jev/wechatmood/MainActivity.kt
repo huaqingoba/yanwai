@@ -38,6 +38,9 @@ import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.Diagnostics
 import dev.jev.wechatmood.core.ReplyEnvironment
 import dev.jev.wechatmood.core.SettingsProvider
+import dev.jev.wechatmood.core.HookHealth
+import dev.jev.wechatmood.core.HookHealthPresentation
+import androidx.core.content.ContextCompat
 import dev.jev.wechatmood.databinding.ActivityMainBinding
 import dev.jev.wechatmood.reply.ReplyKnowledgeMode
 import dev.jev.wechatmood.privacy.PrivacyBackupCodec
@@ -67,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private var intentSettingsUi: dev.jev.wechatmood.ui.IntentSettingsUi? = null
     private var usageStatsUi: dev.jev.wechatmood.ui.UsageStatsUi? = null
     private var opacityEdit: CardOpacityEdit? = null
+    private var healthJob: Job? = null
     private val backToHome = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             when (currentPage) {
@@ -81,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     private val stateListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         // Saving one profile updates several keys. Render once after the entire edit.
         binding.root.removeCallbacks(refreshAfterSettings)
+        healthJob?.cancel()
         binding.root.post(refreshAfterSettings)
     }
     private var pendingPrivacyImport: String? = null
@@ -168,6 +173,7 @@ class MainActivity : AppCompatActivity() {
             scrollTo(binding.showIntent)
         }
         binding.entryUsage.setOnClickListener { openUsage() }
+        binding.entryHealth.setOnClickListener { startActivity(Intent(this, dev.jev.wechatmood.ui.AdapterHealthActivity::class.java)) }
         bindDisplaySettings()
         val repository = getString(R.string.project_repository)
         binding.sourceDetails.text = getString(R.string.about_source_details, BuildConfig.VERSION_NAME, repository)
@@ -424,6 +430,7 @@ class MainActivity : AppCompatActivity() {
         weatherJob?.cancel()
         binding.weatherStatus.removeCallbacks(updateWeatherAge)
         binding.root.removeCallbacks(refreshAfterSettings)
+        healthJob?.cancel()
         getSharedPreferences(SettingsProvider.RUNTIME_FILE, MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(stateListener)
         getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(stateListener)
         super.onStop()
@@ -457,7 +464,24 @@ class MainActivity : AppCompatActivity() {
         binding.textHostBadge.text = host.hostLabel
         tintStatus(binding.textHostBadge, if (last == 0L) StatusTone.NEUTRAL else host.hostTone)
         if (binding.debugPanel.visibility == View.VISIBLE) binding.textLog.text = Diagnostics.collect(this)
+        refreshHealthSummary()
         renderOverview()
+    }
+
+    private fun refreshHealthSummary() {
+        healthJob?.cancel()
+        healthJob = uiScope.launch(Dispatchers.IO) {
+            val snapshot = HookHealth.read(this@MainActivity)
+            withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext
+                val failures = snapshot.displayEntries().count { !it.ok }
+                val summary = HookHealthPresentation.homeSummary(snapshot)
+                binding.entryHealthDetail.text = summary
+                binding.entryHealth.contentDescription = "微信适配自检，$summary"
+                binding.entryHealthDetail.setTextColor(ContextCompat.getColor(this@MainActivity,
+                    if (snapshot.entries.isNotEmpty() && failures > 0) R.color.status_error else R.color.text_secondary))
+            }
+        }
     }
 
     private fun renderOverview() {

@@ -67,6 +67,7 @@
             android:enableOnBackInvokedCallback="true" />
         <activity android:name=".ui.ReportListActivity" android:exported="false" android:label="关系报告" />
         <activity android:name=".ui.AgreementRadarActivity" android:exported="false" android:label="约定雷达" />
+        <activity android:name=".ui.AdapterHealthActivity" android:exported="false" android:label="微信适配自检" />
 
     </application>
 

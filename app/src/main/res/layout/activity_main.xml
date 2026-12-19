@@ -64,6 +64,14 @@
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
                 </dev.jev.wechatmood.glass.LiquidGlassEntryLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
+                <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryHealth" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="微信适配自检，查看 hook 入口命中状态" android:importantForAccessibility="yes">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
+                        <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="微信适配自检" />
+                        <TextView android:id="@+id/entryHealthDetail" style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="查看 hook 入口命中状态" />
+                    </LinearLayout>
+                    <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
+                </dev.jev.wechatmood.glass.LiquidGlassEntryLayout>
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
             </LinearLayout>
             <LinearLayout android:id="@+id/emotionPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                 <TextView style="@style/Yanwai.PageTitle" android:text="聊天分析" />

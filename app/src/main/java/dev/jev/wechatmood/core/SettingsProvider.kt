@@ -107,6 +107,15 @@ class SettingsProvider : ContentProvider() {
                 "cache_get", "cache_put" -> AnalysisCacheProvider.call(ctx, caller, method, arg, extras)
                 // 用量投递：微信进程写完本地行后经这里落到本应用账本，回执 saved 才删本地行。
                 "token_usage_record" -> dev.jev.wechatmood.usage.TokenUsageMonitor.receive(ctx, arg, requireNotNull(extras))
+                HookHealth.SESSION_METHOD -> Bundle().apply {
+                    putBoolean("saved", HookHealth.storeSession(ctx, requireNotNull(extras)))
+                }
+                HookHealth.RECORD_METHOD -> Bundle().apply {
+                    putBoolean("saved", HookHealth.storeRecord(ctx, requireNotNull(extras)))
+                }
+                HookHealth.READ_METHOD -> Bundle().apply {
+                    putString(HookHealth.PAYLOAD, HookHealth.storedPayload(ctx))
+                }
                 "config" -> snapshot(ctx)
                 REPLY_EFFORT_PUT -> saveEffort(ctx, dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT,
                     requireNotNull(arg), requireNotNull(extras?.getString(KEY_GENERATION)))
