@@ -4,12 +4,18 @@ import dev.jev.wechatmood.core.*
 import kotlinx.coroutines.*
 import dev.jev.wechatmood.hook.NativeVoiceBridge
 import dev.jev.wechatmood.voice.VoicePreparation
+import dev.jev.wechatmood.reply.ReplyAmbient
+import dev.jev.wechatmood.reply.ReplyHttpClient
+import dev.jev.wechatmood.usage.UsageScope
 import java.util.concurrent.ConcurrentHashMap
 
 object SignalAnalyzer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val llmClient = dev.jev.wechatmood.reply.ReplyHttpClient()
     private val sessions = AnalysisSessionStore()
+    private val ambientLock = Any()
+    @Volatile private var ambientReady = false
+    @Volatile private var ambientReadAt = 0L
+    private var ambientRead: Deferred<ReplyAmbient>? = null
     private class Stage(@Volatile var text: String) {
         @Volatile var emotion: Mood? = null
     }
@@ -34,27 +40,35 @@ object SignalAnalyzer {
     fun failure(key: String): String? = queue.failure(key)
     fun retryFailure(key: String) { MoodStore.retryIntent(key); queue.retryFailure(key); NativeVoiceBridge.retryFailures() }
     fun cachedMood(input: AnalysisInput): Mood? {
+        if (!ambientReady) return null
         MoodStore.get(input.key)?.let { return it }
         if (input.key in forced || stages.containsKey(input.key)) return null
+        if (input.hasFreshAmbient()) return null
         val settings = ModulePrefs.analysisSettings() ?: return null
         val result = AnalysisResultCache.peek(input, settings) ?: return null
         return if (MoodStore.restore(input.key, result)) result.mood else MoodStore.get(input.key)
     }
     /** Explicit retries revoke the old owner and skip both disk and memory caches once. */
     fun reanalyze(input: AnalysisInput) {
+        if (!ambientCanRun()) {
+            scope.launch { reanalyze(input.copy(ambient = awaitAmbient())) }
+            return
+        }
         if (AnalysisMedia.blocked(input, ModulePrefs.analysisImageEnabled, ModulePrefs.analysisEmojiEnabled)) return
         prefetchJob?.cancel(); prefetchedKey = null
         queue.cancelMessage(input.key)
         sessions.invalidateConversation(input.talker)
         stages.remove(input.key)
         MoodStore.invalidate(input.key)
-        ModulePrefs.analysisSettings()?.let { AnalysisResultCache.invalidate(input, it) }
+        if (!input.hasFreshAmbient()) ModulePrefs.analysisSettings()?.let { AnalysisResultCache.invalidate(input, it) }
         retryFailure(input.key)
         forced.add(input.key)
         submit(input)
     }
     /** Cache-only IO: entering a chat with auto analysis disabled never starts a model request. */
     fun prefetch(input: AnalysisInput) {
+        if (!ambientCanRun()) return
+        if (input.hasFreshAmbient()) return
         val settings = ModulePrefs.analysisSettings() ?: return
         val key = AnalysisCacheKey.of(input, settings) ?: return
         if (key == prefetchedKey || input.key in forced) return
@@ -89,6 +103,7 @@ object SignalAnalyzer {
     }
 
     fun submit(input: AnalysisInput, stillVisible: () -> Boolean = { true }): String? {
+        if (!ambientCanRun()) return null
         if (!ModulePrefs.canAnalyze(input) || MessagePolicy.textOrNull(input.text) == null) {
             forced.remove(input.key)
             return null
@@ -106,11 +121,52 @@ object SignalAnalyzer {
 
     private fun pruneForced() { forced.removeAll { !MoodStore.isPending(it) } }
 
+    /** Read the same permission-filtered host snapshot used by replies before any analysis cache lookup. */
+    fun refreshAmbient() { requestAmbientRead(force = true) }
+
+    private fun ambientCanRun(): Boolean {
+        val expired = ambientReady && System.currentTimeMillis() - ambientReadAt >= AMBIENT_REFRESH_INTERVAL_MS
+        if (!ambientReady || expired) {
+            requestAmbientRead(force = expired)
+            return false
+        }
+        return true
+    }
+
+    private fun requestAmbientRead(force: Boolean): Deferred<ReplyAmbient>? = synchronized(ambientLock) {
+        ambientRead?.takeIf { it.isActive }?.let { return@synchronized it }
+        if (!force && ambientReady && System.currentTimeMillis() - ambientReadAt < AMBIENT_REFRESH_INTERVAL_MS)
+            return@synchronized null
+        ambientReady = false
+        scope.async(start = CoroutineStart.LAZY) {
+            try {
+                ModulePrefs.replyAmbient().also(ModulePrefs::cacheAnalysisAmbient)
+            } finally {
+                synchronized(ambientLock) {
+                    ambientReadAt = System.currentTimeMillis()
+                    ambientReady = true
+                    ambientRead = null
+                }
+                dev.jev.wechatmood.hook.MessageSniffer.refresh()
+            }
+        }.also { read ->
+            ambientRead = read
+            read.start()
+        }
+    }
+
+    private suspend fun awaitAmbient(): ReplyAmbient {
+        val refresh = requestAmbientRead(force = false)
+        return refresh?.await() ?: ModulePrefs.analysisAmbient()
+    }
+
     suspend fun requestMood(text: String, context: List<ContextMessage> = emptyList(),
         speaker: String = "对方"): Mood {
         val snapshot = requireNotNull(ModulePrefs.analysisSettings()) { "设置尚未连接" }
-        return AnalysisRouter.analyze(AnalysisInput(text, "sample", context, speaker = speaker), snapshot,
-            { settings, payload -> llmClient.request(settings, payload) { it } })
+        val input = AnalysisInput(text, "sample", context, speaker = speaker, ambient = ModulePrefs.replyAmbient())
+        val client = ReplyHttpClient(recordUsage = UsageScope.host(null, input.talker, "聊天分析").recorder())
+        return AnalysisRouter.analyze(input, snapshot,
+            { settings, payload -> client.request(settings, payload) { it } })
     }
 
     private suspend fun analyze(input: AnalysisInput, shouldContinue: () -> Boolean = { true }): Mood = withContext(Dispatchers.IO) {
@@ -129,7 +185,7 @@ object SignalAnalyzer {
             "usedProfile=${input.contactProfile.isNotBlank()} usedVoiceStyle=${input.contactVoiceStyle.isNotBlank()}")
         val verifiedAccount = dev.jev.wechatmood.hook.ReplyDatabaseHistory.matchesAnalysisAccount(input)
         val bypassCache = forced.remove(input.key)
-        if (verifiedAccount && !bypassCache) {
+        if (verifiedAccount && !bypassCache && !input.hasFreshAmbient()) {
             val cached = AnalysisResultCache.find(input, snapshot)
             if (!active()) throw CancellationException("分析已关闭或配置已改变")
             if (cached != null) {
@@ -148,7 +204,7 @@ object SignalAnalyzer {
                 stage.text = "正在转写语音 ${++completed}/$total…"
                 NativeVoiceBridge.transcribe(source, shouldContinue)
             }
-            if (input.voice != null && verifiedAccount && !bypassCache) {
+            if (input.voice != null && verifiedAccount && !bypassCache && !prepared.hasFreshAmbient()) {
                 val cached = AnalysisResultCache.find(prepared, snapshot)
                 if (!active()) throw CancellationException("分析已关闭或配置已改变")
                 if (cached != null) {
@@ -157,6 +213,9 @@ object SignalAnalyzer {
                 }
             }
             stage.text = "正在分析…"
+            val analysisAccount = input.accountScope.takeIf { verifiedAccount }
+            val analysisClient = ReplyHttpClient(recordUsage = UsageScope.host(analysisAccount,
+                input.talker, "聊天分析").recorder())
             val visual = prepared.imageKey != null && AnalysisMedia.visualEnabled(prepared,
                 ModulePrefs.analysisImageEnabled && snapshot.analysisImageEnabled,
                 ModulePrefs.analysisEmojiEnabled && snapshot.analysisEmojiEnabled) && snapshot.intent.llm.isConfigured
@@ -168,7 +227,7 @@ object SignalAnalyzer {
                 { config, payload ->
                     sessions.exchange(prepared, config, payload, snapshot.emotion.reuseContext && verifiedAccount && !bypassCache,
                         ::active) { request ->
-                        llmClient.request(config, request) { it }
+                        analysisClient.request(config, request) { it }
                     }
                 }, ::active,
                 { emotion ->
@@ -182,7 +241,7 @@ object SignalAnalyzer {
             }
             val result = mood.copy(detail = mood.detail + note)
             if (!active()) throw CancellationException("分析已关闭或配置已改变")
-            if (verifiedAccount) {
+            if (verifiedAccount && !prepared.hasFreshAmbient()) {
                 AnalysisResultCache.save(prepared, snapshot, result, AnalysisState.build(target).toString())
             }
             result
@@ -194,11 +253,14 @@ object SignalAnalyzer {
             val result = stage.emotion?.let { it.copy(intentFailed = true,
                 detail = it.detail.replace("智能分析中…", CachedAnalysisResult.RETRY_TEXT)) }
                 ?: CachedAnalysisResult.failure()
-            if (verifiedAccount) AnalysisResultCache.save(input, snapshot, result, AnalysisState.build(input).toString())
+            if (verifiedAccount && !input.hasFreshAmbient())
+                AnalysisResultCache.save(input, snapshot, result, AnalysisState.build(input).toString())
             result
         } finally {
             stages.remove(input.key, stage)
         }
     }
+
+    private const val AMBIENT_REFRESH_INTERVAL_MS = 15 * 60_000L
 
 }

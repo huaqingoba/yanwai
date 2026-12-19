@@ -2,6 +2,8 @@ package dev.jev.wechatmood.analysis
 
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.ContextMessage
+import dev.jev.wechatmood.reply.NearbyWeather
+import dev.jev.wechatmood.reply.ReplyAmbient
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
@@ -68,6 +70,25 @@ class AnalysisStateTest {
                 "quoted_message 是当前消息引用的旧内容，只作理解回复的依据，不代表当前发送者的原话、情绪或最近一轮对话。" +
                 "引用的显示名不能确定身份，原发送时间未知；message 为 null 表示引用内容不可读，不推测图片或文件内容。")
         assertEquals(expected.toString(), AnalysisState.build(input.copy(contextAfterLimit = 0)).toString())
+        assertFalse(AnalysisState.build(input.copy(contextAfterLimit = 0)).has("ambient"))
+    }
+
+    @Test fun freshAmbientIsEvidenceAndChangesOnlyTheAmbientAnalysisKey() {
+        val now = System.currentTimeMillis()
+        val input = AnalysisInput("好", "friend", zoneId = "UTC", ambient = ReplyAmbient(
+            city = "杭州市", locatedAt = now, weather = NearbyWeather(now, 21.4, 3)))
+        val evidence = AnalysisState.build(input)
+        assertEquals("杭州市", evidence.getJSONObject("ambient").getString("my_approximate_city"))
+        assertEquals("阴", evidence.getJSONObject("ambient").getJSONObject("my_nearby_weather").getString("conditions"))
+        assertNotEquals(input.copy(ambient = ReplyAmbient()).key, input.key)
+        val expired = input.copy(ambient = ReplyAmbient(city = "杭州市", locatedAt = now - ReplyAmbient.MAX_AGE))
+        assertEquals(input.copy(ambient = ReplyAmbient()).key, expired.key)
+
+        val prompt = LlmEmotionProtocol.payload(input, dev.jev.wechatmood.reply.ReplySettings.empty())
+            .getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue(prompt.contains("ambient 是本地时间、城市和附近天气，只用于理解语境，不是聊天证据。"))
+        val userEvidence = org.json.JSONObject(AnalysisState.llmContent(input) as String)
+        assertTrue(userEvidence.has("ambient"))
     }
 
     @Test fun imageIsTheCurrentTargetAndTextAndImageCanShareOneUserPayload() {

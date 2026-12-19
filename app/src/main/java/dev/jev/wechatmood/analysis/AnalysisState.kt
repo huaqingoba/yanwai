@@ -188,6 +188,7 @@ object AnalysisState {
                 "voice_state 为 FAILED 的语音内容未知，不得据此推断态度、赞同或拒绝。" +
                 "quoted_message 是当前消息引用的旧内容，只作理解回复的依据，不代表当前发送者的原话、情绪或最近一轮对话。" +
                 "引用的显示名不能确定身份，原发送时间未知；message 为 null 表示引用内容不可读，不推测图片或文件内容。")
+            .apply { ReplyProtocol.ambientEvidence(input.ambient)?.let { put("ambient", it) } }
     }
 
 }

@@ -2,6 +2,7 @@ package dev.jev.wechatmood.core
 
 import dev.jev.wechatmood.voice.VoiceSource
 import dev.jev.wechatmood.voice.VoiceState
+import dev.jev.wechatmood.reply.ReplyAmbient
 
 data class ContextMessage(val speaker: String, val text: String, val createdAt: Long = 0, val messageId: Long = 0,
     val voice: VoiceSource? = null, val voiceState: VoiceState = if (voice == null) VoiceState.NONE else VoiceState.WAITING,
@@ -60,15 +61,26 @@ data class AnalysisInput(
     val learnedContextReady: Boolean = true,
     val contextBeforeLimit: Int = AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
     val contextAfterLimit: Int = AnalysisSettings.DEFAULT_CONTEXT_AFTER,
+    val ambient: ReplyAmbient = ReplyAmbient(),
 ) {
     val selectedImageDataUris: List<String> get() = imageDataUris.ifEmpty { imageDataUri?.let(::listOf).orEmpty() }
+    internal fun ambientFingerprint(now: Long = System.currentTimeMillis()): String? {
+        val valid = ambient.fresh(now)
+        val weather = valid.weather
+        if (valid.city.isBlank() && weather == null) return null
+        return AnalysisCacheKey.digest("analysis-ambient-v1", valid.city, valid.locatedAt.toString(),
+            weather?.time?.toString().orEmpty(), weather?.temperatureC?.toString().orEmpty(),
+            weather?.code?.toString().orEmpty())
+    }
+    internal fun hasFreshAmbient(now: Long = System.currentTimeMillis()): Boolean = ambientFingerprint(now) != null
     val key: String get() = MoodStore.keyOf(text, talker, context, messageId, speaker, createdAt, coverage,
         zoneId + (voice?.let { "|voice:${it.key}:$voiceState" } ?: "") + imageKey?.let {
             "|image:$it:${imageAccompaniesText}:$imageUnavailable" + if (analysisScope.isBlank()) "" else ":$analysisScope:$imageExpectedCount"
         }.orEmpty() + (analysisScope.takeIf(String::isNotBlank)?.let { "|scope:$it" }.orEmpty()) +
             (contactProfile.takeIf(String::isNotBlank)?.let { "|profile:${dev.jev.wechatmood.core.AnalysisCacheKey.digest(it)}" }.orEmpty()) +
             (contactVoiceStyle.takeIf(String::isNotBlank)?.let { "|voice-style:${dev.jev.wechatmood.core.AnalysisCacheKey.digest(it)}" }.orEmpty()) +
-            "|background:${background.revision}:$backgroundReady|settings:$settingsFingerprint", quoted, accountScope)
+            "|background:${background.revision}:$backgroundReady|settings:$settingsFingerprint" +
+            ambientFingerprint()?.let { "|ambient:$it" }.orEmpty(), quoted, accountScope)
 }
 
 object MessagePolicy {

@@ -66,4 +66,15 @@ class AnalysisCacheWiringTest {
         val history = source("hook/ReplyDatabaseHistory.kt")
         assertTrue(history.contains("if (moduleQuery.get() == true) return"))
     }
+
+    @Test fun `chat and Moments analysis use their own usage actions while reply actions stay unchanged`() {
+        val analyzer = source("analysis/SignalAnalyzer.kt")
+        assertTrue(analyzer.contains("UsageScope.host(analysisAccount,\n                input.talker, \"聊天分析\").recorder()"))
+        assertTrue(analyzer.contains("if (verifiedAccount && !bypassCache && !input.hasFreshAmbient())"))
+        val moments = source("hook/MomentsMenu.kt")
+        assertTrue(moments.contains("UsageScope.host(account, input.talker, \"朋友圈分析\").recorder()"))
+        val replyDrawer = source("hook/ReplyDrawerController.kt")
+        assertTrue(replyDrawer.contains("if (findTopics) \"找话题\" else \"帮我回\""))
+        assertTrue(source("reply/ReplyHttpClient.kt").contains("UsageScope.app(\"模型检测\").recorder()"))
+    }
 }
