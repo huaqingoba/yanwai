@@ -17,8 +17,12 @@ import com.google.android.material.button.MaterialButton
 import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.glass.LiquidGlassCardView
 import dev.jev.wechatmood.R
+import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.ReplyContextUsage
+import dev.jev.wechatmood.core.SettingsProvider
 import dev.jev.wechatmood.databinding.ArchiveContactsBinding
 import dev.jev.wechatmood.memory.LearningTrack
+import dev.jev.wechatmood.memory.MemoryFreshness
 import dev.jev.wechatmood.memory.MemoryStorage
 import dev.jev.wechatmood.memory.VoiceGeneralStyle
 import kotlinx.coroutines.CancellationException
@@ -30,8 +34,11 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.format.DateTimeFormatter
 
-/** Read-only contact archive and voice-style browser shown above the existing management controls. */
+/** Contact archive browser with global reply-context usage controls. */
 class ArchiveContactsUi(
     private val activity: AppCompatActivity,
     private val binding: ArchiveContactsBinding,
@@ -46,6 +53,9 @@ class ArchiveContactsUi(
     private var histories = emptyMap<String, List<ArchiveChangeRecord>>()
     private var selectedCategory: String? = null
     private var sortMode = ArchiveSortMode.RECENTLY_UPDATED
+    private var styleUsage = ReplyContextUsage.DEFAULT_STYLE
+    private var profileUsage = ReplyContextUsage.DEFAULT_PROFILE
+    private var usageSaving = false
     private var loading = false
     private var failed = false
     private var load: Job? = null
@@ -78,6 +88,12 @@ class ArchiveContactsUi(
         render()
         load = scope.launch {
             try {
+                val usage = withContext(Dispatchers.IO) {
+                    ModulePrefs.reload(force = true)
+                    ModulePrefs.styleUsage to ModulePrefs.profileUsage
+                }
+                styleUsage = usage.first
+                profileUsage = usage.second
                 val snapshot = withContext(Dispatchers.IO) {
                     val rows = MemoryStorage.contacts(activity, LearningTrack.PROFILE)
                     val styleUpdatedAt = MemoryStorage.contacts(activity, LearningTrack.STYLE)
@@ -173,6 +189,7 @@ class ArchiveContactsUi(
                 "$prefix ${visible.size} 位联系人 · 档案 $facts 条 · 有专属口吻 $styles 位$category"
             }
         }
+        addUsageOverview(visible.size)
         if (!loading && !failed) {
             val favoriteContacts = visible.filter { it.key in favoriteKeys }
             val otherContacts = visible.filterNot { it.key in favoriteKeys }
@@ -257,6 +274,8 @@ class ArchiveContactsUi(
             "档案 ${contact.facts.size} 条 · ${if (contact.personalStyle.isNotBlank()) "有专属口吻" else "无专属口吻"}",
             13f, R.color.text_secondary, top = 6,
         ))
+        content.addView(text("当前全局用途（所有联系人共享）：${globalUsageSummary(styleUsage, profileUsage)}",
+            12f, R.color.text_secondary, top = 3))
         val tidyTimes = buildList {
             if (contact.lastOrganizedAt > 0) add("档案整理：${formatTime(contact.lastOrganizedAt)}")
             if (contact.styleUpdatedAt > 0) add("口吻整理：${formatTime(contact.styleUpdatedAt)}")
@@ -363,7 +382,7 @@ class ArchiveContactsUi(
         content.addView(text(styleText, 14f, R.color.text_secondary, top = 6, query = query))
 
         content.addView(MaterialButton(activity).apply {
-            text = "导出此联系人档案"
+            text = "导出此联系人的口吻与档案"
             isAllCaps = false
             minHeight = dp(44)
             contentDescription = "导出 ${contact.displayName} 的档案和口吻，仅包含此联系人"
@@ -376,20 +395,163 @@ class ArchiveContactsUi(
 
     private fun showExportConfirmation(contact: ArchiveContact) {
         LiquidGlassDialogBuilder(activity)
-            .setTitle("导出联系人档案")
-            .setMessage("只会导出「${contact.displayName}」的档案事实和口吻。没有专属口吻时，会注明通用口吻兜底。")
+            .setTitle("导出口吻与档案")
+            .setMessage("只导出此联系人的整理后档案事实和口吻说明。联系人标识会脱敏，不包含原始聊天消息全文或 API Key。")
             .setNegativeButton("取消", null)
-            .setPositiveButton("分享文本") { _, _ ->
+            .setPositiveButton("分享文本") { _, _ -> exportContact(contact) }
+            .show()
+    }
+
+    private fun exportContact(contact: ArchiveContact) {
+        scope.launch {
+            try {
+                val document = withContext(Dispatchers.IO) {
+                    ModulePrefs.reload(force = true)
+                    val stored = MemoryStorage.contacts(activity, LearningTrack.PROFILE)
+                        .firstOrNull { it.key == contact.key }
+                    val facts = stored?.book?.facts?.values?.map { fact ->
+                        val freshness = MemoryFreshness.info(fact)
+                        ArchiveContactExportFact(
+                            topic = fact.topic,
+                            text = fact.text,
+                            validity = archiveFactValidity(fact.validity?.name, freshness.state.name, freshness.ttlDays),
+                            updatedAt = fact.time,
+                        )
+                    } ?: contact.facts.map { fact ->
+                        ArchiveContactExportFact(fact.topic, fact.text, "未知", fact.updatedAt)
+                    }
+                    buildArchiveContactExport(
+                        contact = contact.copy(personalStyle = stored?.ownStyle ?: contact.personalStyle),
+                        generalStyle = generalStyle,
+                        facts = facts,
+                        styleUsage = ModulePrefs.styleUsage,
+                        profileUsage = ModulePrefs.profileUsage,
+                        generatedAt = System.currentTimeMillis(),
+                    )
+                }
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "${contact.displayName} 的联系人档案")
-                    putExtra(Intent.EXTRA_TEXT, ArchiveContactExport.text(contact, generalStyle))
+                    putExtra(Intent.EXTRA_SUBJECT, "联系人口吻与档案（已脱敏）")
+                    putExtra(Intent.EXTRA_TEXT, document)
                 }
-                runCatching { activity.startActivity(Intent.createChooser(send, "导出联系人档案")) }
-                    .onSuccess { Toast.makeText(activity, "分享内容仅包含所选联系人。", Toast.LENGTH_SHORT).show() }
-                    .onFailure { Toast.makeText(activity, "无法打开系统分享面板。", Toast.LENGTH_SHORT).show() }
+                activity.startActivity(Intent.createChooser(send, "导出口吻与档案"))
+                Toast.makeText(activity, "已准备脱敏文本，仅包含所选联系人的整理内容。", Toast.LENGTH_SHORT).show()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                Toast.makeText(activity, "导出失败，请重试。", Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    private fun addUsageOverview(visibleCount: Int) {
+        val card = LiquidGlassCardView(activity).apply {
+            radius = dp(14).toFloat()
+            cardElevation = 0f
+            setCardBackgroundColor(ContextCompat.getColor(activity, R.color.panel_surface))
+            strokeWidth = dp(1)
+            strokeColor = ContextCompat.getColor(activity, R.color.outline_subtle)
+        }
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(8))
+        }
+        content.addView(text("当前用途为全局设置", 14f, R.color.text_primary, medium = true))
+        content.addView(text("所有联系人共享：${globalUsageSummary(styleUsage, profileUsage)}", 12f,
+            R.color.text_secondary, top = 3))
+        content.addView(MaterialButton(activity).apply {
+            text = if (usageSaving) "正在保存…" else "批量设置用途（全局）"
+            isAllCaps = false
+            minHeight = dp(42)
+            isEnabled = !usageSaving
+            contentDescription = "设置全局口吻和档案用途，不按联系人筛选"
+            setOnClickListener { showUsageDialog(visibleCount) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        card.addView(content)
+        binding.archiveContactsList.addView(card, 0,
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+    }
+
+    private fun showUsageDialog(visibleCount: Int) {
+        var selectedStyle = styleUsage
+        var selectedProfile = profileUsage
+        lateinit var styleButton: MaterialButton
+        lateinit var profileButton: MaterialButton
+        fun updateLabels() {
+            styleButton.text = "口吻用途：${selectedStyle.label}"
+            profileButton.text = "档案用途：${selectedProfile.label}"
+        }
+        fun chooseUsage(title: String, current: ReplyContextUsage, selected: (ReplyContextUsage) -> Unit) {
+            LiquidGlassDialogBuilder(activity)
+                .setTitle(title)
+                .setSingleChoiceItems(ReplyContextUsage.entries.map { it.label }.toTypedArray(),
+                    ReplyContextUsage.entries.indexOf(current)) { dialog, which ->
+                    ReplyContextUsage.entries.getOrNull(which)?.let(selected)
+                    dialog.dismiss()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        styleButton = MaterialButton(activity).apply {
+            isAllCaps = false
+            setOnClickListener {
+                chooseUsage("选择口吻用途", selectedStyle) { selectedStyle = it; updateLabels() }
+            }
+        }
+        profileButton = MaterialButton(activity).apply {
+            isAllCaps = false
+            setOnClickListener {
+                chooseUsage("选择档案用途", selectedProfile) { selectedProfile = it; updateLabels() }
+            }
+        }
+        updateLabels()
+        content.addView(styleButton, LinearLayout.LayoutParams(-1, -2))
+        content.addView(profileButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        LiquidGlassDialogBuilder(activity)
+            .setTitle("批量设置用途（全局）")
+            .setMessage("p20 的口吻与档案用途是全局设置，不按联系人保存。保存后对全部联系人和聊天生效；当前筛选显示 $visibleCount 位联系人仅供参考。")
+            .setView(content)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存全局用途") { _, _ -> saveGlobalUsage(selectedStyle, selectedProfile, visibleCount) }
             .show()
+    }
+
+    private fun saveGlobalUsage(style: ReplyContextUsage, profile: ReplyContextUsage, visibleCount: Int) {
+        if (usageSaving) return
+        usageSaving = true
+        render()
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    saveGlobalContextUsage(style, profile) { selectedStyle, selectedProfile ->
+                        SettingsProvider.save(activity) {
+                            putString(ReplyContextUsage.STYLE_KEY, selectedStyle.wire)
+                            putString(ReplyContextUsage.PROFILE_KEY, selectedProfile.wire)
+                        }
+                    }
+                }
+                if (result.saved) {
+                    styleUsage = style
+                    profileUsage = profile
+                    Toast.makeText(activity,
+                        "已更新 ${result.updatedSettingCount} 项全局用途；全部联系人共享（当前筛选 $visibleCount 位）。",
+                        Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(activity, "用途保存失败，请重试。", Toast.LENGTH_SHORT).show()
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                Toast.makeText(activity, "用途保存失败，请重试。", Toast.LENGTH_SHORT).show()
+            } finally {
+                usageSaving = false
+                render()
+            }
+        }
     }
 
     private fun text(value: String, size: Float, color: Int, medium: Boolean = false,
@@ -421,4 +583,80 @@ class ArchiveContactsUi(
         const val KEY_FAVORITES = "favorite_contact_keys"
         const val KEY_HISTORY_PREFIX = "contact_history_"
     }
+}
+
+internal data class ArchiveContactExportFact(
+    val topic: String,
+    val text: String,
+    val validity: String,
+    val updatedAt: Long,
+)
+
+internal data class GlobalContextUsageSaveResult(val saved: Boolean, val updatedSettingCount: Int)
+
+internal fun saveGlobalContextUsage(
+    style: ReplyContextUsage,
+    profile: ReplyContextUsage,
+    save: (ReplyContextUsage, ReplyContextUsage) -> Boolean,
+): GlobalContextUsageSaveResult {
+    val saved = save(style, profile)
+    return GlobalContextUsageSaveResult(saved, if (saved) 2 else 0)
+}
+
+internal fun globalUsageSummary(style: ReplyContextUsage, profile: ReplyContextUsage): String =
+    "口吻：${style.label} · 档案：${profile.label}"
+
+internal fun buildArchiveContactExport(
+    contact: ArchiveContact,
+    generalStyle: String,
+    facts: List<ArchiveContactExportFact>,
+    styleUsage: ReplyContextUsage,
+    profileUsage: ReplyContextUsage,
+    generatedAt: Long,
+): String = buildString {
+    val anonymousId = MessageDigest.getInstance("SHA-256")
+        .digest(contact.key.toByteArray(Charsets.UTF_8)).take(6).joinToString("") { "%02x".format(it) }
+    appendLine("# 言外 · 联系人口吻与档案")
+    appendLine("- 联系人标识：联系人-$anonymousId（已脱敏）")
+    appendLine("- 生成时间：${DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(generatedAt))}")
+    appendLine("- 当前全局用途：${globalUsageSummary(styleUsage, profileUsage)}")
+    appendLine("- 导出范围：整理后的档案与口吻说明；不含原始聊天消息全文或 API Key。")
+    appendLine()
+    appendLine("## 档案事实")
+    if (facts.isEmpty()) appendLine("（暂无档案记录）")
+    facts.forEachIndexed { index, fact ->
+        appendLine("### ${fact.topic.ifBlank { "档案 ${index + 1}" }}")
+        appendLine("- 内容：${fact.text}")
+        appendLine("- 有效性：${fact.validity.ifBlank { "未知" }}")
+        appendLine("- 依据时间：${fact.updatedAt.takeIf { it > 0 }?.let {
+            DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(it))
+        } ?: "未知"}")
+    }
+    appendLine()
+    appendLine("## 口吻")
+    when {
+        contact.personalStyle.isNotBlank() -> {
+            appendLine("专属口吻（整理后的说明）：")
+            appendLine(contact.personalStyle.trim())
+        }
+        generalStyle.isNotBlank() -> {
+            appendLine("该联系人没有单独设置口吻；以下为通用口吻兜底（非联系人专属）：")
+            appendLine(generalStyle.trim())
+        }
+        else -> appendLine("该联系人没有单独设置口吻，当前也没有可用的通用口吻兜底。")
+    }
+}.trimEnd()
+
+private fun archiveFactValidity(validity: String?, state: String, ttlDays: Int?): String {
+    val stateLabel = when (state) {
+        "FRESH" -> "有效，待复核"
+        "EXPIRED" -> "已过期，建议复核"
+        "CONFIRMED" -> "已确认有效"
+        "STALE" -> "已变化，待核对"
+        "ARCHIVED" -> "已结束，保留原文"
+        else -> "未知"
+    }
+    val validityLabel = validity?.takeIf(String::isNotBlank) ?: "自动判断"
+    val duration = ttlDays?.let { "$it 天复核" } ?: "长期"
+    return "$validityLabel · $stateLabel · $duration"
 }

@@ -14,6 +14,7 @@ import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.glass.LiquidGlassCardView
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.ReplyContextUsage
 import dev.jev.wechatmood.core.SettingsProvider
 import dev.jev.wechatmood.databinding.VoiceProfileBinding
 import dev.jev.wechatmood.memory.ContactLearning
@@ -37,6 +38,8 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     private var mode = LearningTrack.STYLE
     private var records = emptyList<MemoryContactSummary>()
     private var searchQuery = ""
+    private var styleUsage = ReplyContextUsage.DEFAULT_STYLE
+    private var profileUsage = ReplyContextUsage.DEFAULT_PROFILE
     private var recordsLoaded = false
     private var busy = false
     private var syncingSwitch = false
@@ -89,6 +92,12 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                 } finally {
                     syncingSwitch = false
                 }
+                val usage = withContext(Dispatchers.IO) {
+                    ModulePrefs.reload(force = true)
+                    ModulePrefs.styleUsage to ModulePrefs.profileUsage
+                }
+                styleUsage = usage.first
+                profileUsage = usage.second
                 records = withContext(Dispatchers.IO) { MemoryStorage.contactSummaries(activity, mode) }
                 recordsLoaded = true
                 showThreshold(withContext(Dispatchers.IO) { ContactLearning.threshold(activity, mode) })
@@ -183,6 +192,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         binding.voiceListTitle.text = if (mode == LearningTrack.STYLE) "各聊天的口吻" else "各聊天的用户档案"
         binding.voiceList.removeAllViews()
         tidyAnchors.clear()
+        addUsageSummary()
         val all = records.sortedWith(compareByDescending<MemoryContactSummary> { it.captureEnabled }
             .thenByDescending { it.lastOrganized })
         val visible = VoiceProfilePresentation.filter(all, searchQuery)
@@ -314,6 +324,8 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
             maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(6), 0, dp(4))
         })
+        content.addView(label("当前全局用途（所有联系人共享）：${globalUsageSummary(styleUsage, profileUsage)}",
+            12f, R.color.text_secondary).apply { setPadding(0, 0, 0, dp(4)) })
         val state = when {
             !contact.captureEnabled -> "未开启积累"
             contact.pending > 0 -> "已开启积累 · 待整理 ${contact.pending} 条"
@@ -351,6 +363,23 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                 .show()
         }.apply { setTextColor(ContextCompat.getColor(activity, R.color.status_error)) }, LinearLayout.LayoutParams(-2, -2))
         content.addView(actions)
+        card.addView(content)
+        binding.voiceList.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+    }
+
+    private fun addUsageSummary() {
+        val card = LiquidGlassCardView(activity).apply {
+            radius = dp(14).toFloat(); cardElevation = 0f
+            setCardBackgroundColor(ContextCompat.getColor(activity, R.color.panel_surface))
+            strokeWidth = dp(1); strokeColor = ContextCompat.getColor(activity, R.color.outline_subtle)
+        }
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        content.addView(label("当前用途为全局设置", 14f, R.color.text_primary))
+        content.addView(label("所有联系人共享：${globalUsageSummary(styleUsage, profileUsage)}",
+            12f, R.color.text_secondary).apply { setPadding(0, dp(3), 0, 0) })
         card.addView(content)
         binding.voiceList.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
     }
