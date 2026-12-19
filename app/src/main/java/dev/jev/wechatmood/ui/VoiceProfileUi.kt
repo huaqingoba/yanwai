@@ -14,7 +14,7 @@ import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.glass.LiquidGlassCardView
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.ModulePrefs
-import dev.jev.wechatmood.core.ReplyContextUsage
+import dev.jev.wechatmood.core.ReplyContextSwitches
 import dev.jev.wechatmood.core.SettingsProvider
 import dev.jev.wechatmood.databinding.VoiceProfileBinding
 import dev.jev.wechatmood.memory.ContactLearning
@@ -38,8 +38,8 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     private var mode = LearningTrack.STYLE
     private var records = emptyList<MemoryContactSummary>()
     private var searchQuery = ""
-    private var styleUsage = ReplyContextUsage.DEFAULT_STYLE
-    private var profileUsage = ReplyContextUsage.DEFAULT_PROFILE
+    private var styleUsage = ReplyContextSwitches.DEFAULT_STYLE
+    private var profileUsage = ReplyContextSwitches.DEFAULT_PROFILE
     private var recordsLoaded = false
     private var busy = false
     private var syncingSwitch = false

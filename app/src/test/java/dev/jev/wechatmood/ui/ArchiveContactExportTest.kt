@@ -4,7 +4,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import dev.jev.wechatmood.core.ReplyContextUsage
+import dev.jev.wechatmood.core.ReplyContextScope
+import dev.jev.wechatmood.core.ReplyContextSwitches
 
 class ArchiveContactExportTest {
     @Test fun exportContainsOnlySelectedContactFactsAndMarksGeneralStyleFallback() {
@@ -39,8 +40,8 @@ class ArchiveContactExportTest {
             contact = selected,
             generalStyle = "不应覆盖专属口吻",
             facts = listOf(ArchiveContactExportFact("偏好", "喜欢咖啡", "PREFERENCE · 已确认有效 · 长期", 1_700_000_000_000L)),
-            styleUsage = ReplyContextUsage.REPLY,
-            profileUsage = ReplyContextUsage.BOTH,
+            styleUsage = ReplyContextSwitches.DEFAULT_STYLE,
+            profileUsage = ReplyContextSwitches.DEFAULT_PROFILE,
             generatedAt = 1_700_000_000_000L,
         )
 
@@ -48,7 +49,7 @@ class ArchiveContactExportTest {
         assertTrue(result.contains("已脱敏"))
         assertTrue(result.contains("偏好"))
         assertTrue(result.contains("有效性：PREFERENCE · 已确认有效 · 长期"))
-        assertTrue(result.contains("当前全局用途：口吻：仅回复 · 档案：都用"))
+        assertTrue(result.contains("当前全局用途：口吻：聊天回复、朋友圈回复 · 档案：全部开启"))
         assertTrue(result.contains("2023-11-14T22:13:20Z"))
         assertTrue(result.contains("表达直接。"))
         assertFalse(result.contains("林晓"))
@@ -60,22 +61,26 @@ class ArchiveContactExportTest {
         assertFalse(result.contains("不应覆盖专属口吻"))
     }
 
-    @Test fun usageLabelsCoverEveryRoutingStateAndGlobalSavePersistsBothSelectionsOnce() {
-        assertEquals(listOf("都用", "仅回复", "仅分析", "都不使用"), ReplyContextUsage.entries.map { it.label })
+    @Test fun usageSummaryListsEnabledScenesAndGlobalSavePersistsBothTracksOnce() {
+        assertEquals(listOf("聊天分析", "聊天回复", "朋友圈分析", "朋友圈回复"),
+            ReplyContextScope.entries.map { it.label })
+        val style = ReplyContextSwitches.of(setOf(ReplyContextScope.CHAT_REPLY, ReplyContextScope.MOMENTS_REPLY))
+        val profile = ReplyContextSwitches.ALL
 
-        val writes = mutableListOf<Pair<ReplyContextUsage, ReplyContextUsage>>()
-        val result = saveGlobalContextUsage(ReplyContextUsage.ANALYSIS, ReplyContextUsage.NONE) { style, profile ->
-            writes += style to profile
+        val writes = mutableListOf<Pair<ReplyContextSwitches, ReplyContextSwitches>>()
+        val result = saveGlobalContextUsage(style, profile) { selectedStyle, selectedProfile ->
+            writes += selectedStyle to selectedProfile
             true
         }
 
         assertTrue(result.saved)
         assertEquals(2, result.updatedSettingCount)
-        assertEquals(listOf(ReplyContextUsage.ANALYSIS to ReplyContextUsage.NONE), writes)
+        assertEquals(listOf(style to profile), writes)
+        assertEquals("口吻：聊天回复、朋友圈回复 · 档案：全部开启", globalUsageSummary(style, profile))
     }
 
     @Test fun failedGlobalUsageSaveReportsZeroUpdatedSettings() {
-        val result = saveGlobalContextUsage(ReplyContextUsage.NONE, ReplyContextUsage.REPLY) { _, _ -> false }
+        val result = saveGlobalContextUsage(ReplyContextSwitches.NONE, ReplyContextSwitches.DEFAULT_STYLE) { _, _ -> false }
 
         assertFalse(result.saved)
         assertEquals(0, result.updatedSettingCount)

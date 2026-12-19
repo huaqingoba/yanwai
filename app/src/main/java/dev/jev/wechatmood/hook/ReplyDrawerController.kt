@@ -32,7 +32,8 @@ import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.ReplyIdentityBridge
 import dev.jev.wechatmood.core.ReplyLimitBridge
-import dev.jev.wechatmood.core.ReplyContextUsage
+import dev.jev.wechatmood.core.ReplyContextScope
+import dev.jev.wechatmood.core.ReplyContextSwitches
 import dev.jev.wechatmood.core.AnalysisSettings
 import dev.jev.wechatmood.core.SettingsTransport
 import dev.jev.wechatmood.memory.LearningTrack
@@ -1094,9 +1095,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 // 通用口吻（面板手写）作为兜底一起读；联系人专属口吻非空时它不参与请求。
                 // 用量记账同样只接数据：动作名区分「生成」与「找话题」，联系人标签在微信进程里解析。
                 // 这三件事都要读设置，统一放到 IO 线程，避免生成前的最后一次主线程读盘。
+                val replyScope = ReplyContextScope.forReply(momentsOnly)
                 val profileData = withContext(Dispatchers.IO) {
-                    val useStyle = styleUsage.includesReply()
-                    val useProfile = profileUsage.includesReply()
+                    val useStyle = styleUsage.includes(replyScope)
+                    val useProfile = profileUsage.includes(replyScope)
                     Triple(
                         current.copy(personalStyle = if (useStyle) dev.jev.wechatmood.memory.HostVoiceStyle.read(activity,
                             owner.account, current.talker) else ""),
@@ -1107,7 +1109,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                             includeStyle = useStyle)?.turn else null
                 }
                 val (readStyled, readGeneralStyle, usageRecorder) = profileData.first
-                val routedContext = ReplyContextUsage.routeReply(styleUsage, profileUsage,
+                val routedContext = ReplyContextSwitches.routeReply(styleUsage, profileUsage, replyScope,
                     readStyled.personalStyle, readGeneralStyle, profileData.second)
                 val styled = readStyled.copy(personalStyle = routedContext.personalStyle)
                 val generalStyle = routedContext.generalStyle
@@ -1117,7 +1119,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 profileFingerprint = memoryFingerprint
                 topicStyleFingerprint = AnalysisCacheKey.digest(styleUsage.wire, profileUsage.wire,
                     styled.personalStyle, generalStyle)
-                MoodLog.i("REPLY_CONTEXT styleUsage=${styleUsage.name} profileUsage=${profileUsage.name} " +
+                MoodLog.i("REPLY_CONTEXT scope=${replyScope.wire} styleScopes=${styleUsage.wire} " +
+                    "profileScopes=${profileUsage.wire} " +
                     "usedVoiceStyle=${styled.personalStyle.isNotBlank() || generalStyle.isNotBlank()} " +
                     "usedProfile=${activeMemory?.known?.isNotEmpty() == true}")
                 if (ModulePrefs.styleUsage != styleUsage || ModulePrefs.profileUsage != profileUsage) {
@@ -1136,9 +1139,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     requireNotNull(time), previousTopics, customRelationship, profileTurn) else null
                 val suggestion = if (findTopics) null else client.generate(config, styled, baselineDraft, requestDirection, knowledge,
                     previous, focusId, relationship, customRelationship, generalStyle, profileTurn, owner.historyScope)
-                val latestProfile = if (profileUsage.includesReply()) withContext(Dispatchers.IO) {
+                val latestProfile = if (profileUsage.includes(replyScope)) withContext(Dispatchers.IO) {
                     dev.jev.wechatmood.memory.HostMemory.reply(activity, owner.account, current,
-                        includeStyle = styleUsage.includesReply())?.turn?.forReply()
+                        includeStyle = styleUsage.includes(replyScope))?.turn?.forReply()
                         ?.takeIf { it.hasContext }?.fingerprint().orEmpty()
                 } else ""
                 if (latestProfile != memoryFingerprint) {

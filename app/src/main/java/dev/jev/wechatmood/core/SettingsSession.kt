@@ -22,10 +22,10 @@ class RuntimeSettings(val revision: Long,
     val analysisContextBefore: Int = AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
     val analysisContextAfter: Int = AnalysisSettings.DEFAULT_CONTEXT_AFTER,
     val memoryEffort: dev.jev.wechatmood.reply.ThinkingEffort = dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL,
-    /** Learned voice style usage; legacy snapshots default to reply-only behavior. */
-    val styleUsage: ReplyContextUsage = ReplyContextUsage.DEFAULT_STYLE,
-    /** Learned contact profile usage; legacy snapshots used it for replies and Moments analysis. */
-    val profileUsage: ReplyContextUsage = ReplyContextUsage.DEFAULT_PROFILE) {
+    /** Learned voice-style destinations; legacy snapshots migrate to chat/Moments reply switches. */
+    val styleUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_STYLE,
+    /** Learned contact-profile destinations; legacy snapshots migrate to all four switches. */
+    val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE) {
 
     val cardOpacity = CardOpacity.normalize(cardOpacity)
     val emotionLlm get() = intent.llm
@@ -51,7 +51,7 @@ class RuntimeSettings(val revision: Long,
     private val fingerprint: String by lazy {
         val base = AnalysisCacheKey.digest("analysis-llm-v3", generation, intent.llm.endpoint, intent.llm.apiKey,
             intent.llm.model, intent.llm.effort.name)
-        val learned = if (styleUsage == ReplyContextUsage.DEFAULT_STYLE && profileUsage == ReplyContextUsage.DEFAULT_PROFILE) base
+        val learned = if (styleUsage == ReplyContextSwitches.DEFAULT_STYLE && profileUsage == ReplyContextSwitches.DEFAULT_PROFILE) base
         else AnalysisCacheKey.digest(base, "learned-context-usage-v1", styleUsage.wire, profileUsage.wire)
         if (analysisImageEnabled == AnalysisSettings.DEFAULT_IMAGE_ENABLED &&
             analysisEmojiEnabled == AnalysisSettings.DEFAULT_EMOJI_ENABLED &&
@@ -67,7 +67,7 @@ class RuntimeSettings(val revision: Long,
     fun analysisFingerprint(): String = scopedFingerprint
     /** Before thinking controls existed, the default fingerprint did not contain an effort. */
     internal fun legacyAnalysisFingerprint(): String? {
-        if (styleUsage != ReplyContextUsage.DEFAULT_STYLE || profileUsage != ReplyContextUsage.DEFAULT_PROFILE) return null
+        if (styleUsage != ReplyContextSwitches.DEFAULT_STYLE || profileUsage != ReplyContextSwitches.DEFAULT_PROFILE) return null
         val effort = intent.llm.effort
         if (effort != dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL) return null
         val old = AnalysisCacheKey.digest("analysis-llm-v2", generation,

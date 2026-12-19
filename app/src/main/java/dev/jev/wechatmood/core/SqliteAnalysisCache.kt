@@ -39,7 +39,7 @@ data class AnalysisCacheKey(val value: String) {
         }
         internal fun legacyKeys(input: AnalysisInput, settings: RuntimeSettings): List<AnalysisCacheKey> {
             if (input.imageKey != null || of(input, settings) == null || input.messageId <= 0 || input.createdAt <= 0 ||
-                settings.styleUsage != ReplyContextUsage.DEFAULT_STYLE || settings.profileUsage != ReplyContextUsage.DEFAULT_PROFILE)
+                settings.styleUsage != ReplyContextSwitches.DEFAULT_STYLE || settings.profileUsage != ReplyContextSwitches.DEFAULT_PROFILE)
                 return emptyList()
             return listOfNotNull(settings.analysisFingerprint(), settings.legacyAnalysisFingerprint()).distinct().flatMap { fingerprint ->
                 val oldInput = if (input.settingsFingerprint.isBlank()) input else input.copy(settingsFingerprint = fingerprint)

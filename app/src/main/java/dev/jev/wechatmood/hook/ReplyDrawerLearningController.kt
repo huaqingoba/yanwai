@@ -4,10 +4,12 @@ package dev.jev.wechatmood.hook
 import android.app.Activity
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
-import dev.jev.wechatmood.core.ReplyContextUsage
+import dev.jev.wechatmood.core.ReplyContextScope
+import dev.jev.wechatmood.core.ReplyContextSwitches
 import dev.jev.wechatmood.core.SettingsTransport
 import dev.jev.wechatmood.memory.ConversationQueue
 import dev.jev.wechatmood.memory.LearningTrack
@@ -30,7 +32,9 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
     private val learningBusy = mutableSetOf<LearningTrack>()
     private val thresholdReady = mutableSetOf<LearningTrack>()
     private val usageReady = mutableSetOf<LearningTrack>()
-    private val usage = mutableMapOf<LearningTrack, ReplyContextUsage>()
+    private val usageRetry = mutableSetOf<LearningTrack>()
+    private val usageLoading = mutableSetOf<LearningTrack>()
+    private val usage = mutableMapOf<LearningTrack, ReplyContextSwitches>()
     // 跨进程读写都走 SettingsProvider：面板在微信进程里，碰不到模块自己的 prefs 与文件。
     private val tidyMenus = mutableMapOf<LearningTrack, ManualTidyMenu>()
     private val contactEditors = mutableMapOf<LearningTrack, ContactEditorUi>()
@@ -62,11 +66,14 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
                         val capture = if (track == LearningTrack.STYLE) styleCapture else profileCapture
                         val clear = if (track == LearningTrack.STYLE) styleClear else profileClear
                         val threshold = if (track == LearningTrack.STYLE) styleThreshold else profileThreshold
-                        val usageButton = if (track == LearningTrack.STYLE) styleUsage else profileUsage
+                        val usageSwitches = if (track == LearningTrack.STYLE) styleUsageSwitches else profileUsageSwitches
                         capture.isEnabled = !running && track in captureReady
                         clear.isEnabled = !running
                         threshold.isEnabled = !running && track in thresholdReady
-                        usageButton.isEnabled = !running && track in usageReady
+                        usageSwitches.values.forEach { toggle ->
+                            toggle.isEnabled = !running && track !in usageLoading &&
+                                (track in usageReady || track in usageRetry)
+                        }
                         learningStatus.getValue(track).text = listOfNotNull(status.getString("status"), status.getString("notice"),
                             status.getString("reason")).filter(String::isNotBlank).distinct().joinToString("\n").ifBlank { "尚未开始整理" }
                         learningCancel.getValue(track).visibility = if (running && status.getBoolean("canCancel")) View.VISIBLE else View.GONE
@@ -142,11 +149,23 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
         }
         request(null)
     }
-    private fun ReplyDrawerView.bindUsage(track: LearningTrack, button: TextView) {
+    private fun ReplyDrawerView.bindUsage(track: LearningTrack, container: ViewGroup,
+        toggles: Map<ReplyContextScope, Switch>) {
         val field = if (track == LearningTrack.STYLE) "style" else "profile"
-        fun request(picked: ReplyContextUsage?) {
-            usageReady.remove(track)
-            button.isEnabled = false
+        val default = if (track == LearningTrack.STYLE) ReplyContextSwitches.DEFAULT_STYLE
+            else ReplyContextSwitches.DEFAULT_PROFILE
+        fun render(value: ReplyContextSwitches?, retry: Boolean = false) {
+            toggles.forEach { (scope, toggle) -> toggle.isChecked = value?.includes(scope) == true }
+            container.contentDescription = when {
+                value != null -> "${if (track == LearningTrack.STYLE) "口吻" else "档案"}已开启：${value.label}"
+                retry -> "读取失败，点击任意开关重试"
+                else -> "正在读取${if (track == LearningTrack.STYLE) "口吻" else "档案"}用途"
+            }
+        }
+        fun setEnabled(enabled: Boolean) { toggles.values.forEach { it.isEnabled = enabled } }
+        fun request(picked: ReplyContextSwitches?) {
+            usageLoading.add(track)
+            setEnabled(false)
             val requestScope = if (picked == null) drawerScope else scope
             requestScope.launch {
                 val result = withContext(Dispatchers.IO) {
@@ -163,41 +182,38 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
                         val response = memoryCall(if (picked == null) "reply_context_usage_get" else "reply_context_usage_put", args)
                         if (picked != null && response?.getBoolean("saved") == true) {
                             runCatching { ModulePrefs.reload(force = true) }
-                            MoodLog.i("REPLY_CONTEXT_USAGE_CHANGED track=${track.name} value=${picked.name}")
+                            MoodLog.i("REPLY_CONTEXT_USAGE_CHANGED track=${track.name} scopes=${picked.wire}")
                         }
                         response
                     }.getOrNull()
                 }
                 if (!ownsDrawer()) return@launch
                 val raw = result?.getString(if (picked == null) field else "value")
-                val next = ReplyContextUsage.parse(raw,
-                    if (track == LearningTrack.STYLE) ReplyContextUsage.DEFAULT_STYLE else ReplyContextUsage.DEFAULT_PROFILE)
-                if (result == null || (picked != null && result.getBoolean("saved") != true)) {
+                val accepted = result != null && (picked == null || result.getBoolean("saved")) && raw != null
+                usageLoading.remove(track)
+                if (!accepted) {
                     if (picked != null) toast("保存失败，请重试")
-                    button.text = usage[track]?.let { pickerLabel("用于：${it.label}") } ?: "重试读取用途设置"
+                    if (picked == null && usage[track] == null) usageRetry.add(track)
+                    render(usage[track], retry = track in usageRetry)
                 } else {
+                    val next = ReplyContextSwitches.parse(raw, default)
                     usage[track] = next
-                    button.text = pickerLabel("用于：${next.label}")
-                    button.contentDescription = "${if (track == LearningTrack.STYLE) "口吻" else "档案"}当前${next.label}，点击更改"
+                    usageReady.add(track)
+                    usageRetry.remove(track)
+                    render(next)
                 }
-                usageReady.add(track)
-                button.isEnabled = track !in learningBusy
+                setEnabled(track !in learningBusy && (track in usageReady || track in usageRetry))
             }
         }
-        button.setOnClickListener {
-            if (!ownsDrawer()) return@setOnClickListener
-            val current = usage[track]
-            if (current == null) { request(null); return@setOnClickListener }
-            PopupMenu(activity, button).apply {
-                ReplyContextUsage.entries.forEachIndexed { index, option ->
-                    menu.add(0, index, index, option.label).isChecked = option == current
-                }
-                menu.setGroupCheckable(0, true, true)
-                setOnMenuItemClickListener { item ->
-                    if (ownsDrawer()) ReplyContextUsage.entries.getOrNull(item.itemId)?.let(::request)
-                    true
-                }
-            }.show()
+        toggles.forEach { (scope, toggle) ->
+            toggle.setOnClickListener {
+                if (!ownsDrawer() || track in learningBusy || track in usageLoading) return@setOnClickListener
+                val current = usage[track]
+                if (current == null) {
+                    toggle.isChecked = false
+                    request(null)
+                } else request(current.toggle(scope))
+            }
         }
         request(null)
     }
@@ -291,8 +307,8 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
         bindThreshold(LearningTrack.PROFILE, profileThreshold)
         bindCapture(LearningTrack.STYLE, "口吻", styleCapture)
         bindCapture(LearningTrack.PROFILE, "档案", profileCapture)
-        bindUsage(LearningTrack.STYLE, styleUsage)
-        bindUsage(LearningTrack.PROFILE, profileUsage)
+        bindUsage(LearningTrack.STYLE, styleUsage, styleUsageSwitches)
+        bindUsage(LearningTrack.PROFILE, profileUsage, profileUsageSwitches)
     }
     fun close() { tidyMenus.values.forEach { it.dismiss() }; contactEditors.values.forEach { it.dismiss() } }
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()

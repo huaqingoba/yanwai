@@ -267,9 +267,9 @@ object ModulePrefs {
 
     /** 口吻/档案总开关：没连上设置服务时按关闭处理，宿主因此不采集、不注入。 */
     val conversationLearning get() = session.current?.conversationLearning == true
-    /** Per-context routing switches. Legacy snapshots intentionally use the 2.19.3 defaults. */
-    val styleUsage get() = session.current?.styleUsage ?: ReplyContextUsage.DEFAULT_STYLE
-    val profileUsage get() = session.current?.profileUsage ?: ReplyContextUsage.DEFAULT_PROFILE
+    /** Per-context routing switches; missing snapshots retain the current defaults. */
+    val styleUsage get() = session.current?.styleUsage ?: ReplyContextSwitches.DEFAULT_STYLE
+    val profileUsage get() = session.current?.profileUsage ?: ReplyContextSwitches.DEFAULT_PROFILE
     val exploreMode get() = session.current?.exploreMode == true
     fun isChatEnabled(talker: String?) = conversations?.isEnabled(
         accounts?.analysisAccount(talker), talker) == true
@@ -332,8 +332,8 @@ object ModulePrefs {
     /** Attach only the learned material routed to analysis. Role/background identity remains separate. */
     private fun enrichAnalysis(input: AnalysisInput): AnalysisInput {
         val settings = session.current ?: return input.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = true)
-        val useProfile = settings.profileUsage.includesAnalysis()
-        val useStyle = settings.styleUsage.includesAnalysis()
+        val useProfile = settings.profileUsage.includes(ReplyContextScope.CHAT_ANALYSIS)
+        val useStyle = settings.styleUsage.includes(ReplyContextScope.CHAT_ANALYSIS)
         if (!useProfile && !useStyle) return input.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = true)
         val ctx = context ?: return input.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = false)
         val cacheKey = input.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = true).key

@@ -9,6 +9,7 @@ import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
 import android.view.Gravity
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -18,7 +19,8 @@ import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.glass.LiquidGlassCardView
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.ModulePrefs
-import dev.jev.wechatmood.core.ReplyContextUsage
+import dev.jev.wechatmood.core.ReplyContextScope
+import dev.jev.wechatmood.core.ReplyContextSwitches
 import dev.jev.wechatmood.core.SettingsProvider
 import dev.jev.wechatmood.databinding.ArchiveContactsBinding
 import dev.jev.wechatmood.memory.LearningTrack
@@ -53,8 +55,8 @@ class ArchiveContactsUi(
     private var histories = emptyMap<String, List<ArchiveChangeRecord>>()
     private var selectedCategory: String? = null
     private var sortMode = ArchiveSortMode.RECENTLY_UPDATED
-    private var styleUsage = ReplyContextUsage.DEFAULT_STYLE
-    private var profileUsage = ReplyContextUsage.DEFAULT_PROFILE
+    private var styleUsage = ReplyContextSwitches.DEFAULT_STYLE
+    private var profileUsage = ReplyContextSwitches.DEFAULT_PROFILE
     private var usageSaving = false
     private var loading = false
     private var failed = false
@@ -475,52 +477,44 @@ class ArchiveContactsUi(
     private fun showUsageDialog(visibleCount: Int) {
         var selectedStyle = styleUsage
         var selectedProfile = profileUsage
-        lateinit var styleButton: MaterialButton
-        lateinit var profileButton: MaterialButton
-        fun updateLabels() {
-            styleButton.text = "口吻用途：${selectedStyle.label}"
-            profileButton.text = "档案用途：${selectedProfile.label}"
-        }
-        fun chooseUsage(title: String, current: ReplyContextUsage, selected: (ReplyContextUsage) -> Unit) {
-            LiquidGlassDialogBuilder(activity)
-                .setTitle(title)
-                .setSingleChoiceItems(ReplyContextUsage.entries.map { it.label }.toTypedArray(),
-                    ReplyContextUsage.entries.indexOf(current)) { dialog, which ->
-                    ReplyContextUsage.entries.getOrNull(which)?.let(selected)
-                    dialog.dismiss()
-                }
-                .setNegativeButton("取消", null)
-                .show()
-        }
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
         }
-        styleButton = MaterialButton(activity).apply {
-            isAllCaps = false
-            setOnClickListener {
-                chooseUsage("选择口吻用途", selectedStyle) { selectedStyle = it; updateLabels() }
+        fun addSwitchGroup(title: String, current: ReplyContextSwitches,
+            update: (ReplyContextSwitches) -> Unit) {
+            content.addView(text(title, 14f, R.color.text_primary, medium = true, top = 6))
+            var selected = current
+            ReplyContextScope.entries.chunked(2).forEach { scopes ->
+                val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                scopes.forEach { scene ->
+                    row.addView(Switch(activity).apply {
+                        text = scene.label
+                        isChecked = selected.includes(scene)
+                        minHeight = dp(42)
+                        setPadding(dp(2), 0, dp(2), 0)
+                        contentDescription = "${title}用于${scene.label}"
+                        setOnCheckedChangeListener { _, checked ->
+                            if (selected.includes(scene) != checked) selected = selected.toggle(scene)
+                            update(selected)
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(44), 1f))
+                }
+                content.addView(row, LinearLayout.LayoutParams(-1, dp(44)))
             }
         }
-        profileButton = MaterialButton(activity).apply {
-            isAllCaps = false
-            setOnClickListener {
-                chooseUsage("选择档案用途", selectedProfile) { selectedProfile = it; updateLabels() }
-            }
-        }
-        updateLabels()
-        content.addView(styleButton, LinearLayout.LayoutParams(-1, -2))
-        content.addView(profileButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        addSwitchGroup("口吻", selectedStyle) { selectedStyle = it }
+        addSwitchGroup("档案", selectedProfile) { selectedProfile = it }
         LiquidGlassDialogBuilder(activity)
             .setTitle("批量设置用途（全局）")
-            .setMessage("p20 的口吻与档案用途是全局设置，不按联系人保存。保存后对全部联系人和聊天生效；当前筛选显示 $visibleCount 位联系人仅供参考。")
+            .setMessage("口吻与档案各有聊天分析、聊天回复、朋友圈分析、朋友圈回复四个独立开关。设置对全部联系人生效；当前筛选显示 $visibleCount 位联系人仅供参考。")
             .setView(content)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存全局用途") { _, _ -> saveGlobalUsage(selectedStyle, selectedProfile, visibleCount) }
             .show()
     }
 
-    private fun saveGlobalUsage(style: ReplyContextUsage, profile: ReplyContextUsage, visibleCount: Int) {
+    private fun saveGlobalUsage(style: ReplyContextSwitches, profile: ReplyContextSwitches, visibleCount: Int) {
         if (usageSaving) return
         usageSaving = true
         render()
@@ -529,8 +523,8 @@ class ArchiveContactsUi(
                 val result = withContext(Dispatchers.IO) {
                     saveGlobalContextUsage(style, profile) { selectedStyle, selectedProfile ->
                         SettingsProvider.save(activity) {
-                            putString(ReplyContextUsage.STYLE_KEY, selectedStyle.wire)
-                            putString(ReplyContextUsage.PROFILE_KEY, selectedProfile.wire)
+                            putString(ReplyContextSwitches.STYLE_KEY, selectedStyle.wire)
+                            putString(ReplyContextSwitches.PROFILE_KEY, selectedProfile.wire)
                         }
                     }
                 }
@@ -538,7 +532,7 @@ class ArchiveContactsUi(
                     styleUsage = style
                     profileUsage = profile
                     Toast.makeText(activity,
-                        "已更新 ${result.updatedSettingCount} 项全局用途；全部联系人共享（当前筛选 $visibleCount 位）。",
+                        "已更新口吻和档案用途开关；全部联系人共享（当前筛选 $visibleCount 位）。",
                         Toast.LENGTH_LONG).show()
                 } else {
                     Toast.makeText(activity, "用途保存失败，请重试。", Toast.LENGTH_SHORT).show()
@@ -595,23 +589,23 @@ internal data class ArchiveContactExportFact(
 internal data class GlobalContextUsageSaveResult(val saved: Boolean, val updatedSettingCount: Int)
 
 internal fun saveGlobalContextUsage(
-    style: ReplyContextUsage,
-    profile: ReplyContextUsage,
-    save: (ReplyContextUsage, ReplyContextUsage) -> Boolean,
+    style: ReplyContextSwitches,
+    profile: ReplyContextSwitches,
+    save: (ReplyContextSwitches, ReplyContextSwitches) -> Boolean,
 ): GlobalContextUsageSaveResult {
     val saved = save(style, profile)
     return GlobalContextUsageSaveResult(saved, if (saved) 2 else 0)
 }
 
-internal fun globalUsageSummary(style: ReplyContextUsage, profile: ReplyContextUsage): String =
+internal fun globalUsageSummary(style: ReplyContextSwitches, profile: ReplyContextSwitches): String =
     "口吻：${style.label} · 档案：${profile.label}"
 
 internal fun buildArchiveContactExport(
     contact: ArchiveContact,
     generalStyle: String,
     facts: List<ArchiveContactExportFact>,
-    styleUsage: ReplyContextUsage,
-    profileUsage: ReplyContextUsage,
+    styleUsage: ReplyContextSwitches,
+    profileUsage: ReplyContextSwitches,
     generatedAt: Long,
 ): String = buildString {
     val anonymousId = MessageDigest.getInstance("SHA-256")

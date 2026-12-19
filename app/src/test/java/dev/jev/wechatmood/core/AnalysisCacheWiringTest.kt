@@ -77,4 +77,15 @@ class AnalysisCacheWiringTest {
         assertTrue(replyDrawer.contains("if (findTopics) \"找话题\" else \"帮我回\""))
         assertTrue(source("reply/ReplyHttpClient.kt").contains("UsageScope.app(\"模型检测\").recorder()"))
     }
+
+    @Test fun `learned context uses distinct chat analysis Moments analysis and reply scopes`() {
+        val prefs = source("core/ModulePrefs.kt")
+        val enrich = prefs.substringAfter("private fun enrichAnalysis(").substringBefore("fun shouldDisplay(")
+        assertTrue(enrich.contains("ReplyContextScope.CHAT_ANALYSIS"))
+        val moments = source("hook/MomentsInlineAnalysisCard.kt")
+        assertTrue(moments.contains("ReplyContextScope.MOMENTS_ANALYSIS"))
+        val controller = source("hook/ReplyDrawerController.kt")
+        assertTrue(controller.contains("ReplyContextScope.forReply(momentsOnly)"))
+        assertTrue(controller.contains("ReplyContextSwitches.routeReply(styleUsage, profileUsage, replyScope"))
+    }
 }
