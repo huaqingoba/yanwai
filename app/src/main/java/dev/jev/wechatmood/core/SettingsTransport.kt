@@ -10,7 +10,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Both transports use the same UID-scoped operations. Never replay a possibly completed write. */
 object SettingsTransport {
@@ -40,43 +42,96 @@ object SettingsTransport {
 
     private fun bind(context: Context, flags: Int = Context.BIND_AUTO_CREATE): Connection {
         check(Looper.myLooper() != Looper.getMainLooper()) { "设置备用连接必须在后台读取" }
-        val ready = CompletableFuture<IBinder>()
-        val connection = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName, service: IBinder) { ready.complete(service) }
-            override fun onServiceDisconnected(name: ComponentName) {
-                ready.completeExceptionally(IllegalStateException("设置连接已断开"))
-            }
-            override fun onNullBinding(name: ComponentName) {
-                ready.completeExceptionally(IllegalStateException("设置服务未提供连接"))
-            }
-            override fun onBindingDied(name: ComponentName) {
-                ready.completeExceptionally(IllegalStateException("设置服务已更新，请重试"))
-            }
-        }
-        fun release() { runCatching { context.unbindService(connection) } }
         try {
             val intent = Intent().setComponent(ComponentName("dev.jev.wechatmood",
                 "dev.jev.wechatmood.core.SettingsConnectionService"))
-            check(context.bindService(intent, connection, flags)) { "设置服务无法连接" }
-            val remote = ISettingsConnection.Stub.asInterface(ready.get(4, TimeUnit.SECONDS))
-            synchronized(this) {
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastFallbackLog >= 60_000L) {
-                    MoodLog.i("BRIDGE_BOUND_CONNECTED 设置服务已通过备用通道连接")
-                    lastFallbackLog = now
+            val result = bindWithRetry(createAttempt = {
+                val ready = CompletableFuture<IBinder>()
+                val connection = object : ServiceConnection {
+                    override fun onServiceConnected(name: ComponentName, service: IBinder) {
+                        ready.complete(service)
+                    }
+                    override fun onServiceDisconnected(name: ComponentName) {
+                        ready.completeExceptionally(ConnectionNotReadyException("设置连接已断开"))
+                    }
+                    override fun onNullBinding(name: ComponentName) {
+                        ready.completeExceptionally(ConnectionNotReadyException("设置服务未提供连接"))
+                    }
+                    override fun onBindingDied(name: ComponentName) {
+                        ready.completeExceptionally(ConnectionNotReadyException("设置服务已更新，请重试"))
+                    }
                 }
-            }
-            return object : Connection {
-                override fun call(method: String, arg: String?, extras: Bundle?) = remote.call(method, arg, extras)
-                override fun close() = release()
-            }
+                val mayNeedUnbind = AtomicBoolean(false)
+                object : BindAttempt<Connection> {
+                    override fun awaitReady(timeoutMs: Long): Connection {
+                        // If bindService throws after registering the connection, close() still
+                        // attempts to unbind. A normal false result clears this before cleanup.
+                        mayNeedUnbind.set(true)
+                        val bound = context.bindService(intent, connection, flags)
+                        if (!bound) {
+                            mayNeedUnbind.set(false)
+                            ready.cancel(true)
+                            throw ConnectionNotReadyException("设置服务无法连接")
+                        }
+                        val binder = try {
+                            ready.get(timeoutMs, TimeUnit.MILLISECONDS)
+                        } catch (error: ExecutionException) {
+                            val cause = error.cause
+                            if (cause is Exception) throw cause
+                            throw error
+                        }
+                        val remote = ISettingsConnection.Stub.asInterface(binder)
+                            ?: throw ConnectionNotReadyException("设置服务未提供有效连接")
+                        return object : Connection {
+                            override fun call(method: String, arg: String?, extras: Bundle?) =
+                                remote.call(method, arg, extras)
+                            override fun close() = closeAttempt()
+                        }
+                    }
+
+                    override fun close() = closeAttempt()
+
+                    private fun closeAttempt() {
+                        // Cancel first so any late or duplicate callback is harmless.
+                        ready.cancel(true)
+                        if (mayNeedUnbind.compareAndSet(true, false)) {
+                            runCatching { context.unbindService(connection) }
+                        }
+                    }
+                }
+            })
+            logBindResult(result.attempts, succeeded = true)
+            return result.connection
+        } catch (error: SettingsConnectionUnavailableException) {
+            logBindResult(error.attempts, succeeded = false, cause = error.cause)
+            throw error
         } catch (error: Exception) {
-            release()
             if (error is InterruptedException) Thread.currentThread().interrupt()
-            throw SettingsConnectionUnavailableException(error)
+            val unavailable = SettingsConnectionUnavailableException(error)
+            logBindResult(unavailable.attempts, succeeded = false, cause = unavailable.cause)
+            throw unavailable
+        }
+    }
+
+    private fun logBindResult(attempts: Int, succeeded: Boolean, cause: Throwable? = null) {
+        synchronized(this) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastFallbackLog >= 60_000L) {
+                val status = when {
+                    !succeeded -> "BRIDGE_BOUND_FAILED attempts=$attempts cause=${cause?.javaClass?.simpleName ?: "Unknown"}"
+                    attempts > 1 -> "BRIDGE_BOUND_RETRY attempts=$attempts final=connected"
+                    else -> "BRIDGE_BOUND_CONNECTED attempts=1"
+                }
+                MoodLog.i("$status 设置服务备用通道结果")
+                lastFallbackLog = now
+            }
         }
     }
 }
 
-class SettingsConnectionUnavailableException(cause: Throwable) : IllegalStateException(
-    "无法连接言外设置服务；请允许言外后台运行，并检查应用隐藏或分身空间设置。无需测试模型。", cause)
+internal class ConnectionNotReadyException(message: String) : IllegalStateException(message)
+
+class SettingsConnectionUnavailableException(cause: Throwable, val attempts: Int) : IllegalStateException(
+    "无法连接言外设置服务；请允许言外后台运行，并检查应用隐藏或分身空间设置。无需测试模型。", cause) {
+    constructor(cause: Throwable) : this(cause, 1)
+}
