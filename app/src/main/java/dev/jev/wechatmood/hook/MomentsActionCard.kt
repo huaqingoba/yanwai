@@ -942,8 +942,8 @@ internal class MomentsActionCard(
                     MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=${target.post.snsId} index=$index reason=${error.javaClass.simpleName}")
                 }.getOrNull()
             } else emptyList()
-            val available = captures.filterNotNull()
-            val context = target.post.replyContext(historyLimit, available.firstOrNull(), available)
+            // Preserve failed capture slots so the range picker keeps host image indices stable.
+            val context = target.post.replyContext(historyLimit, imageDataUris = captures)
             val host = withContext(Dispatchers.Main.immediate) {
                 MessageSniffer.suggestMomentsReply(context, identity, historyLimit)
             }

@@ -268,7 +268,7 @@ class ReplyDrawerSizingTest {
         assertTrue(fit.contains("maxOf(bars.bottom, imeBottom, gestureBottom)"))
         assertTrue(controller.contains("drawerScope, ::ownsDrawer, openSettings, showEvidence,"))
         assertTrue(controller.contains("{ cancelDeferredPageFit(); fitWindow() }, { scheduleDeferredPageFit() }, ::setReportFullscreen"))
-        assertTrue(controller.contains("live.momentsVisibleComments)"))
+        assertTrue(controller.contains("live.momentsVisibleComments,"))
         val opening = controller.substringAfter("fun open(): Boolean")
         assertTrue(opening.indexOf("fitWindow()") in 0 until opening.indexOf("window.show()"))
         assertTrue(opening.contains("WindowCompat.setDecorFitsSystemWindows(this, false)"))

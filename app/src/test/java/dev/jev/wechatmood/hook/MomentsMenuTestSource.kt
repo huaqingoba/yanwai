@@ -9,6 +9,7 @@ internal object MomentsMenuTestSource {
         "MomentsDetailOverlay.kt",
         "MomentsMenuPopup.kt",
         "MomentsMenuTargetResolver.kt",
+        "MomentsScopeDialog.kt",
         "MomentsInlineAnalysisHost.kt",
         "MomentsInlineAnalysisCard.kt",
         "MomentsActionCard.kt",

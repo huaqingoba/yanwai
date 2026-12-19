@@ -240,175 +240,20 @@ internal class MomentsInlineAnalysisCard(
 
     private fun chooseScope(activity: Activity) {
         val images = target.images.take(MAX_MOMENTS_IMAGES)
-        var draft = scope
-        val dialogStyle = AppDialog(activity)
-        val content = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dialogStyle.theme.dp(4))
+        val thumbnails = images.map { MediaImage.thumbnail(it, theme.dp(108)) }
+        MomentsScopeDialog.show(
+            activity = activity,
+            title = "分析范围",
+            positive = "开始分析",
+            thumbnails = thumbnails,
+            imageCount = images.size,
+            initialScope = scope,
+            showComments = false,
+        ) { chosen, _ ->
+            scope = chosen
+            scopePicker.text = scopeLabel()
+            requestAnalysis?.invoke()
         }
-        val description = dialogStyle.theme.label("选择正文和配图范围；可先点快捷范围，再逐张微调。", 12f, dialogStyle.theme.muted)
-        content.addView(description, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dialogStyle.theme.dp(8) })
-        val textToggle = android.widget.Switch(activity).apply {
-            text = "包含正文和可见评论"
-            textSize = 13f
-            setTextColor(dialogStyle.theme.ink)
-            isChecked = draft.text
-        }
-        content.addView(textToggle, LinearLayout.LayoutParams(-1, dialogStyle.theme.dp(48)))
-
-        val selected = { draft.selectedIndices(images.size).toMutableSet() }
-        val tiles = mutableListOf<Triple<android.widget.ImageView, TextView, Bitmap?>>()
-        val tileViews = mutableListOf<FrameLayout>()
-        val quickChips = mutableListOf<TextView>()
-        val updateSelection = {
-            tiles.forEachIndexed { index, (image, check, _) ->
-                val checked = index in draft.selectedIndices(images.size)
-                check.visibility = if (checked) View.VISIBLE else View.GONE
-                image.contentDescription = "图片 ${index + 1}${if (checked) "，已选择" else "，未选择"}"
-                tileViews[index].contentDescription = image.contentDescription
-            }
-            textToggle.setOnCheckedChangeListener(null)
-            textToggle.isChecked = draft.text
-            textToggle.setOnCheckedChangeListener { _, checked -> draft = draft.copy(text = checked) }
-            if (quickChips.size == 3) {
-                val picked = draft.selectedIndices(images.size)
-                val states = listOf(draft.text && picked.size == images.size,
-                    draft.text && picked.isEmpty(), !draft.text)
-                quickChips.forEachIndexed { index, button ->
-                    button.isSelected = states[index]
-                    button.setTextColor(if (states[index]) dialogStyle.theme.accent else dialogStyle.theme.muted)
-                    button.background = dialogStyle.theme.shape(
-                        if (states[index]) dialogStyle.theme.soft else dialogStyle.theme.card, 18,
-                        if (states[index]) dialogStyle.theme.accent else dialogStyle.theme.border)
-                }
-            }
-        }
-        fun chip(label: String, onClick: () -> Unit) = TextView(activity).apply {
-            text = label; textSize = 12f; gravity = Gravity.CENTER; includeFontPadding = false
-            setTextColor(dialogStyle.theme.accent); minHeight = dialogStyle.theme.dp(38)
-            setPadding(dialogStyle.theme.dp(6), dialogStyle.theme.dp(4), dialogStyle.theme.dp(6), dialogStyle.theme.dp(4))
-            background = dialogStyle.theme.shape(dialogStyle.theme.soft, 18, dialogStyle.theme.border)
-            isClickable = true; isFocusable = true; setOnClickListener { onClick(); updateSelection() }
-        }
-        if (images.isNotEmpty()) {
-            content.addView(dialogStyle.theme.label("快捷范围", 12f, dialogStyle.theme.muted, bold = true),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialogStyle.theme.dp(4); bottomMargin = dialogStyle.theme.dp(4) })
-            val quick = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            val allChip = chip("全部", { draft = MomentsAnalysisScope(text = true) }).apply {
-                contentDescription = "全部（正文和所有 ${images.size} 张配图）"
-            }
-            val textChip = chip("仅文字", { draft = MomentsAnalysisScope(text = true, imageIndices = emptySet()) }).apply {
-                contentDescription = "仅文字（正文和可见评论）"
-            }
-            val imagesChip = chip("仅图片", {
-                    val current = selected().ifEmpty { images.indices.toSet() }
-                    draft = MomentsAnalysisScope(text = false, imageIndices = current)
-                }).apply { contentDescription = "仅图片（当前已选配图）" }
-            quickChips += listOf(allChip, textChip, imagesChip)
-            quickChips.forEachIndexed { index, button ->
-                quick.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                    if (index > 0) marginStart = dialogStyle.theme.dp(5)
-                })
-            }
-            content.addView(quick, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dialogStyle.theme.dp(8) })
-            content.addView(dialogStyle.theme.label("配图 · ${images.size} 张（最多 9 张）", 12f, dialogStyle.theme.muted, bold = true),
-                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dialogStyle.theme.dp(5) })
-
-            class SquareTile(context: android.content.Context) : FrameLayout(context) {
-                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                    val measuredWidth = View.MeasureSpec.getSize(widthMeasureSpec)
-                    val measuredHeight = View.MeasureSpec.getSize(heightMeasureSpec)
-                    val side = (measuredWidth.takeIf { it > 0 } ?: measuredHeight)
-                        .coerceAtLeast(dialogStyle.theme.dp(60))
-                    val exact = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY)
-                    super.onMeasure(exact, exact)
-                    setMeasuredDimension(side, side)
-                }
-            }
-            val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            images.indices.chunked(3).forEachIndexed { rowIndex, rowImages ->
-                val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
-                rowImages.forEachIndexed { columnIndex, imageIndex ->
-                    val source = images[imageIndex]
-                    val bitmap = MediaImage.thumbnail(source, dialogStyle.theme.dp(108))
-                    val tile = SquareTile(activity).apply {
-                        clipToOutline = true
-                        background = dialogStyle.theme.shape(dialogStyle.theme.card, 10, dialogStyle.theme.border)
-                        isClickable = true; isFocusable = true
-                    }
-                    val preview = android.widget.ImageView(activity).apply {
-                        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-                        if (bitmap != null) setImageBitmap(bitmap)
-                        else setImageBitmap(MediaImage.drawableOf(source))
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }
-                    tile.addView(preview, FrameLayout.LayoutParams(-1, -1))
-                    val check = TextView(activity).apply {
-                        text = "✓"; textSize = 14f; gravity = Gravity.CENTER; setTextColor(dialogStyle.theme.onAccent)
-                        background = dialogStyle.theme.shape(dialogStyle.theme.accent, 20)
-                        visibility = View.GONE
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    }
-                    tile.addView(check, FrameLayout.LayoutParams(dialogStyle.theme.dp(24), dialogStyle.theme.dp(24), Gravity.TOP or Gravity.END)
-                        .apply { topMargin = dialogStyle.theme.dp(5); marginEnd = dialogStyle.theme.dp(5) })
-                    tile.contentDescription = "图片 ${imageIndex + 1}"
-                    tileViews += tile
-                    tile.setOnClickListener {
-                        val next = selected()
-                        if (imageIndex in next) next.remove(imageIndex) else next.add(imageIndex)
-                        draft = draft.copy(imageIndices = next)
-                        updateSelection()
-                    }
-                    tiles += Triple(preview, check, bitmap)
-                    row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                        val side = dialogStyle.theme.dp(3)
-                        setMargins(if (columnIndex == 0) 0 else side, 0,
-                            if (columnIndex == rowImages.lastIndex) 0 else side, side)
-                    })
-                }
-                repeat(3 - rowImages.size) { row.addView(Space(activity), LinearLayout.LayoutParams(0, 1, 1f)) }
-                grid.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
-                    if (rowIndex > 0) topMargin = dialogStyle.theme.dp(3)
-                })
-            }
-            content.addView(grid, LinearLayout.LayoutParams(-1, -2))
-        } else {
-            content.addView(chip("仅文字", { draft = MomentsAnalysisScope(text = true, imageIndices = emptySet()) }),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialogStyle.theme.dp(8) })
-        }
-
-        val maxDialogHeight = (activity.resources.displayMetrics.heightPixels * 0.58f).toInt()
-            .coerceAtLeast(dialogStyle.theme.dp(220))
-        val scroll = object : ScrollView(activity) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val limit = minOf(View.MeasureSpec.getSize(heightMeasureSpec).takeIf { it > 0 } ?: maxDialogHeight,
-                    maxDialogHeight)
-                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
-            }
-        }.apply { isFillViewport = false; addView(content) }
-        val dialog = AppDialog.builder(activity).setTitle("分析范围")
-            .setView(scroll)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("开始分析", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val chosen = draft.selectedIndices(images.size)
-                if (!draft.text && chosen.isEmpty()) {
-                    Toast.makeText(activity, "请至少选择正文或一张图片", Toast.LENGTH_SHORT).show()
-                } else {
-                    scope = draft
-                    scopePicker.text = scopeLabel()
-                    dialog.dismiss()
-                    requestAnalysis?.invoke()
-                }
-            }
-        }
-        dialog.setOnDismissListener {
-            tiles.forEach { (_, _, bitmap) -> if (bitmap?.isRecycled == false) bitmap.recycle() }
-        }
-        dialog.show()
-        updateSelection()
     }
     fun isCurrent(): Boolean = !removed && root.tag === this && root.parent != null &&
         (sourceText == null || (sourceText.parent === sourceParent && sourceText.text?.toString()?.trim()?.contains(target.post.text) == true))

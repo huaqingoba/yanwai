@@ -133,7 +133,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         analysisEffortControl.label, memoryEffortControl.label, variantsLabel(),
         drawerScope, ::ownsDrawer, openSettings, showEvidence,
         { cancelDeferredPageFit(); fitWindow() }, { scheduleDeferredPageFit() }, ::setReportFullscreen, momentsOnly,
-        live.momentsVisibleComments)
+        live.momentsVisibleComments, live.targetImages, live.momentsImageCount)
     private val usageEstimateLabel = drawer.theme.label("", 12f, drawer.theme.muted).apply {
         val padding = (6 * activity.resources.displayMetrics.density).toInt()
         setPadding(0, padding, 0, padding)
@@ -1048,9 +1048,15 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (!composition.hasValidRelationship) { customRole.requestFocus(); toast("请先填写对方身份"); return }
         if (!ownsDrawer()) { window.dismiss(); return }
         if (!canGenerate()) { configure(); return }
-        val current = reference.context?.copy(background = composition.background,
+        val base = reference.context?.copy(background = composition.background,
             momentsTargetComment = if (momentsOnly) selectedMomentsComment else null)
             ?: run { prepareHistory(composition.historyLimit); return }
+        val current = if (momentsOnly) {
+            runCatching { MomentsReplyScope.apply(base, selectedMomentsScope) }.getOrElse {
+                toast("请至少选择正文或一张图片")
+                return
+            }
+        } else base
         val latest = if (externalContext) null else MessageSniffer.replyBoundary()
         if (latest != null && latest != current.latestLoadedId && current.messages.none { it.id == latest }) {
             prepareHistory(composition.historyLimit); toast("聊天有更新，读取完成后再点生成"); return
@@ -1218,20 +1224,26 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 }
             }
             momentsTargetPicker.setOnClickListener {
-                if (!ownsDrawer() || busy || live.momentsVisibleComments.isEmpty()) return@setOnClickListener
-                PopupMenu(activity, momentsTargetPicker).apply {
-                    menu.add(0, 0, 0, "整条朋友圈（不指定评论）")
-                    live.momentsVisibleComments.take(6).forEachIndexed { index, comment ->
-                        menu.add(0, index + 1, index + 1, "评论 ${index + 1} · ${comment.replace(Regex("\\s+"), " ").take(34)}")
+                if (!ownsDrawer() || busy) return@setOnClickListener
+                val thumbnails = live.targetImages.map { image ->
+                    MomentsScopeDialog.decodeThumbnail(image.dataUri, drawer.dp(108))
+                }
+                MomentsScopeDialog.show(
+                    activity = activity,
+                    title = "回复范围",
+                    positive = "确定",
+                    thumbnails = thumbnails,
+                    imageCount = live.momentsImageCount,
+                    initialScope = selectedMomentsScope,
+                    comments = live.momentsVisibleComments.take(6),
+                    selectedComment = selectedMomentsComment,
+                    showComments = true,
+                ) { chosenScope, chosenComment ->
+                    if (ownsDrawer() && !busy) {
+                        setMomentsScope(chosenScope)
+                        setMomentsComment(chosenComment)
                     }
-                    setOnMenuItemClickListener { item ->
-                        if (ownsDrawer() && !busy) {
-                            val selected = item.itemId.takeIf { it > 0 }?.let { live.momentsVisibleComments.getOrNull(it - 1) }
-                            setMomentsComment(selected)
-                        }
-                        true
-                    }
-                }.show()
+                }
             }
             momentsLengthPicker.setOnClickListener {
                 if (!ownsDrawer() || busy) return@setOnClickListener
