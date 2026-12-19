@@ -48,6 +48,10 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.collect
+import dev.jev.wechatmood.usage.ModelPrice
+import dev.jev.wechatmood.usage.PriceFormatter
+import dev.jev.wechatmood.usage.PricingStorage
+import dev.jev.wechatmood.usage.ReplyUsageEstimator
 
 /** One mounted drawer owns its request state; the Activity supplies only host boundaries. */
 internal class ReplyDrawerController(private val activity: Activity, private val scope: CoroutineScope,
@@ -123,6 +127,13 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         drawerScope, ::ownsDrawer, openSettings, showEvidence,
         { cancelDeferredPageFit(); fitWindow() }, { scheduleDeferredPageFit() }, ::setReportFullscreen, momentsOnly,
         live.momentsVisibleComments)
+    private val usageEstimateLabel = drawer.theme.label("", 12f, drawer.theme.muted).apply {
+        val padding = (6 * activity.resources.displayMetrics.density).toInt()
+        setPadding(0, padding, 0, padding)
+        isSaveEnabled = false
+    }
+    private var estimatePriceModel: String? = null
+    private var estimatePrice: ModelPrice? = null
     private val searchView = ConversationSearchView(activity, drawer.theme, group, ::searchMessages,
         ::confirmSearchAnswer, ::showSearchOriginal, ::jumpToSearchHit)
     private val groupRolesView = GroupRolesView(activity, drawer.theme)
@@ -164,8 +175,50 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     }
 
     init {
+        if (!momentsOnly) {
+            val position = drawer.results.indexOfChild(drawer.state)
+            if (position >= 0) drawer.results.addView(usageEstimateLabel, position,
+                LinearLayout.LayoutParams(-1, -2))
+            refreshUsageEstimate()
+        }
         drawer.homePager.onTransitionSettled = {
             if (window.isShowing) fitWindow()
+        }
+    }
+    private fun refreshUsageEstimate() {
+        if (momentsOnly) return
+        runCatching {
+            val settings = runCatching { ModulePrefs.replySettings() }.getOrNull()
+            val model = ModelPrice.normalizeKey(settings?.model.orEmpty())
+            if (model != estimatePriceModel) {
+                estimatePriceModel = model
+                estimatePrice = model.takeIf(String::isNotBlank)?.let { key ->
+                    runCatching { PricingStorage(activity).prices()[key] }.getOrNull()
+                }
+            }
+            val context = reference.context
+            val promptTokens = ReplyUsageEstimator.promptTokens(context?.messages?.map { it.text },
+                editor()?.text?.toString().orEmpty(), context?.let {
+                    maxOf(it.targetImages.size, if (it.targetImage == null) 0 else 1)
+                } ?: 0)
+            val estimate = ReplyUsageEstimator.estimate(promptTokens, settings?.variants ?: variantCount(),
+                estimatePrice, System.currentTimeMillis(), java.time.ZoneId.systemDefault())
+            val tokenText = if (estimate.totalTokensLow == estimate.totalTokensHigh) {
+                "${String.format(java.util.Locale.US, "%,d", estimate.totalTokensLow)} tokens"
+            } else {
+                "${String.format(java.util.Locale.US, "%,d", estimate.totalTokensLow)}–" +
+                    "${String.format(java.util.Locale.US, "%,d", estimate.totalTokensHigh)} tokens"
+            }
+            val costText = if (estimate.currency == null || estimate.costLow == null || estimate.costHigh == null) "" else {
+                val low = PriceFormatter.format(estimate.currency, estimate.costLow)
+                val high = PriceFormatter.format(estimate.currency, estimate.costHigh)
+                " · ≈ " + if (low == high) low else "$low–$high"
+            }
+            usageEstimateLabel.text = "本次约 $tokenText$costText"
+            usageEstimateLabel.visibility = View.VISIBLE
+        }.onFailure {
+            usageEstimateLabel.text = "本次约 ${ReplyUsageEstimator.DEFAULT_PROMPT_TOKENS} tokens"
+            usageEstimateLabel.visibility = View.VISIBLE
         }
     }
     private fun ownerTalker() = if (externalContext) owner.talker else MessageSniffer.currentReplyTalker()
@@ -553,6 +606,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             else if (momentsOnly) "复制后粘贴到朋友圈评论框发送"
             else "复制后，请自行粘贴到聊天框发送"
         state.visibility = if (state.text.isBlank()) View.GONE else View.VISIBLE
+        refreshUsageEstimate()
         body.requestLayout()
         if (window.isShowing) {
             if (!contentFitPosted) {
@@ -1178,6 +1232,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                         prefs.edit().putInt(ReplySettings.KEY_VARIANT_COUNT, item.itemId).apply()
                         dev.jev.wechatmood.core.ModulePrefs.reload(force = true)
                         variantButton.text = pickerLabel(variantsLabel())
+                        refreshUsageEstimate()
                         true
                     }
                     show()

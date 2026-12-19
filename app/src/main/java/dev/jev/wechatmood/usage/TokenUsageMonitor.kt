@@ -97,6 +97,7 @@ internal object TokenUsageMonitor {
                         putString("chat", event.scope.key)
                         putString("label", event.scope.label)
                         putString("action", event.scope.action)
+                        putString("talker", event.scope.talker)
                         event.usage.input?.let { putLong("input", it) }
                         event.usage.output?.let { putLong("output", it) }
                         event.usage.cached?.let { putLong("cached", it) }
@@ -125,7 +126,7 @@ internal object TokenUsageMonitor {
         require(at > 0L)
         val kind = ChatKind.read(data.getString("kind"))
         val scope = UsageScope(kind, data.getString("chat").orEmpty().take(100),
-            data.getString("label").orEmpty().take(80).ifBlank { kind.title }, data.getString("action").orEmpty().take(40))
+            data.getString("label").orEmpty().take(80).ifBlank { kind.title }, data.getString("action").orEmpty().take(40), data.getString("talker").orEmpty().take(100))
         store.insert(UsageEvent(eventId, at, model, TokenUsage(count("input"), count("output"),
             count("cached"), count("total")), scope))
         revision.update { it + 1 }

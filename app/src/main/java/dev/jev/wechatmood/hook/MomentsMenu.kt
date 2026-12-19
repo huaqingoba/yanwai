@@ -23,6 +23,7 @@ import android.widget.*
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.analysis.AnalysisRouter
+import dev.jev.wechatmood.usage.UsageScope
 import dev.jev.wechatmood.core.*
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.memory.HostMemory
@@ -2112,8 +2113,10 @@ internal class MomentsInlineAnalysisCard(
                         "hasProfile=${profile.second.isNotBlank()} hasVoiceStyle=${profile.third.isNotBlank()}")
                 } else setProfileBound(false)
                 val resultMood = withContext(Dispatchers.IO) {
+                    val recorder = UsageScope.host(account, input.talker, "朋友圈分析").recorder()
+                    val client = ReplyHttpClient(recordUsage = recorder)
                     AnalysisRouter.analyze(input, settings,
-                        exchangeLlm = { config, payload -> ReplyHttpClient().request(config, payload) { it } },
+                        exchangeLlm = { config, payload -> client.request(config, payload) { it } },
                         mediaEnabled = { ModulePrefs.analysisMediaEnabled })
                 }
                 updateMood(token, resultMood)

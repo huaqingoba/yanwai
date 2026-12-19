@@ -21,6 +21,7 @@ import dev.jev.wechatmood.usage.PriceCurrency
 import dev.jev.wechatmood.usage.PriceFormatter
 import dev.jev.wechatmood.usage.PricingStorage
 import dev.jev.wechatmood.usage.TokenUsageMonitor
+import dev.jev.wechatmood.usage.UsageContactBreakdown
 import dev.jev.wechatmood.usage.UsageModel
 import dev.jev.wechatmood.usage.UsagePagePeriod
 import dev.jev.wechatmood.usage.UsagePageSummary
@@ -54,9 +55,12 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
     private var loading: Job? = null
     private val refresh = UsageRefreshState()
     private var bindingForms = false
+    private var contactsExpanded = false
+    private var displayedContacts: List<UsageContactBreakdown> = emptyList()
 
     init {
         binding.usageRefresh.setOnClickListener { load() }
+        binding.usageContactsToggle.setOnClickListener { contactsExpanded = !contactsExpanded; renderContacts() }
         binding.usageSavePrice.setOnClickListener { savePrice() }
         binding.usageRemovePrice.setOnClickListener { confirmRemoval() }
         binding.usageSaveBudget.setOnClickListener { saveBudget() }
@@ -137,6 +141,7 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
         if (frame.error != null || today == null || month == null) {
             binding.usageSummary.visibility = View.GONE
             binding.usageModels.visibility = View.GONE
+            binding.usageBreakdowns.visibility = View.GONE
             binding.usageAlert.visibility = View.GONE
             report(binding.usageStatus, "用量账本暂时不可读（${frame.error ?: "未知错误"}）。可稍后点「刷新用量」重试。", R.color.status_error)
             return
@@ -144,6 +149,7 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
         binding.usageStatus.visibility = View.GONE
         binding.usageSummary.visibility = View.VISIBLE
         binding.usageModels.visibility = View.VISIBLE
+        binding.usageBreakdowns.visibility = View.VISIBLE
         SettingsStatus.show(binding.usageTodayBadge,
             "今日 ${tokens(today.summary.total)} tokens · ${today.summary.responses} 次调用", R.color.status_neutral)
         binding.usageTodayDetail.text = "输入 ${tokens(today.summary.input)} · 输出 ${tokens(today.summary.output)}" +
@@ -164,6 +170,7 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
 
         renderModels(binding.usageTodayModels, binding.usageTodayEmpty, today.models, today)
         renderModels(binding.usageMonthModels, binding.usageMonthEmpty, month.models, month)
+        renderBreakdowns(month)
     }
 
     private fun renderForms(frame: Frame) {
@@ -237,6 +244,67 @@ class UsageStatsUi(private val activity: AppCompatActivity, private val binding:
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
     }
+
+    private fun renderBreakdowns(period: UsagePagePeriod) {
+        binding.usageActionRows.removeAllViews()
+        binding.usageActionsEmpty.visibility = if (period.actions.isEmpty()) View.VISIBLE else View.GONE
+        period.actions.forEach { item ->
+            addBreakdownRow(binding.usageActionRows,
+                "${actionLabel(item.action)} · ${item.calls} 次 · ${tokens(item.total)} tokens" +
+                    cacheLine(item.cached, item.cacheInput) + costSuffix(item.cost))
+        }
+        displayedContacts = period.contacts
+        renderContacts()
+    }
+
+    private fun renderContacts() {
+        val contacts = displayedContacts
+        binding.usageContactRows.removeAllViews()
+        binding.usageContactsEmpty.visibility = if (contacts.isEmpty()) View.VISIBLE else View.GONE
+        contacts.take(if (contactsExpanded) contacts.size else 10).forEach { item ->
+            addBreakdownRow(binding.usageContactRows,
+                "${contactLabel(item)} · ${item.calls} 次 · ${tokens(item.total)} tokens" +
+                    cacheLine(item.cached, item.cacheInput) + costSuffix(item.cost))
+        }
+        binding.usageContactsToggle.visibility = if (contacts.size > 10) View.VISIBLE else View.GONE
+        binding.usageContactsToggle.text = if (contactsExpanded) "收起联系人" else "展开全部联系人（${contacts.size}）"
+    }
+
+    private fun addBreakdownRow(container: LinearLayout, value: String) {
+        val row = TextView(activity).apply {
+            text = value
+            setTextColor(ContextCompat.getColor(activity, R.color.text_secondary))
+            textSize = 13f
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        container.addView(row, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun actionLabel(action: String): String = when (action) {
+        "帮我回", "找话题", "聊天分析", "朋友圈分析" -> action
+        else -> "其它 · ${action.ifBlank { "未分类" }}"
+    }
+
+    private fun contactLabel(contact: UsageContactBreakdown): String {
+        val label = contact.label.trim()
+        val isReadable = label.isNotEmpty() && label != contact.talker &&
+            !label.startsWith("账号待确认的") && !looksLikeTalkerId(label)
+        if (isReadable) return label.take(64)
+        val identifier = contact.talker.ifBlank { contact.id }
+        val suffix = identifier.takeLast(4).ifBlank { "未知" }
+        return "${contact.kind.title} · …$suffix"
+    }
+
+    private fun looksLikeTalkerId(value: String): Boolean {
+        val normalized = value.lowercase(Locale.ROOT)
+        return value.contains('@') || normalized.startsWith("wxid_") || normalized.startsWith("gh_") ||
+            value.matches(Regex("[+0-9 ()-]{7,}")) ||
+            (value.length >= 24 && value.none(Char::isWhitespace))
+    }
+
+    private fun costSuffix(cost: dev.jev.wechatmood.usage.CostTotals): String =
+        PriceFormatter.formatMap(cost.byCurrency).takeIf(String::isNotEmpty)?.let { " · $it" }.orEmpty()
 
     private fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
 

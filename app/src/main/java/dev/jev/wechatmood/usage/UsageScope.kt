@@ -12,7 +12,13 @@ internal enum class ChatKind(val title: String) {
     }
 }
 
-internal data class UsageScope(val kind: ChatKind, val key: String, val label: String, val action: String) {
+internal data class UsageScope(
+    val kind: ChatKind,
+    val key: String,
+    val label: String,
+    val action: String,
+    val talker: String = "",
+) {
     fun recorder(): (String, TokenUsage) -> Unit = { model, usage -> TokenUsageMonitor.record(model, usage, this) }
 
     companion object {
@@ -21,7 +27,7 @@ internal data class UsageScope(val kind: ChatKind, val key: String, val label: S
         fun chat(key: String, talker: String, name: String?, action: String): UsageScope {
             val kind = if (talker.endsWith("@chatroom")) ChatKind.GROUP else ChatKind.PRIVATE
             val label = name?.trim()?.takeIf { it.isNotEmpty() } ?: talker
-            return UsageScope(kind, key, label.take(80), action)
+            return UsageScope(kind, key, label.take(80), action, talker.take(100))
         }
 
         /** The same verified contact key is used by the host and background learning jobs. */
@@ -30,7 +36,7 @@ internal data class UsageScope(val kind: ChatKind, val key: String, val label: S
             val name = account?.let { ReplyDatabaseHistory.contactLabel(it, talker) }
             if (key != null) return chat(key, talker, name, action)
             val kind = if (talker.endsWith("@chatroom")) ChatKind.GROUP else ChatKind.PRIVATE
-            return UsageScope(kind, "", "账号待确认的${kind.title}", action)
+            return UsageScope(kind, "", "账号待确认的${kind.title}", action, talker.take(100))
         }
     }
 }

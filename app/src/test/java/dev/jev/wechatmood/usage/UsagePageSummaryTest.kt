@@ -27,10 +27,12 @@ class UsagePageSummaryTest {
     @Before fun create() { db.createStatement().use { it.execute(UsageSql.CREATE) } }
     @After fun close() = db.close()
     private fun ResultSet.number(index: Int): Long? = getLong(index).takeUnless { wasNull() }
-    private fun insert(time: Long, model: String, usage: TokenUsage, storedTotal: Long? = usage.total) {
+    private fun insert(time: Long, model: String, usage: TokenUsage, storedTotal: Long? = usage.total,
+        action: String = "分析", kind: String = "PRIVATE", key: String = "chat", label: String = "联系人",
+        talker: String = "wxid_contact") {
         db.prepareStatement(UsageSql.INSERT).use { statement ->
             listOf("event-${serial++}", time, model, usage.input, usage.output, usage.cached, storedTotal,
-                "PRIVATE", "chat", "联系人", "分析").forEachIndexed { index, value -> statement.setObject(index + 1, value) }
+                kind, key, label, action, talker).forEachIndexed { index, value -> statement.setObject(index + 1, value) }
             statement.executeUpdate()
         }
     }
@@ -40,8 +42,20 @@ class UsagePageSummaryTest {
         db.prepareStatement(sql).use { statement ->
             args.forEachIndexed { index, value -> statement.setString(index + 1, value) }
             statement.executeQuery().use { result ->
-                while (result.next()) row(UsagePageRow(result.getInt(1) == 1, result.getLong(2), result.getString(3),
-                    TokenUsage(result.number(4), result.number(5), result.number(6), result.number(7)), result.number(7)))
+                while (result.next()) row(UsagePageRow(
+                    rowKind = result.getInt(1),
+                    at = result.getLong(2),
+                    model = result.getString(3).orEmpty(),
+                    usage = TokenUsage(result.number(4), result.number(5), result.number(6), result.number(7)),
+                    total = result.number(7),
+                    action = result.getString(8).orEmpty(),
+                    scopeKind = ChatKind.read(result.getString(9)),
+                    chatKey = result.getString(10).orEmpty(),
+                    label = result.getString(11).orEmpty(),
+                    talker = result.getString(12).orEmpty(),
+                    calls = result.getLong(13),
+                    cacheInput = result.number(14),
+                ))
             }
         }
     }.read(prices, budget, day, zone)
@@ -92,8 +106,8 @@ class UsagePageSummaryTest {
         val result = read()
         assertEquals(1, queries)
         fun query(period: UsagePeriod) = UsageQuery(period, day, java.time.YearMonth.from(day), day, zone, UsageFilter())
-        assertEquals(reference(query(UsagePeriod.TODAY)), result.today)
-        assertEquals(reference(query(UsagePeriod.MONTH)), result.month)
+        assertEquals(reference(query(UsagePeriod.TODAY)).copy(actions = result.today.actions, contacts = result.today.contacts), result.today)
+        assertEquals(reference(query(UsagePeriod.MONTH)).copy(actions = result.month.actions, contacts = result.month.contacts), result.month)
         assertTrue(result.knownModels.contains("historical"))
         assertEquals(2, result.budgetMeters.size)
         assertEquals(result.today.cost.amountIn(PriceCurrency.CNY), result.budgetMeters[0].spent, 0.0)
@@ -101,6 +115,37 @@ class UsagePageSummaryTest {
         assertEquals(1L, result.today.cost.missingSplitCalls)
         assertEquals(1L, result.today.cost.unpricedModelCalls)
         assertEquals(setOf(PriceCurrency.CNY, PriceCurrency.USD), result.today.cost.byCurrency.keys)
+    }
+
+    @Test fun actionAndContactAggregatesKeepCacheCountsAndExactCosts() {
+        insert(at(hour = 2), "CNY", TokenUsage(100, 20, 40), action = "帮我回",
+            label = "小林", talker = "wxid_contact_a")
+        insert(at(hour = 3), "CNY", TokenUsage(50, 10, 20), action = "帮我回",
+            label = "小林", talker = "wxid_contact_a")
+        insert(at(hour = 4), "CNY", TokenUsage(10, 2, 99), action = "帮我回",
+            label = "小林", talker = "wxid_contact_a")
+        insert(at(day.minusDays(1), 23), "CNY", TokenUsage(200, 25, 100), action = "找话题",
+            kind = "GROUP", key = "group-key", label = "项目群", talker = "123456@chatroom")
+
+        val result = read()
+        assertEquals(1, queries)
+        val reply = result.month.actions.single { it.action == "帮我回" }
+        assertEquals(3L, reply.calls)
+        assertEquals(192L, reply.total)
+        assertEquals(160L, reply.input)
+        assertEquals(32L, reply.output)
+        assertEquals(60L, reply.cached)
+        assertEquals(150L, reply.cacheInput)
+        assertEquals(0.000195, reply.cost.amountIn(PriceCurrency.CNY), 1e-12)
+
+        val contact = result.month.contacts.single { it.talker == "wxid_contact_a" }
+        assertEquals(ChatKind.PRIVATE, contact.kind)
+        assertEquals("小林", contact.label)
+        assertEquals(3L, contact.calls)
+        assertEquals(reply.cost.amountIn(PriceCurrency.CNY), contact.cost.amountIn(PriceCurrency.CNY), 1e-12)
+        assertEquals(setOf("帮我回"), result.today.actions.map { it.action }.toSet())
+        assertEquals(listOf("wxid_contact_a"), result.today.contacts.map { it.talker })
+        assertTrue(result.month.contacts.any { it.kind == ChatKind.GROUP && it.label == "项目群" })
     }
 
     @Test fun emptyAndUnreportedCountsStayNullAndUnpricedPagesNeedNoExtraQuery() {
