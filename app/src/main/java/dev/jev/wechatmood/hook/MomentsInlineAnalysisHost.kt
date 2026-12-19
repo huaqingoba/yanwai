@@ -42,8 +42,12 @@ internal object MomentsInlineAnalysisHost {
     internal fun findOrAttachInlineCard(activity: Activity, target: MomentsMenu.BoundTarget): MomentsInlineAnalysisCard? {
         val bodyView = if (target.post.text.isBlank()) null else bodyTextView(target.row, target.post.text)
         val timeView = timeTextView(target.row)
-        val contentColumn = contentColumn(target.row, bodyView, timeView, target.images)
-        val placement = timeView?.let { time -> verticalPlacement(target.row, contentColumn, time) }
+        val isDetailPage = activity.javaClass.name == "com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI"
+        val detailColumn = if (isDetailPage) detailContentColumn(target.row, bodyView, timeView, target.images) else null
+        val contentColumn = detailColumn ?: contentColumn(target.row, bodyView, timeView, target.images)
+        val placement = if (isDetailPage) null else timeView?.let { time ->
+            verticalPlacement(target.row, contentColumn, time)
+        }
         val fallback = placement == null
         val rowParent = target.row as? ViewGroup
         val parent: ViewGroup? = placement?.first ?: when {
@@ -56,6 +60,15 @@ internal object MomentsInlineAnalysisHost {
             MoodLog.w("MOMENTS_INLINE_ATTACH_FAILED snsId=${target.post.snsId} row=${target.row.javaClass.name}")
             return null
         }
+        val index = placement?.second ?: parent.childCount
+        if (isDetailPage) {
+            MoodLog.i(
+                "MOMENTS_INLINE_DETAIL_COLUMN snsId=${target.post.snsId} found=${detailColumn != null} " +
+                    "column=${detailColumn?.javaClass?.name ?: contentColumn.javaClass.name} " +
+                    "parent=${parent.javaClass.name} index=$index insertion=${if (detailColumn != null) "append" else "fallback"} " +
+                    "bodyFound=${bodyView != null} imageCount=${target.images.size}",
+            )
+        }
         findInlineCards(target.row).firstOrNull { it.postId == target.post.snsId }?.let { existing ->
             if (existing.isCurrent()) {
                 existing.alignToContent(parent, contentColumn)
@@ -64,7 +77,6 @@ internal object MomentsInlineAnalysisHost {
             }
             existing.remove("recycled")
         }
-        val index = placement?.second ?: parent.childCount
         val state = MomentsInlineAnalysisCard(activity, target, bodyView)
         val params = inlineLayoutParams(parent, fallback, activity)
         return runCatching {
@@ -80,6 +92,28 @@ internal object MomentsInlineAnalysisHost {
             MoodLog.e("MOMENTS_INLINE_ATTACH_FAILED snsId=${target.post.snsId} parent=${parent.javaClass.name}", it)
             null
         }.getOrNull()
+    }
+
+    private fun detailContentColumn(row: View, body: TextView?, time: TextView?, images: List<View>): LinearLayout? {
+        val reference = body ?: images.firstOrNull() ?: time ?: return null
+        val contentViews = listOfNotNull(body) + images
+        val candidates = mutableListOf<LinearLayout>()
+        var current = reference.parent as? View
+        var reachedRow = false
+        while (current != null) {
+            if (current === row) {
+                reachedRow = true
+                break
+            }
+            val group = current as? LinearLayout
+            if (group != null && group.orientation == LinearLayout.VERTICAL &&
+                contentViews.any { isDescendant(group, it) }) {
+                candidates += group
+            }
+            current = current.parent as? View
+        }
+        if (!reachedRow) return null
+        return candidates.lastOrNull()
     }
 
     internal fun removeInlineAnalysisCard(target: MomentsMenu.BoundTarget) {

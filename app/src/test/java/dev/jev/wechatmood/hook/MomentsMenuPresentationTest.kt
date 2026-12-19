@@ -81,11 +81,15 @@ class MomentsMenuPresentationTest {
 
     @Test fun inlineCardUsesTheContentColumnForPlacementAndCalibratesItemBottomInsets() {
         assertTrue(source.contains("val timeView = timeTextView(target.row)"))
-        assertTrue(source.contains("val contentColumn = contentColumn(target.row, bodyView, timeView, target.images)"))
+        assertTrue(source.contains("val contentColumn = detailColumn ?: contentColumn(target.row, bodyView, timeView, target.images)"))
+        assertTrue(source.contains("val placement = if (isDetailPage) null else timeView?.let { time ->"))
         assertTrue(source.contains("verticalPlacement(target.row, contentColumn, time)"))
         assertTrue(source.contains("private fun timeTextView(row: View)"))
         assertTrue(source.contains("placement=${'$'}{if (fallback) \"itemBottom\" else \"belowTime\"}"))
         assertTrue(source.contains("MOMENTS_INLINE_REUSED"))
+        assertTrue(source.contains("existing.isCurrent()"))
+        assertTrue(source.contains("existing.remove(\"recycled\")"))
+        assertTrue(source.contains("removeInlineAnalysisCard(target: MomentsMenu.BoundTarget)"))
         assertTrue(source.contains("parent.addView(state.root, index.coerceIn(0, parent.childCount), params)"))
         assertTrue(source.contains("state.alignToContent(parent, contentColumn)"))
         assertTrue(source.contains("MOMENTS_INLINE_ALIGNED snsId="))
@@ -94,6 +98,27 @@ class MomentsMenuPresentationTest {
         val layout = File("src/main/java/dev/jev/wechatmood/hook/MomentsInlineCardLayout.kt").readText()
         assertTrue(layout.contains("fun align("))
         assertTrue(layout.contains("parentPaddingLeft"))
+    }
+
+    @Test fun detailInlineCardSelectsTheBodyColumnAndAppendsAfterItsLastChild() {
+        val host = MomentsMenuTestSource.read("MomentsInlineAnalysisHost.kt")
+        val attach = host.substringAfter("internal fun findOrAttachInlineCard(")
+            .substringBefore("private fun detailContentColumn(")
+        val detailColumn = host.substringAfter("private fun detailContentColumn(")
+            .substringBefore("internal fun removeInlineAnalysisCard(")
+
+        assertTrue(attach.contains("activity.javaClass.name == \"com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\""))
+        assertTrue(attach.contains("detailContentColumn(target.row, bodyView, timeView, target.images)"))
+        assertTrue(attach.contains("val placement = if (isDetailPage) null else"))
+        assertTrue(attach.contains("val index = placement?.second ?: parent.childCount"))
+        assertTrue(attach.contains("MOMENTS_INLINE_DETAIL_COLUMN snsId="))
+        assertTrue(attach.contains("insertion=${'$'}{if (detailColumn != null) \"append\" else \"fallback\"}"))
+        assertTrue(detailColumn.contains("val reference = body ?: images.firstOrNull() ?: time ?: return null"))
+        assertTrue(detailColumn.contains("val contentViews = listOfNotNull(body) + images"))
+        assertTrue(detailColumn.contains("if (current === row)"))
+        assertTrue(detailColumn.contains("group.orientation == LinearLayout.VERTICAL"))
+        assertTrue(detailColumn.contains("contentViews.any { isDescendant(group, it) }"))
+        assertTrue(detailColumn.contains("return candidates.lastOrNull()"))
     }
 
     @Test fun inlineCardUsesTheSharedEmotionRendererAndChatStyleLongPressMenu() {
