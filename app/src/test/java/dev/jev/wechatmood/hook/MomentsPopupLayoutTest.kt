@@ -195,11 +195,11 @@ class MomentsPopupLayoutTest {
     }
 
     @Test fun detailWrapperPreservesNativeRelativeSlotAndNeverTranslatesTheHitTarget() {
-        val menu = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
-        val overlay = menu.substringAfter("private fun attachDetailOverlay(menu: LinearLayout)")
+        val menu = MomentsMenuTestSource.readAll()
+        val overlay = menu.substringAfter("private fun attachDetailOverlayState(menu: LinearLayout)")
             .substringBefore("private fun dpForMenu")
         val params = menu.substringAfter("private fun copyLayoutParams(")
-            .substringBefore("private fun removeDetailOverlay")
+            .substringBefore("private fun removeDetailOverlayState")
         val position = menu.substringAfter("private fun positionDetailPopup(): Boolean")
             .substringBefore("private fun detailTouchDiagnostic")
         assertTrue(params.contains("android.widget.RelativeLayout.LayoutParams(relative)"))
@@ -328,8 +328,8 @@ class MomentsPopupLayoutTest {
         assertEquals(282, MomentsPopupLayout.twoRowHeight(137, 137, 8))
         assertTrue(MomentsPopupLayout.twoRowHeight(0, 137, 0) == null)
 
-        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
-        val overlay = source.substringAfter("private fun attachDetailOverlay(menu: LinearLayout)")
+        val source = MomentsMenuTestSource.readAll()
+        val overlay = source.substringAfter("private fun attachDetailOverlayState(menu: LinearLayout)")
             .substringBefore("private fun dpForMenu")
         assertTrue(overlay.contains("MomentsPopupLayout.twoRowHeight(nativeHeight, extensionHeight ?: 0"))
         assertTrue(overlay.contains("height = initialOverlayHeight"))
@@ -406,14 +406,14 @@ class MomentsPopupLayoutTest {
                 nativeMenuAttached = false,
             ))
 
-        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val source = MomentsMenuTestSource.readAll()
         val before = source.substringAfter("override fun beforeHookedMethod")
             .substringBefore("override fun afterHookedMethod")
         val dismiss = source.substringAfter("fun dismiss() {")
             .substringBefore("fun dismissAfterNativeClose()")
         val repair = source.substringAfter("fun reattachNativeMenu(menu: View)")
             .substringBefore("private val detailOverlays")
-        assertTrue(before.contains("currentDetailMenu?.let(::detailMenuIsShowing)"))
+        assertTrue(before.contains("currentDetailMenu?.let(MomentsDetailOverlay::detailMenuIsShowing)"))
         assertTrue(dismiss.contains("if (hasVisibleNativeSurface())"))
         assertTrue(dismiss.contains("dismissRequested = true"))
         val nativeSurface = source.substringAfter("private fun hasVisibleNativeSurface()")
@@ -426,8 +426,8 @@ class MomentsPopupLayoutTest {
     }
 
     @Test fun detailOverlayAndNativeRowAreReusedRatherThanDrawingDuplicateMenus() {
-        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
-        val overlay = source.substringAfter("private fun attachDetailOverlay(menu: LinearLayout)")
+        val source = MomentsMenuTestSource.readAll()
+        val overlay = source.substringAfter("private fun attachDetailOverlayState(menu: LinearLayout)")
             .substringBefore("private fun dpForMenu")
         val show = source.substringAfter("fun show() {")
             .substringBefore("private fun applyNativeMenuBackground")
@@ -463,8 +463,8 @@ class MomentsPopupLayoutTest {
         assertEquals(0f, MomentsDetailPopupEntrance.PIVOT_Y)
         assertEquals("AccelerateDecelerateInterpolator", MomentsDetailPopupEntrance.INTERPOLATOR)
 
-        val menu = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
-        val overlay = menu.substringAfter("private fun attachDetailOverlay(menu: LinearLayout)")
+        val menu = MomentsMenuTestSource.readAll()
+        val overlay = menu.substringAfter("private fun attachDetailOverlayState(menu: LinearLayout)")
             .substringBefore("private fun dpForMenu")
         val show = menu.substringAfter("fun show() {")
             .substringBefore("private fun applyNativeMenuBackground")
@@ -520,7 +520,7 @@ class MomentsPopupLayoutTest {
         assertEquals(1f, MomentsImprovePopupEntrance.FROM_X)
         assertEquals(0f, MomentsImprovePopupEntrance.TO_X)
 
-        val menu = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val menu = MomentsMenuTestSource.readAll()
         val show = menu.substringAfter("fun show() {").substringBefore("private fun applyNativeMenuBackground")
         assertTrue(show.contains("improvePopup -> bar.animateImprovePopupEntrance(height)"))
 
