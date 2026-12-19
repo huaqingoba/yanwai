@@ -140,12 +140,6 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             clearHomeViewportTransition()
             return
         }
-        // WindowManager applies the final WRAP_CONTENT size after this layout traversal.
-        body.postOnAnimation {
-            if (homeViewportCleanupPending) body.postOnAnimation {
-                if (homeViewportCleanupPending) clearHomeViewportTransition()
-            }
-        }
     }
 
     private fun clearHomeViewportTransition() {
