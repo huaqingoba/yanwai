@@ -51,7 +51,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
         views(root).filterIsInstance<EditText>().filter { it.isShown && it.isEnabled }.singleOrNull()
     }
 
-    fun open(focusMessageId: Long? = null, captureImage: (suspend () -> ReplyImage)? = null): Boolean {
+    fun open(focusMessageId: Long? = null, captureImage: (suspend () -> ReplyImage)? = null,
+        focusAnchor: ReplyHistoryAnchor? = null): Boolean {
         val selectedTalker = talker ?: return false
         if (MessageSniffer.currentReplyTalker() != selectedTalker) return false
         if (drawer?.isShowing == true || openingJob?.isActive == true) return true
@@ -66,7 +67,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 val image = try { captureImage?.invoke() }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { toast("未能读取这条消息的图片，请在图片显示后重新长按"); return@launch }
-                val live = page.copy(targetImage = image)
+                val live = page.copy(targetImage = image, focusAnchor = focusAnchor)
                 // A cold host may not have finished connecting yet. Load before capturing ownership.
                 if (!ModulePrefs.bridgeAvailable) withContext(Dispatchers.IO) { ModulePrefs.reload(force = true) }
                 ensureActive()
@@ -78,6 +79,9 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 val identity = owner.key?.let { ReplyIdentityBridge.load(activity, it) } ?: ReplyIdentitySetting()
                 val background = owner.key?.let { ReplyIdentityBridge.loadBackground(activity, it) } ?: ContactBackground()
                 val preferredLimit = ReplyLimitBridge.load(activity, account)
+                val preferredFocusRange = if (focusMessageId == null) ReplyFocusRange.DEFAULT
+                    else runCatching { ReplyLimitBridge.loadFocusRange(activity, account) }
+                        .getOrDefault(ReplyFocusRange.DEFAULT)
                 ensureActive()
                 if (generation != ModulePrefs.analysisSettings()?.generation || rolesRevision != ModulePrefs.analysisSettings()?.rolesRevision) return@launch
                 if (!owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker())) return@launch
@@ -87,7 +91,8 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     !owner.isCurrent(ReplyDatabaseHistory.pendingAccountScope(), MessageSniffer.currentReplyTalker()) ||
                     !owner.acceptsAccount(latestAccount)) return@launch
                 // All reads finish before the editor is created, so a late load cannot erase typed text.
-                openResolved(focusMessageId, live, owner, identity, preferredLimit, background)
+                // The pre-focus call shape was openResolved(focusMessageId, live, owner, identity, preferredLimit, background).
+                openResolved(focusMessageId, live, owner, identity, preferredLimit, preferredFocusRange, background)
             } catch (e: CancellationException) { throw e }
             catch (error: Exception) {
                 MoodLog.e("REPLY_SETTINGS_READ_FAILED", error)
@@ -129,7 +134,7 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                     "hasIdentityBackground=${owner.key != null && (boundIdentity.relationship != ReplyRelationship.UNSPECIFIED || background.text.isNotBlank())} " +
                     "hasVoiceStyle=$hasVoiceStyle")
                 openResolved(null, live.copy(background = background, momentsMode = true), owner, boundIdentity,
-                    preferredLimit, background, externalContext = true, momentsOnly = true)
+                    preferredLimit, ReplyFocusRange.DEFAULT, background, externalContext = true, momentsOnly = true)
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 MoodLog.e("MOMENTS_REPLY_OPEN_FAILED", error)
@@ -140,10 +145,11 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
     }
 
     private fun openResolved(focusMessageId: Long?, live: ReplyContext, owner: ReplyIdentityOwner,
-        identity: ReplyIdentitySetting, preferredLimit: Int, contactBackground: ContactBackground,
+        identity: ReplyIdentitySetting, preferredLimit: Int, preferredFocusRange: ReplyFocusRange,
+        contactBackground: ContactBackground,
         externalContext: Boolean = false, momentsOnly: Boolean = false): Boolean {
         val next = ReplyDrawerController(activity, scope, live, owner, identity, preferredLimit, contactBackground,
-            focusMessageId, externalContext, momentsOnly, { drawer }, ::editor, ::openSettings, ::configure, ::showEvidence,
+            focusMessageId, preferredFocusRange, externalContext, momentsOnly, { drawer }, ::editor, ::openSettings, ::configure, ::showEvidence,
             { reportScope, owns, visible, navigate -> ReplyDrawerReportNavigation(activity, owner, reportScope, owns, visible, navigate) },
             ::clearDraftWatcher, { removeDraftWatcher = it }, ::hide) { closed -> if (drawer === closed) drawer = null }
         drawer = next
@@ -165,7 +171,11 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
             (context.historyFailure?.let { "\n$it" } ?: "")
     }
     private fun showEvidence(context: ReplyContext) {
-        val source = if (context.source == ReplyContextSource.LOCAL_HISTORY) "本机聊天历史 · 选择最近 ${context.requestedMessages} 条，实际 ${context.messages.size} 条文字或语音"
+        val source = if (context.source == ReplyContextSource.LOCAL_HISTORY) {
+            val focus = context.focusWindow
+            if (focus == null) "本机聊天历史 · 选择最近 ${context.requestedMessages} 条，实际 ${context.messages.size} 条文字或语音"
+            else "本机聊天历史 · 选中消息前 ${focus.beforeCount} 条、后 ${focus.afterCount} 条，实际 ${context.messages.size} 条文字或语音"
+        }
             else "仅页面已加载片段 · 跳过 ${context.omittedMedia} 条其他媒体"
         val info = "$source\n${contextSummary(context)}\n\n" +
             context.messages.joinToString("\n\n") { "${it.speaker} · ${ReplyProtocol.formatTime(it.time)}${if (it.voice != null) " · 语音转写" else ""}\n${it.text}" }

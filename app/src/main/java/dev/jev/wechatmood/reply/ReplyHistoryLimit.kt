@@ -7,10 +7,10 @@ object ReplyHistoryLimit {
     fun parse(input: String?): Int? = input?.let { parseMessageCount(it, ReplyContext.MAX_MESSAGES) }
 }
 
-internal fun parseMessageCount(input: String, maximum: Int): Int {
+internal fun parseMessageCount(input: String, maximum: Int, minimum: Int = 1): Int {
     val text = input.trim()
     val value = text.toIntOrNull()
-    require(value != null && text.all { it in '0'..'9' } && value in 1..maximum) { "请输入 1–${maximum} 之间的整数" }
+    require(value != null && text.all { it in '0'..'9' } && value in minimum..maximum) { "请输入 ${minimum}–${maximum} 之间的整数" }
     return value
 }
 
@@ -26,6 +26,20 @@ class ReplyLimitPreferences(private val caller: Int, private val read: (String) 
         require(ReplyHistoryLimit.valid(value))
         write(key(account), value)
     }
+    fun loadFocusRange(account: String): ReplyFocusRange {
+        val before = read(focusKey(account, "before")) ?: ReplyFocusRange.DEFAULT.beforeCount
+        val after = read(focusKey(account, "after")) ?: ReplyFocusRange.DEFAULT.afterCount
+        return ReplyFocusRange(before, after).takeIf(ReplyFocusRange::valid) ?: ReplyFocusRange.DEFAULT
+    }
+    fun saveFocusRange(account: String, range: ReplyFocusRange) {
+        require(range.valid())
+        write(focusKey(account, "before"), range.beforeCount)
+        write(focusKey(account, "after"), range.afterCount)
+    }
+    internal fun focusKeys(account: String): Pair<String, String> =
+        focusKey(account, "before") to focusKey(account, "after")
+
+    private fun focusKey(account: String, side: String) = "${key(account)}_focus_$side"
 }
 
 /** FIFO writes outlive the drawer. A later reopen waits behind all earlier selections. */

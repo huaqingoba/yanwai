@@ -13,6 +13,7 @@ import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.Diagnostics
 import dev.jev.wechatmood.core.KnowledgeModeProvider
 import dev.jev.wechatmood.reply.ReplyImage
+import dev.jev.wechatmood.reply.ReplyHistoryAnchor
 import dev.jev.wechatmood.report.ReportRangeDialog
 import dev.jev.wechatmood.report.WrappedEntryDialog
 import kotlinx.coroutines.Dispatchers
@@ -164,8 +165,9 @@ class HostUi(private val activity: Activity) {
     }
 
     private fun openSettings() = HostSettingsEntry.open(activity)
-    fun suggestReply(focusMessageId: Long, captureImage: (suspend () -> ReplyImage)? = null) =
-        replyUi.open(focusMessageId, captureImage)
+    fun suggestReply(focusMessageId: Long, focusAnchor: ReplyHistoryAnchor,
+        captureImage: (suspend () -> ReplyImage)? = null) =
+        replyUi.open(focusMessageId, captureImage, focusAnchor)
     fun suggestMomentsReply(context: dev.jev.wechatmood.reply.ReplyContext,
         identity: dev.jev.wechatmood.reply.ReplyIdentitySetting, historyLimit: Int) =
         replyUi.openMoments(context, identity, historyLimit)

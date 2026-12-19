@@ -57,6 +57,7 @@ import dev.jev.wechatmood.usage.ReplyUsageEstimator
 internal class ReplyDrawerController(private val activity: Activity, private val scope: CoroutineScope,
     private val live: ReplyContext, private val owner: ReplyIdentityOwner, identity: ReplyIdentitySetting,
     preferredLimit: Int, contactBackground: ContactBackground, focusMessageId: Long?,
+    preferredFocusRange: ReplyFocusRange,
     val externalContext: Boolean,
     val momentsOnly: Boolean = false,
     private val current: () -> ReplyDrawerController?, private val editor: () -> EditText?,
@@ -88,17 +89,23 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     var rolesRevision = ModulePrefs.analysisSettings()?.rolesRevision
         private set
     private val remembered = if (momentsOnly) null else history.recall(selectedTalker, focusMessageId, owner.historyScope)
+        ?.takeIf { it.focusMessageId == focusMessageId &&
+            (focusMessageId == null || it.context.focusAnchor == live.focusAnchor) }
     private val group = selectedTalker.endsWith("@chatroom")
     private val composition = ReplyComposition(remembered, if (group) ReplyIdentitySetting(
         remembered?.relationship ?: ReplyRelationship.UNSPECIFIED, remembered?.customRelationship.orEmpty()) else identity,
-        preferredLimit, contactBackground)
+        preferredLimit, contactBackground, preferredFocusRange)
     private var selectedIdentity = identity
     private val targetImage = live.targetImage ?: remembered?.context?.targetImage
-    private val reference = ReplyHistorySelection(selectedTalker, remembered?.context?.takeIf { it.requestedMessages == preferredLimit }
+    private val focusId = focusMessageId
+    private val focusWindow get() = focusId?.let { ReplyFocusWindow(it, composition.focusRange) }
+    private val expectedMessages = focusWindow?.requestedMessages ?: preferredLimit
+    private val reference = ReplyHistorySelection(selectedTalker, remembered?.context?.takeIf {
+        it.requestedMessages == expectedMessages && it.focusWindow == focusWindow
+    }
         ?.copy(targetImage = targetImage))
     // Reopening saved content must not depend on scrolling to the latest message or text input mode.
     private val captured = remembered?.context ?: live
-    private val focusId = remembered?.focusMessageId ?: focusMessageId
     private val style = AppDialog(activity)
     private var pageBack: () -> Boolean = { false }
     private val window = object : Dialog(activity, style.platformTheme) {
@@ -531,7 +538,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             applyingRole -> "正在应用角色…"
             generating && findingTopics -> "正在准备 5 个新话题…"
             generating -> "正在根据 ${ready?.messages?.size ?: 0} 条消息生成回复…"
-            reading -> "正在读取最近 ${composition.historyLimit} 条消息…"
+            reading -> if (focusWindow == null) "正在读取最近 ${composition.historyLimit} 条消息…"
+                else "正在读取选中消息前 ${focusWindow!!.beforeCount} 条、后 ${focusWindow!!.afterCount} 条…"
             else -> null
         })
         generateButton.isEnabled = !generating && !reading && composition.hasValidRelationship && !hasUnsavedIdentityBackground()
@@ -595,8 +603,16 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         rolePicker.contentDescription = "选择对方身份，当前${composition.relationship.displayLabel(composition.customRelationship)}"
         historyPicker.isEnabled = !generating
         historyPicker.visibility = if (momentsOnly) View.GONE else View.VISIBLE
+        if (focusId != null) historyPicker.visibility = View.GONE
         historyPicker.text = pickerLabel(historyLabel())
         historyPicker.contentDescription = "选择参考聊天消息条数，当前最近 ${composition.historyLimit} 条"
+        focusHistorySection.visibility = if (!momentsOnly && focusId != null) View.VISIBLE else View.GONE
+        focusBeforePicker.isEnabled = !generating
+        focusAfterPicker.isEnabled = !generating
+        focusBeforePicker.text = pickerLabel(focusBeforeLabel())
+        focusAfterPicker.text = pickerLabel(focusAfterLabel())
+        focusBeforePicker.contentDescription = "选择长按消息前面的上下文条数，当前向上 ${composition.focusRange.beforeCount} 条"
+        focusAfterPicker.contentDescription = "选择长按消息后面的上下文条数，当前向下 ${composition.focusRange.afterCount} 条"
         copy.isEnabled = !generating && !reading && composition.canUse
         clearResults.isEnabled = !applyingRole && !identitySaving
         copy.text = "复制这条"
@@ -899,19 +915,24 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         historyJob?.cancel()
         NativeVoiceBridge.retryFailures()
         composition.historyLimit = limit
-        val ticket = reference.begin(limit)
+        val selectedWindow = focusWindow
+        val requested = selectedWindow?.requestedMessages ?: limit
+        val ticket = reference.begin(requested, selectedWindow)
         snapshot = null; stale.visibility = View.GONE
         failed = false
         state.text = ""; state.setTextColor(theme.muted)
         renderParts(); controls(false)
-        val loaded = runCatching { MessageSniffer.replyContext(requireBottom = false, targetImage = targetImage) }.getOrElse {
+        val loaded = runCatching {
+            MessageSniffer.replyContext(requireBottom = false, targetImage = targetImage)
+                .copy(focusAnchor = live.focusAnchor)
+        }.getOrElse {
             reference.fail(ticket); state.text = it.message ?: "读取聊天失败，请重试"; controls(false); return
         }
         if (loaded.talker != selectedTalker) { reference.cancel(); window.dismiss(); return }
         historyJob = drawerScope.launch {
             try {
                 if (!verifyAccount()) { window.dismiss(); return@launch }
-                val pending = ReplyDatabaseHistory.load(loaded, limit)
+                val pending = ReplyDatabaseHistory.load(loaded, limit, selectedWindow)
                 val voiceCount = pending.messages.count { it.voice != null }
                 var voiceIndex = 0
                 val current = VoicePreparation.reply(pending) { source ->
@@ -920,10 +941,15 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     NativeVoiceBridge.transcribe(source) {
                         ownsDrawer() && ModulePrefs.canGenerateReply && reference.isCurrent(ticket)
                     }
-                }
+                }.enforceFocusCharacterBudget()
                 ensureActive()
                 if (!ownsDrawer() || !ModulePrefs.canGenerateReply) return@launch
                 if (!verifyAccount()) { window.dismiss(); return@launch }
+                if (selectedWindow != null && current.historyFailure != null) {
+                    reference.fail(ticket)
+                    state.text = current.historyFailure
+                    return@launch
+                }
                 if (current.targetImage == null && current.messages.all { it.voiceState == VoiceState.FAILED }) {
                     reference.fail(ticket)
                     state.text = "尚无可用正文，语音可能未能转写，请在条数菜单中重试"
@@ -932,6 +958,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 if (!reference.complete(ticket, current, ownerTalker())) return@launch
                 snapshot = current
                 state.text = when {
+                    current.focusWindow != null && current.trimmed ->
+                        "上下文超出字符额度，已优先保留选中消息及周围最近的内容。"
+                    current.focusWindow != null && current.messages.size <
+                        current.focusWindow.requestedMessages -
+                            (if (current.targetImage?.messageId == current.focusWindow.focusMessageId) 1 else 0) ->
+                        "会话边界处消息不足，实际读取到周围 ${current.messages.size} 条可用文字或语音。"
                     current.targetImage != null -> "已附上所选消息的图片" +
                         if (current.messages.isEmpty()) "。" else "，参考上下文含 ${current.messages.size} 条文字或语音。"
                     current.messages.any { it.voiceState == VoiceState.FAILED } ->
@@ -964,6 +996,50 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
         }
         prepareHistory(limit)
+    }
+    private fun ReplyDrawerView.selectFocusRange(range: ReplyFocusRange) {
+        if (busy || focusId == null || !range.valid() || !ownsDrawer()) return
+        composition.focusRange = range
+        historyJob?.cancel()
+        reference.cancel(); snapshot = null; stale.visibility = View.GONE
+        failed = false; state.text = ""; renderParts(); controls(false)
+        val revision = ++limitSaveRevision
+        if (owner.account == null) toast("账号尚未确认，本次上下文范围不会保存")
+        else ReplyLimitBridge.saveFocusRange(activity, owner, range, ::ownerAccountNow) { saved ->
+            activity.runOnUiThread {
+                if (ownsDrawer() && revision == limitSaveRevision && !saved)
+                    toast("上下文范围保存失败，请重新选择后重试")
+            }
+        }
+        prepareHistory(composition.historyLimit)
+    }
+    private fun ReplyDrawerView.showFocusRangeMenu(button: TextView, before: Boolean) {
+        if (focusId == null || busy || !ownsDrawer()) return
+        val currentRange = composition.focusRange
+        val current = if (before) currentRange.beforeCount else currentRange.afterCount
+        val other = if (before) currentRange.afterCount else currentRange.beforeCount
+        val maximum = (ReplyContext.MAX_MESSAGES - 1 - other).coerceAtLeast(0)
+        val sideLabel = if (before) "向上" else "向下"
+        PopupMenu(activity, button).apply {
+            ReplyFocusRange.OPTIONS.filter { it <= maximum }.forEach { count ->
+                menu.add(0, count, count, "$sideLabel $count 条").isChecked = count == current
+            }
+            menu.add(0, -1, 101, "自定义…").isChecked = current !in ReplyFocusRange.OPTIONS
+            menu.setGroupCheckable(0, true, true)
+            setOnMenuItemClickListener { item ->
+                if (!ownsDrawer() || busy) return@setOnMenuItemClickListener true
+                val choose: (Int) -> Unit = { count ->
+                    val selected = if (before) currentRange.copy(beforeCount = count) else currentRange.copy(afterCount = count)
+                    if (selected.valid()) selectFocusRange(selected)
+                }
+                if (item.itemId == -1) {
+                    limitDialog?.dismiss()
+                    limitDialog = messageCountDialog(activity, "自定义${sideLabel}上下文条数", maximum, current,
+                        minimum = 0) { if (ownsDrawer()) choose(it) }
+                } else choose(item.itemId)
+                true
+            }
+        }.show()
     }
     private fun ReplyDrawerView.generate(direction: String = "", findTopics: Boolean = false) {
         if (effortControl.saving) { toast("思考强度正在保存，请稍候"); return }
@@ -1369,6 +1445,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     }
                 }.show()
             }
+            focusBeforePicker.setOnClickListener { showFocusRangeMenu(focusBeforePicker, before = true) }
+            focusAfterPicker.setOnClickListener { showFocusRangeMenu(focusAfterPicker, before = false) }
             generateButton.setOnClickListener {
                 generate(instruction.text.toString().ifBlank { if (composition.canUse) "换一种自然表达，不要重复上一组建议" else "" })
             }

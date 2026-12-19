@@ -27,16 +27,24 @@ fun interface ReplyHistoryQuery {
 object ReplyHistoryReader {
     private const val FIELDS = "msgId, type, isSend, content, talker, createTime, imgPath, msgSvrId"
     private const val ANCHOR_SQL = "SELECT $FIELDS FROM message WHERE talker = ? AND msgId = ? LIMIT 1"
-    private fun historySql(limit: Int) = "SELECT $FIELDS FROM message WHERE talker = ? AND (type = 1 OR type = 34) " +
-        "AND isSend IN (0, 1) AND (type = 34 OR (content IS NOT NULL AND length(trim(content)) > 0)) " +
+    private const val ELIGIBLE = "(type = 1 OR type = 34) AND isSend IN (0, 1) " +
+        "AND (type = 34 OR (content IS NOT NULL AND length(trim(content)) > 0))"
+    private fun historySql(limit: Int) = "SELECT $FIELDS FROM message WHERE talker = ? AND $ELIGIBLE " +
         "ORDER BY createTime DESC, msgId DESC LIMIT ${limit + 1}"
+    private fun beforeSql(limit: Int) = "SELECT $FIELDS FROM message WHERE talker = ? AND $ELIGIBLE " +
+        "AND (createTime < ? OR (createTime = ? AND msgId < ?)) " +
+        "ORDER BY createTime DESC, msgId DESC LIMIT $limit"
+    private fun afterSql(limit: Int) = "SELECT $FIELDS FROM message WHERE talker = ? AND $ELIGIBLE " +
+        "AND (createTime > ? OR (createTime = ? AND msgId > ?)) " +
+        "ORDER BY createTime ASC, msgId ASC LIMIT $limit"
 
     fun read(loaded: ReplyContext, sources: List<ReplyHistoryQuery>, limit: Int = ReplyContext.MAX_MESSAGES,
-        checkActive: () -> Unit = {}): ReplyContext {
+        focusWindow: ReplyFocusWindow? = null, checkActive: () -> Unit = {}): ReplyContext {
         require(limit in 1..ReplyContext.MAX_MESSAGES)
         fun fallback(reason: String) = loaded.copy(messages = loaded.messages.takeLast(limit),
             trimmed = loaded.trimmed || loaded.messages.size > limit, requestedMessages = limit,
             source = ReplyContextSource.LOADED_PAGE, historyFailure = reason)
+        if (focusWindow != null) return readFocused(loaded, sources, focusWindow, checkActive)
         val anchor = loaded.historyAnchor
         val textAnchor = loaded.messages.lastOrNull { it.id > 0 && it.time > 0 }
         val anchorId = anchor?.id ?: textAnchor?.id ?: return fallback("无法核对历史记录，仅参考页面消息")
@@ -66,4 +74,60 @@ object ReplyHistoryReader {
         }
         return fallback(failure ?: "历史读取失败或未匹配当前聊天，仅参考页面消息")
     }
+
+    private fun readFocused(loaded: ReplyContext, sources: List<ReplyHistoryQuery>, window: ReplyFocusWindow,
+        checkActive: () -> Unit): ReplyContext {
+        fun failure(reason: String) = loaded.copy(messages = emptyList(), trimmed = false,
+            requestedMessages = window.requestedMessages, source = ReplyContextSource.LOADED_PAGE,
+            historyFailure = reason, focusWindow = window)
+        if (!window.valid()) return failure("上下文范围无效，请重新选择")
+        val focusAnchor = loaded.focusAnchor?.takeIf { it.id == window.focusMessageId }
+            ?: return failure("无法核对长按选中的消息，请重新长按后重试")
+        val anchor = loaded.historyAnchor
+        val textAnchor = loaded.messages.lastOrNull { it.id > 0 && it.time > 0 }
+        val anchorId = anchor?.id ?: textAnchor?.id ?: return failure("无法核对当前聊天，仅参考页面消息")
+        if (sources.isEmpty()) return failure("历史读取尚未就绪，无法加载选中消息周围的上下文")
+        var denied = false
+        for (source in sources) {
+            checkActive()
+            try {
+                val liveRows = source.query(ANCHOR_SQL, arrayOf(loaded.talker, anchorId.toString()))
+                if (liveRows.size != 1 || liveRows.single().talker != loaded.talker) continue
+                val liveMatches = anchor?.matches(liveRows.single())
+                    ?: (ReplyContext.collect(loaded.talker, liveRows).messages.singleOrNull() == textAnchor)
+                if (!liveMatches) continue
+
+                checkActive()
+                val focusRows = source.query(ANCHOR_SQL, arrayOf(loaded.talker, window.focusMessageId.toString()))
+                if (focusRows.size != 1 || focusRows.single().talker != loaded.talker || !focusAnchor.matches(focusRows.single())) continue
+                val focus = focusRows.single()
+                if (focus.type !in setOf(1, 34) && loaded.targetImage?.messageId != window.focusMessageId)
+                    return failure("长按选中的消息没有可读取的文字或图片证据")
+
+                checkActive()
+                val before = if (window.beforeCount == 0) emptyList() else source.query(beforeSql(window.beforeCount),
+                    arrayOf(loaded.talker, focus.createdAt.toString(), focus.createdAt.toString(), focus.messageId.toString()))
+                checkActive()
+                val after = if (window.afterCount == 0) emptyList() else source.query(afterSql(window.afterCount),
+                    arrayOf(loaded.talker, focus.createdAt.toString(), focus.createdAt.toString(), focus.messageId.toString()))
+                checkActive()
+                val sides = before + after
+                if (sides.any { it.talker != loaded.talker || it.type !in setOf(1, 34) || it.isSend !in 0..1 ||
+                        (it.type == 1 && it.content.isBlank()) }) continue
+                val orderedBefore = before.sortedWith(compareBy({ it.createdAt }, { it.messageId }))
+                val orderedAfter = after.sortedWith(compareBy({ it.createdAt }, { it.messageId }))
+                if (orderedBefore.any { comparePosition(it, focus) >= 0 } || orderedAfter.any { comparePosition(it, focus) <= 0 }) continue
+                val result = ReplyContext.collectFocused(loaded.talker, orderedBefore, focus, orderedAfter, window, loaded)
+                if (result.historyFailure != null) return result
+                return result.copy(source = ReplyContextSource.LOCAL_HISTORY, latestLoadedId = loaded.latestLoadedId,
+                    historyAnchor = loaded.historyAnchor, focusAnchor = focusAnchor, focusWindow = window,
+                    targetImage = loaded.targetImage, historyFailure = null)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { if (ChatHistoryUnavailable.denied(e)) denied = true }
+        }
+        return failure(if (denied) ChatHistoryUnavailable.PERMISSION else "历史读取失败或未匹配当前聊天，不能确认选中消息")
+    }
+
+    private fun comparePosition(left: MessageMetadata, right: MessageMetadata): Int =
+        compareValuesBy(left, right, { it.createdAt }, { it.messageId })
 }

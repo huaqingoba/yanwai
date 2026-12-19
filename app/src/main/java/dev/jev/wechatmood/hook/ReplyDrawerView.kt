@@ -311,6 +311,22 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     fun historyLabel() = "最近 ${composition.historyLimit} 条"
     val historyPicker = action(historyLabel(), chevron = true)
+    fun focusBeforeLabel() = "向上 ${composition.focusRange.beforeCount} 条"
+    fun focusAfterLabel() = "向下 ${composition.focusRange.afterCount} 条"
+    val focusBeforePicker = action(focusBeforeLabel(), chevron = true)
+    val focusAfterPicker = action(focusAfterLabel(), chevron = true)
+    val focusHistoryRow = LinearLayout(activity).apply {
+        isBaselineAligned = false
+        addView(buttonRow(focusBeforePicker, focusAfterPicker, height = 48, padding = 4),
+            LinearLayout.LayoutParams(-1, -2))
+    }
+    val focusHistorySection = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        visibility = View.GONE
+        addView(theme.label("长按消息上下文 · 目标消息另计且必含", 11.5f, theme.muted),
+            LinearLayout.LayoutParams(-1, -2))
+        addView(focusHistoryRow, LinearLayout.LayoutParams(-1, -2))
+    }
     val conversationSearch = action("搜索对话 · 找原文")
     val groupRolesEntry = action("群聊分工图 · 本地统计", quiet = true)
     val memoryTimeline = action("共同回忆时间线")
@@ -336,8 +352,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         init { orientation = VERTICAL }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val widthDp = View.MeasureSpec.getSize(widthMeasureSpec) / resources.displayMetrics.density
-            val next = if (momentsOnly) listOf(listOf(ReplyDrawerSizing.Selector.IDENTITY, ReplyDrawerSizing.Selector.EFFORT))
-                else ReplyDrawerSizing.selectorRows(widthDp, resources.configuration.fontScale)
+            val next = ReplyDrawerSizing.selectorRows(widthDp, resources.configuration.fontScale)
             if (rows != next) {
                 selectors.forEach { (it.parent as? ViewGroup)?.removeView(it) }
                 removeAllViews()
@@ -354,7 +369,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
     }
-    init { results.addView(selectorGrid, spacedRow()) }
+    init {
+        results.addView(selectorGrid, spacedRow())
+        results.addView(focusHistorySection, spacedRow())
+    }
     init { conversationSearch.tag = "reply_conversation_search" }
     init { groupRolesEntry.tag = "reply_group_roles" }
     init { memoryTimeline.tag = "reply_memory_timeline" }

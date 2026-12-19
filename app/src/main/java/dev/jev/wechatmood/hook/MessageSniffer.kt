@@ -376,8 +376,9 @@ object MessageSniffer {
         val (row, bound) = rowForView(view) ?: return false
         val target = bound.metadata ?: return false
         if (target != expected || !target.isReplyTarget()) return false
-        val key = target.imageKey ?: return ui?.suggestReply(target.messageId) == true
-        return ui?.suggestReply(target.messageId) {
+        val focusAnchor = ReplyHistoryAnchor.from(target)
+        val key = target.imageKey ?: return ui?.suggestReply(target.messageId, focusAnchor) == true
+        return ui?.suggestReply(target.messageId, focusAnchor) {
             val bubble = BubbleDecorator.mediaBubble(row, key, view) ?: error("尚未找到这条消息的图片气泡")
             ReplyImage(target.messageId, target.speaker(), target.createdAt, MediaImage.capture(bubble))
         } == true

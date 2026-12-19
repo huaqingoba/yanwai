@@ -53,16 +53,29 @@ class SettingsProvider : ContentProvider() {
                 ReportHistoryBridge.DELETE, ReportHistoryBridge.EXPORT, ReportHistoryBridge.OPEN,
                 ReportHistoryBridge.SKIN_GET, ReportHistoryBridge.SKIN_PUT, ReportHistoryBridge.TEMPERATURES ->
                     ReportHistoryBridge.dispatch(ctx, requireNotNull(arg), method, requireNotNull(extras))
-                "reply_limit_get", "reply_limit_put" -> {
+                "reply_limit_get", "reply_limit_put", "reply_focus_range_get", "reply_focus_range_put" -> {
                     val prefs = ctx.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
                     val store = dev.jev.wechatmood.reply.ReplyLimitPreferences(caller,
                         { key -> runCatching { if (prefs.contains(key)) prefs.getInt(key, 100) else null }.getOrNull() },
                         { key, value -> check(prefs.edit().putInt(key, value).commit()) })
                     val account = requireNotNull(arg)
-                    if (method == "reply_limit_get") Bundle().apply { putInt("limit", store.load(account)) }
-                    else {
-                        store.save(account, requireNotNull(extras).getInt("limit", 0))
-                        Bundle().apply { putBoolean("saved", true) }
+                    when (method) {
+                        "reply_limit_get" -> Bundle().apply { putInt("limit", store.load(account)) }
+                        "reply_limit_put" -> {
+                            store.save(account, requireNotNull(extras).getInt("limit", 0))
+                            Bundle().apply { putBoolean("saved", true) }
+                        }
+                        "reply_focus_range_get" -> store.loadFocusRange(account).let { range -> Bundle().apply {
+                            putInt("before", range.beforeCount); putInt("after", range.afterCount)
+                        } }
+                        else -> {
+                            val extras = requireNotNull(extras)
+                            val range = dev.jev.wechatmood.reply.ReplyFocusRange(extras.getInt("before", -1), extras.getInt("after", -1))
+                            require(range.valid())
+                            val (beforeKey, afterKey) = store.focusKeys(account)
+                            check(prefs.edit().putInt(beforeKey, range.beforeCount).putInt(afterKey, range.afterCount).commit())
+                            Bundle().apply { putBoolean("saved", true) }
+                        }
                     }
                 }
                 "reply_role_list", "reply_role_apply", "reply_role_put", "reply_identity_get", "reply_identity_put", "contact_background_get", "contact_background_put" -> {

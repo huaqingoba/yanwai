@@ -57,4 +57,16 @@ class ReplyHistorySelectionTest {
         val retry = selection.begin(30)
         assertTrue(selection.complete(retry, context(30), "alice"))
     }
+
+    @Test fun `focus selection tickets reject stale ranges and targets`() {
+        val selection = ReplyHistorySelection("alice")
+        val range = ReplyFocusRange(1, 1)
+        val target = ReplyFocusWindow(9, range)
+        val ticket = selection.begin(range.requestedMessages, target)
+        val wrongTarget = context(range.requestedMessages).copy(focusWindow = ReplyFocusWindow(8, range))
+        assertFalse(selection.complete(ticket, wrongTarget, "alice"))
+        val focused = context(range.requestedMessages).copy(focusWindow = target)
+        assertTrue(selection.complete(ticket, focused, "alice"))
+        assertEquals(target, selection.context!!.focusWindow)
+    }
 }

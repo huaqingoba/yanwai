@@ -337,13 +337,17 @@ object ReplyDatabaseHistory {
         return TidyHistoryReader.Result(visible.sortedByDescending { it.sent.id }.take(limit), false, failure = failure)
     }
 
-    suspend fun load(loaded: ReplyContext, limit: Int = ReplyContext.MAX_MESSAGES): ReplyContext = withContext(Dispatchers.IO) {
+    suspend fun load(loaded: ReplyContext, limit: Int = ReplyContext.MAX_MESSAGES,
+        focusWindow: dev.jev.wechatmood.reply.ReplyFocusWindow? = null): ReplyContext = withContext(Dispatchers.IO) {
         require(limit in 1..ReplyContext.MAX_MESSAGES)
+        require(focusWindow == null || focusWindow.valid())
         val active = coroutineContext
         val databases = synchronized(this@ReplyDatabaseHistory) { handles.mapNotNull { it.get() } }
-        val sources = databases.map { db -> source(db, limit + 1) { active.ensureActive() } }
-        ReplyHistoryReader.read(loaded, sources, limit) { active.ensureActive() }.also {
-            MoodLog.i("REPLY_HISTORY_RESULT requested=$limit handles=${databases.size} source=${it.source} count=${it.messages.size} trimmed=${it.trimmed}")
+        val sourceLimit = focusWindow?.requestedMessages?.plus(1) ?: limit + 1
+        val sources = databases.map { db -> source(db, sourceLimit) { active.ensureActive() } }
+        ReplyHistoryReader.read(loaded, sources, limit, focusWindow) { active.ensureActive() }.also {
+            MoodLog.i("REPLY_HISTORY_RESULT requested=${focusWindow?.requestedMessages ?: limit} focus=${focusWindow?.focusMessageId ?: 0} " +
+                "handles=${databases.size} source=${it.source} count=${it.messages.size} trimmed=${it.trimmed}")
         }
     }
 }
