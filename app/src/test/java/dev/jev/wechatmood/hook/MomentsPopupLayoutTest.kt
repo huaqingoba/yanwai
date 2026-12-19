@@ -173,6 +173,51 @@ class MomentsPopupLayoutTest {
         assertFalse(MomentsPopupLayout.containsBar(287, 150, 288, visibleRectNonEmpty = true))
     }
 
+    @Test fun detailNativeSlotKeepsBothRowsInsideEveryAncestorTouchBound() {
+        // p23-detail-open-tree.txt: afc is (212,372)-(1399,1576), its parent
+        // AdLinearLayout is (41,317)-(1399,1624). The two rows occupy the
+        // original menu's bottom-aligned 604x274 header slot at screen y=1302..1576.
+        val wrapper = MomentsPopupLayout.TouchBounds(639, 1302, 1243, 1576)
+        val menu = MomentsPopupLayout.TouchBounds(639, 1302, 1243, 1439)
+        val extension = MomentsPopupLayout.TouchBounds(639, 1439, 1243, 1576)
+        val relativeLayout = MomentsPopupLayout.TouchBounds(212, 372, 1399, 1576)
+        val adLinearLayout = MomentsPopupLayout.TouchBounds(41, 317, 1399, 1624)
+
+        assertTrue(MomentsPopupLayout.ancestorsCover(wrapper, listOf(relativeLayout, adLinearLayout)))
+        assertTrue(MomentsPopupLayout.ancestorsCover(menu, listOf(wrapper, relativeLayout, adLinearLayout)))
+        assertTrue(MomentsPopupLayout.ancestorsCover(extension, listOf(wrapper, relativeLayout, adLinearLayout)))
+
+        // The previous translation could draw below the RelativeLayout's bottom but could not
+        // make that region hit-testable by the parent ViewGroup.
+        val translatedPastHeader = MomentsPopupLayout.TouchBounds(639, 1576, 1243, 1850)
+        assertFalse(MomentsPopupLayout.ancestorsCover(translatedPastHeader,
+            listOf(relativeLayout, adLinearLayout)))
+    }
+
+    @Test fun detailWrapperPreservesNativeRelativeSlotAndNeverTranslatesTheHitTarget() {
+        val menu = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val overlay = menu.substringAfter("private fun attachDetailOverlay(menu: LinearLayout)")
+            .substringBefore("private fun dpForMenu")
+        val params = menu.substringAfter("private fun copyLayoutParams(")
+            .substringBefore("private fun removeDetailOverlay")
+        val position = menu.substringAfter("private fun positionDetailPopup(): Boolean")
+            .substringBefore("private fun detailTouchDiagnostic")
+        assertTrue(params.contains("android.widget.RelativeLayout.LayoutParams(relative)"))
+        assertTrue(overlay.contains("id = originalMenuId"))
+        assertTrue(overlay.contains("parent.addView(wrapper, index, overlayParams)"))
+        assertTrue(params.contains("drops RelativeLayout rules"))
+        assertTrue(position.contains("layout=NATIVE_SLOT"))
+        assertTrue(position.contains("popupDecor.left"))
+        assertTrue(position.contains("popupDecor.translationX != 0f"))
+        assertTrue(position.contains("popupDecor.translationY != 0f"))
+        assertFalse(position.contains("translationTo"))
+        assertFalse(position.contains("popupDecor.translationX +="))
+        assertFalse(position.contains("popupDecor.translationY +="))
+        assertTrue(menu.contains("MOMENTS_DETAIL_TOUCH_REACHABILITY"))
+        assertTrue(menu.contains("MomentsPopupLayout.ancestorsCover(wrapperBounds, ancestorBounds)"))
+        assertTrue(menu.contains("getGlobalVisibleRect(visible)"))
+    }
+
     @Test fun `native and extension action hit regions stay inside the visible 274px popup`() {
         val width = 658
         val nativeHeight = 137
@@ -418,12 +463,6 @@ class MomentsPopupLayoutTest {
         assertEquals(0f, MomentsDetailPopupEntrance.PIVOT_Y)
         assertEquals("AccelerateDecelerateInterpolator", MomentsDetailPopupEntrance.INTERPOLATOR)
 
-        val offset = MomentsPopupLayout.translationTo(212, 372, 639, 1609)
-        assertEquals(427, offset.x)
-        assertEquals(1237, offset.y)
-        assertEquals(639, 212 + offset.x)
-        assertEquals(1609, 372 + offset.y)
-
         val menu = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
         val overlay = menu.substringAfter("private fun attachDetailOverlay(menu: LinearLayout)")
             .substringBefore("private fun dpForMenu")
@@ -432,7 +471,7 @@ class MomentsPopupLayoutTest {
         val firstDraw = menu.substringAfter("private fun installDetailFirstDrawPositioning()")
             .substringBefore("private fun removeDetailFirstDrawPositioning()")
         val position = menu.substringAfter("private fun positionDetailPopup(): Boolean")
-            .substringBefore("private fun nativeDividerCenter")
+            .substringBefore("private fun detailTouchDiagnostic")
         assertTrue(overlay.contains("nativeAnimationCaptured=${'$'}{nativeOpeningAnimation != null}"))
         assertTrue(overlay.indexOf("val nativeOpeningAnimation = menu.animation") <
             overlay.indexOf("menu.clearAnimation()"))
@@ -446,9 +485,12 @@ class MomentsPopupLayoutTest {
             firstDraw.indexOf("detailInitiallyPositioned = true"))
         assertTrue(firstDraw.indexOf("detailInitiallyPositioned = true") < firstDraw.lastIndexOf("return true"))
         assertTrue(firstDraw.contains("return false"))
-        assertTrue(position.contains("MomentsPopupLayout.translationTo"))
-        assertTrue(position.contains("popupDecor.translationX += wrapperOffset.x"))
-        assertTrue(position.contains("popupDecor.translationY += wrapperOffset.y"))
+        assertTrue(position.contains("layout=NATIVE_SLOT"))
+        assertFalse(position.contains("translationTo"))
+        assertFalse(position.contains("popupDecor.translationX +="))
+        assertFalse(position.contains("popupDecor.translationY +="))
+        assertTrue(position.contains("bar.top != bounds.bottom + gap"))
+        assertTrue(position.contains("!bar.isLaidOut || bar.isLayoutRequested"))
         assertTrue(position.contains("return true"))
 
         val bar = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsGlassBar.kt").readText()

@@ -27,7 +27,13 @@ internal object MomentsPopupLayout {
         val anchorTrusted: Boolean,
     )
 
-    data class ScreenOffset(val x: Int, val y: Int)
+    /** Screen-space layout bounds; drawing outside an ancestor does not extend touch dispatch. */
+    data class TouchBounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        fun contains(other: TouchBounds): Boolean = other.left < other.right && other.top < other.bottom &&
+            left <= other.left && top <= other.top && right >= other.right && bottom >= other.bottom
+
+        override fun toString() = "$left,$top,$right,$bottom"
+    }
 
     enum class Side { BELOW, ABOVE }
 
@@ -47,8 +53,8 @@ internal object MomentsPopupLayout {
         return nativeHeight + gap + extensionHeight
     }
 
-    fun translationTo(currentLeft: Int, currentTop: Int, targetLeft: Int, targetTop: Int) =
-        ScreenOffset(targetLeft - currentLeft, targetTop - currentTop)
+    fun ancestorsCover(bounds: TouchBounds, ancestors: List<TouchBounds>): Boolean =
+        ancestors.isNotEmpty() && ancestors.all { it.contains(bounds) }
 
     /** A detached child is still part of the visible native menu while its overlay host is attached. */
     fun detailMenuIsVisible(nativeMenuVisible: Boolean, menuInOverlay: Boolean, wrapperVisible: Boolean,

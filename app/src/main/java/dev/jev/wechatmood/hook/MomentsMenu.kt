@@ -585,7 +585,13 @@ internal object MomentsMenu {
 
     private fun copyLayoutParams(parent: ViewGroup, params: ViewGroup.LayoutParams): ViewGroup.LayoutParams = when (parent) {
         is FrameLayout -> FrameLayout.LayoutParams(params)
-        is android.widget.RelativeLayout -> android.widget.RelativeLayout.LayoutParams(params)
+        is android.widget.RelativeLayout -> {
+            // The ViewGroup.LayoutParams overload drops RelativeLayout rules. Preserve the
+            // native bottom/start-of-anchor slot so both rows stay inside the header bounds.
+            val relative = params as? android.widget.RelativeLayout.LayoutParams
+                ?: error("RelativeLayout child has no RelativeLayout.LayoutParams")
+            android.widget.RelativeLayout.LayoutParams(relative)
+        }
         is LinearLayout -> LinearLayout.LayoutParams(params)
         is android.widget.AbsoluteLayout -> {
             val absolute = params as? android.widget.AbsoluteLayout.LayoutParams
@@ -2120,6 +2126,7 @@ internal class MomentsActionCard(
     private var dismissed = false
     private var dismissRequested = false
     private var detailPositionPosted = false
+    private var lastDetailLayoutDiagnostic: String? = null
     private var detailDetachCheckPosted = false
     private var identity = ReplyIdentitySetting()
     private var historyLimit = ReplyHistoryLimit.DEFAULT
@@ -2194,7 +2201,7 @@ internal class MomentsActionCard(
                 removeDetailFirstDrawPositioning()
                 val location = IntArray(2).also(popupDecor::getLocationOnScreen)
                 MoodLog.i("MOMENTS_DETAIL_FIRST_DRAW_POSITION kind=DETAIL " +
-                    "screen=${location[0]},${location[1]} positioned=true")
+                    "screen=${location[0]},${location[1]} positioned=true layout=NATIVE_SLOT")
                 return true
             }
         }
@@ -2865,37 +2872,62 @@ internal class MomentsActionCard(
 
     private fun positionDetailPopup(): Boolean {
         if (!detailPopup || dismissed || dismissRequested || popupDecor.parent == null) return false
-        val snapshot = target.popupAnchor ?: return false
         val bar = extensionRow ?: return false
+        // RelativeLayout lays the complete card out in native `t`'s slot. Translating it
+        // outside that slot bypasses drawing clips but cannot bypass ancestor touch bounds.
+        // Keep the first-draw gate until both rows and their host have finished normal layout.
+        if (popupDecor.translationX != 0f || popupDecor.translationY != 0f ||
+            !popupDecor.isLaidOut || popupDecor.isLayoutRequested ||
+            !menuRoot.isLaidOut || menuRoot.isLayoutRequested || !bar.isLaidOut || bar.isLayoutRequested) return false
         val bounds = menuBoundsInPopup()
-        val barHeight = bar.height.takeIf { it > 0 } ?: bar.layoutParams?.height?.takeIf { it > 0 }
-            ?: bar.measuredHeight
-        if (bounds.width() <= 0 || bounds.height() <= 0 || barHeight <= 0) return false
-        val width = menuRoot.width
-        val height = menuRoot.height + dp(MomentsGlassBarLayout.ROW_GAP_DP) + barHeight
-        val placement = MomentsPopupLayout.placePopup(
-            anchorLeft = snapshot.left,
-            anchorTop = snapshot.top,
-            anchorWidth = snapshot.width,
-            anchorHeight = snapshot.height,
-            popupWidth = width,
-            popupHeight = height,
-            visibleLeft = snapshot.visibleLeft,
-            visibleTop = snapshot.visibleTop,
-            visibleRight = snapshot.visibleRight,
-            visibleBottom = snapshot.visibleBottom,
-            horizontalGap = dp(4),
-        )
-        val wrapperLocation = IntArray(2).also(popupDecor::getLocationOnScreen)
-        val wrapperOffset = MomentsPopupLayout.translationTo(wrapperLocation[0], wrapperLocation[1],
-            placement.left, placement.top)
-        popupDecor.translationX += wrapperOffset.x
-        popupDecor.translationY += wrapperOffset.y
-        MoodLog.i("MOMENTS_DETAIL_POSITION kind=DETAIL screen=${placement.left},${placement.top} " +
-            "size=${width}x$height side=${placement.side} fullyVisible=${placement.fullyVisible} " +
-            "anchorTrusted=${snapshot.trusted && placement.anchorTrusted} anchorSource=${snapshot.source} " +
-            "visible=${snapshot.visibleLeft},${snapshot.visibleTop},${snapshot.visibleRight},${snapshot.visibleBottom}")
+        val gap = dp(MomentsGlassBarLayout.ROW_GAP_DP)
+        val height = MomentsPopupLayout.twoRowHeight(bounds.height(), bar.height, gap) ?: return false
+        if (bounds.left != 0 || bounds.top != 0 || popupDecor.width != bounds.width() ||
+            popupDecor.height != height || bar.left != bounds.left || bar.top != bounds.bottom + gap ||
+            bar.width != bounds.width() || bar.bottom != height) return false
+        val location = IntArray(2).also(popupDecor::getLocationOnScreen)
+        val position = "MOMENTS_DETAIL_POSITION kind=DETAIL layout=NATIVE_SLOT screen=${location[0]},${location[1]} " +
+            "size=${popupDecor.width}x${popupDecor.height} " +
+            "boundsInParent=${popupDecor.left},${popupDecor.top},${popupDecor.right},${popupDecor.bottom} " +
+            "translation=${popupDecor.translationX},${popupDecor.translationY}"
+        val touch = detailTouchDiagnostic(bar)
+        val diagnostic = "$position $touch"
+        if (lastDetailLayoutDiagnostic != diagnostic) {
+            lastDetailLayoutDiagnostic = diagnostic
+            MoodLog.i(position)
+            MoodLog.i("MOMENTS_DETAIL_TOUCH_REACHABILITY kind=DETAIL snsId=$postId $touch")
+        }
         return true
+    }
+
+    private fun detailTouchDiagnostic(bar: View): String {
+        fun screenBounds(view: View): MomentsPopupLayout.TouchBounds {
+            val location = IntArray(2).also(view::getLocationOnScreen)
+            return MomentsPopupLayout.TouchBounds(location[0], location[1],
+                location[0] + view.width, location[1] + view.height)
+        }
+        fun visibleBounds(view: View): String {
+            val visible = Rect()
+            val nonEmpty = view.getGlobalVisibleRect(visible) && !visible.isEmpty
+            return "$nonEmpty:${visible.toShortString()}"
+        }
+        val wrapperBounds = screenBounds(popupDecor)
+        val menuBounds = screenBounds(menuRoot)
+        val barBounds = screenBounds(bar)
+        val ancestors = generateSequence(popupDecor.parent as? View) { it.parent as? View }
+            .map { it to screenBounds(it) }.toList()
+        val ancestorBounds = ancestors.map { it.second }
+        val wrapperCovered = MomentsPopupLayout.ancestorsCover(wrapperBounds, ancestorBounds)
+        val menuCovered = MomentsPopupLayout.ancestorsCover(menuBounds, listOf(wrapperBounds) + ancestorBounds)
+        val barCovered = MomentsPopupLayout.ancestorsCover(barBounds, listOf(wrapperBounds) + ancestorBounds)
+        val path = ancestors.joinToString(">") { (view, bounds) ->
+            "${view.javaClass.simpleName}#${Integer.toHexString(view.id)}[$bounds," +
+                "coversCard=${bounds.contains(wrapperBounds)}]"
+        }
+        return "ancestorsCovered=${wrapperCovered && menuCovered && barCovered} " +
+            "wrapper={$wrapperBounds visible=${visibleBounds(popupDecor)} covered=$wrapperCovered} " +
+            "menu={$menuBounds visible=${visibleBounds(menuRoot)} covered=$menuCovered} " +
+            "extension={$barBounds visible=${visibleBounds(bar)} covered=$barCovered} ancestors=[$path]"
     }
 
     private fun nativeDividerCenter(width: Int): Int {
