@@ -113,20 +113,18 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private fun updateHomeViewport(visiblePageHeight: Int, reservedPageHeight: Int) {
         if (body.width <= 0 || body.height <= 0 || reservedPageHeight <= 0) return
         val baseHeight = (body.measuredHeight - homePager.measuredHeight).coerceAtLeast(0)
-        val reservedBodyHeight = baseHeight + reservedPageHeight
-        val visibleBodyHeight = (baseHeight + visiblePageHeight).coerceIn(1, reservedBodyHeight)
-        if (!homeViewportCleanupPending) body.elevation = 0f
-        val nextClipHeight = visibleBodyHeight.coerceAtMost(body.height)
-        val nextTranslationY = (reservedBodyHeight - visibleBodyHeight).coerceAtLeast(0).toFloat()
+        val frame = ReplyHomeViewportFrame.at(baseHeight, visiblePageHeight, reservedPageHeight, body.height)
+        val nextClipHeight = frame.clipHeight
+        val nextTranslationY = frame.translationY
         val outlineChanged = homeViewportClipHeight != nextClipHeight
         homeViewportClipHeight = nextClipHeight
         if (body.translationY != nextTranslationY) body.translationY = nextTranslationY
-        homeViewportTargetHeight = visibleBodyHeight
+        homeViewportTargetHeight = frame.visibleBodyHeight
         homeViewportCleanupPending = true
         if (outlineChanged) body.invalidateOutline()
     }
 
-    private fun finishHomeViewport() {
+    private fun prepareHomeViewportSettlement() {
         if (!homeViewportCleanupPending) return
         if (!body.isAttachedToWindow || !homePager.isShown) {
             clearHomeViewportTransition()
@@ -151,7 +149,6 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         homeViewportClipHeight = null
         body.removeOnLayoutChangeListener(homeViewportLayoutListener)
         if (body.translationY != 0f) body.translationY = 0f
-        body.elevation = dp(12).toFloat()
         if (outlineChanged) body.invalidateOutline()
     }
     private val contentPaddingLeft = body.paddingLeft
@@ -796,7 +793,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     val homePager = ReplyHomePager(activity, ::updateHomePageDots, singlePageMode = momentsOnly).apply {
         onViewportFrame = ::updateHomeViewport
-        onViewportSettled = ::finishHomeViewport
+        onViewportWillSettle = ::prepareHomeViewportSettlement
     }
 
     private fun toolSection(title: String) = LinearLayout(activity).apply {

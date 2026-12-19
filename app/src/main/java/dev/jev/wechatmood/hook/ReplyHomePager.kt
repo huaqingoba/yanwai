@@ -24,6 +24,28 @@ internal object ReplyHomePageTransitionFrame {
         (start + (end - start) * fraction).roundToInt()
 }
 
+/** Body geometry for one frame while the pager keeps the taller page reserved. */
+internal data class ReplyHomeViewportFrame(
+    val visibleBodyHeight: Int,
+    val reservedBodyHeight: Int,
+    val clipHeight: Int,
+    val translationY: Float,
+) {
+    companion object {
+        fun at(baseHeight: Int, visiblePageHeight: Int, reservedPageHeight: Int, bodyHeight: Int): ReplyHomeViewportFrame {
+            val stableBodyHeight = baseHeight.coerceAtLeast(0)
+            val reservedBody = stableBodyHeight + reservedPageHeight
+            val visibleBody = (stableBodyHeight + visiblePageHeight).coerceIn(1, reservedBody.coerceAtLeast(1))
+            return ReplyHomeViewportFrame(
+                visibleBodyHeight = visibleBody,
+                reservedBodyHeight = reservedBody,
+                clipHeight = visibleBody.coerceAtMost(bodyHeight.coerceAtLeast(0)),
+                translationY = (reservedBody - visibleBody).coerceAtLeast(0).toFloat(),
+            )
+        }
+    }
+}
+
 /** Stateless-per-drawer navigation shared by the swipe rail and its page dots. */
 internal class ReplyHomePageNavigation {
     var current = ReplyHomePage.MAIN
@@ -67,7 +89,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     }
     var onTransitionSettled: (() -> Unit)? = null
     var onViewportFrame: ((visiblePageHeight: Int, reservedPageHeight: Int) -> Unit)? = null
-    var onViewportSettled: (() -> Unit)? = null
+    var onViewportWillSettle: (() -> Unit)? = null
     val isTransitionActive get() = settling || animator != null || transitionPosted
     private val transition = Runnable {
         transitionPosted = false
@@ -262,10 +284,13 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         onViewportFrame?.invoke(contentHeight, reservedHeight)
         viewportHeight = contentHeight
         settling = false
+        // Let the owner register its body layout listener before this request can shrink the
+        // WRAP_CONTENT window. The listener then clears the translated/clipped frame in layout,
+        // before that smaller surface is drawn.
+        onViewportWillSettle?.invoke()
         if (heightChanged) requestLayout()
         releaseTransitionLayersAfterFrame()
         post {
-            onViewportSettled?.invoke()
             onTransitionSettled?.invoke()
         }
     }
@@ -323,7 +348,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         onViewportFrame?.invoke(contentHeight, reserved)
         viewportHeight = -1
         alignOnLayout = true
-        onViewportSettled?.invoke()
+        onViewportWillSettle?.invoke()
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
