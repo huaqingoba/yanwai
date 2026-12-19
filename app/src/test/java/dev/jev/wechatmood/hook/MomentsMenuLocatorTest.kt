@@ -95,6 +95,22 @@ class MomentsMenuLocatorTest {
             .contains("fun visit(view"))
     }
 
+    @Test fun replacementLikeTextKeepsBothNativeMenuLayoutsRecognizable() {
+        assertTrue(MomentsMenu.isNativeActionLabels("点赞", "评论"))
+        MomentsNativeMenuLayouts.all.forEach { layout ->
+            assertEquals(layout, MomentsNativeMenuLayouts.resolve(
+                layout.root, layout.likeCell, layout.likeIcon, layout.likeLabel,
+                layout.commentCell, layout.commentIcon, layout.commentLabel, layout.divider,
+            ))
+        }
+
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenu.kt").readText()
+        val resolver = source.substringAfter("internal fun nativeMenuViews(")
+            .substringBefore("internal fun isNativeActionLabels")
+        assertTrue(resolver.contains("isNativeActionLabels(likeLabel.text?.toString(), commentLabel.text?.toString())"))
+        assertTrue(resolver.contains("MomentsNativeMenuLayouts.all"))
+    }
+
     @Test fun targetFilterRequiresTheViewToBooleanSnsUiMethod() {
         val fixture = MomentsMenuLocatorFixture::class.java
         assertTrue(MomentsMenu.isTargetMethod(fixture.getDeclaredMethod("a", View::class.java), MomentsMenu.HookKind.LEGACY))

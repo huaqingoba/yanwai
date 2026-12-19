@@ -1168,7 +1168,7 @@ internal object MomentsMenu {
     }
 
     internal fun isNativeActionLabels(like: String?, comment: String?): Boolean =
-        like in setOf("赞", "取消", "Like", "Unlike") && comment in setOf("评论", "Comment")
+        like in setOf("赞", "点赞", "取消", "Like", "Unlike") && comment in setOf("评论", "Comment")
 
     internal fun detailOverlayHostIsVisible(menu: LinearLayout): Boolean {
         val parent = detailOverlays[menu]?.parent ?: return false
@@ -1437,7 +1437,7 @@ internal object MomentsMenu {
 
     private fun visibleComments(row: View, author: String, body: String): List<String> = textViews(row)
         .asSequence().map(String::trim).filter { it.length in 2..180 && it != author && it != body }
-        .filterNot { it in setOf("赞", "评论", "删除", "转发", "全文", "收起", "展开") }
+        .filterNot { it in setOf("赞", "点赞", "评论", "删除", "转发", "全文", "收起", "展开") }
         .filterNot { it.matches(Regex("(\u521a\u521a|\u6628\u5929|\\d{1,2}:\\d{2}|\\d+\u5206\u949f\u524d).*")) }
         .distinct().take(6).toList()
 

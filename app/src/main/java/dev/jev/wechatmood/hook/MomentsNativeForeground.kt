@@ -23,6 +23,7 @@ internal class MomentsNativeForeground(
     private val divider: View?,
 ) {
     private data class TextState(
+        val text: CharSequence?,
         val colors: ColorStateList,
         val sizePx: Float,
         val typeface: android.graphics.Typeface?,
@@ -40,7 +41,7 @@ internal class MomentsNativeForeground(
 
     private val labels = listOfNotNull(likeLabel, commentLabel).distinct()
     private val textStates = labels.associateWith { label ->
-        TextState(label.textColors, label.textSize, label.typeface,
+        TextState(label.text, label.textColors, label.textSize, label.typeface,
             label.compoundDrawableTintList, label.compoundDrawableTintMode,
             label.compoundDrawablesRelative.copyOf())
     }
@@ -49,6 +50,7 @@ internal class MomentsNativeForeground(
     private val imageStates = images.associateWith { image ->
         ImageState(image.imageTintList, image.imageTintMode, image.colorFilter, readWeImageIconColor(image))
     }
+    private val installedLikeTexts = IdentityHashMap<TextView, String>()
     private val installedTextColors = IdentityHashMap<TextView, ColorStateList>()
     private val installedCompoundTints = IdentityHashMap<TextView, ColorStateList>()
     private val installedCompoundTintModes = IdentityHashMap<TextView, PorterDuff.Mode>()
@@ -73,6 +75,12 @@ internal class MomentsNativeForeground(
         labels.forEach { label ->
             val original = textStates.getValue(label)
             val ink = if (label === likeLabel) style.likeText.color else style.commentText.color
+            if (label === likeLabel) {
+                MomentsNativeLikeLabelPolicy.displayTextFor(label.text?.toString())?.let { installed ->
+                    label.text = installed
+                    installedLikeTexts[label] = installed
+                }
+            }
             // Preserve a currently colored semantic state (for example a red liked heart/label).
             if (MomentsGlassPalette.isNeutral(label.currentTextColor)) {
                 val textColors = ColorStateList.valueOf(ink)
@@ -169,6 +177,10 @@ internal class MomentsNativeForeground(
         renderProbeGeneration++
         labels.forEach { label ->
             val original = textStates[label] ?: return@forEach
+            installedLikeTexts[label]?.let { installed ->
+                if (MomentsNativeLikeLabelPolicy.shouldRestore(label.text?.toString(), installed))
+                    label.text = original.text
+            }
             installedCompoundDrawables[label]?.let { installed ->
                 val current = label.compoundDrawablesRelative
                 val restored = current.copyOf()
@@ -218,6 +230,7 @@ internal class MomentsNativeForeground(
                 "drawable=${image.drawable?.javaClass?.name ?: "none"}"
         }.joinToString("|")
         if (divider?.background === transparentDivider) divider.background = originalDividerBackground
+        installedLikeTexts.clear()
         installedTextColors.clear()
         installedCompoundTints.clear()
         installedCompoundTintModes.clear()
@@ -396,6 +409,19 @@ internal class MomentsNativeForeground(
         internal fun <T> restoreValue(current: T?, installed: T?, original: T?): T? =
             if (shouldRestore(current, installed)) original else current
     }
+}
+
+/** Text strategy for the neutral, not-yet-liked native action label. */
+internal object MomentsNativeLikeLabelPolicy {
+    const val DISPLAY_LABEL = "点赞"
+
+    fun displayTextFor(current: String?): String? =
+        DISPLAY_LABEL.takeIf { current in setOf("赞", "Like") }
+
+    fun shouldRestore(current: String?, installed: String?): Boolean = current == installed
+
+    fun restoreValue(current: String?, installed: String?, original: String?): String? =
+        if (shouldRestore(current, installed)) original else current
 }
 
 /** Pure tint gate shared by ImageView and TextView compound icons. */
