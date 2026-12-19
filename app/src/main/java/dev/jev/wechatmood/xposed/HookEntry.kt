@@ -69,6 +69,7 @@ class HookEntry : IXposedHookLoadPackage {
             MoodLog.i("ENVIRONMENT\n${Diagnostics.environment(context)}")
         }
         val prefsReady = initialization.run("ModulePrefs.init") { ModulePrefs.init(context) }
+        initialization.run("HookHealth.start") { dev.jev.wechatmood.core.HookHealth.start(context) }
         initialization.run("MODULE_LOADED") {
             MoodLog.i("微信主进程已加载模块 ${BuildConfig.VERSION_NAME}")
         }

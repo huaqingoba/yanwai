@@ -188,6 +188,29 @@ internal object MomentsMenu {
         points
     }.onFailure { MoodLog.w("MOMENTS_LOCATE_FAILED ${it.javaClass.simpleName}") }
         .getOrDefault(emptyList())
+        .also(::reportLocateHealth)
+
+    private fun reportLocateHealth(points: List<HookPoint>) {
+        fun report(kind: HookKind, key: String, fallbackMethod: String) {
+            val matches = points.filter { it.kind == kind }
+            HookHealth.record(
+                key,
+                matches.isNotEmpty(),
+                if (matches.isEmpty()) "未命中，未找到可定位方法" else "LOCATE_MATCH ${matches.size} 个候选",
+                matches.joinToString("\n") { it.method.toGenericString() }.ifBlank { fallbackMethod },
+            )
+        }
+        report(HookKind.IMPROVE, HookHealth.KEY_MOMENTS_IMPROVE, "gk4.j0.a(View) / ImproveInteractionUtil")
+        report(HookKind.LEGACY, HookHealth.KEY_MOMENTS_LEGACY, "az.a(View)")
+        report(HookKind.DETAIL, HookHealth.KEY_MOMENTS_DETAIL, "$DETAIL_CLICK_CLASS_NAME.onClick(View)")
+        HookHealth.record(
+            HookHealth.KEY_MOMENTS_POPUP_FIELD,
+            improvePopupField != null,
+            if (improvePopupField == null) "未命中，Popup 字段 d 未解析" else
+                "LOCATE_MATCH；已读到字段 ${improvePopupField?.declaringClass?.name}.$IMPROVE_POPUP_FIELD_NAME",
+            "mk4.w.$IMPROVE_POPUP_FIELD_NAME / IMPROVE_POPUP_FIELD_NAME",
+        )
+    }
 
     internal fun isTargetMethod(method: Method, kind: HookKind): Boolean {
         if (kind == HookKind.DETAIL) return isDetailTargetMethod(method)
@@ -272,9 +295,11 @@ internal object MomentsMenu {
     fun install(points: List<HookPoint>) {
         if (points.isEmpty()) {
             MoodLog.w("MOMENTS_HOOK_UNAVAILABLE 微信朋友圈赞/评论浮条入口未定位，保留原生行为")
+            reportInstallHealth(emptyList(), emptySet())
             return
         }
         var installed = 0
+        val installedKinds = mutableSetOf<HookKind>()
         points.distinctBy { it.method }.forEach { point ->
             val method = point.method
             runCatching {
@@ -472,9 +497,31 @@ internal object MomentsMenu {
                     }
                 })
                 installed++
+                installedKinds += point.kind
             }.onFailure { MoodLog.w("MOMENTS_HOOK_SKIPPED kind=${point.kind} ${it.javaClass.simpleName}") }
         }
+        reportInstallHealth(points, installedKinds)
         if (installed > 0) MoodLog.i("MOMENTS_HOOK_READY 朋友圈原生赞/评论浮条已连接 methods=$installed")
+    }
+
+    private fun reportInstallHealth(points: List<HookPoint>, installedKinds: Set<HookKind>) {
+        fun report(kind: HookKind, key: String, fallbackMethod: String) {
+            val matches = points.filter { it.kind == kind }
+            val installed = matches.isNotEmpty() && installedKinds.contains(kind)
+            HookHealth.record(
+                key,
+                installed,
+                when {
+                    installed -> "LOCATE_MATCH；hook 已安装 methods=${matches.size}"
+                    matches.isNotEmpty() -> "LOCATE_MATCH；hook 安装失败"
+                    else -> "未命中；hook 未安装"
+                },
+                matches.joinToString("\n") { it.method.toGenericString() }.ifBlank { fallbackMethod },
+            )
+        }
+        report(HookKind.IMPROVE, HookHealth.KEY_MOMENTS_IMPROVE, "gk4.j0.a(View) / ImproveInteractionUtil")
+        report(HookKind.LEGACY, HookHealth.KEY_MOMENTS_LEGACY, "az.a(View)")
+        report(HookKind.DETAIL, HookHealth.KEY_MOMENTS_DETAIL, "$DETAIL_CLICK_CLASS_NAME.onClick(View)")
     }
 
     private fun clearCurrentCard(listener: Any, kind: HookKind, anchor: View? = null) {

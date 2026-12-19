@@ -9,6 +9,7 @@ import android.view.View
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.core.Diagnostics
+import dev.jev.wechatmood.core.HookHealth
 import dev.jev.wechatmood.core.MoodLog
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Method
@@ -60,6 +61,8 @@ internal object HostSettingsEntry {
         val points = candidates.distinctBy { it.build }.singleOrNull()
         if (points == null) {
             state = "当前微信设置列表未适配，可从桌面打开言外"
+            HookHealth.record(HookHealth.KEY_SETTINGS_ENTRY, false,
+                "未命中，未找到唯一的原生设置列表", "SETTINGS_ENTRY_HOOK_READY")
             MoodLog.w("SETTINGS_ENTRY_UNSUPPORTED 未找到唯一的原生设置列表")
             return
         }
@@ -134,10 +137,14 @@ internal object HostSettingsEntry {
             })
             installed = true
             state = "微信设置入口已连接，重新进入设置页后显示"
+            HookHealth.record(HookHealth.KEY_SETTINGS_ENTRY, true,
+                "LOCATE_MATCH；hook 已安装，原生设置列表已连接", "SETTINGS_ENTRY_HOOK_READY")
             MoodLog.i("SETTINGS_ENTRY_HOOK_READY 原生设置列表已连接")
         }.onFailure {
             hooks.forEach { hook -> runCatching { hook.unhook() } }
             state = "微信设置入口连接失败，可从桌面打开言外"
+            HookHealth.record(HookHealth.KEY_SETTINGS_ENTRY, false,
+                "LOCATE_MATCH；hook 安装失败：${it.javaClass.simpleName}", "SETTINGS_ENTRY_HOOK_READY")
             MoodLog.e("SETTINGS_ENTRY_INSTALL_FAILED", it)
         }
     }

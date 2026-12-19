@@ -15,6 +15,7 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.ManualAnalysis
+import dev.jev.wechatmood.core.HookHealth
 import dev.jev.wechatmood.core.MoodLog
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.ref.WeakReference
@@ -174,9 +175,20 @@ object MessageMenu {
                     }.onFailure { MoodLog.e("MESSAGE_MENU_BUILD_FAILED 无法添加翻译意图菜单", it) }
                 }
             })
+            HookHealth.record(
+                HookHealth.KEY_MESSAGE_MENU,
+                true,
+                ("LOCATE_MATCH；hook 已安装 builders=${builders.size} handlers=${handlers.size}\n" +
+                    builders.joinToString("\n") { it.toGenericString() } + "\n" +
+                    handlers.joinToString("\n") { it.toGenericString() }).trim(),
+                "MessageMenu builders/select handlers",
+            )
             MoodLog.i("MESSAGE_MENU_READY 翻译意图菜单已连接：${builders.size}/${handlers.size}")
         }.onFailure {
             hooks.forEach { hook -> runCatching { hook.unhook() } }
+            HookHealth.record(HookHealth.KEY_MESSAGE_MENU, false,
+                "未命中或 hook 安装失败：${it.javaClass.simpleName} ${it.message.orEmpty()}",
+                "MessageMenu builders/select handlers")
             MoodLog.e("MESSAGE_MENU_HOOK_FAILED 翻译意图菜单未适配", it)
         }
     }
