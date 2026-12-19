@@ -530,6 +530,36 @@ class ReplyDrawerSizingTest {
         assertTrue(transition.contains("duration = 240L"))
     }
 
+    @Test fun `home viewport frames stay bottom aligned while either page height animates`() {
+        val baseHeight = 200
+        val mainPageHeight = 560
+        val toolsPageHeight = 720
+        val reservedBodyHeight = baseHeight + toolsPageHeight
+        val visiblePageHeights = listOf(560, 600, 640, 680, 720)
+        val expectedTranslations = listOf(160f, 120f, 80f, 40f, 0f)
+
+        for ((visiblePageHeight, expectedTranslation) in visiblePageHeights.zip(expectedTranslations)) {
+            val frame = ReplyHomeViewportFrame.at(baseHeight, visiblePageHeight, toolsPageHeight, reservedBodyHeight)
+            assertEquals(baseHeight + visiblePageHeight, frame.visibleBodyHeight)
+            assertEquals(reservedBodyHeight, frame.reservedBodyHeight)
+            assertEquals(baseHeight + visiblePageHeight, frame.clipHeight)
+            assertEquals(expectedTranslation, frame.translationY)
+            assertEquals(reservedBodyHeight, frame.clipHeight + frame.translationY.toInt())
+        }
+
+        val firstGrowthFrame = ReplyHomeViewportFrame.at(baseHeight, mainPageHeight, toolsPageHeight,
+            bodyHeight = baseHeight + mainPageHeight)
+        assertEquals(baseHeight + mainPageHeight, firstGrowthFrame.clipHeight)
+        assertEquals(160f, firstGrowthFrame.translationY)
+
+        // The final shrink frame is drawn in the reserved window. Its geometry must be ready
+        // before the pager requests the smaller body/window layout.
+        val finalShrinkFrame = ReplyHomeViewportFrame.at(baseHeight, mainPageHeight, toolsPageHeight,
+            bodyHeight = reservedBodyHeight)
+        assertEquals(baseHeight + mainPageHeight, finalShrinkFrame.clipHeight)
+        assertEquals(160f, finalShrinkFrame.translationY)
+    }
+
     @Test fun `window fitting is deferred through a home animation and fit logs key only real state`() {
         val controller = source("ReplyDrawerController")
         val listener = controller.substringAfter("private val hostLayoutListener").substringBefore("private fun ownerTalker()")
@@ -553,25 +583,38 @@ class ReplyDrawerSizingTest {
         assertFalse(update.contains("requestLayout()"))
         val view = source("ReplyDrawerView")
         assertTrue(view.contains("onViewportFrame = ::updateHomeViewport"))
+        assertTrue(view.contains("onViewportWillSettle = ::prepareHomeViewportSettlement"))
         assertTrue(view.contains("outline.setRoundRect(0, 0, view.width, clipHeight, dp(24).toFloat())"))
         assertTrue(view.contains("outlineProvider = homeViewportOutlineProvider"))
         assertTrue(view.contains("clipToOutline = true"))
+        assertTrue(view.contains("elevation = dp(12).toFloat()"))
         assertFalse(view.contains("canvas.clipPath") || view.contains("homeViewportClipPath"))
-        assertTrue(view.contains("val nextTranslationY = (reservedBodyHeight - visibleBodyHeight)"))
+        assertTrue(view.contains("val nextTranslationY = frame.translationY"))
         assertTrue(view.contains("body.translationY = nextTranslationY"))
         assertTrue(view.contains("override fun dispatchTouchEvent(event: android.view.MotionEvent)"))
         assertFalse(view.contains("setClipBounds("))
 
-        val frame = view.substringAfter("private fun updateHomeViewport(").substringBefore("private fun finishHomeViewport(")
+        val frame = view.substringAfter("private fun updateHomeViewport(").substringBefore("private fun prepareHomeViewportSettlement(")
+        assertTrue(frame.contains("ReplyHomeViewportFrame.at(baseHeight, visiblePageHeight, reservedPageHeight, body.height)"))
         assertTrue(frame.contains("body.invalidateOutline()"))
-        assertFalse(frame.contains("body.invalidate()") || frame.contains("requestLayout()") ||
+        assertFalse(frame.contains("body.elevation") || frame.contains("body.invalidate()") || frame.contains("requestLayout()") ||
             frame.contains("GlassBackdrop.capture"))
+        val settlement = view.substringAfter("private fun prepareHomeViewportSettlement(")
+            .substringBefore("private fun clearHomeViewportTransition(")
+        assertTrue(settlement.indexOf("addOnLayoutChangeListener(homeViewportLayoutListener)") in
+            0 until settlement.indexOf("postOnAnimation"))
+        val clear = view.substringAfter("private fun clearHomeViewportTransition(")
+            .substringBefore("private val contentPaddingLeft")
+        assertFalse(clear.contains("body.elevation"))
         val enable = pager.substringAfter("private fun enableTransitionLayers()").substringBefore("private fun clearTransitionLayers()")
         val release = pager.substringAfter("private fun clearTransitionLayers()").substringBefore("private fun resetTransition()")
         assertTrue(enable.contains("View.LAYER_TYPE_HARDWARE"))
         assertTrue(release.contains("View.LAYER_TYPE_NONE"))
         val finish = pager.substringAfter("private fun finishTransition()").substringBefore("private fun stopTransition()")
         assertTrue(finish.contains("releaseTransitionLayersAfterFrame()"))
+        assertTrue(finish.indexOf("onViewportWillSettle?.invoke()") in 0 until finish.indexOf("if (heightChanged) requestLayout()"))
+        assertFalse(finish.substringAfter("post {").contains("onViewportWillSettle"))
+        assertTrue(finish.substringAfter("post {").contains("onTransitionSettled?.invoke()"))
         assertTrue(pager.contains("private val releaseTransitionLayers = Runnable"))
         assertTrue(pager.contains("postOnAnimation(releaseTransitionLayers)"))
         assertTrue(release.contains("setLayerType(View.LAYER_TYPE_NONE, null)"))
