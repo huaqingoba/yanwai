@@ -29,7 +29,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.glass.LiquidGlass
 import dev.jev.wechatmood.core.ModulePrefs
-import dev.jev.wechatmood.core.AnalysisMedia
+import dev.jev.wechatmood.core.AnalysisSettings
 import dev.jev.wechatmood.core.CardOpacity
 import dev.jev.wechatmood.core.CardOpacityEdit
 import dev.jev.wechatmood.core.CardPalette
@@ -47,6 +47,7 @@ import dev.jev.wechatmood.privacy.PrivacyImportOptions
 import dev.jev.wechatmood.ui.ProbeState
 import dev.jev.wechatmood.ui.ReportListActivity
 import dev.jev.wechatmood.ui.SetupPresenter
+import dev.jev.wechatmood.ui.AnalysisContextSelectionUi
 import dev.jev.wechatmood.ui.SettingsStatus
 import dev.jev.wechatmood.ui.StatusTone
 import kotlinx.coroutines.*
@@ -436,7 +437,7 @@ class MainActivity : AppCompatActivity() {
         if (binding.knowledgeMode.text.toString() != knowledgeOption) binding.knowledgeMode.setText(knowledgeOption, false)
         syncingSwitches = true
         binding.switchExplore.isChecked = prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false)
-        binding.analysisMediaEnabled.isChecked = AnalysisMedia.enabled { prefs.all[it] }
+        renderAnalysisSettings(prefs)
         syncingSwitches = false
         val wechat = runCatching {
             @Suppress("DEPRECATION")
@@ -495,16 +496,60 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindAnalysisMediaSettings() {
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
-        binding.analysisMediaEnabled.isChecked = AnalysisMedia.enabled { prefs.all[it] }
-        binding.analysisMediaEnabled.setOnCheckedChangeListener { _, enabled ->
-            if (syncingSwitches || enabled == AnalysisMedia.enabled { prefs.all[it] }) return@setOnCheckedChangeListener
-            if (!SettingsProvider.save(this) { putBoolean(AnalysisMedia.KEY, enabled) }) {
-                syncingSwitches = true
-                binding.analysisMediaEnabled.isChecked = AnalysisMedia.enabled { prefs.all[it] }
-                syncingSwitches = false
-                Toast.makeText(this, "图片分析开关保存失败，请重试", Toast.LENGTH_SHORT).show()
+        renderAnalysisSettings(prefs)
+        bindAnalysisSwitch(binding.analysisImageEnabled, AnalysisSettings.IMAGE_KEY, "图片分析开关保存失败，请重试")
+        bindAnalysisSwitch(binding.analysisEmojiEnabled, AnalysisSettings.EMOJI_KEY, "表情分析开关保存失败，请重试")
+        bindAnalysisSwitch(binding.analysisContextEnabled, AnalysisSettings.CONTEXT_KEY, "上下文开关保存失败，请重试")
+        binding.analysisContextBefore.setOnClickListener {
+            val current = AnalysisSettings.read { prefs.all[it] }.contextBefore
+            AnalysisContextSelectionUi.show(this, binding.analysisContextBefore, "往上", current) { count ->
+                saveAnalysisCount(AnalysisSettings.CONTEXT_BEFORE_KEY, count)
             }
         }
+        binding.analysisContextAfter.setOnClickListener {
+            val current = AnalysisSettings.read { prefs.all[it] }.contextAfter
+            AnalysisContextSelectionUi.show(this, binding.analysisContextAfter, "往下", current) { count ->
+                saveAnalysisCount(AnalysisSettings.CONTEXT_AFTER_KEY, count)
+            }
+        }
+    }
+
+    private fun renderAnalysisSettings(prefs: SharedPreferences = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)) {
+        val value = AnalysisSettings.read { prefs.all[it] }
+        syncingSwitches = true
+        binding.analysisImageEnabled.isChecked = value.imageEnabled
+        binding.analysisEmojiEnabled.isChecked = value.emojiEnabled
+        binding.analysisContextEnabled.isChecked = value.contextEnabled
+        syncingSwitches = false
+        binding.analysisContextBefore.text = AnalysisContextSelectionUi.label("往上", value.contextBefore)
+        binding.analysisContextAfter.text = AnalysisContextSelectionUi.label("往下", value.contextAfter)
+        binding.analysisContextBefore.contentDescription = "分析往上读取 ${value.contextBefore} 条消息，点击更改"
+        binding.analysisContextAfter.contentDescription = "分析往下读取 ${value.contextAfter} 条消息，点击更改"
+    }
+
+    private fun bindAnalysisSwitch(button: com.google.android.material.materialswitch.MaterialSwitch,
+        key: String, failure: String) {
+        button.setOnCheckedChangeListener { _, enabled ->
+            val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
+            if (syncingSwitches || AnalysisSettings.read { prefs.all[it] }.let {
+                    when (key) {
+                        AnalysisSettings.IMAGE_KEY -> it.imageEnabled
+                        AnalysisSettings.EMOJI_KEY -> it.emojiEnabled
+                        else -> it.contextEnabled
+                    }
+                } == enabled) return@setOnCheckedChangeListener
+            if (!SettingsProvider.save(this) { putBoolean(key, enabled) }) {
+                renderAnalysisSettings(prefs)
+                Toast.makeText(this, failure, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun saveAnalysisCount(key: String, count: Int) {
+        if (!SettingsProvider.save(this) { putInt(key, count.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)) }) {
+            renderAnalysisSettings()
+            Toast.makeText(this, "上下文条数保存失败，请重试", Toast.LENGTH_SHORT).show()
+        } else renderAnalysisSettings()
     }
 
     private fun bindWeatherSettings() {

@@ -62,6 +62,7 @@ object MoodStore {
             quote(quoted)
             context.forEach {
                 field(it.speaker); field(it.text); field(it.createdAt.toString()); field(it.messageId.toString())
+                if (it.isAfterTarget) field("after-target-context-v1")
                 it.voice?.let { source -> field(source.key); field(it.voiceState.name) }
                 quote(it.quoted)
             }

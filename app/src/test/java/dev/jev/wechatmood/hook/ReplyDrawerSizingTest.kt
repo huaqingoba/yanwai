@@ -372,6 +372,8 @@ class ReplyDrawerSizingTest {
         assertTrue(ReplyHomeControlPlacement.tools.containsAll(setOf(ReplyHomeControl.SEARCH,
             ReplyHomeControl.MEMORY_TIMELINE, ReplyHomeControl.KNOWLEDGE, ReplyHomeControl.VARIANTS,
             ReplyHomeControl.ANALYSIS_THINKING, ReplyHomeControl.MEMORY_THINKING,
+            ReplyHomeControl.ANALYSIS_IMAGE, ReplyHomeControl.ANALYSIS_EMOJI, ReplyHomeControl.ANALYSIS_CONTEXT,
+            ReplyHomeControl.ANALYSIS_CONTEXT_BEFORE, ReplyHomeControl.ANALYSIS_CONTEXT_AFTER,
             ReplyHomeControl.PHRASE_LIBRARY, ReplyHomeControl.SAVE_PHRASE, ReplyHomeControl.GROUP_ROLES)))
 
         val view = source("ReplyDrawerView")
@@ -387,16 +389,20 @@ class ReplyDrawerSizingTest {
             }.toList()
         assertEquals(listOf(
             listOf("conversationSearch", "memoryTimeline"),
+            listOf("analysisContextBefore", "analysisContextAfter"),
             listOf("knowledgePicker", "variantButton"),
             listOf("analysisEffortButton", "memoryEffortButton"),
             listOf("phraseLibraryButton", "savePhraseButton"),
             listOf("groupRolesEntry")), toolRows)
-        assertEquals(listOf(2, 2, 2, 2, 1), toolRows.map(List<String>::size))
-        val tools = toolRows.flatten()
+        assertEquals(listOf(2, 2, 2, 2, 2, 1), toolRows.map(List<String>::size))
+        val tools = toolRows.flatten() + listOf("analysisImageSwitch", "analysisEmojiSwitch", "analysisContextSwitch")
         assertEquals(ReplyHomeControlPlacement.tools.size, tools.size)
         assertEquals("every tool is mounted once", tools.size, tools.toSet().size)
         for (title in listOf("找聊天内容", "回复设置", "话术库")) {
             assertTrue("$title stays on the tools page", toolsPage.contains("toolSection(\"$title\")"))
+        }
+        for (control in listOf("analysisImageSwitch", "analysisEmojiSwitch", "analysisContextSwitch")) {
+            assertTrue("$control stays on the tools page", toolsPage.contains("toolsResults.addView($control"))
         }
         for (control in tools + "phraseActions") {
             assertFalse("$control must not also appear on the main page", view.contains("results.addView($control"))

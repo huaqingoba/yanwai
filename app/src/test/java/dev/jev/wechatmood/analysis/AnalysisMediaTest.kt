@@ -1,6 +1,8 @@
 package dev.jev.wechatmood.analysis
 
 import dev.jev.wechatmood.core.*
+import dev.jev.wechatmood.hook.MessageContext
+import dev.jev.wechatmood.hook.MessageMetadata
 import dev.jev.wechatmood.reply.*
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -26,6 +28,25 @@ class AnalysisMediaTest {
         val textOnly = AnalysisMedia.requestInput(input, false)
         assertNull(textOnly.imageDataUri)
         assertEquals("朋友圈正文", textOnly.text)
+    }
+
+    @Test fun imageAndEmojiSwitchesClassifyPicturesStickersAndReadableEmojiSeparately() {
+        val picture = MessageContext.collect(MessageMetadata(3, 0, "<image>private</image>", "friend", 3), 0) { null }!!
+        val sticker = MessageContext.collect(MessageMetadata(47, 0, "<emoji>private</emoji>", "friend", 4), 0) { null }!!
+        val emoji = MessageContext.collect(MessageMetadata(1, 0, "🙂", "friend", 5), 0) { null }!!
+        assertFalse(picture.imageIsEmoji)
+        assertTrue(sticker.imageIsEmoji)
+        assertTrue(emoji.imageIsEmoji)
+
+        assertTrue(AnalysisMedia.blocked(picture, imageEnabled = false, emojiEnabled = true))
+        assertFalse(AnalysisMedia.blocked(sticker, imageEnabled = false, emojiEnabled = true))
+        assertTrue(AnalysisMedia.blocked(sticker, imageEnabled = true, emojiEnabled = false))
+        assertFalse(AnalysisMedia.blocked(emoji, imageEnabled = true, emojiEnabled = false))
+        val textEmoji = AnalysisMedia.requestInput(emoji, imageEnabled = true, emojiEnabled = false)
+        assertEquals("🙂", textEmoji.text)
+        assertNull(textEmoji.imageKey)
+        assertNull(textEmoji.imageDataUri)
+        assertEquals("已关闭表情分析", AnalysisMedia.disabledMessage(emoji))
     }
 
     @Test fun analysisSendsTextAndImageTogetherAndDisabledSettingSendsOnlyText() = runBlocking {

@@ -7,8 +7,11 @@ import org.json.JSONArray
 
 object LlmEmotionProtocol {
     fun payload(input: AnalysisInput, settings: ReplySettings): JSONObject {
+        val contextGuidance = if (input.context.any { it.isAfterTarget })
+            "context 按时间顺序包含目标之前和之后的相关消息，is_after_target=true 表示目标之后才发生；之后的消息不能当成目标发送时已经知道的语境，speaker 是发送者。"
+        else "context 是从旧到新的相关前文，speaker 是发送者。"
         val prompt = """
-            你是言外的聊天解读助手。message 是目标消息，context 是从旧到新的相关前文，speaker 是发送者。
+            你是言外的聊天解读助手。message 是目标消息，$contextGuidance
             判断消息发送时的文字表达，不判断这个人现在的心理。时间间隔只用于理解话题衔接，隔夜不等于冷静，旧愤怒也不能自动延续。
             区分发送者和 quoted_message 引用的旧话，不能把引用当成当前新发言。语音仅有转写，不推测语调。
             ${ContactBackground.GUIDANCE}

@@ -103,6 +103,7 @@ class SettingsProvider : ContentProvider() {
                 "style_general_put" -> dev.jev.wechatmood.memory.VoiceGeneralStyle.dispatchPut(ctx, extras)
                 "reply_context_usage_get" -> contextUsageSnapshot(ctx)
                 "reply_context_usage_put" -> saveContextUsage(ctx, requireNotNull(extras))
+                "analysis_setting_put" -> saveAnalysisSetting(ctx, requireNotNull(arg), requireNotNull(extras))
                 "conversation_state", "conversation_collect" -> dev.jev.wechatmood.memory.ContactLearning.dispatch(ctx, caller, method, arg, extras)
                 "cache_get", "cache_put" -> AnalysisCacheProvider.call(ctx, caller, method, arg, extras)
                 // 用量投递：微信进程写完本地行后经这里落到本应用账本，回执 saved 才删本地行。
@@ -175,6 +176,17 @@ class SettingsProvider : ContentProvider() {
                 putLong(ReplyIdentityProvider.KEY_ROLE_REVISION, ReplyIdentityProvider.rolesRevision(context))
                 putBoolean(ModulePrefs.KEY_EXPLORE, prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false))
                 putBoolean(AnalysisMedia.KEY, AnalysisMedia.enabled { prefs.all[it] })
+                // Preserve key absence so the old all-media false migration remains observable.
+                listOf(AnalysisSettings.IMAGE_KEY, AnalysisSettings.EMOJI_KEY, AnalysisSettings.CONTEXT_KEY).forEach { key ->
+                    if (prefs.contains(key)) putBoolean(key, prefs.getBoolean(key, true))
+                }
+                listOf(AnalysisSettings.CONTEXT_BEFORE_KEY, AnalysisSettings.CONTEXT_AFTER_KEY).forEach { key ->
+                    if (prefs.contains(key)) putInt(key, runCatching { prefs.getInt(key,
+                        if (key == AnalysisSettings.CONTEXT_BEFORE_KEY) AnalysisSettings.DEFAULT_CONTEXT_BEFORE
+                        else AnalysisSettings.DEFAULT_CONTEXT_AFTER) }.getOrDefault(
+                            if (key == AnalysisSettings.CONTEXT_BEFORE_KEY) AnalysisSettings.DEFAULT_CONTEXT_BEFORE
+                            else AnalysisSettings.DEFAULT_CONTEXT_AFTER).coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT))
+                }
                 CardDisplaySettings.KEYS.forEach { putBoolean(it, prefs.getBoolean(it, true)) }
                 putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })
                 putString(CardPalette.KEY, CardPalette.load { prefs.all[it] }.id)
@@ -252,6 +264,40 @@ class SettingsProvider : ContentProvider() {
                     ReplyContextUsage.DEFAULT_STYLE).wire)
                 putString("profile", ReplyContextUsage.parse(prefs.getString(ReplyContextUsage.PROFILE_KEY, null),
                     ReplyContextUsage.DEFAULT_PROFILE).wire)
+            }
+        }
+
+        private fun saveAnalysisSetting(context: Context, key: String, extras: Bundle): Bundle {
+            require(AnalysisSettings.keyAllowed(key)) { "Unknown analysis setting" }
+            val value = when (key) {
+                AnalysisSettings.IMAGE_KEY, AnalysisSettings.EMOJI_KEY, AnalysisSettings.CONTEXT_KEY -> {
+                    require(extras.containsKey("value"))
+                    extras.getBoolean("value")
+                }
+                AnalysisSettings.CONTEXT_BEFORE_KEY, AnalysisSettings.CONTEXT_AFTER_KEY -> {
+                    require(extras.containsKey("value"))
+                    extras.getInt("value").coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
+                }
+                else -> error("Unknown analysis setting")
+            }
+            val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
+            val saved = save(context) {
+                if (key == AnalysisSettings.IMAGE_KEY || key == AnalysisSettings.EMOJI_KEY) {
+                    val current = AnalysisSettings.read { prefs.all[it] }
+                    // On the first split-media write, persist the legacy-derived sibling so
+                    // changing one switch cannot silently turn the other one back on.
+                    if (!prefs.contains(AnalysisSettings.IMAGE_KEY)) putBoolean(AnalysisSettings.IMAGE_KEY, current.imageEnabled)
+                    if (!prefs.contains(AnalysisSettings.EMOJI_KEY)) putBoolean(AnalysisSettings.EMOJI_KEY, current.emojiEnabled)
+                }
+                when (value) {
+                    is Boolean -> putBoolean(key, value)
+                    is Int -> putInt(key, value)
+                    else -> error("Unsupported analysis setting")
+                }
+            }
+            return Bundle().apply {
+                putBoolean("saved", saved)
+                if (saved) putBundle("config", snapshot(context))
             }
         }
 

@@ -21,6 +21,55 @@ class AnalysisStateTest {
         assertTrue(payload.getString("time_note").contains("两小时间隔"))
     }
 
+    @Test fun postTargetContextIsMarkedAndNeverCountedAsPriorTargetEvidence() {
+        val beforeAt = 1_000L
+        val targetAt = 2_000L
+        val afterAt = 3_000L
+        val input = AnalysisInput("目标", "friend", listOf(
+            ContextMessage("我", "之前", beforeAt, 1),
+            ContextMessage("对方", "后来", afterAt, 3, isAfterTarget = true),
+        ), messageId = 2, createdAt = targetAt, zoneId = "UTC", contextBeforeLimit = 1, contextAfterLimit = 1)
+        val state = AnalysisState.build(input)
+        val context = state.getJSONArray("context")
+        assertEquals(2, context.length())
+        val after = context.getJSONObject(1)
+        assertTrue(after.getBoolean("is_after_target"))
+        assertEquals(0, after.getInt("minutes_after_target"))
+        assertTrue(state.getString("time_note").contains("is_after_target=true"))
+        val prompt = LlmEmotionProtocol.payload(input, dev.jev.wechatmood.reply.ReplySettings.empty())
+            .getJSONArray("messages").getJSONObject(0).getString("content")
+        assertTrue(prompt.contains("之后的消息不能当成目标发送时已经知道的语境"))
+    }
+
+    @Test fun afterZeroKeepsTheExistingAnalysisStateJsonByteForByte() {
+        val input = AnalysisInput("好", "friend", messageId = 7, createdAt = 1_000,
+            speaker = "对方", zoneId = "UTC")
+        val coverage = input.coverage
+        val expected = org.json.JSONObject()
+            .put("message", input.text).put("message_source", "text")
+            .put("quoted_message", org.json.JSONObject.NULL).put("speaker", input.speaker)
+            .put("message_id", input.messageId).put("sent_at_ms", input.createdAt)
+            .put("sent_at", "1970-01-01T00:00:01Z").put("timezone", input.zoneId)
+            .put("gap_from_previous_minutes", org.json.JSONObject.NULL)
+            .put("different_day_from_previous", org.json.JSONObject.NULL)
+            .put("time_block", 0).put("speaker_turn", 1).put("context", org.json.JSONArray())
+            .put("context_coverage", org.json.JSONObject().put("source", coverage.source).put("count", 0)
+                .put("scanned", coverage.scanned).put("omitted_media", coverage.omittedMedia)
+                .put("unavailable", coverage.unavailable).put("omitted_text", coverage.omittedText)
+                .put("unavailable_voice", coverage.unavailableVoice).put("invalid_time", coverage.invalidTime)
+                .put("truncated", coverage.truncated).put("oldest_sent_at", org.json.JSONObject.NULL)
+                .put("latest_sent_at", org.json.JSONObject.NULL))
+            .put("time_note", "判断目标消息发送时的表达，不推测阅读时的心理。间隔和跨天已由程序计算；" +
+                "time_block 仅按两小时间隔分组，不代表新话题或消气。speaker_turn 仅把同一发送者两分钟内的连续文字分组。" +
+                "旧情绪不能自动延续，隔夜也不能自动清零；当前明确重提的问题仍可能未解决。" +
+                "时间 null 表示未知；context 只有目标之前的文字和语音转写，省略的媒体和缺失历史不是无事发生。" +
+                "voice_transcript 仅为语音转成的文字，可能识别错误；不包含音调、哭腔、语速等声音证据。" +
+                "voice_state 为 FAILED 的语音内容未知，不得据此推断态度、赞同或拒绝。" +
+                "quoted_message 是当前消息引用的旧内容，只作理解回复的依据，不代表当前发送者的原话、情绪或最近一轮对话。" +
+                "引用的显示名不能确定身份，原发送时间未知；message 为 null 表示引用内容不可读，不推测图片或文件内容。")
+        assertEquals(expected.toString(), AnalysisState.build(input.copy(contextAfterLimit = 0)).toString())
+    }
+
     @Test fun imageIsTheCurrentTargetAndTextAndImageCanShareOneUserPayload() {
         val input = AnalysisInput("旅行照片", "moments:1", imageKey = "sns:1:image",
             imageDataUri = "data:image/jpeg;base64,AA==", imageAccompaniesText = true)

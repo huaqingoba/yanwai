@@ -33,15 +33,20 @@ import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.ReplyIdentityBridge
 import dev.jev.wechatmood.core.ReplyLimitBridge
 import dev.jev.wechatmood.core.ReplyContextUsage
+import dev.jev.wechatmood.core.AnalysisSettings
+import dev.jev.wechatmood.core.SettingsTransport
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.search.*
 import dev.jev.wechatmood.ui.messageCountDialog
+import dev.jev.wechatmood.ui.AnalysisContextSelectionUi
 import dev.jev.wechatmood.ui.GroupRolesView
 import dev.jev.wechatmood.glass.LiquidGlassSpinner
 import dev.jev.wechatmood.report.ReportRange
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.collect
 
 /** One mounted drawer owns its request state; the Activity supplies only host boundaries. */
@@ -152,6 +157,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var instructionClearDialog: AlertDialog? = null
     private var roleMenuLoading = false
     private var limitSaveRevision = 0L
+    private var syncingAnalysisSettings = false
+    private val analysisSettingsMutex = Mutex()
     private val hostLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         if (window.isShowing && !drawer.homePager.isTransitionActive) fitWindow()
     }
@@ -307,6 +314,85 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         render(effortButton, effortControl)
         render(analysisEffortButton, analysisEffortControl)
         render(memoryEffortButton, memoryEffortControl)
+    }
+
+    private fun ReplyDrawerView.renderAnalysisSettings() {
+        val settings = ModulePrefs.analysisSettings()
+        syncingAnalysisSettings = true
+        analysisImageSwitch.isChecked = settings?.analysisImageEnabled ?: AnalysisSettings.DEFAULT_IMAGE_ENABLED
+        analysisEmojiSwitch.isChecked = settings?.analysisEmojiEnabled ?: AnalysisSettings.DEFAULT_EMOJI_ENABLED
+        analysisContextSwitch.isChecked = settings?.analysisContextEnabled ?: AnalysisSettings.DEFAULT_CONTEXT_ENABLED
+        syncingAnalysisSettings = false
+        val before = (settings?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
+            .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
+        val after = (settings?.analysisContextAfter ?: AnalysisSettings.DEFAULT_CONTEXT_AFTER)
+            .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
+        analysisContextBefore.text = pickerLabel(AnalysisContextSelectionUi.label("往上", before))
+        analysisContextAfter.text = pickerLabel(AnalysisContextSelectionUi.label("往下", after))
+        analysisContextBefore.contentDescription = "分析往上读取 $before 条消息，点击更改"
+        analysisContextAfter.contentDescription = "分析往下读取 $after 条消息，点击更改"
+    }
+
+    private fun ReplyDrawerView.bindAnalysisSettings() {
+        renderAnalysisSettings()
+        analysisImageSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingAnalysisSettings && ownsDrawer()) saveAnalysisSetting(AnalysisSettings.IMAGE_KEY, value)
+        }
+        analysisEmojiSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingAnalysisSettings && ownsDrawer()) saveAnalysisSetting(AnalysisSettings.EMOJI_KEY, value)
+        }
+        analysisContextSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingAnalysisSettings && ownsDrawer()) saveAnalysisSetting(AnalysisSettings.CONTEXT_KEY, value)
+        }
+        analysisContextBefore.setOnClickListener {
+            if (!ownsDrawer()) return@setOnClickListener
+            val current = ModulePrefs.analysisSettings()?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE
+            AnalysisContextSelectionUi.show(activity, analysisContextBefore, "往上", current) {
+                if (ownsDrawer()) saveAnalysisSetting(AnalysisSettings.CONTEXT_BEFORE_KEY, it)
+            }
+        }
+        analysisContextAfter.setOnClickListener {
+            if (!ownsDrawer()) return@setOnClickListener
+            val current = ModulePrefs.analysisSettings()?.analysisContextAfter ?: AnalysisSettings.DEFAULT_CONTEXT_AFTER
+            AnalysisContextSelectionUi.show(activity, analysisContextAfter, "往下", current) {
+                if (ownsDrawer()) saveAnalysisSetting(AnalysisSettings.CONTEXT_AFTER_KEY, it)
+            }
+        }
+    }
+
+    private fun saveAnalysisSetting(key: String, value: Any) {
+        if (!ownsDrawer()) return
+        if (value is Int) with(drawer) {
+            val count = value.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
+            when (key) {
+                AnalysisSettings.CONTEXT_BEFORE_KEY -> analysisContextBefore.text = pickerLabel(AnalysisContextSelectionUi.label("往上", count))
+                AnalysisSettings.CONTEXT_AFTER_KEY -> analysisContextAfter.text = pickerLabel(AnalysisContextSelectionUi.label("往下", count))
+            }
+        }
+        drawerScope.launch {
+            val saved = analysisSettingsMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val extras = android.os.Bundle().apply {
+                            when (value) {
+                                is Boolean -> putBoolean("value", value)
+                                is Int -> putInt("value", value.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT))
+                                else -> error("Unsupported analysis setting")
+                            }
+                        }
+                        val response = SettingsTransport.call(activity, "analysis_setting_put", key, extras)
+                        val saved = response?.getBoolean("saved") == true
+                        if (saved) response?.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+                        saved
+                    }.getOrDefault(false)
+                }
+            }
+            if (!ownsDrawer()) return@launch
+            if (!saved) {
+                drawer.renderAnalysisSettings()
+                Toast.makeText(activity, "聊天分析设置保存失败，请重试", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
     private fun bindEffortButton(button: TextView, control: dev.jev.wechatmood.core.ThinkingEffortControl,
         update: () -> Unit, failure: String) {
@@ -980,7 +1066,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 else { showPage(ReplyPage.HOME); true }
             }
             window.setOnKeyListener { _, keyCode, event -> reportFullscreen.onBackKey(keyCode, event) }
-            drawerScope.launch { ModulePrefs.settingsSnapshots.collect { if (ownsDrawer()) showEffort() } }
+            drawerScope.launch { ModulePrefs.settingsSnapshots.collect { if (ownsDrawer()) {
+                showEffort(); renderAnalysisSettings()
+            } } }
             pageHost.addPage(ReplyPage.HOME, home)
             if (!momentsOnly) {
                 pageHost.addPage(ReplyPage.SEARCH, secondaryPage("对话搜索", searchView.root))
@@ -1046,6 +1134,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             conversationSearch.setOnClickListener {
                 if (ownsDrawer() && !busy) showPage(ReplyPage.SEARCH)
             }
+            bindAnalysisSettings()
             groupRolesView.setReader { range, topics ->
                 if (ownsDrawer() && pageHost.navigation.current == ReplyPage.GROUP_ROLES)
                     readGroupRoles(range, topics)
