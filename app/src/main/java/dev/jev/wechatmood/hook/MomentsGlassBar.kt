@@ -11,7 +11,9 @@ import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.animation.Animation
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.ScaleAnimation
 import android.view.animation.TranslateAnimation
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -333,6 +335,68 @@ internal class MomentsGlassBar(
                 }
             }
         }
+    }
+
+    fun animateDetailPopupEntrance(
+        targetHeight: Int,
+        nativeMenu: View,
+        nativeAnimationCaptured: Boolean,
+    ) {
+        if (targetHeight <= 0) return
+        val generation = ++entranceGeneration
+        entranceAnimator?.let { runCatching { it.cancel() } }
+        entranceAnimator = null
+        popupEntranceAnimation?.let { runCatching { clearAnimation() } }
+        popupEntranceAnimation = null
+        entranceTargetHeight = targetHeight
+        applyFinalEntranceState(targetHeight)
+
+        val nativeAnimation = newDetailPopupAnimation()
+        val extensionAnimation = newDetailPopupAnimation()
+        nativeMenu.clearAnimation()
+        nativeMenu.startAnimation(nativeAnimation)
+        extensionAnimation.setAnimationListener(object : Animation.AnimationListener {
+            override fun onAnimationStart(animation: Animation?) = Unit
+            override fun onAnimationRepeat(animation: Animation?) = Unit
+            override fun onAnimationEnd(animation: Animation?) {
+                if (generation == entranceGeneration && popupEntranceAnimation === extensionAnimation) {
+                    popupEntranceAnimation = null
+                    clearAnimation()
+                    applyFinalEntranceState(targetHeight)
+                    post { logPresentation("detailEntranceComplete") }
+                }
+            }
+        })
+        popupEntranceAnimation = extensionAnimation
+        startAnimation(extensionAnimation)
+        postDelayed({
+            if (generation == entranceGeneration && popupEntranceAnimation === extensionAnimation) {
+                popupEntranceAnimation = null
+                clearAnimation()
+                applyFinalEntranceState(targetHeight)
+                logPresentation("detailEntranceWatchdog")
+            }
+        }, extensionAnimation.startOffset + extensionAnimation.duration + ENTRANCE_WATCHDOG_GRACE_MS)
+        MoodLog.i("MOMENTS_GLASS_DETAIL_ENTRANCE type=ScaleAnimation " +
+            "startOffset=${extensionAnimation.startOffset} duration=${extensionAnimation.duration} " +
+            "fromX=${MomentsDetailPopupEntrance.FROM_X} toX=${MomentsDetailPopupEntrance.TO_X} " +
+            "pivotX=${MomentsDetailPopupEntrance.PIVOT_X} pivotY=${MomentsDetailPopupEntrance.PIVOT_Y} " +
+            "nativeAnimationCaptured=$nativeAnimationCaptured sameAsNativeDetailMenu=true synchronizedViews=2")
+    }
+
+    private fun newDetailPopupAnimation(): ScaleAnimation = ScaleAnimation(
+        MomentsDetailPopupEntrance.FROM_X,
+        MomentsDetailPopupEntrance.TO_X,
+        MomentsDetailPopupEntrance.FROM_Y,
+        MomentsDetailPopupEntrance.TO_Y,
+        Animation.RELATIVE_TO_SELF,
+        MomentsDetailPopupEntrance.PIVOT_X,
+        Animation.RELATIVE_TO_SELF,
+        MomentsDetailPopupEntrance.PIVOT_Y,
+    ).apply {
+        startOffset = MomentsDetailPopupEntrance.START_OFFSET_MS
+        duration = MomentsDetailPopupEntrance.DURATION_MS
+        interpolator = AccelerateDecelerateInterpolator()
     }
 
     /** Match the native Improve contentView's delayed right-to-left entrance exactly. */
