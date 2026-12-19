@@ -1973,27 +1973,24 @@ internal class MomentsInlineAnalysisCard(
                 if (key != null) {
                     val profile = withContext(Dispatchers.IO) {
                         val background = runCatching { ReplyIdentityBridge.loadBackground(activity, key) }.getOrDefault(ContactBackground())
-                        val page = target.post.replyContext(1).let { current ->
-                            if (scope.text) current else current.copy(messages = emptyList())
-                        }
-                        val facts = HostMemory.reply(activity, account, page)?.turn?.forReply()?.contextPrefixJson(includeStyle = false)
-                            ?.let { raw ->
-                                val source = org.json.JSONObject(raw.toString()).optJSONArray("contact_memory") ?: return@let ""
-                                val compact = org.json.JSONArray()
-                                for (index in 0 until minOf(8, source.length())) {
-                                    val fact = source.optJSONObject(index) ?: continue
-                                    compact.put(org.json.JSONObject().put("topic", fact.optString("topic").take(80))
-                                        .put("text", fact.optString("text").take(240)))
-                                }
-                                org.json.JSONObject().put("contact_memory", compact).toString()
-                            }.orEmpty()
-                        val voiceStyle = HostVoiceStyle.read(activity, account, target.post.authorUsername).isNotBlank()
+                        val facts = if (settings.profileUsage.includesAnalysis()) {
+                            val page = target.post.replyContext(1).let { current ->
+                                if (scope.text) current else current.copy(messages = emptyList())
+                            }
+                            HostMemory.reply(activity, account, page, includeStyle = false)?.turn?.forReply()?.analysisContactProfile().orEmpty()
+                        } else ""
+                        val voiceStyle = if (settings.styleUsage.includesAnalysis()) {
+                            HostVoiceStyle.read(activity, account, target.post.authorUsername)
+                                .ifBlank { HostVoiceStyle.readGeneral(activity) }
+                        } else ""
                         Triple(background, facts, voiceStyle)
                     }
-                    input = input.copy(background = profile.first, contactProfile = profile.second)
-                    setProfileBound(profile.first.text.isNotBlank() || profile.second.isNotBlank())
+                    input = input.copy(background = profile.first, contactProfile = profile.second,
+                        contactVoiceStyle = profile.third)
+                    setProfileBound(profile.second.isNotBlank())
                     MoodLog.i("MOMENTS_PROFILE_BOUND snsId=$postId author=${target.post.authorUsername} " +
-                        "talker=${target.post.talker} hasProfile=${profile.first.text.isNotBlank() || profile.second.isNotBlank()} hasVoiceStyle=${profile.third}")
+                        "talker=${target.post.talker} profileUsage=${settings.profileUsage.name} styleUsage=${settings.styleUsage.name} " +
+                        "hasProfile=${profile.second.isNotBlank()} hasVoiceStyle=${profile.third.isNotBlank()}")
                 } else setProfileBound(false)
                 val resultMood = withContext(Dispatchers.IO) {
                     AnalysisRouter.analyze(input, settings,

@@ -18,7 +18,10 @@ import kotlinx.coroutines.*
 
 /** Native widgets only: module resource IDs are not valid inside the host's resource table. */
 class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> View) {
-    init { ModulePrefs.bindAccounts(ReplyDrawerAccountBridge) }
+    init {
+        ModulePrefs.bindAccounts(ReplyDrawerAccountBridge)
+        ModulePrefs.bindAnalysisRefresh { MessageSniffer.refresh() }
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val plusEntry = ReplyPlusRow(activity, createAnalysisControl) { open() }
     private var openingJob: Job? = null
@@ -114,9 +117,17 @@ class ReplyHostUi(private val activity: Activity, createAnalysisControl: () -> V
                 val owner = ReplyIdentityOwner(epoch, account, live.talker)
                 val boundIdentity = if (owner.key != null) ReplyIdentityBridge.load(activity, owner.key!!) else identity
                 val background = if (owner.key != null) ReplyIdentityBridge.loadBackground(activity, owner.key!!) else live.background
-                MoodLog.i("MOMENTS_PROFILE_BOUND snsId=${live.momentsSnsId.orEmpty()} author=${live.talker} talker=${owner.talker} " +
-                    "hasProfile=${owner.key != null && (boundIdentity.relationship != ReplyRelationship.UNSPECIFIED || background.text.isNotBlank())} " +
-                    "hasVoiceStyle=${if (owner.key == null) false else runCatching { withContext(Dispatchers.IO) { HostVoiceStyle.read(activity, account, owner.talker).isNotBlank() } }.getOrDefault(false)}")
+                val styleUsage = ModulePrefs.styleUsage
+                val profileUsage = ModulePrefs.profileUsage
+                val hasVoiceStyle = styleUsage.includesReply() && owner.key != null && runCatching {
+                    withContext(Dispatchers.IO) {
+                        HostVoiceStyle.read(activity, account, owner.talker).ifBlank { HostVoiceStyle.readGeneral(activity) }.isNotBlank()
+                    }
+                }.getOrDefault(false)
+                MoodLog.i("MOMENTS_REPLY_CONTEXT snsId=${live.momentsSnsId.orEmpty()} author=${live.talker} talker=${owner.talker} " +
+                    "profileUsage=${profileUsage.name} styleUsage=${styleUsage.name} " +
+                    "hasIdentityBackground=${owner.key != null && (boundIdentity.relationship != ReplyRelationship.UNSPECIFIED || background.text.isNotBlank())} " +
+                    "hasVoiceStyle=$hasVoiceStyle")
                 openResolved(null, live.copy(background = background, momentsMode = true), owner, boundIdentity,
                     preferredLimit, background, externalContext = true, momentsOnly = true)
             } catch (error: CancellationException) { throw error }

@@ -503,6 +503,19 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
     fun forReply(at: Long = System.currentTimeMillis()): MemoryTurn = MemoryTurn(
         known.filter { it.time in 1..at && MemoryFreshness.usable(it, at) }, examined, ownStyle, batch, ownSamples)
 
+    /** Bounded archive evidence used by analysis requests; style stays in its own prompt field. */
+    internal fun analysisContactProfile(maxFacts: Int = 8): String {
+        val source = org.json.JSONObject(contextPrefixJson(includeStyle = false).toString())
+            .optJSONArray("contact_memory") ?: return ""
+        val compact = org.json.JSONArray()
+        for (index in 0 until minOf(maxFacts, source.length())) {
+            val fact = source.optJSONObject(index) ?: continue
+            compact.put(org.json.JSONObject().put("topic", fact.optString("topic").take(80))
+                .put("text", fact.optString("text").take(240)))
+        }
+        return org.json.JSONObject().put("contact_memory", compact).toString()
+    }
+
     fun fingerprint(): String = AnalysisCacheKey.digest(
         contextPrefixJson().toString(),
     )

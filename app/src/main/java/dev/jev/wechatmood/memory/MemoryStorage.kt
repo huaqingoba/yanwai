@@ -541,21 +541,21 @@ class HostMemory private constructor(val turn: MemoryTurn) {
     companion object {
         private var host: Context? = null
         fun init(ctx: Context) { host = ctx.applicationContext }
-        fun analysis(input: AnalysisInput): HostMemory? {
+        fun analysis(input: AnalysisInput, includeStyle: Boolean = false): HostMemory? {
             val sources = input.context.filter {
                 it.quoted == null && (it.voice == null || it.voiceState == dev.jev.wechatmood.voice.VoiceState.READY)
             }.map {
                 MemoryMessage(it.messageId, it.createdAt, it.speaker, it.text)
             } + if (input.quoted == null && (input.voice == null || input.voiceState == dev.jev.wechatmood.voice.VoiceState.READY)) listOf(
                 MemoryMessage(input.messageId, input.createdAt, input.speaker, input.text)) else emptyList()
-            return open(host ?: return null, input.accountScope, input.talker, sources, includeStyle = false)
+            return open(host ?: return null, input.accountScope, input.talker, sources, includeStyle = includeStyle)
         }
-        fun reply(ctx: Context, account: String?, page: ReplyContext): HostMemory? = open(ctx, account, page.talker,
+        fun reply(ctx: Context, account: String?, page: ReplyContext, includeStyle: Boolean = true): HostMemory? = open(ctx, account, page.talker,
             page.messages.filter {
                 (it.voice == null || it.voiceState == dev.jev.wechatmood.voice.VoiceState.READY) && !it.text.startsWith("【引用")
             }.map {
                 MemoryMessage(it.id, it.time, it.speaker, it.text)
-            }, includeStyle = true)
+            }, includeStyle = includeStyle)
 
         /** Report snapshots use the same consent, identity, freshness and cutoff checks as replies. */
         fun report(ctx: Context, account: String?, talker: String,

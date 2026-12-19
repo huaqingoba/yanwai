@@ -101,6 +101,8 @@ class SettingsProvider : ContentProvider() {
                 // 通用口吻：面板读写的专用键，存在模块 prefs；联系人没有专属口吻时宿主用它兜底。
                 "style_general_get" -> dev.jev.wechatmood.memory.VoiceGeneralStyle.dispatchGet(ctx)
                 "style_general_put" -> dev.jev.wechatmood.memory.VoiceGeneralStyle.dispatchPut(ctx, extras)
+                "reply_context_usage_get" -> contextUsageSnapshot(ctx)
+                "reply_context_usage_put" -> saveContextUsage(ctx, requireNotNull(extras))
                 "conversation_state", "conversation_collect" -> dev.jev.wechatmood.memory.ContactLearning.dispatch(ctx, caller, method, arg, extras)
                 "cache_get", "cache_put" -> AnalysisCacheProvider.call(ctx, caller, method, arg, extras)
                 // 用量投递：微信进程写完本地行后经这里落到本应用账本，回执 saved 才删本地行。
@@ -176,6 +178,12 @@ class SettingsProvider : ContentProvider() {
                 CardDisplaySettings.KEYS.forEach { putBoolean(it, prefs.getBoolean(it, true)) }
                 putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })
                 putString(CardPalette.KEY, CardPalette.load { prefs.all[it] }.id)
+                putString(ReplyContextUsage.STYLE_KEY,
+                    ReplyContextUsage.parse(prefs.getString(ReplyContextUsage.STYLE_KEY, null),
+                        ReplyContextUsage.DEFAULT_STYLE).wire)
+                putString(ReplyContextUsage.PROFILE_KEY,
+                    ReplyContextUsage.parse(prefs.getString(ReplyContextUsage.PROFILE_KEY, null),
+                        ReplyContextUsage.DEFAULT_PROFILE).wire)
                 val replyEffort = dev.jev.wechatmood.reply.ReplySettings.readEffort { prefs.getString(it, null) }
                 listOf(dev.jev.wechatmood.reply.ReplySettings.KEY_ENDPOINT,
                     dev.jev.wechatmood.reply.ReplySettings.KEY_API_KEY,
@@ -235,6 +243,42 @@ class SettingsProvider : ContentProvider() {
             MoodLog.i("SETTINGS_DISK_SAVE saved=$saved revision=${prefs.getLong(KEY_REVISION, 0L)}")
             if (saved) publish(context)
             return saved
+        }
+
+        private fun contextUsageSnapshot(context: Context): Bundle {
+            val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
+            return Bundle().apply {
+                putString("style", ReplyContextUsage.parse(prefs.getString(ReplyContextUsage.STYLE_KEY, null),
+                    ReplyContextUsage.DEFAULT_STYLE).wire)
+                putString("profile", ReplyContextUsage.parse(prefs.getString(ReplyContextUsage.PROFILE_KEY, null),
+                    ReplyContextUsage.DEFAULT_PROFILE).wire)
+            }
+        }
+
+        @Synchronized private fun saveContextUsage(context: Context, extras: Bundle): Bundle {
+            val field = extras.getString("field").orEmpty()
+            val key = when (field) {
+                "style" -> ReplyContextUsage.STYLE_KEY
+                "profile" -> ReplyContextUsage.PROFILE_KEY
+                else -> throw IllegalArgumentException("Unknown reply context usage field")
+            }
+            val default = if (field == "style") ReplyContextUsage.DEFAULT_STYLE else ReplyContextUsage.DEFAULT_PROFILE
+            val value = ReplyContextUsage.parse(extras.getString("value"), default)
+            val before = snapshot(context)
+            val expectedGeneration = extras.getString(KEY_GENERATION)
+            if (expectedGeneration.isNullOrBlank() || expectedGeneration != before.getString(KEY_GENERATION)) {
+                return Bundle().apply {
+                    putBoolean("saved", false)
+                    putString("value", value.wire)
+                    putBundle("config", before)
+                }
+            }
+            val saved = save(context) { putString(key, value.wire) }
+            return Bundle().apply {
+                putBoolean("saved", saved)
+                putString("value", value.wire)
+                putBundle("config", snapshot(context))
+            }
         }
 
         private fun pinMissingEfforts(prefs: SharedPreferences, editor: SharedPreferences.Editor) {

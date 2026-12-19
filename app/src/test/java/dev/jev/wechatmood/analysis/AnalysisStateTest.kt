@@ -42,4 +42,15 @@ class AnalysisStateTest {
         assertEquals("文字 + 全部图片", org.json.JSONObject(content.getJSONObject(0).getString("text")).getString("analysis_scope"))
         assertEquals("data:image/jpeg;base64,BB==", content.getJSONObject(2).getJSONObject("image_url").getString("url"))
     }
+
+    @Test fun learnedArchiveIsAnalysisEvidenceWhileVoiceStyleUsesTheSystemStyleSection() {
+        val withoutLearnedContext = org.json.JSONObject(AnalysisState.llmContent(AnalysisInput("好", "friend")) as String)
+        assertFalse(withoutLearnedContext.toString().contains("contact_profile"))
+        assertFalse(withoutLearnedContext.toString().contains("contact_voice_style"))
+        val withLearnedContext = org.json.JSONObject(AnalysisState.llmContent(AnalysisInput("好", "friend",
+            contactProfile = "{\"contact_memory\":[]}", contactVoiceStyle = "习惯短句")) as String)
+        val background = withLearnedContext.getJSONObject("contact_background")
+        assertTrue(background.has("contact_profile"))
+        assertFalse(background.has("contact_voice_style"))
+    }
 }

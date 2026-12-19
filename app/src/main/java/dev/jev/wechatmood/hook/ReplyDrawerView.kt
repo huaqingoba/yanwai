@@ -465,6 +465,16 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     val styleThreshold = thresholdButton("口吻")
     val profileThreshold = thresholdButton("档案")
+    private fun usageButton(label: String) = action("读取中…", quiet = true).apply {
+        isEnabled = false
+        textSize = 13f
+        minHeight = dp(48)
+        setSingleLine(true)
+        setPadding(dp(3), 0, dp(3), 0)
+        contentDescription = "设置${label}用于回复或分析"
+    }
+    val styleUsage = usageButton("口吻")
+    val profileUsage = usageButton("档案")
     val profileCapture = action("读取中…").apply { isEnabled = false }
     val profileTidy = action("整理", chevron = true)
     val profileClear = action("清空")
@@ -474,12 +484,14 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         styleClear.tag = "reply_style_clear"
         styleThreshold.tag = "reply_tidy_threshold"
         profileThreshold.tag = "reply_profile_tidy_threshold"
+        styleUsage.tag = "reply_style_usage"
+        profileUsage.tag = "reply_profile_usage"
         profileCapture.tag = "reply_profile_capture"
         profileTidy.tag = "reply_profile_tidy"
         profileClear.tag = "reply_profile_clear"
     }
     private fun learningSection(label: String, accent: Int, fill: Int, capture: TextView, tidy: TextView,
-        clear: TextView, threshold: TextView) = LinearLayout(activity).apply {
+        clear: TextView, threshold: TextView, usage: TextView) = LinearLayout(activity).apply {
         isBaselineAligned = false
         setPadding(dp(4), dp(4), dp(4), dp(4))
         background = theme.shape(fill, 12, theme.border)
@@ -490,8 +502,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         column.addView(buttonRow(capture, tidy, clear, height = 48, weighted = true),
             LinearLayout.LayoutParams(-1, dp(48)))
         column.addView(threshold, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = gap })
+        column.addView(usage, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = gap })
         addView(column, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) })
-        listOf(capture, tidy, clear, threshold).forEach { button ->
+        listOf(capture, tidy, clear, threshold, usage).forEach { button ->
             // Fit the full label inside its cell even with large system fonts.
             button.setHorizontallyScrolling(false)
             button.setAutoSizeTextTypeUniformWithConfiguration(11, 13, 1, TypedValue.COMPLEX_UNIT_SP)
@@ -520,9 +533,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     init {
         pageHost.addPage(ReplyPage.STYLE, learningPage(LearningTrack.STYLE, "口吻",
-            learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleClear, styleThreshold)))
+            learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleClear, styleThreshold, styleUsage)))
         pageHost.addPage(ReplyPage.PROFILE, learningPage(LearningTrack.PROFILE, "档案",
-            learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileClear, profileThreshold)))
+            learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileClear, profileThreshold, profileUsage)))
     }
     val roleToggle = action("角色背景", quiet = true, chevron = true)
     val instructionToggle = action("本次补充", quiet = true, chevron = true)

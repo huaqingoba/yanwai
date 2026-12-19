@@ -77,7 +77,7 @@ class ReplyPageNavigationTest {
         assertTrue(editor.contains("embedded != null && dialog?.hasChanges() == true"))
     }
 
-    @Test fun learningPagesShowEditorsDirectlyAndKeepOnlyCaptureTidyClearAndThresholdControls() {
+    @Test fun learningPagesShowEditorsDirectlyAndIncludeContextUsageControl() {
         val view = source("hook/ReplyDrawerView.kt")
         val controller = source("hook/ReplyDrawerLearningController.kt")
         for (track in listOf("style", "profile")) {
@@ -88,6 +88,7 @@ class ReplyPageNavigationTest {
             assertTrue(view.contains("val ${track}Tidy = action(\"整理\", chevron = true)"))
             assertTrue(view.contains("val ${track}Clear = action(\"清空\")"))
             assertTrue(view.contains("val ${track}Threshold = thresholdButton(\"$label\")"))
+            assertTrue(view.contains("val ${track}Usage = usageButton(\"$label\")"))
             assertTrue(view.contains("${track}Capture, ${track}Tidy, ${track}Clear, ${track}Threshold"))
         }
         assertFalse(view.contains("action(\"查看\")"))
@@ -97,7 +98,7 @@ class ReplyPageNavigationTest {
         assertTrue(section.contains("column.addView(threshold, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = gap })"))
         assertTrue(section.contains("LinearLayout.LayoutParams(dp(30), -1)"))
         assertTrue(section.contains("addView(column, LinearLayout.LayoutParams(0, -2, 1f)"))
-        assertTrue(section.contains("listOf(capture, tidy, clear, threshold)"))
+        assertTrue(section.contains("listOf(capture, tidy, clear, threshold, usage)"))
         assertTrue(section.contains("button.setHorizontallyScrolling(false)"))
         assertTrue(section.contains("button.setAutoSizeTextTypeUniformWithConfiguration(11, 13, 1, TypedValue.COMPLEX_UNIT_SP)"))
         assertFalse(section.contains("Space(") || section.contains("view: TextView"))

@@ -14,6 +14,12 @@ object SettingsSync {
     private const val EXTRA = "config"
     private var registered = false
 
+    internal data class ContextUsages(val style: ReplyContextUsage, val profile: ReplyContextUsage)
+
+    internal fun contextUsages(style: String?, profile: String?) = ContextUsages(
+        ReplyContextUsage.parse(style, ReplyContextUsage.DEFAULT_STYLE),
+        ReplyContextUsage.parse(profile, ReplyContextUsage.DEFAULT_PROFILE))
+
     @Synchronized fun register(context: Context, receive: (Bundle) -> Unit) {
         if (registered || context.packageName != "com.tencent.mm") return
         val receiver = object : BroadcastReceiver() {
@@ -59,6 +65,7 @@ object SettingsSync {
         val memoryReuseReply = bundle.getBoolean(dev.jev.wechatmood.memory.MemorySettings.KEY_REUSE_REPLY,
             dev.jev.wechatmood.memory.MemorySettings.DEFAULT_REUSE_REPLY)
         val memoryEffort = dev.jev.wechatmood.memory.MemorySettings.effort(memoryReuseReply) { bundle.getString(it) }
+        val usages = contextUsages(bundle.getString(ReplyContextUsage.STYLE_KEY), bundle.getString(ReplyContextUsage.PROFILE_KEY))
         RuntimeSettings(bundle.getLong(SettingsProvider.KEY_REVISION, 0L),
             bundle.getBoolean(ModulePrefs.KEY_EXPLORE), generation,
             runCatching { dev.jev.wechatmood.reply.ReplySettings.fromStoredInput(
@@ -75,6 +82,7 @@ object SettingsSync {
             CardOpacity.load { bundle.getInt(it, CardOpacity.DEFAULT) },
             CardPalette.load { bundle.getString(it) },
             bundle.getBoolean(SettingsProvider.CONVERSATION_LEARNING),
-            AnalysisMedia.enabled { bundle.getBoolean(it, AnalysisMedia.DEFAULT_ENABLED) }, memoryEffort)
+            AnalysisMedia.enabled { bundle.getBoolean(it, AnalysisMedia.DEFAULT_ENABLED) }, memoryEffort,
+            usages.style, usages.profile)
     }.getOrNull()
 }
