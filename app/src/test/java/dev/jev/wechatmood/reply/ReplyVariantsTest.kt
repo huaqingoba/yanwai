@@ -14,22 +14,26 @@ class ReplyVariantsTest {
         assertEquals("reply_variant_count", ReplySettings.KEY_VARIANT_COUNT)
         assertEquals(1, ReplySettings.MIN_VARIANTS)
         assertEquals(5, ReplySettings.MAX_VARIANTS)
-        assertEquals(1, ReplySettings.DEFAULT_VARIANTS)
-        assertEquals(1, ReplySettings.variantsOf(null))
+        assertEquals(3, ReplySettings.DEFAULT_VARIANTS)
+        assertEquals(3, ReplySettings.variantsOf(null))
         assertEquals(1, ReplySettings.variantsOf(0))
         assertEquals(1, ReplySettings.variantsOf(-3))
         assertEquals(2, ReplySettings.variantsOf(2))
         assertEquals(5, ReplySettings.variantsOf(9))
         assertEquals(2, settings(2).variants)
         assertEquals(5, settings(9).variants)
-        assertEquals(1, ReplySettings.fromInput("https://example.com/v1", "key", "m").variants)
-        assertEquals(1, ReplySettings.empty().variants)
+        assertEquals(3, ReplySettings.fromInput("https://example.com/v1", "key", "m").variants)
+        assertEquals(3, ReplySettings.empty().variants)
         val changed = settings(1).withVariants(3)
         assertEquals(3, changed.variants)
         assertEquals("m", changed.model)
         assertEquals("https://example.com/v1/chat/completions", changed.endpoint)
         assertEquals(settings(3).variants, changed.variants)
         assertEquals(1, changed.withVariants(0).variants)
+        assertEquals(1, settings(1).variants)
+        assertEquals(2, settings(2).variants)
+        assertEquals(3, settings(3).variants)
+        assertEquals(5, settings(5).variants)
     }
 
     @Test fun `single variant keeps the old request shape`() {
@@ -47,15 +51,20 @@ class ReplyVariantsTest {
 
     @Test fun `multiple variants append only a candidate section and raise the budget`() {
         val base = ReplyProtocol.systemPrompt("资料", 1, ReplyRelationship.FRIEND)
-        for (count in 2..3) {
+        val expectedBudgets = mapOf(2 to 1800, 3 to 2400, 4 to 3600, 5 to 4500)
+        for ((count, expected) in expectedBudgets) {
             val prompt = ReplyProtocol.systemPrompt("资料", count, ReplyRelationship.FRIEND)
             assertTrue(prompt.startsWith(base))
             assertTrue(prompt.substring(base.length).trim().startsWith("【本次需要 $count 条候选回复】"))
             val payload = ReplyProtocol.payload(settings(count), context, "", "", "资料",
                 relationship = ReplyRelationship.FRIEND)
             assertEquals(ReplyProtocol.maxTokens(count), payload.getInt("max_tokens"))
-            assertEquals(if (count == 2) 1800 else 2400, payload.getInt("max_tokens"))
+            assertEquals(expected, payload.getInt("max_tokens"))
             assertEquals(prompt, payload.getJSONArray("messages").getJSONObject(0).getString("content"))
+        }
+        for ((count, expected) in mapOf(1 to 1200, 2 to 1800, 3 to 2400, 4 to 3600, 5 to 4500)) {
+            assertEquals(expected, ReplyProtocol.maxTokens(count))
+            assertEquals(expected + count * 700, ReplyProtocol.outputTokens(count, includeCoach = true))
         }
     }
 

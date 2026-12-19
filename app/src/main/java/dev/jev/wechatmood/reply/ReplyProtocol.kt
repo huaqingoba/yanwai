@@ -105,8 +105,13 @@ object ReplyProtocol {
         1 -> 1200
         2 -> 1800
         3 -> 2400
-        else -> 3600
+        4 -> 3600
+        else -> 4500
     }
+
+    /** Shared budget rule for full prompts, continuations, and coach explanations. */
+    fun outputTokens(variants: Int, includeCoach: Boolean): Int = maxTokens(variants) +
+        if (includeCoach) ReplySettings.variantsOf(variants) * 700 else 0
 
     internal fun imagePayload(text: String, dataUri: String?): Any = imagePayload(text, dataUri?.let(::listOf).orEmpty())
 
@@ -134,8 +139,7 @@ object ReplyProtocol {
                     "当前有 $attachedCount 张图片可读取，其余配图读取失败；不得猜测缺失图片。" else "请结合全部图片与正文写一条自然评论。"
         val request = JSONObject().put("model", settings.model).put("stream", false)
         // 兼容调用方可关闭教练字段；实际生成请求为新增说明预留更多输出预算。
-        if (includeCoach || variants > 1) request.put("max_tokens",
-            maxTokens(variants) + if (includeCoach) ReplySettings.variantsOf(variants) * 700 else 0)
+        if (includeCoach || variants > 1) request.put("max_tokens", outputTokens(variants, includeCoach))
         val payload = AnalysisThinking.apply(settings, request.put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", prompt))
             .put(JSONObject().put("role", "user").put("content", imagePayload(evidence.toString(),
@@ -244,7 +248,14 @@ object ReplyProtocol {
         return JSONObject(raw)
     }
 
-    fun parse(body: String, variants: Int = ReplySettings.DEFAULT_VARIANTS): ReplySuggestion = try {
+    fun parse(body: String, variants: Int = ReplySettings.DEFAULT_VARIANTS): ReplySuggestion =
+        parse(body, variants, capSingleVariant = false)
+
+    /** Supplement turns are always bounded by their remaining count, including a one-item remainder. */
+    internal fun parseSupplement(body: String, remaining: Int): ReplySuggestion =
+        parse(body, remaining, capSingleVariant = true)
+
+    private fun parse(body: String, variants: Int, capSingleVariant: Boolean): ReplySuggestion = try {
         val result = responseObject(body)
         val parsed = if (result.has("replies")) {
             val replies = result.getJSONArray("replies")
@@ -252,8 +263,9 @@ object ReplyProtocol {
             // Android org.json coerces getString values, unlike the JVM test implementation.
             (0 until replies.length()).map { (replies.get(it) as? String ?: error("Invalid reply part")).trim() }
         } else listOf((result.get("reply") as? String ?: error("Invalid reply")).trim())
-        // 多候选时只保留前 N 条互相独立的候选；单条候选保持旧的整段行为，不裁剪。
-        val parts = if (ReplySettings.variantsOf(variants) > 1) parsed.take(ReplySettings.variantsOf(variants)) else parsed
+        // 多候选时只保留前 N 条互相独立的候选；单候选主请求沿用旧行为，补充请求严格按剩余数裁剪。
+        val count = ReplySettings.variantsOf(variants)
+        val parts = if (count > 1 || capSingleVariant) parsed.take(count) else parsed
         val notes = result.optJSONArray("coaching")?.takeIf { it.length() == parsed.size }
         val coaching = if (notes == null) emptyList() else parts.indices.map { ReplyCoaching.read(notes.opt(it)) }
         ReplySuggestion(parts, (result.opt("reason") as? String).orEmpty().trim().take(2000), coaching)

@@ -6,7 +6,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 class ReplySettings private constructor(val endpoint: String, val apiKey: String, val model: String,
     val effort: ThinkingEffort = ThinkingEffort.MINIMAL, variants: Int = DEFAULT_VARIANTS,
     internal val configurationScope: String = "reply") {
-    /** 1..3：每次请求要求模型给出的候选条数。1 表示沿用原来的「一轮连续短消息」自由发挥。 */
+    /** 1..5：每次请求要求模型给出的候选条数。1 表示沿用原来的「一轮连续短消息」自由发挥。 */
     val variants: Int = variants.coerceIn(MIN_VARIANTS, MAX_VARIANTS)
     val isConfigured get() = endpoint.isNotBlank() && model.isNotBlank() && apiKey.isNotBlank()
     /** 只换条数，地址 / Key / 模型 / 思考档位保持不变（面板改条数后由本地 prefs 覆盖）。 */
@@ -31,7 +31,7 @@ class ReplySettings private constructor(val endpoint: String, val apiKey: String
         const val KEY_VARIANT_COUNT = "reply_variant_count"
         const val MIN_VARIANTS = 1
         const val MAX_VARIANTS = 5
-        const val DEFAULT_VARIANTS = 1
+        const val DEFAULT_VARIANTS = 3
         /** 越界或缺失一律收敛到合法区间，绝不把非法条数写进提示词。 */
         fun variantsOf(value: Int?): Int = (value ?: DEFAULT_VARIANTS).coerceIn(MIN_VARIANTS, MAX_VARIANTS)
         fun readEffort(read: (String) -> String?) = ThinkingEffort.resolve(read(KEY_THINKING_EFFORT))

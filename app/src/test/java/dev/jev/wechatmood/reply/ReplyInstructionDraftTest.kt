@@ -86,7 +86,7 @@ class ReplyInstructionDraftTest {
             val envelope = JSONObject().put("choices", JSONArray().put(JSONObject().put("finish_reason", "stop")
                 .put("message", JSONObject().put("content", reply.toString()))))
             server.enqueue(MockResponse().setBody(envelope.toString()))
-            val config = ReplySettings.fromInput(server.url("/v1").toString(), "key", "test-model")
+            val config = ReplySettings.fromInput(server.url("/v1").toString(), "key", "test-model", variants = 1)
             ReplyHttpClient().generate(config, context, "", current.text, "")
             val request = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
             val messages = JSONObject(request.body.readUtf8()).getJSONArray("messages")

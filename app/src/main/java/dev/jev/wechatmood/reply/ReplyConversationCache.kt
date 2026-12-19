@@ -97,8 +97,8 @@ class ReplyConversationCache(
         messages.put(JSONObject().put("role", "user").put("content", userContent))
         val request = JSONObject().put("model", settings.model).put("stream", false)
         // 与完整请求保持同一输出预算规则：单条候选沿用历史默认，不额外加 max_tokens。
-        if (includeCoach || settings.variants > 1) request.put("max_tokens", ReplyProtocol.maxTokens(settings.variants) +
-            if (includeCoach) settings.variants * 700 else 0)
+        if (includeCoach || settings.variants > 1)
+            request.put("max_tokens", ReplyProtocol.outputTokens(settings.variants, includeCoach))
         val payload = dev.jev.wechatmood.analysis.AnalysisThinking.apply(settings, request.put("messages", messages))
         MoodLog.i("REPLY_CACHE_HIT turn=${session.turns} added=${newMessages.size}")
         return Continuation(
