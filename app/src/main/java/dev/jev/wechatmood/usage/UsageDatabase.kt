@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import dev.jev.wechatmood.core.MoodLog
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -35,18 +36,23 @@ internal object UsageSql {
         id TEXT NOT NULL PRIMARY KEY, at_ms INTEGER NOT NULL, model TEXT NOT NULL,
         input INTEGER, output INTEGER, cached INTEGER, total INTEGER,
         kind TEXT NOT NULL DEFAULT 'UNKNOWN', chat_key TEXT NOT NULL DEFAULT '',
-        label TEXT NOT NULL DEFAULT '未分类', action TEXT NOT NULL DEFAULT '')"""
+        label TEXT NOT NULL DEFAULT '未分类', action TEXT NOT NULL DEFAULT '', talker TEXT NOT NULL DEFAULT '')"""
     val migrateV1 = listOf("kind TEXT NOT NULL DEFAULT 'UNKNOWN'", "chat_key TEXT NOT NULL DEFAULT ''",
         "label TEXT NOT NULL DEFAULT '未分类'", "action TEXT NOT NULL DEFAULT ''").map { "ALTER TABLE usage_event ADD COLUMN $it" }
+    const val migrateV2 = "ALTER TABLE usage_event ADD COLUMN talker TEXT NOT NULL DEFAULT ''"
     const val INSERT = """INSERT OR IGNORE INTO usage_event(id, at_ms, model, input, output, cached, total,
+        kind, chat_key, label, action, talker) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
+    const val INSERT_V2 = """INSERT OR IGNORE INTO usage_event(id, at_ms, model, input, output, cached, total,
         kind, chat_key, label, action) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"""
     const val SUMMARY = """SELECT COUNT(*), SUM(total), SUM(input), SUM(output), SUM(cached),
         COUNT(total), COUNT(input), COUNT(output), COUNT(cached),
         SUM(CASE WHEN cached BETWEEN 0 AND input THEN cached END),
         SUM(CASE WHEN cached BETWEEN 0 AND input THEN input END)
         FROM usage_event"""
-    const val FIELDS = "SELECT id, at_ms, model, input, output, cached, total, kind, chat_key, label, action FROM usage_event"
-    const val COST_FIELDS = "SELECT at_ms, model, input, output, cached, kind, chat_key, action FROM usage_event"
+    const val FIELDS = "SELECT id, at_ms, model, input, output, cached, total, kind, chat_key, label, action, talker FROM usage_event"
+    const val FIELDS_V2 = "SELECT id, at_ms, model, input, output, cached, total, kind, chat_key, label, action, '' AS talker FROM usage_event"
+    const val COST_FIELDS = "SELECT at_ms, model, input, output, cached, kind, chat_key, action, talker FROM usage_event"
+    const val COST_FIELDS_V2 = "SELECT at_ms, model, input, output, cached, kind, chat_key, action, '' AS talker FROM usage_event"
     const val RECENT_ORDER = " ORDER BY at_ms DESC, rowid DESC LIMIT 20"
     const val CHATS = "SELECT kind, chat_key, label, COUNT(*), SUM(total), MAX(at_ms) FROM usage_event"
     const val CHAT_ORDER = " GROUP BY kind, chat_key ORDER BY SUM(total) DESC, COUNT(*) DESC, label, chat_key"
@@ -55,6 +61,8 @@ internal object UsageSql {
     const val MODELS = "SELECT model, COUNT(*), SUM(total) FROM usage_event"
     const val MODEL_ORDER = " GROUP BY model ORDER BY SUM(total) DESC, COUNT(*) DESC, model"
     const val KNOWN_MODELS = "SELECT model FROM usage_event WHERE model != '' GROUP BY model ORDER BY MAX(at_ms) DESC, model"
+    fun fields(hasTalker: Boolean) = if (hasTalker) FIELDS else FIELDS_V2
+    fun costFields(hasTalker: Boolean) = if (hasTalker) COST_FIELDS else COST_FIELDS_V2
 
     fun where(filter: UsageFilter) = buildString {
         append(" WHERE at_ms >= ? AND at_ms < ?")
@@ -84,24 +92,51 @@ internal object UsageSql {
  * 所以这里同时充当「微信进程内的待投递队列」和「应用进程内的账本」——
  * 账本只在包名等于本应用时写入统计，微信进程写完的行由 [TokenUsageMonitor] 经 Provider 投递过来。
  */
-internal class UsageDatabase(context: Context) : SQLiteOpenHelper(context, "yanwai_token_usage.db", null, 2) {
+internal class UsageDatabase(context: Context) : SQLiteOpenHelper(context, "yanwai_token_usage.db", null, 3) {
+    @Volatile private var hasTalker = false
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(UsageSql.CREATE)
         db.execSQL("CREATE INDEX usage_time ON usage_event(at_ms)")
+        hasTalker = true
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) UsageSql.migrateV1.forEach { db.execSQL(it) }
+        if (oldVersion < 3) {
+            try {
+                db.execSQL(UsageSql.migrateV2)
+                hasTalker = true
+            } catch (e: Exception) {
+                hasTalker = hasTalkerColumn(db)
+                if (!hasTalker) MoodLog.w("USAGE_TALKER_MIGRATION_FALLBACK ${e.javaClass.simpleName}")
+            }
+        }
     }
 
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        hasTalker = hasTalkerColumn(db)
+    }
+    private fun hasTalkerColumn(db: SQLiteDatabase): Boolean = runCatching {
+        db.rawQuery("PRAGMA table_info(usage_event)", null).use { cursor ->
+            val nameColumn = cursor.getColumnIndexOrThrow("name")
+            while (cursor.moveToNext()) if (cursor.getString(nameColumn) == "talker") return@use true
+            false
+        }
+    }.getOrDefault(false)
     fun insert(event: UsageEvent) {
+        val db = writableDatabase
         val usage = event.usage
-        writableDatabase.execSQL(UsageSql.INSERT, arrayOf<Any?>(event.id, event.at, event.model,
+        val values = arrayOf<Any?>(event.id, event.at, event.model,
             usage.input, usage.output, usage.cached, usage.total, event.scope.kind.name, event.scope.key,
-            event.scope.label, event.scope.action))
+            event.scope.label, event.scope.action)
+        db.execSQL(if (hasTalker) UsageSql.INSERT else UsageSql.INSERT_V2,
+            if (hasTalker) values + event.scope.talker else values)
     }
 
-    fun pending(): List<UsageEvent> = readableDatabase.rawQuery(
-        "${UsageSql.FIELDS} ORDER BY at_ms, rowid LIMIT 32", null).use { it.events() }
+    fun pending(): List<UsageEvent> {
+        val db = readableDatabase
+        return db.rawQuery("${UsageSql.fields(hasTalker)} ORDER BY at_ms, rowid LIMIT 32", null).use { it.events() }
+    }
 
     fun delivered(id: String) {
         writableDatabase.delete("usage_event", "id = ?", arrayOf(id))
@@ -124,12 +159,27 @@ internal class UsageDatabase(context: Context) : SQLiteOpenHelper(context, "yanw
     }
 
     fun pageSummary(prices: Map<String, ModelPrice>, budget: BudgetConfig, today: LocalDate,
-        zone: ZoneId): UsagePageSummary = UsagePageReader { sql, args, row ->
-        readableDatabase.rawQuery(sql, args).use { c ->
-            while (c.moveToNext()) row(UsagePageRow(c.getInt(0) == 1, c.getLong(1), c.getString(2),
-                TokenUsage(c.number(3), c.number(4), c.number(5), c.number(6)), c.number(6)))
-        }
-    }.read(prices, budget, today, zone)
+        zone: ZoneId): UsagePageSummary {
+        val db = readableDatabase
+        return UsagePageReader(hasTalker) { sql, args, row ->
+            db.rawQuery(sql, args).use { c ->
+                while (c.moveToNext()) row(UsagePageRow(
+                    rowKind = c.getInt(0),
+                    at = c.getLong(1),
+                    model = c.getString(2).orEmpty(),
+                    usage = TokenUsage(c.number(3), c.number(4), c.number(5), c.number(6)),
+                    total = c.number(6),
+                    action = c.getString(7).orEmpty(),
+                    scopeKind = ChatKind.read(c.getString(8)),
+                    chatKey = c.getString(9).orEmpty(),
+                    label = c.getString(10).orEmpty(),
+                    talker = c.getString(11).orEmpty(),
+                    calls = c.getLong(12),
+                    cacheInput = c.number(13),
+                ))
+            }
+        }.read(prices, budget, today, zone)
+    }
 
     fun snapshot(
         query: UsageQuery,
@@ -147,7 +197,7 @@ internal class UsageDatabase(context: Context) : SQLiteOpenHelper(context, "yanw
                 UsageSummary(c.getLong(0), c.number(1), c.number(2), c.number(3), c.number(4),
                     c.getLong(5), c.getLong(6), c.getLong(7), c.getLong(8), c.number(9), c.number(10))
             }
-            val rows = db.rawQuery(UsageSql.FIELDS + where + UsageSql.RECENT_ORDER, args).use { it.events() }
+            val rows = db.rawQuery(UsageSql.fields(hasTalker) + where + UsageSql.RECENT_ORDER, args).use { it.events() }
             val first = if (query.period == UsagePeriod.ALL) db.rawQuery("SELECT MIN(at_ms) FROM usage_event" + where, args)
                 .use { it.moveToFirst(); it.number(0) } else null
             val trend = points(db, query.trendBins(first), filter)
@@ -179,7 +229,7 @@ internal class UsageDatabase(context: Context) : SQLiteOpenHelper(context, "yanw
             val chatAccs = mutableMapOf<Pair<ChatKind, String>, CostAccumulator>()
             val recentCosts = mutableMapOf<String, CallCost>()
             if (prices.isNotEmpty()) {
-                db.rawQuery(UsageSql.COST_FIELDS + where, args).use { c ->
+                db.rawQuery(UsageSql.costFields(hasTalker) + where, args).use { c ->
                     while (c.moveToNext()) {
                         val atMs = c.getLong(0)
                         val model = c.getString(1)
@@ -190,7 +240,7 @@ internal class UsageDatabase(context: Context) : SQLiteOpenHelper(context, "yanw
                     }
                 }
                 db.rawQuery(
-                    UsageSql.COST_FIELDS + UsageSql.where(actionScope),
+                    UsageSql.costFields(hasTalker) + UsageSql.where(actionScope),
                     UsageSql.args(query.start, query.end, actionScope),
                 ).use { c ->
                     while (c.moveToNext()) {
@@ -203,7 +253,7 @@ internal class UsageDatabase(context: Context) : SQLiteOpenHelper(context, "yanw
                     }
                 }
                 db.rawQuery(
-                    UsageSql.COST_FIELDS + UsageSql.where(siblings),
+                    UsageSql.costFields(hasTalker) + UsageSql.where(siblings),
                     UsageSql.args(query.start, query.end, siblings),
                 ).use { c ->
                     while (c.moveToNext()) {
@@ -278,7 +328,7 @@ internal class UsageDatabase(context: Context) : SQLiteOpenHelper(context, "yanw
     ): CostTotals {
         val acc = CostAccumulator()
         val filter = UsageFilter()
-        db.rawQuery(UsageSql.COST_FIELDS + UsageSql.where(filter), UsageSql.args(start, end, filter)).use { c ->
+        db.rawQuery(UsageSql.costFields(hasTalker) + UsageSql.where(filter), UsageSql.args(start, end, filter)).use { c ->
             while (c.moveToNext()) {
                 val atMs = c.getLong(0)
                 val model = c.getString(1)
@@ -303,7 +353,7 @@ internal class UsageDatabase(context: Context) : SQLiteOpenHelper(context, "yanw
     private fun Cursor.events(): List<UsageEvent> = buildList {
         while (moveToNext()) add(UsageEvent(getString(0), getLong(1), getString(2),
             TokenUsage(number(3), number(4), number(5), number(6)),
-            UsageScope(ChatKind.read(getString(7)), getString(8), getString(9), getString(10))))
+            UsageScope(ChatKind.read(getString(7)), getString(8), getString(9), getString(10), getString(11))))
     }
     private fun Cursor.number(index: Int): Long? = if (isNull(index)) null else getLong(index)
 }

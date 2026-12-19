@@ -41,6 +41,23 @@
             android:layout_height="wrap_content" android:orientation="vertical" />
         <TextView android:id="@+id/usageMonthEmpty" style="@style/Yanwai.Caption" android:text="本月还没有调用记录。" android:visibility="gone" />
     </LinearLayout>
+    <LinearLayout android:id="@+id/usageBreakdowns" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
+        <TextView android:id="@+id/usageActionsTitle" style="@style/Yanwai.Section" android:text="本月按用途" />
+        <LinearLayout android:id="@+id/usageActionRows" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical" />
+        <TextView android:id="@+id/usageActionsEmpty" style="@style/Yanwai.Caption"
+            android:text="本月还没有用途记录。" android:visibility="gone" />
+        <TextView android:id="@+id/usageContactsTitle" style="@style/Yanwai.Section" android:text="本月按联系人" />
+        <LinearLayout android:id="@+id/usageContactRows" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical" />
+        <TextView android:id="@+id/usageContactsEmpty" style="@style/Yanwai.Caption"
+            android:text="本月还没有联系人记录。" android:visibility="gone" />
+        <TextView android:id="@+id/usageContactsToggle" style="@style/Yanwai.Caption"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingTop="8dp" android:paddingBottom="8dp" android:visibility="gone"
+            android:clickable="true" android:focusable="true" />
+    </LinearLayout>
 
     <TextView android:id="@+id/usagePriceSection" style="@style/Yanwai.Section" android:text="单价（每百万 token）" />
     <TextView style="@style/Yanwai.Caption" android:text="输入和输出单价都需填写，免费请填 0。" />
