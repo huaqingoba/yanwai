@@ -62,6 +62,8 @@ data class AnalysisInput(
     val contextBeforeLimit: Int = AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
     val contextAfterLimit: Int = AnalysisSettings.DEFAULT_CONTEXT_AFTER,
     val ambient: ReplyAmbient = ReplyAmbient(),
+    /** Per-request user background or intent guidance, kept separate from message evidence. */
+    val supplement: String = "",
 ) {
     val selectedImageDataUris: List<String> get() = imageDataUris.ifEmpty { imageDataUri?.let(::listOf).orEmpty() }
     internal fun ambientFingerprint(now: Long = System.currentTimeMillis()): String? {
@@ -80,7 +82,9 @@ data class AnalysisInput(
             (contactProfile.takeIf(String::isNotBlank)?.let { "|profile:${dev.jev.wechatmood.core.AnalysisCacheKey.digest(it)}" }.orEmpty()) +
             (contactVoiceStyle.takeIf(String::isNotBlank)?.let { "|voice-style:${dev.jev.wechatmood.core.AnalysisCacheKey.digest(it)}" }.orEmpty()) +
             "|background:${background.revision}:$backgroundReady|settings:$settingsFingerprint" +
-            ambientFingerprint()?.let { "|ambient:$it" }.orEmpty(), quoted, accountScope)
+            ambientFingerprint()?.let { "|ambient:$it" }.orEmpty() +
+            (supplement.takeIf(String::isNotBlank)?.let { "|supplement:${AnalysisCacheKey.digest(it)}" }.orEmpty()),
+        quoted, accountScope)
 }
 
 object MessagePolicy {

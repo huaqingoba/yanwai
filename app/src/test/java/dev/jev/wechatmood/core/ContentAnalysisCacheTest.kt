@@ -63,6 +63,24 @@ class ContentAnalysisCacheTest {
         assertEquals(AnalysisCacheKey.of(input, settings), AnalysisCacheKey.of(input.copy(contactProfile = "", contactVoiceStyle = ""), settings))
     }
 
+    @Test fun `supplement isolates text and image cache keys and skips legacy cache fallback`() {
+        val withSupplement = input.copy(supplement = "这是同事，想知道是否在讽刺")
+        val changedSupplement = withSupplement.copy(supplement = "我想判断他是不是在阴阳我")
+        assertEquals(key(), key(input.copy(supplement = "")))
+        assertEquals(key(), key(input.copy(supplement = "  ")))
+        assertNotEquals(key(withSupplement), key(changedSupplement))
+
+        val image = input.copy(imageKey = "moments:image", imageAccompaniesText = true)
+        assertEquals(key(image), key(image.copy(supplement = "")))
+        assertNotEquals(key(image.copy(supplement = "背景一")), key(image.copy(supplement = "背景二")))
+        assertTrue(AnalysisCacheKey.legacyKeys(withSupplement, settings).isEmpty())
+
+        SqliteAnalysisCache(jdbc()).use { store ->
+            AnalysisCacheKey.legacyKeys(input, settings).forEach { store.save(it, mood, "old result") }
+            assertNull(AnalysisCacheLookup.find(withSupplement, settings, store::find, store::save))
+        }
+    }
+
     @Test fun `fresh ambient is isolated from in-memory message results while empty ambient preserves the old key`() {
         val now = System.currentTimeMillis()
         val ambient = ReplyAmbient("杭州市", now, NearbyWeather(now, 21.4, 3))

@@ -8,6 +8,7 @@ import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -16,6 +17,8 @@ import android.widget.ScrollView
 import android.widget.Space
 import android.widget.Switch
 import android.widget.TextView
+import android.text.InputFilter
+import android.text.InputType
 import kotlin.math.roundToInt
 
 /** Shared range picker used by Moments analysis and reply drawers. */
@@ -30,7 +33,10 @@ internal object MomentsScopeDialog {
         comments: List<String> = emptyList(),
         selectedComment: String? = null,
         showComments: Boolean = false,
-        onConfirmed: (MomentsAnalysisScope, String?) -> Unit,
+        showSupplement: Boolean = false,
+        initialSupplement: String = "",
+        supplementMaxLength: Int = 200,
+        onConfirmed: (MomentsAnalysisScope, String?, String) -> Unit,
     ): AlertDialog {
         val style = AppDialog(activity)
         val safeImageCount = imageCount.coerceIn(0, MAX_MOMENTS_IMAGES)
@@ -48,6 +54,30 @@ internal object MomentsScopeDialog {
         content.addView(description, LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = style.theme.dp(8)
         })
+
+        val supplementInput = if (showSupplement) {
+            content.addView(style.theme.label("补充信息（选填）", 12f, style.theme.muted, bold = true),
+                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.theme.dp(4) })
+            EditText(activity).apply {
+                textSize = 13f
+                setTextColor(style.theme.ink)
+                setHintTextColor(style.theme.muted)
+                hint = "这次分析的背景或想了解的意图，如：这是我同事，想看他是不是在阴阳我"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                minLines = 2
+                maxLines = 4
+                gravity = Gravity.TOP or Gravity.START
+                setPadding(style.theme.dp(10), style.theme.dp(8), style.theme.dp(10), style.theme.dp(8))
+                background = style.theme.shape(style.theme.card, 10, style.theme.border)
+                filters = arrayOf(InputFilter.LengthFilter(supplementMaxLength.coerceAtLeast(0)))
+                setText(initialSupplement.take(supplementMaxLength.coerceAtLeast(0)))
+            }.also { input ->
+                content.addView(input, LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = style.theme.dp(9)
+                })
+            }
+        } else null
 
         if (showComments) {
             content.addView(style.theme.label("评论对象", 12f, style.theme.muted, bold = true),
@@ -263,7 +293,8 @@ internal object MomentsScopeDialog {
                 if (!draft.text && chosen.isEmpty()) {
                     android.widget.Toast.makeText(activity, "请至少选择正文或一张图片", android.widget.Toast.LENGTH_SHORT).show()
                 } else {
-                    onConfirmed(draft, draftComment)
+                    val chosenSupplement = if (showSupplement) supplementInput?.text?.toString().orEmpty().trim() else ""
+                    onConfirmed(draft, draftComment, chosenSupplement)
                     dialog.dismiss()
                 }
             }

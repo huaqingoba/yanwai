@@ -82,7 +82,8 @@ internal data class MomentsContext(
 
     fun analysisInput(imageDataUri: String? = null, imageUnavailable: Boolean = false,
         imageDataUris: List<String?> = imageDataUri?.let(::listOf).orEmpty(),
-        scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT): AnalysisInput {
+        scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT,
+        supplement: String = ""): AnalysisInput {
         val selectedIndices = scope.selectedIndices(imageCount)
         require(scope.text || selectedIndices.isNotEmpty()) { "请至少选择文字或一张图片" }
         val selectedImages = selectedIndices.mapNotNull { imageDataUris.getOrNull(it) }
@@ -95,7 +96,7 @@ internal data class MomentsContext(
             imageDataUri = selectedImages.firstOrNull(), imageDataUris = selectedImages, imageExpectedCount = expectedImages,
             imageAccompaniesText = scope.text && imageScope,
             imageUnavailable = imageScope && (selectedImages.size < expectedImages || imageUnavailable),
-            analysisScope = scope.label(imageCount))
+            analysisScope = scope.label(imageCount), supplement = supplement)
     }
 
     fun replyContext(limit: Int, imageDataUri: String? = null, imageDataUris: List<String?> = imageDataUri?.let(::listOf).orEmpty()): ReplyContext {

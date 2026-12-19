@@ -1241,7 +1241,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     comments = live.momentsVisibleComments.take(6),
                     selectedComment = selectedMomentsComment,
                     showComments = true,
-                ) { chosenScope, chosenComment ->
+                    showSupplement = false,
+                ) { chosenScope, chosenComment, _ ->
                     if (ownsDrawer() && !busy) {
                         setMomentsScope(chosenScope)
                         setMomentsComment(chosenComment)

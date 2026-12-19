@@ -31,7 +31,7 @@ object LlmEmotionProtocol {
             只返回 JSON：{"emotion":"不明确","probabilities":{${EmotionDistribution.labels.values.joinToString(",") { "\"$it\":" + if (it == "不明确") "1" else "0" }}},"intent":"可能的意图及依据","concern":"可能在意的点或无法判断","tone":"文字情绪倾向及依据"}。
         """.trimIndent() + input.contactVoiceStyle.takeIf(String::isNotBlank)?.let {
             "\n${ReplyProtocol.analysisStyleSection(it)}"
-        }.orEmpty() + AnalysisState.imageGuidance(input)
+        }.orEmpty() + AnalysisState.imageGuidance(input) + AnalysisState.supplementGuidance(input)
         return AnalysisThinking.apply(settings, JSONObject().put("model", settings.model).put("stream", false)
             .put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", prompt))
                 .put(JSONObject().put("role", "user").put("content", AnalysisState.llmContent(input)))))

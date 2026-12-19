@@ -120,6 +120,7 @@ internal class MomentsInlineAnalysisCard(
     private var profileBound = false
     var scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT
         private set
+    private var supplement: String = ""
     var requestAnalysis: (() -> Unit)? = null
     private val sourceWatcher = object : android.text.TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -236,6 +237,7 @@ internal class MomentsInlineAnalysisCard(
         append(scope.label(target.images.size))
         if (target.images.isNotEmpty()) append(" · 已选${scope.selectedIndices(target.images.size).size}图")
         if (profileBound) append(" · 已结合联系人档案")
+        if (supplement.isNotBlank()) append(" · 有补充")
     }
 
     private fun chooseScope(activity: Activity) {
@@ -249,9 +251,13 @@ internal class MomentsInlineAnalysisCard(
             imageCount = images.size,
             initialScope = scope,
             showComments = false,
-        ) { chosen, _ ->
+            showSupplement = true,
+            initialSupplement = supplement,
+        ) { chosen, _, chosenSupplement ->
             scope = chosen
+            supplement = chosenSupplement
             scopePicker.text = scopeLabel()
+            scopePicker.contentDescription = "分析范围：${scopeLabel()}，点击更改"
             requestAnalysis?.invoke()
         }
     }
@@ -495,7 +501,8 @@ internal class MomentsInlineAnalysisCard(
                 if (!mediaEnabled && selected.isNotEmpty()) imageReadStatus =
                     "已读 0/${selected.size} 张图 · 图片分析已关闭"
                 val unavailable = selected.any { captures[it] == null }
-                var input = target.post.analysisInput(imageDataUris = captures, imageUnavailable = unavailable, scope = scope)
+                var input = target.post.analysisInput(imageDataUris = captures, imageUnavailable = unavailable,
+                    scope = scope, supplement = supplement)
                 if (!mediaEnabled && !scope.text && selected.isNotEmpty()) {
                     update(token, "图片分析已关闭；请先开启图片分析再试")
                     return@launch
@@ -526,6 +533,7 @@ internal class MomentsInlineAnalysisCard(
                 } else setProfileBound(false)
                 val resultMood = withContext(Dispatchers.IO) {
                     input = input.copy(ambient = ModulePrefs.replyAmbient())
+                    MoodLog.i("MOMENTS_ANALYSIS_SUPPLEMENT snsId=$postId length=${supplement.length}")
                     val recorder = UsageScope.host(account, input.talker, "朋友圈分析").recorder()
                     val client = ReplyHttpClient(recordUsage = recorder)
                     AnalysisRouter.analyze(input, settings,
