@@ -289,6 +289,7 @@ object MessageSniffer {
         ReplyDatabaseHistory.resetAccountScope()
         main.removeCallbacks(tick)
         SignalAnalyzer.cancelAll()
+        SignalAnalyzer.refreshAmbient()
         clearPendingCards()
         BubbleDecorator.clearAll()
         ui?.dispose()

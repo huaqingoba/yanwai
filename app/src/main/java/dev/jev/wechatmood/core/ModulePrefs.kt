@@ -13,6 +13,7 @@ object ModulePrefs {
     const val KEY_EXPLORE = "explore_mode"
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     @Volatile private var context: Context? = null
+    @Volatile private var analysisAmbient = ReplyAmbient()
     @Volatile private var conversations: ConversationSwitches? = null
     @Volatile private var accounts: AnalysisAccountAccess? = null
     @Volatile private var onAnalysisInputsReady: () -> Unit = {}
@@ -260,6 +261,10 @@ object ModulePrefs {
         return withContext(Dispatchers.IO) { ReplyEnvironment.fromBundle(readWeather(ctx)) }
     }
 
+    internal fun cacheAnalysisAmbient(value: ReplyAmbient) { analysisAmbient = value.fresh(System.currentTimeMillis()) }
+    private fun currentAnalysisAmbient() = analysisAmbient.fresh(System.currentTimeMillis())
+    internal fun analysisAmbient() = currentAnalysisAmbient()
+
     /** 口吻/档案总开关：没连上设置服务时按关闭处理，宿主因此不采集、不注入。 */
     val conversationLearning get() = session.current?.conversationLearning == true
     /** Per-context routing switches. Legacy snapshots intentionally use the 2.19.3 defaults. */
@@ -278,7 +283,8 @@ object ModulePrefs {
         val background = if (key == null) dev.jev.wechatmood.reply.ContactBackground()
             else context?.let { ReplyIdentityBridge.background(it, key) }
         return input.copy(accountScope = account, background = background ?: dev.jev.wechatmood.reply.ContactBackground(),
-            backgroundReady = background != null, settingsFingerprint = session.current?.analysisFingerprint().orEmpty())
+            backgroundReady = background != null, settingsFingerprint = session.current?.analysisFingerprint().orEmpty(),
+            ambient = currentAnalysisAmbient())
     }
     fun backgroundChanged(talker: String) {
         dev.jev.wechatmood.analysis.SignalAnalyzer.cancelConversation(talker)
@@ -301,7 +307,8 @@ object ModulePrefs {
         }
         val selected = manualAnalysis.selectedInput(current)?.copy(background = current.background, backgroundReady = current.backgroundReady,
             settingsFingerprint = current.settingsFingerprint, contactProfile = current.contactProfile,
-            contactVoiceStyle = current.contactVoiceStyle, learnedContextReady = current.learnedContextReady)
+            contactVoiceStyle = current.contactVoiceStyle, learnedContextReady = current.learnedContextReady,
+            ambient = current.ambient)
             ?.let(::configuredAnalysisContext)
         return selected ?: if (isChatEnabled(current)) analysisSnapshots.resolve(current) else current
     }

@@ -13,7 +13,9 @@ object LlmEmotionProtocol {
         val prompt = """
             你是言外的聊天解读助手。message 是目标消息，$contextGuidance
             判断消息发送时的文字表达，不判断这个人现在的心理。时间间隔只用于理解话题衔接，隔夜不等于冷静，旧愤怒也不能自动延续。
-            区分发送者和 quoted_message 引用的旧话，不能把引用当成当前新发言。语音仅有转写，不推测语调。
+            区分发送者和 quoted_message 引用的旧话，不能把引用当成当前新发言。语音仅有转写，不推测语调。${
+                if (input.hasFreshAmbient()) "\nambient 是本地时间、城市和附近天气，只用于理解语境，不是聊天证据。" else ""
+            }
             ${ContactBackground.GUIDANCE}
             ${if (input.contactProfile.isNotBlank() && !input.talker.startsWith("moments:"))
                 "若输入含 contact_profile，它是经过整理的联系人背景资料，只用于识别明确事实；不得据此推断目标消息发送者的当前心理、情绪或动机，也不得让旧资料覆盖当前文字和图片证据。"

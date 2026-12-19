@@ -16,7 +16,9 @@ object IntentProtocol {
         .put("model", settings.model).put("stream", false).put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", """
                 ${dev.jev.wechatmood.reply.ContactBackground.GUIDANCE}
-                你是言外的聊天解读助手。只解读 message 对应的当前消息，context 是从旧到新的前文。
+                你是言外的聊天解读助手。只解读 message 对应的当前消息，context 是从旧到新的前文。${
+                    if (input.hasFreshAmbient()) "\nambient 是本地时间、城市和附近天气，只用于理解语境，不是聊天证据。" else ""
+                }
                 quoted_message 是被引用的旧内容，只作理解回复的依据；不可当作当前发送者的新发言或情绪，也不代表紧邻的上一轮。引用内容为空时不猜测。
                 区分发送者，依据具体原话说明可能的意图、在意的点和文字表达的情绪倾向。
                 结果显示在聊天消息下方的小卡片中，每项只写一句短句，优先 20–40 字，最多 60 字；不换行、不重复原话，不在三项之间重复解释。

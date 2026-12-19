@@ -680,6 +680,7 @@ internal class MomentsInlineAnalysisCard(
                         "hasProfile=${profile.second.isNotBlank()} hasVoiceStyle=${profile.third.isNotBlank()}")
                 } else setProfileBound(false)
                 val resultMood = withContext(Dispatchers.IO) {
+                    input = input.copy(ambient = ModulePrefs.replyAmbient())
                     val recorder = UsageScope.host(account, input.talker, "朋友圈分析").recorder()
                     val client = ReplyHttpClient(recordUsage = recorder)
                     AnalysisRouter.analyze(input, settings,

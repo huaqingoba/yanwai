@@ -2,6 +2,8 @@ package dev.jev.wechatmood.core
 
 import dev.jev.wechatmood.analysis.AnalysisQueue
 import dev.jev.wechatmood.reply.ReplySettings
+import dev.jev.wechatmood.reply.NearbyWeather
+import dev.jev.wechatmood.reply.ReplyAmbient
 import dev.jev.wechatmood.reply.ThinkingEffort
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -59,6 +61,17 @@ class ContentAnalysisCacheTest {
         assertNotEquals(AnalysisCacheKey.of(profile, settings), AnalysisCacheKey.of(changedProfile, settings))
         assertNotEquals(AnalysisCacheKey.of(input, settings), AnalysisCacheKey.of(style, settings))
         assertEquals(AnalysisCacheKey.of(input, settings), AnalysisCacheKey.of(input.copy(contactProfile = "", contactVoiceStyle = ""), settings))
+    }
+
+    @Test fun `fresh ambient is isolated from in-memory message results while empty ambient preserves the old key`() {
+        val now = System.currentTimeMillis()
+        val ambient = ReplyAmbient("杭州市", now, NearbyWeather(now, 21.4, 3))
+        val withAmbient = input.copy(ambient = ambient)
+        assertEquals(input.key, input.copy(ambient = ReplyAmbient()).key)
+        assertNotEquals(input.key, withAmbient.key)
+        assertNotEquals(input.copy(ambient = ambient.copy(city = "上海市")).key, withAmbient.key)
+        // Durable content cache identity is unchanged, so SignalAnalyzer must bypass it while ambient is fresh.
+        assertEquals(key(), key(withAmbient))
     }
 
     @Test fun `new key wins over older results and performs no promotion`() {
