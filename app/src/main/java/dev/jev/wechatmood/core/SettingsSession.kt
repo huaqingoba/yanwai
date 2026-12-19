@@ -16,6 +16,11 @@ class RuntimeSettings(val revision: Long,
     /** 「口吻与档案」总开关（MemoryStorage.enabled）；关闭时宿主不采集、不读取口吻。 */
     val conversationLearning: Boolean = false,
     val analysisMediaEnabled: Boolean = AnalysisMedia.DEFAULT_ENABLED,
+    val analysisImageEnabled: Boolean = analysisMediaEnabled,
+    val analysisEmojiEnabled: Boolean = analysisMediaEnabled,
+    val analysisContextEnabled: Boolean = AnalysisSettings.DEFAULT_CONTEXT_ENABLED,
+    val analysisContextBefore: Int = AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
+    val analysisContextAfter: Int = AnalysisSettings.DEFAULT_CONTEXT_AFTER,
     val memoryEffort: dev.jev.wechatmood.reply.ThinkingEffort = dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL,
     /** Learned voice style usage; legacy snapshots default to reply-only behavior. */
     val styleUsage: ReplyContextUsage = ReplyContextUsage.DEFAULT_STYLE,
@@ -32,17 +37,31 @@ class RuntimeSettings(val revision: Long,
     fun withReplyVariants(variants: Int): RuntimeSettings {
         val normalized = dev.jev.wechatmood.reply.ReplySettings.variantsOf(variants)
         if (normalized == reply.variants) return this
-        return RuntimeSettings(revision, exploreMode, generation, reply.withVariants(normalized), replyConsent,
-            intent, cardDisplay, emotion, rolesRevision, cardOpacity, cardPalette, conversationLearning, analysisMediaEnabled,
-            memoryEffort, styleUsage, profileUsage)
+        return RuntimeSettings(revision = revision, exploreMode = exploreMode, generation = generation,
+            reply = reply.withVariants(normalized), replyConsent = replyConsent, intent = intent,
+            cardDisplay = cardDisplay, emotion = emotion, rolesRevision = rolesRevision, cardOpacity = cardOpacity,
+            cardPalette = cardPalette, conversationLearning = conversationLearning,
+            analysisMediaEnabled = analysisMediaEnabled, analysisImageEnabled = analysisImageEnabled,
+            analysisEmojiEnabled = analysisEmojiEnabled, analysisContextEnabled = analysisContextEnabled,
+            analysisContextBefore = analysisContextBefore, analysisContextAfter = analysisContextAfter,
+            memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage)
     }
     val canAnalyze get() = intent.llm.isConfigured
     // Media permission affects new requests, never invalidates or re-analyzes completed results.
     private val fingerprint: String by lazy {
         val base = AnalysisCacheKey.digest("analysis-llm-v3", generation, intent.llm.endpoint, intent.llm.apiKey,
             intent.llm.model, intent.llm.effort.name)
-        if (styleUsage == ReplyContextUsage.DEFAULT_STYLE && profileUsage == ReplyContextUsage.DEFAULT_PROFILE) base
+        val learned = if (styleUsage == ReplyContextUsage.DEFAULT_STYLE && profileUsage == ReplyContextUsage.DEFAULT_PROFILE) base
         else AnalysisCacheKey.digest(base, "learned-context-usage-v1", styleUsage.wire, profileUsage.wire)
+        if (analysisImageEnabled == AnalysisSettings.DEFAULT_IMAGE_ENABLED &&
+            analysisEmojiEnabled == AnalysisSettings.DEFAULT_EMOJI_ENABLED &&
+            analysisContextEnabled == AnalysisSettings.DEFAULT_CONTEXT_ENABLED &&
+            analysisContextBefore == AnalysisSettings.DEFAULT_CONTEXT_BEFORE &&
+            analysisContextAfter == AnalysisSettings.DEFAULT_CONTEXT_AFTER) learned
+        else AnalysisCacheKey.digest(learned, "analysis-options-v1", analysisImageEnabled.toString(),
+            analysisEmojiEnabled.toString(), analysisContextEnabled.toString(),
+            analysisContextBefore.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT).toString(),
+            analysisContextAfter.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT).toString())
     }
     private val scopedFingerprint by lazy { AnalysisCacheKey.digest(fingerprint, rolesRevision.toString()) }
     fun analysisFingerprint(): String = scopedFingerprint

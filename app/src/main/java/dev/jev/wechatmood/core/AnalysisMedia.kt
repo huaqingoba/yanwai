@@ -9,7 +9,16 @@ object AnalysisMedia {
     fun enabled(read: (String) -> Any?): Boolean = read(KEY) as? Boolean ?: DEFAULT_ENABLED
 
     fun blocked(input: AnalysisInput, enabled: Boolean): Boolean =
-        !enabled && input.imageKey != null && !input.imageHasText && !input.imageAccompaniesText
+        blocked(input, enabled, enabled)
+
+    fun blocked(input: AnalysisInput, imageEnabled: Boolean, emojiEnabled: Boolean): Boolean =
+        !visualEnabled(input, imageEnabled, emojiEnabled) && input.imageKey != null &&
+            !input.imageHasText && !input.imageAccompaniesText
+
+    fun visualEnabled(input: AnalysisInput, imageEnabled: Boolean, emojiEnabled: Boolean): Boolean =
+        if (input.imageIsEmoji) emojiEnabled else imageEnabled
+
+    fun disabledMessage(input: AnalysisInput): String = if (input.imageIsEmoji) "已关闭表情分析" else DISABLED_MESSAGE
 
     /** Guard both pixel access and the encoded result against a live settings change. */
     suspend fun capture(enabled: () -> Boolean, read: suspend () -> String?): String? {
@@ -18,9 +27,22 @@ object AnalysisMedia {
         return if (enabled()) image else null
     }
 
+    /** Guard both pixel access and the encoded result against a live per-kind setting change. */
+    suspend fun capture(input: AnalysisInput, imageEnabled: () -> Boolean, emojiEnabled: () -> Boolean,
+        read: suspend () -> String?): String? {
+        if (!visualEnabled(input, imageEnabled(), emojiEnabled())) return null
+        val image = read()
+        return if (visualEnabled(input, imageEnabled(), emojiEnabled())) image else null
+    }
+
     fun requestInput(input: AnalysisInput, enabled: Boolean): AnalysisInput {
-        check(!blocked(input, enabled)) { DISABLED_MESSAGE }
-        return if (enabled) input else input.copy(imageKey = null, imageDataUri = null, imageDataUris = emptyList(), imageExpectedCount = 0,
+        return requestInput(input, enabled, enabled)
+    }
+
+    fun requestInput(input: AnalysisInput, imageEnabled: Boolean, emojiEnabled: Boolean): AnalysisInput {
+        check(!blocked(input, imageEnabled, emojiEnabled)) { disabledMessage(input) }
+        return if (visualEnabled(input, imageEnabled, emojiEnabled)) input else input.copy(imageKey = null,
+            imageDataUri = null, imageDataUris = emptyList(), imageExpectedCount = 0,
             imageAccompaniesText = false, imageUnavailable = false)
     }
 }

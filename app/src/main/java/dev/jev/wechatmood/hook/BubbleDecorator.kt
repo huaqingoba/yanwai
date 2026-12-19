@@ -49,7 +49,7 @@ object BubbleDecorator {
         val key = message.key
         val cached = SignalAnalyzer.cachedMood(message)
         val mood = cached ?: SignalAnalyzer.partialMood(key)
-        val mediaBlocked = AnalysisMedia.blocked(message, ModulePrefs.analysisMediaEnabled)
+        val mediaBlocked = AnalysisMedia.blocked(message, ModulePrefs.analysisImageEnabled, ModulePrefs.analysisEmojiEnabled)
         // Hold off on creating a card during cache IO. Only a miss starts a loading card.
         if (mood == null && SignalAnalyzer.progress(key) == null && SignalAnalyzer.failure(key) == null &&
             ModulePrefs.canAnalyze(message) && !mediaBlocked) {
@@ -72,7 +72,7 @@ object BubbleDecorator {
         state.view.updateOpacity(settings?.cardOpacity ?: dev.jev.wechatmood.core.CardOpacity.DEFAULT,
             settings?.cardPalette ?: CardPalette.DEFAULT)
         state.message = message
-        val status = if (mediaBlocked) AnalysisMedia.DISABLED_MESSAGE else SignalAnalyzer.failure(key)?.let { "分析失败：$it\n点击此卡重试" }
+        val status = if (mediaBlocked) AnalysisMedia.disabledMessage(message) else SignalAnalyzer.failure(key)?.let { "分析失败：$it\n点击此卡重试" }
             ?: if (ModulePrefs.canAnalyze(message))
             SignalAnalyzer.progress(key) ?: if (message.voice != null || message.context.any { it.voice != null }) "正在准备语音…" else "正在分析…"
             else if (!message.backgroundReady) "正在读取对方背景；读取失败时会重试"

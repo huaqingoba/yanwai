@@ -77,6 +77,23 @@ class ReplyPageNavigationTest {
         assertTrue(editor.contains("embedded != null && dialog?.hasChanges() == true"))
     }
 
+    @Test fun analysisSwitchesAndContextRangesAreMountedOnTheSecondDrawerPageAndUseSharedSettings() {
+        val view = source("hook/ReplyDrawerView.kt")
+        val controller = source("hook/ReplyDrawerController.kt")
+        val toolsPage = view.substringAfter("val toolGap = dp(ReplyDrawerSizing.TOOL_GAP_DP)")
+            .substringBefore("scroll.addView(results)")
+        listOf("analysisImageSwitch", "analysisEmojiSwitch", "analysisContextSwitch").forEach { control ->
+            assertTrue("$control is on the tools page", toolsPage.contains("toolsResults.addView($control"))
+        }
+        assertTrue(toolsPage.contains("toolRow(analysisContextBefore, analysisContextAfter)"))
+        assertTrue(view.contains("analysisSwitch(\"分析图片\", \"analysis_image_enabled\")"))
+        assertTrue(view.contains("analysisSwitch(\"分析表情\", \"analysis_emoji_enabled\")"))
+        assertTrue(view.contains("analysisSwitch(\"结合聊天上下文\", \"analysis_context_enabled\")"))
+        assertTrue(controller.contains("SettingsTransport.call(activity, \"analysis_setting_put\", key, extras)"))
+        assertTrue(controller.contains("AnalysisContextSelectionUi.show(activity, analysisContextBefore"))
+        assertTrue(controller.contains("AnalysisContextSelectionUi.show(activity, analysisContextAfter"))
+    }
+
     @Test fun learningPagesShowEditorsDirectlyAndIncludeContextUsageControl() {
         val view = source("hook/ReplyDrawerView.kt")
         val controller = source("hook/ReplyDrawerLearningController.kt")

@@ -152,6 +152,8 @@ object ModulePrefs {
         val decision = bridge.receive(candidate)
         MoodLog.i("SYNC_RECEIVED revision=${candidate.settings.revision} decision=$decision；广播送达不代表设置服务可访问")
     }
+    /** Adopt an acknowledged settings write before the next chat scan or broadcast delivery. */
+    internal fun acceptSettingsUpdate(bundle: Bundle) = receiveSettings(bundle)
     fun applyLocalSettings(bundle: Bundle) {
         if (context?.packageName != "dev.jev.wechatmood") return
         SettingsSync.candidate(bundle)?.let(bridge::receive)
@@ -222,7 +224,14 @@ object ModulePrefs {
     // No verified snapshot means disabled; a lost connection preserves the last explicit choice.
     val bridgeAvailable get() = session.current != null
     fun analysisSettings() = session.current
-    val analysisMediaEnabled get() = session.current?.analysisMediaEnabled ?: AnalysisMedia.DEFAULT_ENABLED
+    val analysisImageEnabled get() = session.current?.analysisImageEnabled ?: AnalysisSettings.DEFAULT_IMAGE_ENABLED
+    val analysisEmojiEnabled get() = session.current?.analysisEmojiEnabled ?: AnalysisSettings.DEFAULT_EMOJI_ENABLED
+    val analysisMediaEnabled get() = analysisImageEnabled || analysisEmojiEnabled
+    val analysisContextEnabled get() = session.current?.analysisContextEnabled ?: AnalysisSettings.DEFAULT_CONTEXT_ENABLED
+    val analysisContextBefore get() = (session.current?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
+        .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
+    val analysisContextAfter get() = (session.current?.analysisContextAfter ?: AnalysisSettings.DEFAULT_CONTEXT_AFTER)
+        .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
     fun replySettings(): dev.jev.wechatmood.reply.ReplySettings {
         val current = session.current?.reply ?: return dev.jev.wechatmood.reply.ReplySettings.empty()
         // 生成前再叠加一次本地条数，避免面板刚写完就点生成、快照还没刷新的竞态。
@@ -281,7 +290,7 @@ object ModulePrefs {
             latest.settingsFingerprint == input.settingsFingerprint
     }
     fun analysisInput(input: AnalysisInput): AnalysisInput {
-        val base = scoped(input)
+        val base = configuredAnalysisContext(scoped(input))
         val needsAnalysis = isChatEnabled(base) || manualAnalysis.selectedInput(base) != null
         val current = if (needsAnalysis) enrichAnalysis(base)
             else base.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = true)
@@ -293,7 +302,24 @@ object ModulePrefs {
         val selected = manualAnalysis.selectedInput(current)?.copy(background = current.background, backgroundReady = current.backgroundReady,
             settingsFingerprint = current.settingsFingerprint, contactProfile = current.contactProfile,
             contactVoiceStyle = current.contactVoiceStyle, learnedContextReady = current.learnedContextReady)
+            ?.let(::configuredAnalysisContext)
         return selected ?: if (isChatEnabled(current)) analysisSnapshots.resolve(current) else current
+    }
+
+    /** Re-apply live range settings to adapter-bound inputs before caching or submitting them. */
+    private fun configuredAnalysisContext(input: AnalysisInput): AnalysisInput {
+        val settings = session.current ?: return input
+        val beforeLimit = settings.analysisContextBefore.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
+        val afterLimit = settings.analysisContextAfter.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
+        if (!settings.analysisContextEnabled) return input.copy(context = emptyList(),
+            contextBeforeLimit = beforeLimit, contextAfterLimit = afterLimit)
+        val before = input.context.filterNot { it.isAfterTarget }.takeLast(beforeLimit)
+        val after = input.context.filter { it.isAfterTarget }.take(afterLimit)
+        val selected = before + after
+        return if (selected.size == input.context.size && input.contextBeforeLimit == beforeLimit &&
+            input.contextAfterLimit == afterLimit) input
+        else input.copy(context = selected, contextBeforeLimit = beforeLimit, contextAfterLimit = afterLimit,
+            coverage = input.coverage.copy(truncated = input.coverage.truncated || selected.size != input.context.size))
     }
 
     /** Attach only the learned material routed to analysis. Role/background identity remains separate. */

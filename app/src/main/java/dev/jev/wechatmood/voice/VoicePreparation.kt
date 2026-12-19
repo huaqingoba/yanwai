@@ -14,9 +14,12 @@ object VoicePreparation {
             requireNotNull(MessagePolicy.textOrNull(transcribe(it))) { "语音转写为空或超过 1000 字符，无法分析" }
         } ?: input.text
         var budget = MessagePolicy.MAX_CONTEXT_CHARACTERS - (input.quoted?.text?.length ?: 0)
-        val context = input.context.asReversed().mapNotNull { message ->
+        val priorities = input.context.withIndex().sortedWith(compareBy<IndexedValue<dev.jev.wechatmood.core.ContextMessage>>(
+            { if (it.value.isAfterTarget) 1 else 0 }, { if (it.value.isAfterTarget) it.index else -it.index }))
+        val preparedByIndex = mutableMapOf<Int, dev.jev.wechatmood.core.ContextMessage>()
+        for ((index, message) in priorities) {
             currentCoroutineContext().ensureActive()
-            if (budget <= 0) return@mapNotNull null
+            if (budget <= 0) continue
             val prepared = if (message.voice == null) message else try {
                 val text = requireNotNull(MessagePolicy.textOrNull(transcribe(message.voice)))
                 message.copy(text = text, voiceState = VoiceState.READY)
@@ -25,9 +28,10 @@ object VoicePreparation {
                 message.copy(text = VoiceText.FAILED, voiceState = VoiceState.FAILED)
             }
             val size = prepared.text.length + (prepared.quoted?.text?.length ?: 0)
-            if (size > budget) { budget = 0; null }
-            else { budget -= size; prepared }
-        }.asReversed()
+            if (size > budget) budget = 0
+            else { budget -= size; preparedByIndex[index] = prepared }
+        }
+        val context = input.context.indices.mapNotNull(preparedByIndex::get)
         currentCoroutineContext().ensureActive()
         return input.copy(text = target, context = context,
             voiceState = if (input.voice == null) VoiceState.NONE else VoiceState.READY,

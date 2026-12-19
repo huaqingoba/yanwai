@@ -5,7 +5,9 @@ import dev.jev.wechatmood.voice.VoiceState
 
 data class ContextMessage(val speaker: String, val text: String, val createdAt: Long = 0, val messageId: Long = 0,
     val voice: VoiceSource? = null, val voiceState: VoiceState = if (voice == null) VoiceState.NONE else VoiceState.WAITING,
-    val quoted: QuotedMessage? = null)
+    val quoted: QuotedMessage? = null,
+    /** True when this context row was sent after the target message. */
+    val isAfterTarget: Boolean = false)
 
 data class ContextCoverage(
     val source: String = "provided",
@@ -42,6 +44,8 @@ data class AnalysisInput(
     val imageExpectedCount: Int = imageDataUris.size,
     /** Type 1 emoji retain their original text when visual analysis is disabled. */
     val imageHasText: Boolean = false,
+    /** Type 47 and pure type 1 emoji/sticker media use the emoji switch. */
+    val imageIsEmoji: Boolean = false,
     /** Some sources (for example a Moments post) have meaningful text and an attached image. */
     val imageAccompaniesText: Boolean = false,
     /** A source exposed an image, but it was unavailable locally; continue with text and disclose it. */
@@ -54,6 +58,8 @@ data class AnalysisInput(
     val contactVoiceStyle: String = "",
     /** False only while learned context is being loaded off the UI thread. */
     val learnedContextReady: Boolean = true,
+    val contextBeforeLimit: Int = AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
+    val contextAfterLimit: Int = AnalysisSettings.DEFAULT_CONTEXT_AFTER,
 ) {
     val selectedImageDataUris: List<String> get() = imageDataUris.ifEmpty { imageDataUri?.let(::listOf).orEmpty() }
     val key: String get() = MoodStore.keyOf(text, talker, context, messageId, speaker, createdAt, coverage,
@@ -67,7 +73,7 @@ data class AnalysisInput(
 
 object MessagePolicy {
     const val MAX_CHARACTERS = 1000
-    const val MAX_CONTEXT_MESSAGES = 24
+    const val MAX_CONTEXT_MESSAGES = 80
     const val MAX_CONTEXT_SCAN = 80
     const val MAX_CONTEXT_CHARACTERS = 12000
 

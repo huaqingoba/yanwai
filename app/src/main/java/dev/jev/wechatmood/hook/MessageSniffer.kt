@@ -173,9 +173,9 @@ object MessageSniffer {
                                         val getItem = adapter.javaClass.getMethod("getItem", Int::class.javaPrimitiveType)
                                         val current = MessageMetadata.read(getItem.invoke(adapter, position))
                                             ?: return@runCatching null
-                                        BoundMessage(current.talker, MessageContext.collect(current, position) { index ->
+                                        BoundMessage(current.talker, collectAnalysisContext(current, position, { index ->
                                             MessageMetadata.read(getItem.invoke(adapter, index))
-                                        }, WeakReference(adapter), position, current)
+                                        }, adapterItemCount(adapter)), WeakReference(adapter), position, current)
                                     }.getOrNull()
                                 }
                                 if (message != null) {
@@ -316,8 +316,8 @@ object MessageSniffer {
         val (row, bound) = rowForView(view) ?: return false
         val input = bound.input?.let(ModulePrefs::analysisInput) ?: return false
         if (!ManualAnalysis.sameTarget(input, expected, ReplyDatabaseHistory.pendingAccountScope())) return false
-        if (AnalysisMedia.blocked(input, ModulePrefs.analysisMediaEnabled)) {
-            Toast.makeText(view.context, AnalysisMedia.DISABLED_MESSAGE, Toast.LENGTH_SHORT).show()
+        if (AnalysisMedia.blocked(input, ModulePrefs.analysisImageEnabled, ModulePrefs.analysisEmojiEnabled)) {
+            Toast.makeText(view.context, AnalysisMedia.disabledMessage(input), Toast.LENGTH_SHORT).show()
             return true
         }
         if (!ModulePrefs.selectMessage(input)) return false
@@ -364,12 +364,13 @@ object MessageSniffer {
     }
 
     /** Read pixels only on an explicit visual analysis and only after a cache miss. */
-    internal suspend fun analysisImage(input: AnalysisInput): String? = AnalysisMedia.capture({ ModulePrefs.analysisMediaEnabled }) {
+    internal suspend fun analysisImage(input: AnalysisInput): String? = AnalysisMedia.capture(input,
+        { ModulePrefs.analysisImageEnabled }, { ModulePrefs.analysisEmojiEnabled }) {
         withContext(Dispatchers.Main.immediate) { captureAnalysisImage(input) }
     }
 
     private suspend fun captureAnalysisImage(input: AnalysisInput): String? {
-        if (!ModulePrefs.analysisMediaEnabled) return null
+        if (!AnalysisMedia.visualEnabled(input, ModulePrefs.analysisImageEnabled, ModulePrefs.analysisEmojiEnabled)) return null
         val activity = active.get() ?: throw CancellationException("聊天已关闭")
         val scope = chatNodes(activity.window.decorView)
         val rows = records(scope)
@@ -651,9 +652,9 @@ object MessageSniffer {
                 val position = list.firstVisiblePosition + index
                 val item = runCatching { list.getItemAtPosition(position) }.getOrNull()
                 MessageMetadata.read(item)?.let { current ->
-                    records += row to BoundMessage(current.talker, MessageContext.collect(current, position) { previous ->
+                    records += row to BoundMessage(current.talker, collectAnalysisContext(current, position, { previous ->
                         MessageMetadata.read(list.getItemAtPosition(previous))
-                    }, position = position, metadata = current)
+                    }, list.count), position = position, metadata = current)
                 }
             }
         }
@@ -665,6 +666,17 @@ object MessageSniffer {
         return records
     }
 
+    private fun collectAnalysisContext(message: MessageMetadata, position: Int,
+        itemAt: (Int) -> MessageMetadata?, itemCount: Int? = null): AnalysisInput? = MessageContext.collect(message, position,
+        contextEnabled = ModulePrefs.analysisContextEnabled, before = ModulePrefs.analysisContextBefore,
+        after = ModulePrefs.analysisContextAfter, itemCount = itemCount, itemAt = itemAt)
+
+    private fun adapterItemCount(adapter: Any): Int? = runCatching {
+        adapter.javaClass.methods.firstOrNull {
+            it.parameterCount == 0 && it.name in setOf("getItemCount", "getCount") && it.returnType == Int::class.javaPrimitiveType
+        }?.invoke(adapter) as? Int
+    }.getOrNull()
+
     /** Include the adapter tail even if the user entered while scrolled above the last message. */
     private fun latestIncoming(scope: List<View>, rows: List<Pair<View, BoundMessage>>, talker: String): AnalysisInput? {
         fun tail(count: Int, itemAt: (Int) -> MessageMetadata?): AnalysisInput? {
@@ -672,7 +684,7 @@ object MessageSniffer {
                 val message = itemAt(position) ?: continue
                 if (message.talker == talker && message.isSend == 0) {
                     // Other media are not analysis targets; do not prefetch an older text instead.
-                    return MessageContext.collect(message, position, itemAt)
+                    return collectAnalysisContext(message, position, itemAt, count)
                 }
             }
             return null

@@ -22,7 +22,7 @@
                     <TextView style="@style/Yanwai.Section" android:text="聊天里可以做什么" />
                     <TextView style="@style/Yanwai.Body" android:text="自动分析：打开「＋」横条左侧「分析」，每个聊天单独记住开关，默认关闭。\n\n单条解读：长按对方消息，选择「翻译意图」，无需打开自动分析。\n\n回复与话题：展开「＋」点「帮我回 · 找话题」横条；也可长按横条左侧「分析」，选择「帮我回 / 上次建议」。选择对方身份和参考条数，再点「生成回复」或「找找话题」。生成后复制、自行粘贴发送。\n\n对方背景：在「帮我回」面板填写对方经历、偏好等长期信息；群聊不提供此项。" />
                     <TextView style="@style/Yanwai.Section" android:text="消息与参考范围" />
-                    <TextView style="@style/Yanwai.Body" android:text="支持文字与微信语音转写。是否分析图片与表情，由下方「聊天分析」中的「分析图片与表情」开关决定。语音仍使用微信原生转写，可能联网。回复可选参考条数或自定义上限，以实际读到的内容为准。\n\n分析卡片固定显示「意图解析、可能在意、情绪倾向」三段。配色与不透明度可在「更多」中调整，立即保存并预览，不重新请求模型。" />
+                    <TextView style="@style/Yanwai.Body" android:text="支持文字与微信语音转写。是否分析图片、表情及聊天上下文，可在下方「聊天分析」分别设置。语音仍使用微信原生转写，可能联网。回复可选参考条数或自定义上限，以实际读到的内容为准。\n\n分析卡片固定显示「意图解析、可能在意、情绪倾向」三段。配色与不透明度可在「更多」中调整，立即保存并预览，不重新请求模型。" />
                 </LinearLayout>
                 <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryAnalysis" style="@style/Yanwai.Entry" android:layout_marginTop="16dp" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="聊天分析，情绪判断 · 单条解读 · 自动分析" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
@@ -68,8 +68,15 @@
             <LinearLayout android:id="@+id/emotionPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                 <TextView style="@style/Yanwai.PageTitle" android:text="聊天分析" />
                 <TextView style="@style/Yanwai.Body" android:text="选择怎样理解聊天，连接在模型页统一管理。" />
-                <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/analysisMediaEnabled" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:layout_marginTop="16dp" android:text="分析图片与表情" android:checked="true" android:saveEnabled="false" />
-                <TextView style="@style/Yanwai.Caption" android:text="关闭后只分析文字与语音转写；已生成的结果不受影响" />
+                <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/analysisImageEnabled" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:layout_marginTop="16dp" android:text="分析图片" android:checked="true" android:saveEnabled="false" />
+                <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/analysisEmojiEnabled" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="分析表情" android:checked="true" android:saveEnabled="false" />
+                <TextView style="@style/Yanwai.Caption" android:text="关闭某类视觉分析后，不读取或发送该类图片；已有结果不受影响。" />
+                <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/analysisContextEnabled" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:layout_marginTop="8dp" android:text="结合聊天上下文" android:checked="true" android:saveEnabled="false" />
+                <TextView style="@style/Yanwai.Caption" android:text="只读取当前聊天已加载的消息，不足的条数自动忽略。" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="8dp">
+                    <com.google.android.material.button.MaterialButton android:id="@+id/analysisContextBefore" style="@style/Yanwai.Button.Outline" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:minHeight="48dp" android:text="往上 24 条" android:saveEnabled="false" />
+                    <com.google.android.material.button.MaterialButton android:id="@+id/analysisContextAfter" style="@style/Yanwai.Button.Outline" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="8dp" android:minHeight="48dp" android:text="往下 0 条" android:saveEnabled="false" />
+                </LinearLayout>
                 <include android:id="@+id/intentSettings" layout="@layout/intent_settings" />
             </LinearLayout>
             <LinearLayout android:id="@+id/replyPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">

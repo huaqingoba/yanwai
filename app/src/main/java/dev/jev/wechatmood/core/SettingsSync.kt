@@ -20,6 +20,8 @@ object SettingsSync {
         ReplyContextUsage.parse(style, ReplyContextUsage.DEFAULT_STYLE),
         ReplyContextUsage.parse(profile, ReplyContextUsage.DEFAULT_PROFILE))
 
+    internal fun analysisSettings(read: (String) -> Any?) = AnalysisSettings.read(read)
+
     @Synchronized fun register(context: Context, receive: (Bundle) -> Unit) {
         if (registered || context.packageName != "com.tencent.mm") return
         val receiver = object : BroadcastReceiver() {
@@ -66,23 +68,28 @@ object SettingsSync {
             dev.jev.wechatmood.memory.MemorySettings.DEFAULT_REUSE_REPLY)
         val memoryEffort = dev.jev.wechatmood.memory.MemorySettings.effort(memoryReuseReply) { bundle.getString(it) }
         val usages = contextUsages(bundle.getString(ReplyContextUsage.STYLE_KEY), bundle.getString(ReplyContextUsage.PROFILE_KEY))
-        RuntimeSettings(bundle.getLong(SettingsProvider.KEY_REVISION, 0L),
-            bundle.getBoolean(ModulePrefs.KEY_EXPLORE), generation,
-            runCatching { dev.jev.wechatmood.reply.ReplySettings.fromStoredInput(
+        val analysis = analysisSettings { bundle.get(it) }
+        RuntimeSettings(revision = bundle.getLong(SettingsProvider.KEY_REVISION, 0L),
+            exploreMode = bundle.getBoolean(ModulePrefs.KEY_EXPLORE), generation = generation,
+            reply = runCatching { dev.jev.wechatmood.reply.ReplySettings.fromStoredInput(
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_ENDPOINT).orEmpty(),
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_API_KEY).orEmpty(),
                 bundle.getString(dev.jev.wechatmood.reply.ReplySettings.KEY_MODEL).orEmpty(),
                 dev.jev.wechatmood.reply.ReplySettings.readEffort { bundle.getString(it) }, variants) }
                 .getOrElse { dev.jev.wechatmood.reply.ReplySettings.empty(
                     dev.jev.wechatmood.reply.ReplySettings.readEffort { bundle.getString(it) }, variants) },
-            bundle.getBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT, false),
-            IntentSettings.load { key -> if (key == IntentSettings.KEY_THINKING_EFFORT) intentEffort.name else bundle.getString(key) },
-            CardDisplaySettings.load { bundle.getBoolean(it, true) }, emotion,
-            bundle.getLong(ReplyIdentityProvider.KEY_ROLE_REVISION, 0),
-            CardOpacity.load { bundle.getInt(it, CardOpacity.DEFAULT) },
-            CardPalette.load { bundle.getString(it) },
-            bundle.getBoolean(SettingsProvider.CONVERSATION_LEARNING),
-            AnalysisMedia.enabled { bundle.getBoolean(it, AnalysisMedia.DEFAULT_ENABLED) }, memoryEffort,
-            usages.style, usages.profile)
+            replyConsent = bundle.getBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT, false),
+            intent = IntentSettings.load { key -> if (key == IntentSettings.KEY_THINKING_EFFORT) intentEffort.name else bundle.getString(key) },
+            cardDisplay = CardDisplaySettings.load { bundle.getBoolean(it, true) }, emotion = emotion,
+            rolesRevision = bundle.getLong(ReplyIdentityProvider.KEY_ROLE_REVISION, 0),
+            cardOpacity = CardOpacity.load { bundle.getInt(it, CardOpacity.DEFAULT) },
+            cardPalette = CardPalette.load { bundle.getString(it) },
+            conversationLearning = bundle.getBoolean(SettingsProvider.CONVERSATION_LEARNING),
+            // Older Moments code uses this field before an AnalysisInput exists to decide whether
+            // it may capture photos, so retain the image gate there. ModulePrefs exposes image||emoji.
+            analysisMediaEnabled = analysis.imageEnabled, analysisImageEnabled = analysis.imageEnabled,
+            analysisEmojiEnabled = analysis.emojiEnabled, analysisContextEnabled = analysis.contextEnabled,
+            analysisContextBefore = analysis.contextBefore, analysisContextAfter = analysis.contextAfter,
+            memoryEffort = memoryEffort, styleUsage = usages.style, profileUsage = usages.profile)
     }.getOrNull()
 }

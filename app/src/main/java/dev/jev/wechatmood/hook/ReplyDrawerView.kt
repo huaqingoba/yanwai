@@ -2,6 +2,7 @@ package dev.jev.wechatmood.hook
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Typeface
@@ -463,6 +464,28 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         setPadding(dp(3), 0, dp(3), 0)
         contentDescription = "设置${label}的自动整理条数"
     }
+    private fun analysisSwitch(label: String, tagValue: String) = Switch(activity).apply {
+        text = label
+        tag = tagValue
+        textSize = 14f
+        setTextColor(theme.ink)
+        minHeight = dp(46)
+        setPadding(dp(4), 0, dp(4), 0)
+        showText = false
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        thumbTintList = ColorStateList(states, intArrayOf(theme.accent, theme.muted))
+        trackTintList = ColorStateList(states, intArrayOf(theme.soft, theme.border))
+        contentDescription = label
+    }
+    val analysisImageSwitch = analysisSwitch("分析图片", "analysis_image_enabled")
+    val analysisEmojiSwitch = analysisSwitch("分析表情", "analysis_emoji_enabled")
+    val analysisContextSwitch = analysisSwitch("结合聊天上下文", "analysis_context_enabled")
+    val analysisContextBefore = action("往上 24 条", quiet = true, chevron = true).apply {
+        tag = "analysis_context_before"
+    }
+    val analysisContextAfter = action("往下 0 条", quiet = true, chevron = true).apply {
+        tag = "analysis_context_after"
+    }
     val styleThreshold = thresholdButton("口吻")
     val profileThreshold = thresholdButton("档案")
     private fun usageButton(label: String) = action("读取中…", quiet = true).apply {
@@ -750,6 +773,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         val toolGap = dp(ReplyDrawerSizing.TOOL_GAP_DP)
         toolsResults.addView(toolSection("找聊天内容"), spacedRow(toolGap))
         toolsResults.addView(toolRow(conversationSearch, memoryTimeline), spacedRow(toolGap))
+        toolsResults.addView(toolSection("聊天分析"), spacedRow(dp(8)))
+        toolsResults.addView(analysisImageSwitch, spacedRow(dp(2)))
+        toolsResults.addView(analysisEmojiSwitch, spacedRow(dp(2)))
+        toolsResults.addView(analysisContextSwitch, spacedRow(dp(2)))
+        toolsResults.addView(toolRow(analysisContextBefore, analysisContextAfter), spacedRow(toolGap))
         toolsResults.addView(toolSection("回复设置"), spacedRow(dp(8)))
         if (!momentsOnly) toolsResults.addView(toolRow(knowledgePicker, variantButton), spacedRow(toolGap))
         toolsResults.addView(toolRow(analysisEffortButton, memoryEffortButton), spacedRow(toolGap))

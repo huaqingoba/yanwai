@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.analysis
 
 import dev.jev.wechatmood.core.AnalysisInput
+import dev.jev.wechatmood.core.AnalysisSettings
 import dev.jev.wechatmood.core.ContextMessage
 import dev.jev.wechatmood.core.MessagePolicy
 import dev.jev.wechatmood.core.OrderedJson
@@ -70,12 +71,16 @@ object AnalysisState {
             older.speaker == speaker && older.createdAt > 0 && time >= older.createdAt && time - older.createdAt <= 120000
         fun crossDay(older: Long, newer: Long): Boolean? = if (gap(older, newer) != null)
             Instant.ofEpochMilli(older).atZone(zone).toLocalDate() != Instant.ofEpochMilli(newer).atZone(zone).toLocalDate() else null
+        val beforeInput = input.context.filterNot { it.isAfterTarget }
+        val afterInput = input.context.filter { it.isAfterTarget }
         val selected = mutableListOf<ContextMessage>()
         var budget = MessagePolicy.MAX_CONTEXT_CHARACTERS - (input.quoted?.text?.length ?: 0)
         var newer = input.createdAt
         var rejected = 0
-        for (message in input.context.asReversed()) {
-            if (selected.size >= MessagePolicy.MAX_CONTEXT_MESSAGES) break
+        val beforeLimit = input.contextBeforeLimit.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
+        val afterLimit = input.contextAfterLimit.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
+        for (message in beforeInput.asReversed()) {
+            if (selected.size >= beforeLimit || selected.size >= MessagePolicy.MAX_CONTEXT_MESSAGES) break
             if (message.createdAt > 0 && newer > 0 && message.createdAt > newer) { rejected++; continue }
             val text = MessagePolicy.textOrNull(message.text)
             if (text == null) { rejected++; continue }
@@ -85,12 +90,26 @@ object AnalysisState {
             selected += message.copy(text = text)
             if (message.createdAt > 0) newer = message.createdAt
         }
-        val context = selected.asReversed()
+        val beforeContext = selected.asReversed()
+        val selectedAfter = mutableListOf<ContextMessage>()
+        var older = input.createdAt
+        for (message in afterInput) {
+            if (selectedAfter.size >= afterLimit || beforeContext.size + selectedAfter.size >= MessagePolicy.MAX_CONTEXT_MESSAGES) break
+            if (message.createdAt > 0 && older > 0 && message.createdAt < older) { rejected++; continue }
+            val text = MessagePolicy.textOrNull(message.text)
+            if (text == null) { rejected++; continue }
+            val size = text.length + (message.quoted?.text?.length ?: 0)
+            if (size > budget) break
+            budget -= size
+            selectedAfter += message.copy(text = text, isAfterTarget = true)
+            if (message.createdAt > 0) older = message.createdAt
+        }
+        val context = beforeContext + selectedAfter
         var block = 0
         var turn = 0
         var previous: ContextMessage? = null
         val messages = JSONArray()
-        for (message in context) {
+        for (message in beforeContext) {
             val interval = previous?.let { gap(it.createdAt, message.createdAt) }
             if (interval != null && interval >= 120) block++
             if (!sameTurn(previous, message.speaker, message.createdAt)) turn++
@@ -107,11 +126,33 @@ object AnalysisState {
                 .put("time_block", block).put("speaker_turn", turn))
             previous = message
         }
-        val last = context.lastOrNull()
+        val last = beforeContext.lastOrNull()
         val interval = last?.let { gap(it.createdAt, input.createdAt) }
         if (interval != null && interval >= 120) block++
         if (!sameTurn(last, input.speaker, input.createdAt)) turn++
+        if (selectedAfter.isNotEmpty()) {
+            var afterPrevious = ContextMessage(input.speaker, input.text, input.createdAt, input.messageId)
+            selectedAfter.forEach { message ->
+                val intervalAfter = gap(afterPrevious.createdAt, message.createdAt)
+                if (intervalAfter != null && intervalAfter >= 120) block++
+                if (!sameTurn(afterPrevious, message.speaker, message.createdAt)) turn++
+                messages.put(JSONObject().put("message_id", message.messageId.takeIf { it > 0 } ?: JSONObject.NULL)
+                    .put("speaker", message.speaker).put("message", message.text)
+                    .put("message_source", if (message.voice != null) "voice_transcript" else if (message.quoted != null) "quoted_reply" else "text")
+                    .put("quoted_message", quote(message.quoted)).put("voice_state", message.voiceState.name)
+                    .put("sent_at_ms", message.createdAt.takeIf { it > 0 } ?: JSONObject.NULL)
+                    .put("sent_at", local(message.createdAt) ?: JSONObject.NULL)
+                    .put("minutes_before_target", gap(message.createdAt, input.createdAt) ?: JSONObject.NULL)
+                    .put("different_day_from_target", crossDay(input.createdAt, message.createdAt) ?: JSONObject.NULL)
+                    .put("gap_from_previous_minutes", intervalAfter ?: JSONObject.NULL)
+                    .put("time_block", block).put("speaker_turn", turn)
+                    .put("is_after_target", true)
+                    .put("minutes_after_target", gap(input.createdAt, message.createdAt) ?: JSONObject.NULL))
+                afterPrevious = message
+            }
+        }
         val coverage = input.coverage
+        val latestContext = context.lastOrNull()
         return JSONObject()
             .put("message", if (input.imageKey != null && !input.imageAccompaniesText) "[图片]"
                 else requireNotNull(MessagePolicy.textOrNull(input.text)) { "消息为空或超过 1000 字符" })
@@ -136,11 +177,13 @@ object AnalysisState {
                 .put("invalid_time", coverage.invalidTime + rejected)
                 .put("truncated", coverage.truncated || context.size != input.context.size)
                 .put("oldest_sent_at", context.firstOrNull()?.let { local(it.createdAt) } ?: JSONObject.NULL)
-                .put("latest_sent_at", last?.let { local(it.createdAt) } ?: JSONObject.NULL))
+                .put("latest_sent_at", latestContext?.let { local(it.createdAt) } ?: JSONObject.NULL))
             .put("time_note", "判断目标消息发送时的表达，不推测阅读时的心理。间隔和跨天已由程序计算；" +
                 "time_block 仅按两小时间隔分组，不代表新话题或消气。speaker_turn 仅把同一发送者两分钟内的连续文字分组。" +
                 "旧情绪不能自动延续，隔夜也不能自动清零；当前明确重提的问题仍可能未解决。" +
-                "时间 null 表示未知；context 只有目标之前的文字和语音转写，省略的媒体和缺失历史不是无事发生。" +
+                "时间 null 表示未知；" + (if (selectedAfter.isNotEmpty())
+                    "context 只有文字和语音转写，省略的媒体和缺失历史不是无事发生；is_after_target=true 的消息发生在目标消息之后，不能当成目标发送时已知的语境。"
+                else "context 只有目标之前的文字和语音转写，省略的媒体和缺失历史不是无事发生。") +
                 "voice_transcript 仅为语音转成的文字，可能识别错误；不包含音调、哭腔、语速等声音证据。" +
                 "voice_state 为 FAILED 的语音内容未知，不得据此推断态度、赞同或拒绝。" +
                 "quoted_message 是当前消息引用的旧内容，只作理解回复的依据，不代表当前发送者的原话、情绪或最近一轮对话。" +

@@ -42,7 +42,7 @@ object SignalAnalyzer {
     }
     /** Explicit retries revoke the old owner and skip both disk and memory caches once. */
     fun reanalyze(input: AnalysisInput) {
-        if (AnalysisMedia.blocked(input, ModulePrefs.analysisMediaEnabled)) return
+        if (AnalysisMedia.blocked(input, ModulePrefs.analysisImageEnabled, ModulePrefs.analysisEmojiEnabled)) return
         prefetchJob?.cancel(); prefetchedKey = null
         queue.cancelMessage(input.key)
         sessions.invalidateConversation(input.talker)
@@ -95,7 +95,7 @@ object SignalAnalyzer {
         }
         val key = input.key
         if (cachedMood(input) != null) return key
-        if (AnalysisMedia.blocked(input, ModulePrefs.analysisMediaEnabled)) {
+        if (AnalysisMedia.blocked(input, ModulePrefs.analysisImageEnabled, ModulePrefs.analysisEmojiEnabled)) {
             forced.remove(key)
             return null
         }
@@ -121,7 +121,7 @@ object SignalAnalyzer {
         fun active(): Boolean {
             job.ensureActive()
             return shouldContinue() && ModulePrefs.analysisSettings()?.sameAnalysis(snapshot) == true &&
-                !AnalysisMedia.blocked(input, ModulePrefs.analysisMediaEnabled)
+                !AnalysisMedia.blocked(input, ModulePrefs.analysisImageEnabled, ModulePrefs.analysisEmojiEnabled)
         }
         check(snapshot.canAnalyze) { "请先配置所选分析模型" }
         if (!active()) throw CancellationException("分析已关闭或配置已改变")
@@ -157,9 +157,13 @@ object SignalAnalyzer {
                 }
             }
             stage.text = "正在分析…"
-            val visual = ModulePrefs.analysisMediaEnabled && prepared.imageKey != null && snapshot.intent.llm.isConfigured
+            val visual = prepared.imageKey != null && AnalysisMedia.visualEnabled(prepared,
+                ModulePrefs.analysisImageEnabled && snapshot.analysisImageEnabled,
+                ModulePrefs.analysisEmojiEnabled && snapshot.analysisEmojiEnabled) && snapshot.intent.llm.isConfigured
             val image = if (visual) dev.jev.wechatmood.hook.MessageSniffer.analysisImage(input) else null
-            val target = AnalysisMedia.requestInput(prepared.copy(imageDataUri = image), ModulePrefs.analysisMediaEnabled)
+            val target = AnalysisMedia.requestInput(prepared.copy(imageDataUri = image),
+                ModulePrefs.analysisImageEnabled && snapshot.analysisImageEnabled,
+                ModulePrefs.analysisEmojiEnabled && snapshot.analysisEmojiEnabled)
             val mood = AnalysisRouter.analyze(target, snapshot,
                 { config, payload ->
                     sessions.exchange(prepared, config, payload, snapshot.emotion.reuseContext && verifiedAccount && !bypassCache,
@@ -170,7 +174,8 @@ object SignalAnalyzer {
                 { emotion ->
                     stage.text = emotion.detail.substringAfter('\n') + "\n智能分析中…"
                     stage.emotion = emotion.copy(detail = emotion.detail + "\n智能分析中…")
-                }, mediaEnabled = { ModulePrefs.analysisMediaEnabled })
+                }, mediaEnabled = { ModulePrefs.analysisMediaEnabled },
+                imageEnabled = { ModulePrefs.analysisImageEnabled }, emojiEnabled = { ModulePrefs.analysisEmojiEnabled })
             val note = buildString {
                 if (input.voice != null) append("\n\n语音转写：${prepared.text}\n（仅根据转写文字分析）")
                 if (prepared.coverage.unavailableVoice > 0) append("\n前文有 ${prepared.coverage.unavailableVoice} 条语音未能转写，分析依据不完整。")

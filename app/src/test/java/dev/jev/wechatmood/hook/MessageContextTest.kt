@@ -33,6 +33,44 @@ class MessageContextTest {
         assertTrue(MessageContext.collect(message("第一条"), 0) { error("must not read") }!!.context.isEmpty())
     }
 
+    @Test fun `collects bounded context on both sides and ignores unavailable or foreign rows`() {
+        val rows = listOf(message("较早"), message("目标前"), message("目标"),
+            message("另一会话", talker = "other"), message("目标后"), message("最晚"))
+        val result = MessageContext.collect(rows[2], 2, before = 2, after = 2,
+            itemCount = rows.size) { rows.getOrNull(it) }!!
+        assertEquals(listOf("较早", "目标前", "目标后", "最晚"), result.context.map { it.text })
+        assertEquals(listOf(false, false, true, true), result.context.map { it.isAfterTarget })
+        assertEquals(5, result.coverage.scanned)
+        assertEquals(1, result.coverage.unavailable)
+        assertEquals("目标", result.text)
+    }
+
+    @Test fun `disabled context performs no adapter reads and zero counts omit both directions`() {
+        var reads = 0
+        val disabled = MessageContext.collect(message("目标"), 3,
+            contextEnabled = false, before = 24, after = 3, itemCount = 10) { reads++; error("must not read") }!!
+        assertTrue(disabled.context.isEmpty())
+        assertEquals(0, disabled.coverage.scanned)
+        assertEquals(0, reads)
+        val noContext = MessageContext.collect(message("目标"), 3,
+            before = 0, after = 0, itemCount = 10) { reads++; message("历史") }!!
+        assertTrue(noContext.context.isEmpty())
+        assertEquals(0, reads)
+    }
+
+    @Test fun `after side stops at adapter boundary and rejects time inversion`() {
+        val rows = listOf(
+            MessageMetadata(1, 0, "目标", "friend", 1, 3000),
+            MessageMetadata(1, 0, "时间倒挂", "friend", 2, 2000),
+            MessageMetadata(1, 0, "之后", "friend", 3, 4000),
+        )
+        val result = MessageContext.collect(rows[0], 0, before = 0, after = 5,
+            itemCount = rows.size) { rows.getOrNull(it) }!!
+        assertEquals(listOf("之后"), result.context.map { it.text })
+        assertEquals(1, result.coverage.invalidTime)
+        assertEquals(2, result.coverage.scanned)
+    }
+
     @Test fun `outgoing and oversized targets never read history`() {
         assertNull(MessageContext.collect(message("我方消息", 1), 10) { error("must not read") })
         assertNull(MessageContext.collect(message("长".repeat(1001)), 10) { error("must not read") })

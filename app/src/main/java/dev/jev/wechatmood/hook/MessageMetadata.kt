@@ -23,6 +23,10 @@ data class MessageMetadata(val type: Int, val isSend: Int, val content: String, 
         if (visual) AnalysisCacheKey.digest(type.toString(), messageId.toString(), createdAt.toString(), content, imagePath) else null
     }
 
+    val imageIsEmoji: Boolean by lazy {
+        imageKey != null && (type == 47 || (type == 1 && plainText()?.let(MessageEmoji::onlyEmoji) == true))
+    }
+
     fun voiceSource(): VoiceSource? = if (type == 34 && isSend in 0..1 && talker.isNotBlank() && messageId > 0)
         VoiceSource(talker, messageId, createdAt, isSend, imagePath, serverId) else null
 
