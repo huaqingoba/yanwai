@@ -69,6 +69,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private val reportHeaderViews = mutableListOf<View>()
     private var windowHeightLimit = Int.MAX_VALUE
     private var expandedResults = false
+    private var measuringWindowHeight = false
+    var isWindowHeightAnimating = false
     private var homeViewportClipHeight: Int? = null
     private var homeViewportCleanupPending = false
     private var homeViewportSettlementPending = false
@@ -91,7 +93,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED)
                 windowHeightLimit else minOf(windowHeightLimit, View.MeasureSpec.getSize(heightMeasureSpec))
-            val mode = if (pageHost.navigation.current == ReplyPage.DETAIL || expandedResults) View.MeasureSpec.EXACTLY
+            val mode = if (!measuringWindowHeight &&
+                (pageHost.navigation.current == ReplyPage.DETAIL || expandedResults || isWindowHeightAnimating)) View.MeasureSpec.EXACTLY
                 else View.MeasureSpec.AT_MOST
             // Compact pages shrink naturally; weighted scroll regions absorb only overflow.
             super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, mode))
@@ -199,6 +202,21 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         if (windowHeightLimit == height) return
         windowHeightLimit = height
         body.requestLayout()
+    }
+    fun measureWindowHeight(width: Int, limit: Int): Int {
+        val previousLimit = windowHeightLimit
+        measuringWindowHeight = true
+        windowHeightLimit = limit.coerceAtLeast(1)
+        return try {
+            body.forceLayout()
+            body.measure(View.MeasureSpec.makeMeasureSpec(width.coerceAtLeast(1), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            body.measuredHeight.coerceAtLeast(1)
+        } finally {
+            measuringWindowHeight = false
+            windowHeightLimit = previousLimit
+            body.requestLayout()
+        }
     }
     fun setExpandedResults(expanded: Boolean) {
         if (expandedResults == expanded) return

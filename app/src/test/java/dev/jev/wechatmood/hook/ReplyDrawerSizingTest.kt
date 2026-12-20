@@ -13,6 +13,25 @@ import org.junit.Test
 import java.io.File
 
 class ReplyDrawerSizingTest {
+    @Test fun `drawer height animation is limited to pixel content changes`() {
+        for (reason in listOf(ReplyDrawerHeightReason.RESULT, ReplyDrawerHeightReason.PAGE,
+            ReplyDrawerHeightReason.CONTENT, ReplyDrawerHeightReason.OTHER)) {
+            assertTrue("$reason should animate a changed pixel target",
+                ReplyDrawerHeightTransition.shouldAnimate(520, 2857, reason, imeVisible = false,
+                    detailFullscreen = false))
+        }
+        assertFalse(ReplyDrawerHeightTransition.shouldAnimate(520, 2857, ReplyDrawerHeightReason.OPEN, false, false))
+        assertFalse(ReplyDrawerHeightTransition.shouldAnimate(520, 2857, ReplyDrawerHeightReason.IME, false, false))
+        assertFalse(ReplyDrawerHeightTransition.shouldAnimate(520, 2857, ReplyDrawerHeightReason.CONTENT, true, false))
+        assertFalse(ReplyDrawerHeightTransition.shouldAnimate(520, 2857, ReplyDrawerHeightReason.PAGE, false, true))
+        assertFalse(ReplyDrawerHeightTransition.shouldAnimate(520, 520, ReplyDrawerHeightReason.CONTENT, false, false))
+        assertEquals(520, ReplyDrawerHeightTransition.fromHeight(-2, 520))
+        assertEquals(1, ReplyDrawerHeightTransition.fromHeight(-2, 0))
+        assertEquals(-2, ReplyDrawerHeightTransition.diagnosticHeight(-2, 520))
+        assertEquals(2857, ReplyDrawerHeightTransition.diagnosticHeight(-1, 2857))
+        assertEquals(180L, ReplyDrawerHeightTransition.DURATION_MS)
+    }
+
     @Test fun `three compact home selectors fit a row on phone widths and degrade on narrow panels`() {
         assertEquals(3, ReplyDrawerSizing.columns(320f, 1f))
         assertEquals(3, ReplyDrawerSizing.columns(360f, 1f))
@@ -68,6 +87,8 @@ class ReplyDrawerSizingTest {
             windowWidth = -1, windowHeight = 2857, safeInsets = insets)
 
         assertTrue(ReplyDrawerFitPolicy.isNoOp(applied, mode, environment, actualWidth = -1, actualHeight = 2857))
+        assertFalse(ReplyDrawerFitPolicy.isNoOp(applied, mode, environment, actualWidth = -1, actualHeight = 2857,
+            targetWidth = -1, targetHeight = 1700))
         assertFalse(ReplyDrawerFitPolicy.isNoOp(applied, mode.copy(expandedResults = false), environment, -1, 2857))
         assertFalse(ReplyDrawerFitPolicy.isNoOp(applied, mode, environment.copy(hostWidth = 1200), -1, 2857))
         assertFalse(ReplyDrawerFitPolicy.isNoOp(applied, mode, environment, -1, -2))
@@ -99,8 +120,8 @@ class ReplyDrawerSizingTest {
         assertFalse(toolsHome.expandedResults)
         assertFalse(search.expandedResults)
         assertEquals(ReplyDrawerWindowHeightMode.FIXED, ReplyDrawerFitPolicy.windowHeightMode(expandedHome))
-        assertEquals(ReplyDrawerWindowHeightMode.WRAP_CONTENT, ReplyDrawerFitPolicy.windowHeightMode(toolsHome))
-        assertEquals(ReplyDrawerWindowHeightMode.WRAP_CONTENT, ReplyDrawerFitPolicy.windowHeightMode(search))
+        assertEquals(ReplyDrawerWindowHeightMode.FIXED, ReplyDrawerFitPolicy.windowHeightMode(toolsHome))
+        assertEquals(ReplyDrawerWindowHeightMode.FIXED, ReplyDrawerFitPolicy.windowHeightMode(search))
         assertEquals(ReplyDrawerWindowHeightMode.FIXED, ReplyDrawerFitPolicy.windowHeightMode(detail))
         assertEquals(ReplyDrawerWindowHeightMode.MATCH_PARENT, ReplyDrawerFitPolicy.windowHeightMode(fullscreenDetail))
         assertFalse(ReplyDrawerFitPolicy.shouldSetLayout(-1, -2, -1, -2))
@@ -196,7 +217,7 @@ class ReplyDrawerSizingTest {
         assertTrue(fit.contains("ReplyDrawerFitPolicy.windowHeightMode(mode)"))
         assertFalse(controller.contains("deferredPageFit"))
         val pageFit = controller.substringAfter("private fun fitPageWindow(").substringBefore("private fun logOpenFitAfterInsets(")
-        assertTrue(pageFit.indexOf("preparePage()") < pageFit.indexOf("fitWindow()"))
+        assertTrue(pageFit.indexOf("preparePage()") < pageFit.indexOf("fitWindow(reason = ReplyDrawerHeightReason.PAGE)"))
         assertTrue(pageFit.contains("REPLY_DRAWER_PAGE_FIT page="))
     }
 
@@ -286,17 +307,18 @@ class ReplyDrawerSizingTest {
         assertTrue(fit.contains("drawer.setWindowHeightLimit(surfaceHeight)"))
         assertTrue(fit.contains("val windowHeight = when (ReplyDrawerFitPolicy.windowHeightMode(mode))"))
         assertTrue(fit.contains("ReplyDrawerWindowHeightMode.MATCH_PARENT -> ViewGroup.LayoutParams.MATCH_PARENT"))
-        assertTrue(fit.contains("ReplyDrawerWindowHeightMode.WRAP_CONTENT -> ViewGroup.LayoutParams.WRAP_CONTENT"))
-        assertTrue(fit.contains("ReplyDrawerWindowHeightMode.FIXED -> surfaceHeight"))
+        assertFalse(fit.contains("ReplyDrawerWindowHeightMode.WRAP_CONTENT"))
+        assertTrue(fit.contains("ReplyDrawerWindowHeightMode.FIXED -> if (expandedResults || mode.detail) surfaceHeight"))
+        assertTrue(fit.contains("drawer.measureWindowHeight(width, surfaceHeight)"))
         assertTrue(fit.contains("panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)"))
         assertTrue(fit.contains("maxOf(bars.bottom, imeBottom, gestureBottom)"))
         assertTrue(controller.contains("drawerScope, ::ownsDrawer, openSettings, showEvidence,"))
         assertTrue(controller.contains("::fitPageWindow, ::setReportFullscreen"))
         assertTrue(controller.contains("live.momentsVisibleComments,"))
         val opening = controller.substringAfter("fun open(): Boolean")
-        assertTrue(opening.indexOf("openFit = fitWindow()") in 0 until opening.indexOf("window.show()"))
+        assertTrue(opening.indexOf("openFit = fitWindow(reason = ReplyDrawerHeightReason.OPEN)") in 0 until opening.indexOf("window.show()"))
         assertTrue(opening.contains("PendingOpenFitDiagnostic(attrsBeforeOpen, openFit)"))
-        assertTrue(opening.contains("logOpenFitAfterInsets(fitWindow())"))
+        assertTrue(opening.contains("logOpenFitAfterInsets(fitWindow(reason = ReplyDrawerHeightReason.OTHER))"))
         assertTrue(controller.contains("REPLY_DRAWER_OPEN_FIT windowHeight="))
         assertTrue(opening.contains("WindowCompat.setDecorFitsSystemWindows(this, false)"))
         assertTrue(opening.contains("show(WindowInsetsCompat.Type.systemBars())"))
@@ -595,7 +617,7 @@ class ReplyDrawerSizingTest {
             }
         }
 
-        // WRAP_CONTENT follows each page frame directly in both transition directions.
+        // The home viewport follows each page frame directly in both transition directions.
         assertMonotonic(up, increasing = true) { baseHeight + it }
         assertMonotonic(down, increasing = false) { baseHeight + it }
 
@@ -692,13 +714,21 @@ class ReplyDrawerSizingTest {
         assertTrue(fit.contains("if (drawer.homePager.isTransitionActive && homeTransitionPages == null)"))
         assertTrue(fit.contains("ReplyDrawerFitPolicy.isNoOp(lastAppliedFit, mode, environment"))
         assertTrue(fit.contains("ReplyDrawerFitPolicy.shouldSetLayout("))
-        assertTrue(fit.indexOf("ReplyDrawerFitPolicy.isNoOp(") in 0 until fit.indexOf("val bars = hostInsets"))
-        assertTrue(fit.substringAfter("if (homeTransitionPages == null && ReplyDrawerFitPolicy.isNoOp(").substringBefore("// Current Activity bounds")
-            .contains("return"))
+        assertTrue(fit.indexOf("val windowHeight = when (ReplyDrawerFitPolicy.windowHeightMode(mode))") in
+            0 until fit.lastIndexOf("ReplyDrawerFitPolicy.isNoOp("))
+        assertTrue(fit.contains("currentAttributes.width, currentAttributes.height"))
+        assertTrue(fit.contains("ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)) return result"))
+        assertTrue(fit.contains("ReplyDrawerHeightTransition.shouldAnimate("))
+        assertTrue(fit.indexOf("val imeVisible =") < fit.indexOf("reason == ReplyDrawerHeightReason.OTHER && !imeVisible"))
+        assertTrue(fit.indexOf("if (heightAnimator != null && (imeVisible") <
+            fit.indexOf("if (heightAnimator == null) drawer.setWindowHeightLimit(surfaceHeight)"))
+        assertTrue(fit.contains("else pendingHeightFit = PendingHeightFit(insets, reason)"))
+        assertTrue(controller.contains("animated=true reason=\${reason.diagnostic}"))
+        assertTrue(controller.contains("animated=false reason=\${reason.diagnostic}"))
         assertTrue(fit.contains("transitionIncludesMain ?: (drawer.homePager.navigation.current == ReplyHomePage.MAIN)"))
         assertTrue(fit.contains("if (homeTransitionPages == null && windowHeight != 0) lastAppliedFit"))
         assertTrue(controller.contains("onTransitionPreparing = ::prepareHomeTransition"))
-        assertTrue(controller.contains("fitWindow(homeTransitionPages = fromPage to toPage)"))
+        assertTrue(controller.contains("fitWindow(homeTransitionPages = fromPage to toPage, reason = ReplyDrawerHeightReason.PAGE)"))
         val preparation = controller.substringAfter("private fun prepareHomeTransition(").substringBefore("private fun refreshUsageEstimate()")
         assertTrue(preparation.contains("drawer.prepareHomeViewportTransition(fromHeight, reservedHeight)"))
         assertTrue(preparation.contains("OneShotPreDrawListener.add(body)"))
