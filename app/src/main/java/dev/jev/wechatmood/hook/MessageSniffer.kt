@@ -125,6 +125,10 @@ object MessageSniffer {
         }
         reportNativeLayout(HookHealth.KEY_MOMENTS_TIMELINE_IDS, MomentsNativeMenuLayouts.timeline)
         reportNativeLayout(HookHealth.KEY_MOMENTS_DETAIL_IDS, MomentsNativeMenuLayouts.detail)
+        runCatching { MomentsDatabaseHistory.install(loader) }
+            .onFailure { MoodLog.e("WEKIT_MOMENTS_INSTALL_FAILED", it) }
+        runCatching { MomentsFilterHook.install(context) }
+            .onFailure { MoodLog.e("MOMENTS_FILTER_INSTALL_FAILED", it) }
         Thread({
             runCatching {
                 System.loadLibrary("dexkit")

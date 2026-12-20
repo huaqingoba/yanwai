@@ -1,0 +1,227 @@
+package dev.jev.wechatmood.hook
+
+import android.database.Cursor
+import de.robv.android.xposed.XC_MethodHook
+import de.robv.android.xposed.XposedBridge
+import dev.jev.wechatmood.core.MoodLog
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
+
+/** Read-only access to the SnsMicroMsg WCDB handle already opened by WeChat. */
+object MomentsDatabaseHistory {
+    private const val DATABASE_SUFFIX = "SnsMicroMsg.db"
+    private const val TABLE = "SnsInfo"
+    private const val MAX_ROWS = 500
+    private val known = WeakHashMap<Any, Boolean>()
+    private val handles = ArrayList<WeakReference<Any>>()
+    private val moduleQuery = ThreadLocal<Boolean>()
+    @Volatile private var hooksInstalled = false
+
+    internal data class Page(
+        val total: Int,
+        val records: List<SavedMoment>,
+        val handles: Int,
+        val schema: List<String>,
+    )
+
+    fun install(loader: ClassLoader) {
+        if (hooksInstalled) return
+        var hooks = 0
+        for (className in listOf("com.tencent.wcdb.compat.SQLiteDatabase", "com.tencent.wcdb.database.SQLiteDatabase")) {
+            runCatching {
+                val databaseClass = Class.forName(className, false, loader)
+                for (method in databaseClass.declaredMethods.filter {
+                    it.name == "rawQuery" || it.name == "rawQueryWithFactory" || it.name == "query"
+                }) {
+                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            param.thisObject?.let { database -> runCatching { observe(database) } }
+                        }
+                    })
+                    hooks++
+                }
+            }.onFailure { MoodLog.w("WEKIT_MOMENTS_HOOK_UNAVAILABLE class=$className ${it.javaClass.simpleName}") }
+        }
+        hooksInstalled = true
+        MoodLog.i("WEKIT_MOMENTS_HOOKS count=$hooks")
+    }
+
+    @Synchronized private fun observe(database: Any) {
+        if (moduleQuery.get() == true) return
+        val isSnsDatabase = known.getOrPut(database) {
+            runCatching {
+                (database.javaClass.getMethod("getPath").invoke(database) as? String)
+                    ?.replace('\\', '/')?.endsWith(DATABASE_SUFFIX) == true
+            }.getOrDefault(false)
+        }
+        if (!isSnsDatabase) return
+        val firstObservation = handles.none { it.get() === database }
+        handles.removeAll { it.get() == null || it.get() === database }
+        handles.add(0, WeakReference(database))
+        while (handles.size > 4) handles.removeAt(handles.lastIndex)
+        if (firstObservation) MoodLog.i("WEKIT_MOMENTS_HANDLE_OBSERVED count=${handles.size}")
+    }
+
+    internal fun load(limit: Int = MAX_ROWS): Page {
+        val boundedLimit = limit.coerceIn(1, MAX_ROWS)
+        val databases = synchronized(this) { handles.mapNotNull { it.get() }.distinct() }
+        if (databases.isEmpty()) {
+            MoodLog.w("WEKIT_MOMENTS_NO_HANDLE SnsMicroMsg.db 尚未被微信打开")
+            return Page(0, emptyList(), 0, emptyList())
+        }
+        val records = LinkedHashMap<String, SavedMoment>()
+        var total = 0
+        var schema = emptyList<String>()
+        for (database in databases) {
+            runCatching {
+                val columns = readColumns(database)
+                schema = (schema + columns.names).distinct()
+                if (columns.userName == null && columns.content == null) {
+                    MoodLog.w("WEKIT_MOMENTS_SCHEMA_MISSING columns=${columns.names.joinToString(",")}")
+                    return@runCatching
+                }
+                val where = buildWhere(columns)
+                total += count(database, where)
+                queryRows(database, columns, where, boundedLimit).forEach { record ->
+                    val key = record.snsId.ifBlank { "${record.author.id}:${record.createdAt}:${record.body}" }
+                    records.putIfAbsent(key, record)
+                }
+            }.onFailure { error ->
+                MoodLog.e("WEKIT_MOMENTS_QUERY_FAILED database=${database.javaClass.name}", error)
+            }
+        }
+        val ordered = records.values.sortedByDescending { it.createdAt }.take(boundedLimit)
+        MoodLog.i("WEKIT_MOMENTS_RESULT handles=${databases.size} total=$total unique=${records.size} returned=${ordered.size} " +
+            "schema=${schema.joinToString(",")}")
+        return Page(total.coerceAtLeast(ordered.size), ordered, databases.size, schema)
+    }
+
+    private data class Columns(
+        val names: List<String>,
+        val snsId: String?,
+        val userName: String?,
+        val content: String?,
+        val createTime: String?,
+        val sourceType: String?,
+        val type: String?,
+    )
+
+    private fun readColumns(database: Any): Columns {
+        val names = query(database, "PRAGMA table_info(\"$TABLE\")", emptyArray()).use { cursor ->
+            buildList {
+                while (cursor.moveToNext() && cursor.columnCount > 1) {
+                    cursor.getString(1)?.takeIf(String::isNotBlank)?.let(::add)
+                }
+            }
+        }.ifEmpty {
+            query(database, "SELECT * FROM $TABLE LIMIT 0", emptyArray()).use { it.columnNames.toList() }
+        }
+        fun find(name: String): String? = names.firstOrNull { it.equals(name, ignoreCase = true) }
+        return Columns(names, find("snsId"), find("userName"), find("content"), find("createTime"),
+            find("sourceType"), find("type"))
+    }
+
+    private data class Where(val sql: String, val args: Array<String>)
+
+    private fun buildWhere(columns: Columns): Where {
+        val clauses = ArrayList<String>()
+        val args = ArrayList<String>()
+        columns.content?.let {
+            clauses += "instr(CAST(${quote(it)} AS TEXT), ?) > 0"
+            args += MomentsContentDecoder.INTERCEPTED_MARKER
+        }
+        columns.sourceType?.let {
+            clauses += "${quote(it)} = ?"
+            args += "0"
+        }
+        return if (clauses.isEmpty()) Where("1 = 0", emptyArray())
+        else Where(clauses.joinToString(" OR ", prefix = "(", postfix = ")"), args.toTypedArray())
+    }
+
+    private fun count(database: Any, where: Where): Int = query(
+        database,
+        "SELECT COUNT(*) FROM $TABLE WHERE ${where.sql}",
+        where.args,
+    ).use { cursor ->
+        if (cursor.moveToFirst()) cursor.getLong(0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else 0
+    }
+
+    private fun queryRows(database: Any, columns: Columns, where: Where, limit: Int): List<SavedMoment> {
+        val projection = listOf(
+            columns.snsId?.let { "${quote(it)} AS snsId" } ?: "NULL AS snsId",
+            columns.userName?.let { "${quote(it)} AS userName" } ?: "NULL AS userName",
+            columns.content?.let { "${quote(it)} AS content" } ?: "NULL AS content",
+            columns.createTime?.let { "${quote(it)} AS createTime" } ?: "NULL AS createTime",
+            columns.sourceType?.let { "${quote(it)} AS sourceType" } ?: "NULL AS sourceType",
+            columns.type?.let { "${quote(it)} AS type" } ?: "NULL AS type",
+        ).joinToString(", ")
+        val order = columns.createTime?.let { " ORDER BY ${quote(it)} DESC" }.orEmpty()
+        val sql = "SELECT $projection FROM $TABLE WHERE ${where.sql}$order LIMIT ?"
+        val args = where.args.toMutableList().apply { add(limit.toString()) }.toTypedArray()
+        return query(database, sql, args).use { cursor ->
+            val rows = ArrayList<SavedMoment>()
+            while (cursor.moveToNext() && rows.size < limit) {
+                val snsId = readString(cursor, "snsId").orEmpty()
+                val userName = readString(cursor, "userName").orEmpty()
+                val contentValue = readValue(cursor, "content")
+                val sourceType = readInt(cursor, "sourceType")
+                val type = readInt(cursor, "type")
+                val intercepted = MomentsContentDecoder.isIntercepted(contentValue) || sourceType == 0
+                val body = MomentsContentDecoder.decode(contentValue)
+                val authorName = ReplyDatabaseHistory.contactName(userName).orEmpty().ifBlank { userName }
+                val createdAt = normalizeTime(readLong(cursor, "createTime"))
+                rows += SavedMoment(
+                    snsId = snsId,
+                    author = MomentsAuthor(userName, authorName),
+                    createdAt = createdAt,
+                    body = body,
+                    intercepted = intercepted,
+                    sourceType = sourceType,
+                    type = type,
+                )
+            }
+            rows
+        }
+    }
+
+    private fun query(database: Any, sql: String, args: Array<String>): Cursor {
+        check(database.javaClass.getMethod("isOpen").invoke(database) == true)
+        val method = database.javaClass.methods.firstOrNull {
+            it.name == "rawQuery" && it.parameterCount == 2 &&
+                it.parameterTypes[0] == String::class.java &&
+                it.parameterTypes[1].isAssignableFrom(Array<String>::class.java)
+        } ?: error("WCDB rawQuery(String, String[]) not found")
+        val previous = moduleQuery.get()
+        moduleQuery.set(true)
+        return try {
+            method.invoke(database, sql, args) as? Cursor ?: error("Unsupported SnsInfo cursor")
+        } finally {
+            moduleQuery.set(previous)
+        }
+    }
+
+    private fun readValue(cursor: Cursor, alias: String): Any? = cursor.getColumnIndex(alias).takeIf { it >= 0 }?.let { index ->
+        runCatching {
+            when (cursor.getType(index)) {
+                Cursor.FIELD_TYPE_BLOB -> cursor.getBlob(index)
+                Cursor.FIELD_TYPE_NULL -> null
+                else -> cursor.getString(index)
+            }
+        }.getOrNull()
+    }
+
+    private fun readString(cursor: Cursor, alias: String): String? = when (val value = readValue(cursor, alias)) {
+        is ByteArray -> value.toString(Charsets.UTF_8)
+        else -> value?.toString()
+    }
+
+    private fun readLong(cursor: Cursor, alias: String): Long? = readValue(cursor, alias)?.let {
+        (it as? Number)?.toLong() ?: it.toString().toLongOrNull()
+    }
+
+    private fun readInt(cursor: Cursor, alias: String): Int? = readLong(cursor, alias)?.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())?.toInt()
+
+    private fun normalizeTime(value: Long?): Long = value?.let { if (it < 10_000_000_000L) it * 1_000L else it } ?: 0L
+
+    private fun quote(identifier: String): String = "\"${identifier.replace("\"", "\"\"")}\""
+}
