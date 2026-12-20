@@ -360,7 +360,8 @@ class ReplyReportFullscreenTest {
     @Test fun pageAndWindowCleanupAreWiredBeforeDisplayAndBeforeDrawerTaskCancellation() {
         val view = source("ReplyDrawerView")
         val show = view.substringAfter("fun showPage(").substringBefore("fun secondaryPage(")
-        assertTrue(show.indexOf("reportFullscreen.onPageChanged(page)") in 0 until show.indexOf("fitWindow()"))
+        assertTrue(show.indexOf("fitPageWindow(fromPage, page)") in 0 until show.indexOf("pageHost.show(page"))
+        assertTrue(show.indexOf("reportFullscreen.onPageChanged(page)") > show.indexOf("pageHost.show(page"))
         val controller = source("ReplyDrawerController")
         val close = controller.substringAfter("private fun close()")
         assertTrue(close.indexOf("reportFullscreen.close()") in 0 until close.indexOf("tasks.close()"))
@@ -373,7 +374,7 @@ class ReplyReportFullscreenTest {
     @Test fun topInsetsUseAuthoredPaddingAndReturnToZeroWithoutChangingWidthRules() {
         val fit = source("ReplyDrawerController").substringAfter("private fun fitWindow(").substringBefore("private fun variantCount(")
         assertTrue(fit.contains("val statusTop = if (fullscreen)"))
-        assertTrue(fit.contains("val safe = ReplyReportFullscreenInsets.resolve(insets, bars)"))
+        assertTrue(fit.contains("val safe = ReplyReportFullscreenInsets.resolve(resolvedInsets, bars)"))
         assertTrue(fit.contains("if (fullscreen) safe.top else 0"))
         assertTrue(fit.contains("if (fullscreen) drawer.setSafeInsets(safe.left, safe.right, safe.bottom, statusTop)"))
         assertTrue(fit.contains("drawer.setSafeInsets(bars.left, bars.right, maxOf(bars.bottom, imeBottom, gestureBottom), statusTop)"))

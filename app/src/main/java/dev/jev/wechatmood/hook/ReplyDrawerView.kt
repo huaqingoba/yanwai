@@ -35,8 +35,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     initialEffortLabel: String, initialAnalysisEffortLabel: String, initialMemoryEffortLabel: String,
     initialVariantsLabel: String, private val drawerScope: CoroutineScope,
     private val ownsDrawer: () -> Boolean, private val openSettings: () -> Unit,
-    private val onEvidence: (ReplyContext) -> Unit, private val fitWindow: () -> Unit,
-    private val deferWindowFit: () -> Unit = fitWindow,
+    private val onEvidence: (ReplyContext) -> Unit,
+    private val fitPageWindow: (fromPage: ReplyPage, toPage: ReplyPage, preparePage: () -> Unit) -> Unit,
     private val onReportFullscreen: (Boolean) -> Unit = {}, private val momentsOnly: Boolean = false,
     private val momentsComments: List<String> = emptyList(),
     private val momentsImages: List<ReplyImage> = emptyList(),
@@ -249,6 +249,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     fun showPage(page: ReplyPage) {
         if (!ownsDrawer()) return
+        val fromPage = pageHost.navigation.current
         val focused = body.findFocus()
         val imeVisible = ViewCompat.getRootWindowInsets(body)?.isVisible(WindowInsetsCompat.Type.ime()) == true
         if (imeVisible) {
@@ -256,27 +257,14 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
                 ?.hideSoftInputFromWindow(focused?.windowToken ?: body.windowToken, 0)
         } else if (focused is EditText) body.requestFocus()
-        pageHost.show(page, beforeDisplay = {
-            // Keep the current surface and toolbar until the destination is installed.
-        }, afterDisplay = {
-            reportFullscreen.onPageChanged(page)
-            updatePageWidth()
-            val showExpandedHome = ReplyDrawerSizing.expandsHomeResults(
-                isHomePage = page == ReplyPage.HOME,
-                isMainHomePage = homePager.navigation.current == ReplyHomePage.MAIN,
-                hasResult = composition.result != null,
-                hasTopicBatch = composition.result?.topics != null,
-            )
-            if (page == ReplyPage.DETAIL || showExpandedHome) {
-                // Expand after the destination is mounted in the same UI turn. Its first frame
-                // is never measured in the previous page's compact viewport.
-                fitWindow()
-            } else {
-                // Keep the outgoing full-height window for one traversal while the retained
-                // destination becomes visible; only then allow WRAP_CONTENT to collapse it.
-                deferWindowFit()
-            }
-        })
+        fitPageWindow(fromPage, page) {
+            pageHost.show(page, beforeDisplay = {
+                // Keep the current surface and toolbar until the destination is installed.
+            }, afterDisplay = {
+                reportFullscreen.onPageChanged(page)
+                updatePageWidth()
+            })
+        }
     }
     fun secondaryPage(title: String, content: View, scrolling: Boolean = true) = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
