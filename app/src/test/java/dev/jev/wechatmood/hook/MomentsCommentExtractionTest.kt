@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MomentsCommentExtractionTest {
+    @Test fun videoViewsDoNotSuppressVisiblePostPhotoCandidates() {
+        val source = MomentsMenuTestSource.read("MomentsMenuTargetResolver.kt")
+
+        assertTrue(source.contains("val imageViews = MediaImage.momentsImageViewsIn(row)"))
+        assertFalse(source.contains("if (hasVideo) emptyList()"))
+        assertTrue(source.contains("val hasPhoto = images.isNotEmpty()"))
+        assertTrue(source.contains("hasVideo"))
+    }
+
     @Test fun commentImageScanCoversNamedInteractionAreasWithoutIncludingPostMedia() {
         val source = MomentsMenuTestSource.read("MomentsMenuTargetResolver.kt")
 

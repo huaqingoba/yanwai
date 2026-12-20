@@ -42,9 +42,10 @@ internal object MomentsInlineAnalysisHost {
     internal fun findOrAttachInlineCard(activity: Activity, target: MomentsMenu.BoundTarget): MomentsInlineAnalysisCard? {
         val bodyView = if (target.post.text.isBlank()) null else bodyTextView(target.row, target.post.text)
         val timeView = timeTextView(target.row)
+        val postImageViews = target.images.mapNotNull { it.view }
         val isDetailPage = activity.javaClass.name == "com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI"
-        val detailColumn = if (isDetailPage) detailContentColumn(target.row, bodyView, timeView, target.images) else null
-        val contentColumn = detailColumn ?: contentColumn(target.row, bodyView, timeView, target.images)
+        val detailColumn = if (isDetailPage) detailContentColumn(target.row, bodyView, timeView, postImageViews) else null
+        val contentColumn = detailColumn ?: contentColumn(target.row, bodyView, timeView, postImageViews)
         val placement = if (isDetailPage) null else timeView?.let { time ->
             verticalPlacement(target.row, contentColumn, time)
         }

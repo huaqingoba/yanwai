@@ -92,7 +92,7 @@ class MomentsMenuPresentationTest {
 
     @Test fun inlineCardUsesTheContentColumnForPlacementAndCalibratesItemBottomInsets() {
         assertTrue(source.contains("val timeView = timeTextView(target.row)"))
-        assertTrue(source.contains("val contentColumn = detailColumn ?: contentColumn(target.row, bodyView, timeView, target.images)"))
+        assertTrue(source.contains("val contentColumn = detailColumn ?: contentColumn(target.row, bodyView, timeView, postImageViews)"))
         assertTrue(source.contains("val placement = if (isDetailPage) null else timeView?.let { time ->"))
         assertTrue(source.contains("verticalPlacement(target.row, contentColumn, time)"))
         assertTrue(source.contains("internal fun timeTextView(row: View)"))
@@ -120,7 +120,7 @@ class MomentsMenuPresentationTest {
             .substringBefore("internal fun removeInlineAnalysisCard(")
 
         assertTrue(attach.contains("activity.javaClass.name == \"com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\""))
-        assertTrue(attach.contains("detailContentColumn(target.row, bodyView, timeView, target.images)"))
+        assertTrue(attach.contains("detailContentColumn(target.row, bodyView, timeView, postImageViews)"))
         assertTrue(attach.contains("val placement = if (isDetailPage) null else"))
         assertTrue(attach.contains("val index = placement?.second ?: parent.childCount"))
         assertTrue(attach.contains("MOMENTS_INLINE_DETAIL_COLUMN snsId="))
@@ -148,7 +148,7 @@ class MomentsMenuPresentationTest {
     @Test fun imageRangePickerUsesARealNineCellGridAndCapturesOnlyTheSelectedSubset() {
         val scopeDialog = File("src/main/java/dev/jev/wechatmood/hook/MomentsScopeDialog.kt").readText()
         assertTrue(scopeDialog.contains("toList().chunked(3)"))
-        assertTrue(source.contains("MediaImage.thumbnail(it"))
+        assertTrue(source.contains("it.thumbnail(theme.dp(108))"))
         assertTrue(source.contains("chip(\"全部\""))
         assertTrue(source.contains("chip(\"仅文字\""))
         assertTrue(source.contains("chip(\"仅图片\""))

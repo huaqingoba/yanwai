@@ -43,7 +43,8 @@ internal object MomentsMenu {
     internal enum class HookKind { LEGACY, IMPROVE, DETAIL }
     internal data class HookPoint(val method: Method, val kind: HookKind)
     internal data class BoundTarget(val activity: Activity, val anchor: View, val row: View,
-        val image: View?, val images: List<View>, val commentImages: List<View>, val post: MomentsContext,
+        val image: View?, val images: List<MediaImage.MomentsImageRef>,
+        val commentImages: List<MediaImage.MomentsImageRef>, val post: MomentsContext,
         val popupAnchor: MomentsPopupLayout.AnchorSnapshot? = null)
     private val attached = Collections.synchronizedMap(WeakHashMap<ViewGroup, MomentsActionCard>())
     private const val TARGET_EXTRA = "dev.jev.wechatmood.moments.target"

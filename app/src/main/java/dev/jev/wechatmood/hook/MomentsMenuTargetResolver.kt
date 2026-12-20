@@ -19,6 +19,9 @@ import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.animation.ScaleAnimation
 import android.graphics.Rect
+import android.text.Spanned
+import android.text.style.DynamicDrawableSpan
+import android.text.style.ImageSpan
 import android.widget.*
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -72,31 +75,39 @@ internal object MomentsMenuTargetResolver {
         val row = rowFor(anchor)
         val type = (invokeNoArg(snsInfo, "getTypeFlag") as? Number)?.toInt()
         val hasVideo = containsVideo(row)
-        val images = if (hasVideo) emptyList() else MediaImage.momentsImageViewsIn(row)
-        val image = images.firstOrNull()
+        val imageViews = MediaImage.momentsImageViewsIn(row)
+        val images = imageViews.map(MediaImage.MomentsImageRef::ViewRef)
+        val image = imageViews.firstOrNull()
         val time = ((invokeNoArg(snsInfo, "getCreateTime") as? Number)?.toLong() ?: 0L) * 1000L
-        val commentContent = runCatching { commentContent(row, author, body, images) }
+        val spanDiagnostics = mutableListOf<String>()
+        val commentContent = runCatching { commentContent(row, author, body, imageViews, snsId, spanDiagnostics) }
             .getOrElse {
                 val fallbackComments = visibleComments(row, author, body)
                 CommentContent(fallbackComments, emptyList(), fallbackComments.mapIndexed { index, text ->
                 MomentsCommentEntry("comment-$index-text", MomentsCommentKind.TEXT, text, commentIndex = index)
                 })
             }
+        if (spanDiagnostics.isNotEmpty())
+            MoodLog.i("MOMENTS_COMMENT_SPANS snsId=$snsId ${spanDiagnostics.joinToString(" | ")}")
         val comments = commentContent.comments
         MoodLog.i("MOMENTS_COMMENTS snsId=$snsId count=${comments.size} items=${comments.joinToString(" | ") { it.take(48) }}")
-        logCommentTree(snsId, row, (row.parent as? ListView)?.takeIf { viewIdName(it) == "p7" }, images)
+        logCommentTree(snsId, row, (row.parent as? ListView)?.takeIf { viewIdName(it) == "p7" }, imageViews)
         val commentImageCount = commentContent.images.size
         MoodLog.i("MOMENTS_COMMENT_IMAGES snsId=$snsId count=$commentImageCount items=" +
-            commentContent.images.joinToString(",") { view ->
-                "${view.javaClass.simpleName}[${viewIdName(view)},${view.width}x${view.height}]"
+            commentContent.images.joinToString(",") { ref ->
+                val view = ref.view
+                if (view != null) "${view.javaClass.simpleName}[${viewIdName(view)},${view.width}x${view.height}]"
+                else (ref as MediaImage.MomentsImageRef.DrawableRef).drawable.let {
+                    "${it.javaClass.simpleName}[${it.intrinsicWidth}x${it.intrinsicHeight}]"
+                }
             })
-        logImageScan(snsId, row, images, hasVideo)
-        val hasPhoto = images.isNotEmpty() && !hasVideo
+        logImageScan(snsId, row, imageViews, hasVideo)
+        val hasPhoto = images.isNotEmpty()
         if (!hasPhoto && !hasVideo) MoodLog.w("MOMENTS_IMAGE_DETECT_EMPTY snsId=$snsId row=${row.javaClass.name} " +
             "childCount=${(row as? ViewGroup)?.childCount ?: 0} typeFlag=$type reason=no_post_media_view")
         MoodLog.i("MOMENTS_IMAGE_DETECT snsId=$snsId hasPhoto=$hasPhoto candidates=${images.size} " +
-            "classes=${images.joinToString(",") { view -> "${view.javaClass.simpleName}[${view.width}x${view.height},id=${viewIdName(view)}]" }}" +
-            if (hasVideo) " reason=video" else "")
+            "classes=${imageViews.joinToString(",") { view -> "${view.javaClass.simpleName}[${view.width}x${view.height},id=${viewIdName(view)}]" }}" +
+            " hasVideo=$hasVideo" + if (images.isEmpty() && hasVideo) " reason=video" else "")
         val post = MomentsContext(snsId, author, body, comments, time, hasPhoto, authorId,
             images.size, commentImageCount, commentContent.entries)
         if (authorId.isBlank()) MoodLog.w("MOMENTS_PROFILE_BOUND snsId=$snsId author=empty talker=${post.talker} hasProfile=false hasVoiceStyle=false")
@@ -125,8 +136,8 @@ internal object MomentsMenuTargetResolver {
                 if (isCandidate) {
                     val id = viewIdName(view)
                     val description = view.contentDescription?.toString().orEmpty()
+                    val videoView = className.contains("ImproveVideoFrameLayout") || className.contains("SnsTimelineVideoView")
                     val reason = when {
-                        className.contains("ImproveVideoFrameLayout") || className.contains("SnsTimelineVideoView") -> "video_view"
                         !view.isShown -> "not_shown"
                         view.alpha <= 0f -> "transparent"
                         accepted.any { it === view } -> "accepted"
@@ -141,7 +152,8 @@ internal object MomentsMenuTargetResolver {
                         else -> "GONE"
                     }
                     candidates += "${view.javaClass.simpleName}[${view.width}x${view.height},id=$id,vis=$visibility," +
-                        "shown=${view.isShown},alpha=${view.alpha},desc=${description.take(24)},accepts=$reason]"
+                        "shown=${view.isShown},alpha=${view.alpha},desc=${description.take(24)}," +
+                        if (videoView) "role=video_view]" else "accepts=$reason]"
                 }
             }
         }
@@ -196,7 +208,20 @@ internal object MomentsMenuTargetResolver {
         .firstOrNull { it != username && it != body && it.length in 1..60 && !it.contains(':') &&
             !it.matches(Regex(".*(分钟前|小时前|昨天|刚刚|\u5206\u949f).*")) }.orEmpty()
 
-    private data class CommentSource(val comments: List<String>, val images: List<View>, val label: String)
+    private data class CommentImageSource(
+        val image: MediaImage.MomentsImageRef,
+        val commentIndex: Int? = null,
+        val owner: View? = null,
+        val spanStart: Int? = null,
+        val spanEnd: Int? = null,
+        val useLastComment: Boolean = true,
+    )
+    private data class DrawableCommentSpan(
+        val drawable: Drawable,
+        val className: String,
+        val position: MomentsCommentSpanPosition,
+    )
+    private data class CommentSource(val comments: List<String>, val images: List<CommentImageSource>, val label: String)
     private data class StructuredComments(
         val foundContainer: Boolean,
         val comments: List<String>,
@@ -241,7 +266,8 @@ internal object MomentsMenuTargetResolver {
         )
     }
 
-    private fun detailPageComments(list: ListView, postImages: List<View> = emptyList()): StructuredComments {
+    private fun detailPageComments(list: ListView, postImages: List<View> = emptyList(), snsId: String? = null,
+        spanDiagnostics: MutableList<String> = mutableListOf()): StructuredComments {
         var foundContainer = false
         val comments = mutableListOf<String>()
         val sources = mutableListOf<CommentSource>()
@@ -254,9 +280,15 @@ internal object MomentsMenuTargetResolver {
             if (!item.isShown) continue
             runCatching {
                 val nickname = textById(item, "p_").orEmpty()
-                val commentBody = textById(item, "p2").orEmpty()
+                val bodyView = textViewById(item, "p2")
+                val rawBody = bodyView?.text?.toString().orEmpty()
+                val commentBody = textById(item, "p2") ?: rawBody.replace("\uFFFC", "").trim()
                 val comment = MomentsCommentExtraction.detailComment(nickname, commentBody)
-                val images = commentImageViews(item, postImages)
+                val images = commentImageViews(item, postImages).map { view ->
+                    CommentImageSource(MediaImage.MomentsImageRef.ViewRef(view), owner = view)
+                } + bodyView?.let {
+                    commentSpanImages(it, snsId, comments.size + 1, rawBody, spanDiagnostics)
+                }.orEmpty()
                 if (comment != null) {
                     comments += comment
                     if (images.isNotEmpty()) sources += CommentSource(listOf(comment), images, "详情评论")
@@ -268,11 +300,14 @@ internal object MomentsMenuTargetResolver {
         val detachedImages = interactionAreaRoots(list).flatMap { commentImageViews(it, postImages) }
             .filter { image -> commentContainers.none { isDescendantOrSelf(it, image) } }
             .distinctBy { System.identityHashCode(it) }
-        if (detachedImages.isNotEmpty()) sources += CommentSource(emptyList(), detachedImages, "详情评论区")
+        if (detachedImages.isNotEmpty()) sources += CommentSource(emptyList(), detachedImages.map { view ->
+            CommentImageSource(MediaImage.MomentsImageRef.ViewRef(view), owner = view)
+        }, "详情评论区")
         return StructuredComments(foundContainer, comments, sources)
     }
 
-    private fun improveTimelineComments(row: View, postImages: List<View> = emptyList()): StructuredComments {
+    private fun improveTimelineComments(row: View, postImages: List<View> = emptyList(), snsId: String? = null,
+        spanDiagnostics: MutableList<String> = mutableListOf()): StructuredComments {
         var foundContainer = false
         val comments = mutableListOf<String>()
         val sources = mutableListOf<CommentSource>()
@@ -283,8 +318,14 @@ internal object MomentsMenuTargetResolver {
             commentContainers += view
             if (!view.isShown) return@visitCommentViews
             runCatching {
+                val commentTextView = textViewById(view, "c6p")
+                val rawText = commentTextView?.text?.toString().orEmpty()
                 val lines = MomentsCommentExtraction.listCommentLines(textById(view, "c6p").orEmpty())
-                val images = commentImageViews(view, postImages)
+                val images = commentImageViews(view, postImages).map { image ->
+                    CommentImageSource(MediaImage.MomentsImageRef.ViewRef(image), owner = image)
+                } + commentTextView?.let {
+                    commentSpanImages(it, snsId, comments.size + 1, rawText, spanDiagnostics)
+                }.orEmpty()
                 comments += lines
                 if (lines.isNotEmpty() || images.isNotEmpty()) sources += CommentSource(lines, images, "列表评论")
             }
@@ -292,7 +333,9 @@ internal object MomentsMenuTargetResolver {
         val detachedImages = interactionAreaRoots(row).flatMap { commentImageViews(it, postImages) }
             .filter { image -> commentContainers.none { isDescendantOrSelf(it, image) } }
             .distinctBy { System.identityHashCode(it) }
-        if (detachedImages.isNotEmpty()) sources += CommentSource(emptyList(), detachedImages, "列表评论区")
+        if (detachedImages.isNotEmpty()) sources += CommentSource(emptyList(), detachedImages.map { image ->
+            CommentImageSource(MediaImage.MomentsImageRef.ViewRef(image), owner = image)
+        }, "列表评论区")
         return StructuredComments(foundContainer, comments, sources)
     }
 
@@ -316,6 +359,58 @@ internal object MomentsMenuTargetResolver {
             current = current.parent as? View
         }
         return false
+    }
+
+    private fun commentSpanImages(
+        textView: TextView,
+        snsId: String?,
+        commentNumber: Int,
+        rawText: String,
+        spanDiagnostics: MutableList<String>,
+    ): List<CommentImageSource> {
+        val spanned = textView.text as? Spanned ?: return emptyList()
+        val spans = spanned.getSpans(0, spanned.length, Any::class.java).mapNotNull { span ->
+            val start = spanned.getSpanStart(span)
+            val end = spanned.getSpanEnd(span)
+            val drawable = spanDrawable(span, start) ?: return@mapNotNull null
+            if (!MomentsCommentSpanPolicy.hasValidDrawable(drawable.intrinsicWidth, drawable.intrinsicHeight))
+                return@mapNotNull null
+            DrawableCommentSpan(drawable, span.javaClass.name,
+                MomentsCommentSpanPosition(MomentsCommentSpanPolicy.commentIndex(rawText, start, end), start, end))
+        }
+        if (snsId != null) {
+            val descriptions = spans.joinToString(",") { span ->
+                "${span.className}:${span.drawable.javaClass.name}:${span.drawable.intrinsicWidth}x${span.drawable.intrinsicHeight}"
+            }
+            spanDiagnostics += "comment=$commentNumber view=${viewIdName(textView).ifBlank { textView.javaClass.simpleName }} " +
+                "spans=[$descriptions]"
+        }
+        return MomentsCommentSpanPolicy.orderedByPosition(spans) { it.position }
+            .filterNot { MomentsCommentSpanPolicy.isEmojiSpanClass(it.className) }
+            .map { span ->
+                CommentImageSource(MediaImage.MomentsImageRef.DrawableRef(span.drawable),
+                    commentIndex = span.position.commentIndex, owner = textView,
+                    spanStart = span.position.start, spanEnd = span.position.end, useLastComment = false)
+            }
+    }
+
+    private fun spanDrawable(span: Any, start: Int): Drawable? {
+        val methods = runCatching { span.javaClass.methods.toList() }.getOrDefault(emptyList())
+        val direct = when (span) {
+            is ImageSpan -> span.drawable
+            is DynamicDrawableSpan -> span.drawable
+            else -> null
+        } ?: methods.firstOrNull { it.name == "getDrawable" && it.parameterCount == 0 }
+            ?.let { runCatching { it.invoke(span) as? Drawable }.getOrNull() }
+        if (direct != null) return direct
+        val indexed = methods.firstOrNull { method ->
+            method.name == "getDrawable" && method.parameterTypes.singleOrNull()?.let {
+                it == Int::class.javaPrimitiveType || it == Int::class.javaObjectType
+            } == true
+        }?.let { runCatching { it.invoke(span, start) as? Drawable }.getOrNull() }
+        if (indexed != null) return indexed
+        return fields(span.javaClass).firstOrNull { it.name.equals("drawable", ignoreCase = true) }
+            ?.let { runCatching { it.get(span) as? Drawable }.getOrNull() }
     }
 
     private fun commentImageViews(root: View, postImages: List<View> = emptyList()): List<View> = runCatching {
@@ -421,46 +516,66 @@ internal object MomentsMenuTargetResolver {
 
     private data class CommentContent(
         val comments: List<String>,
-        val images: List<View>,
+        val images: List<MediaImage.MomentsImageRef>,
         val entries: List<MomentsCommentEntry>,
     )
 
-    private fun commentContent(row: View, author: String, body: String, postImages: List<View>): CommentContent {
+    private fun commentContent(row: View, author: String, body: String, postImages: List<View>, snsId: String,
+        spanDiagnostics: MutableList<String>): CommentContent {
         val postImageCount = postImages.size
         val detail = (row.parent as? ListView)?.takeIf { viewIdName(it) == "p7" }
-            ?.let { detailPageComments(it, postImages) }
+            ?.let { detailPageComments(it, postImages, snsId, spanDiagnostics) }
             ?: StructuredComments(false, emptyList())
-        val timeline = improveTimelineComments(row, postImages)
+        val timeline = improveTimelineComments(row, postImages, snsId, spanDiagnostics)
         val comments = visibleComments(row, author, body, detail, timeline)
-        val imageByComment = mutableMapOf<Int, MutableList<Pair<View, String>>>()
-        val imageOnly = mutableListOf<Pair<View, String>>()
-        val seenImages = Collections.newSetFromMap(java.util.IdentityHashMap<View, Boolean>())
+        val imageByComment = mutableMapOf<Int, MutableList<Pair<CommentImageSource, String>>>()
+        val imageOnly = mutableListOf<Pair<CommentImageSource, String>>()
+        val seenMedia = Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+        val seenSpanPositions = java.util.IdentityHashMap<View, MutableSet<Pair<Int, Int>>>()
+        var mediaCount = 0
+        fun isNewImage(image: CommentImageSource): Boolean {
+            if (image.owner != null && image.spanStart != null && image.spanEnd != null) {
+                return seenSpanPositions.getOrPut(image.owner) { mutableSetOf() }
+                    .add(image.spanStart to image.spanEnd)
+            }
+            val key = when (val ref = image.image) {
+                is MediaImage.MomentsImageRef.ViewRef -> ref.view
+                is MediaImage.MomentsImageRef.DrawableRef -> ref.drawable
+            }
+            return seenMedia.add(key)
+        }
         (detail.sources + timeline.sources).forEach { source ->
-            val valid = source.comments.map(String::trim)
-                .filter { MomentsCommentFilter.isVisibleComment(it, author, body) }
-            val targetIndex = valid.lastOrNull()?.let(comments::indexOf)?.takeIf { it >= 0 }
+            val valid = source.comments.mapIndexedNotNull { sourceIndex, comment ->
+                comment.trim().takeIf { MomentsCommentFilter.isVisibleComment(it, author, body) }
+                    ?.let { sourceIndex to comments.indexOf(it) }
+            }
+            val targetIndex = valid.lastOrNull()?.second?.takeIf { it >= 0 }
             source.images.forEach imageLoop@ { image ->
-                if (seenImages.size >= MAX_MOMENTS_IMAGES || !seenImages.add(image)) return@imageLoop
-                if (targetIndex != null)
-                    imageByComment.getOrPut(targetIndex, ::mutableListOf) += image to source.label
+                if (mediaCount >= MAX_MOMENTS_IMAGES || !isNewImage(image)) return@imageLoop
+                mediaCount++
+                val associatedIndex = image.commentIndex?.let { sourceIndex ->
+                    valid.firstOrNull { it.first == sourceIndex }?.second?.takeIf { it >= 0 }
+                } ?: if (image.commentIndex == null && image.useLastComment) targetIndex else null
+                if (associatedIndex != null)
+                    imageByComment.getOrPut(associatedIndex, ::mutableListOf) += image to source.label
                 else imageOnly += image to source.label
             }
         }
         val entries = mutableListOf<MomentsCommentEntry>()
-        val images = mutableListOf<View>()
+        val images = mutableListOf<MediaImage.MomentsImageRef>()
         comments.forEachIndexed { commentIndex, comment ->
             entries += MomentsCommentEntry("comment-$commentIndex-text", MomentsCommentKind.TEXT,
                 comment, commentIndex = commentIndex)
             imageByComment[commentIndex].orEmpty().forEach { (image, label) ->
                 val imageIndex = postImageCount + images.size
-                images += image
+                images += image.image
                 entries += MomentsCommentEntry("comment-$commentIndex-image-${images.size}", MomentsCommentKind.IMAGE,
                     "评论图片 ${images.size}", label, commentIndex, imageIndex)
             }
         }
         imageOnly.forEach { (image, label) ->
             val imageIndex = postImageCount + images.size
-            images += image
+            images += image.image
             entries += MomentsCommentEntry("comment-image-only-${images.size}", MomentsCommentKind.IMAGE,
                 "评论图片 ${images.size}", label, imageIndex = imageIndex)
         }
@@ -471,11 +586,14 @@ internal object MomentsMenuTargetResolver {
     }
 
     private fun textById(root: View, entryName: String): String? {
-        var result: String? = null
+        return textViewById(root, entryName)?.text?.toString()?.replace("\uFFFC", "")
+            ?.trim()?.takeIf(String::isNotBlank)
+    }
+
+    private fun textViewById(root: View, entryName: String): TextView? {
+        var result: TextView? = null
         visitCommentViews(root) { view ->
-            if (result == null && view.isShown && viewIdName(view) == entryName && view is TextView) {
-                result = view.text?.toString()?.trim()?.takeIf(String::isNotBlank)
-            }
+            if (result == null && view.isShown && viewIdName(view) == entryName) result = view as? TextView
         }
         return result
     }

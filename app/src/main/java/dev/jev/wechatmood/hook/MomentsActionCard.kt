@@ -936,8 +936,8 @@ internal class MomentsActionCard(
     private fun launchReply() {
         replyJob = scope.launch {
             val captures = (target.images + target.commentImages).take(MAX_MOMENTS_TOTAL_IMAGES).mapIndexed { index, image ->
-                runCatching { MediaImage.capture(image) }.onSuccess { uri ->
-                    MoodLog.i("MOMENTS_IMAGE_CAPTURED snsId=${target.post.snsId} index=$index bytes=${MediaImage.dataUriBytes(uri)}")
+                runCatching { image.capture() }.onSuccess { uri ->
+                    uri?.let { MoodLog.i("MOMENTS_IMAGE_CAPTURED snsId=${target.post.snsId} index=$index bytes=${MediaImage.dataUriBytes(it)}") }
                 }.onFailure { error ->
                     MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=${target.post.snsId} index=$index reason=${error.javaClass.simpleName}")
                 }.getOrNull()
