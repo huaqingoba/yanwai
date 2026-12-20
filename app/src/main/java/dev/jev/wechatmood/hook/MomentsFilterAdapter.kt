@@ -10,15 +10,14 @@ import dev.jev.wechatmood.core.MoodLog
 internal class MomentsFilterAdapter(
     val source: ListAdapter,
     private val list: ListView,
-    private val selectedAuthors: () -> Set<String>,
-    private val selectedInterceptedOnly: () -> Boolean,
-    private val onMappingChanged: (Collection<MomentsAuthor>, Int) -> Unit,
+    private val selectedCriteria: () -> MomentsFilterCriteria,
+    private val onMappingChanged: (Collection<MomentsAuthor>, Int, Collection<MomentsFeedItem>) -> Unit,
 ) : BaseAdapter() {
     private var dirty = true
     private var mappedPositions = IntArray(0)
-    private var lastSelection = emptySet<String>()
-    private var lastInterceptedOnly = false
+    private var lastCriteria = MomentsFilterCriteria()
     private var lastAuthors = emptyList<MomentsAuthor>()
+    private var lastLoadedPosts = emptyList<MomentsFeedItem>()
     private var lastUnresolvedCount = 0
     private var lastMappingDiagnostic: String? = null
     private val fallbackNames = HashMap<Int, String?>()
@@ -49,6 +48,12 @@ internal class MomentsFilterAdapter(
             return mappedPositions.asSequence().mapNotNull { position ->
                 feedItemCache.get(source.getItem(position))
             }.toList()
+        }
+
+    val loadedPosts: List<MomentsFeedItem>
+        get() {
+            ensureMapping()
+            return lastLoadedPosts
         }
 
     private val sourceObserver = object : DataSetObserver() {
@@ -120,9 +125,8 @@ internal class MomentsFilterAdapter(
     override fun isEmpty(): Boolean = count == 0
 
     private fun ensureMapping() {
-        val selection = MomentsFilterLogic.normalizedSelection(selectedAuthors())
-        val interceptedOnly = selectedInterceptedOnly()
-        if (!dirty && selection == lastSelection && interceptedOnly == lastInterceptedOnly) return
+        val criteria = selectedCriteria().normalized()
+        if (!dirty && criteria == lastCriteria) return
         val sourceCount = runCatching { source.count }.getOrDefault(0).coerceAtLeast(0)
         val items = ArrayList<SourceItem>(sourceCount)
         var snsInfoCount = 0
@@ -173,28 +177,33 @@ internal class MomentsFilterAdapter(
         val positions = ArrayList<Int>()
         for (item in items) {
             val authorId = authorsByPosition[item.position]?.id
-            if (MomentsFilterLogic.matchesLiveFilter(authorId, item.post?.intercepted == true, selection, interceptedOnly)) {
+            val matches = item.post?.let { MomentsFilterLogic.matchesLivePost(it, criteria) }
+                ?: MomentsFilterLogic.matchesUnresolvedLive(authorId, false, criteria)
+            if (matches) {
                 positions += item.position
             }
         }
         mappedPositions = positions.toIntArray()
-        lastSelection = selection
-        lastInterceptedOnly = interceptedOnly
+        lastCriteria = criteria
         dirty = false
         val nextAuthors = authors.values.toList()
-        val selectionKey = java.lang.Integer.toHexString(selection.sorted().joinToString("\u0000").hashCode())
+        val nextLoadedPosts = items.mapNotNull { it.post }
+        val selectionKey = java.lang.Integer.toHexString(criteria.authors.sorted().joinToString("\u0000").hashCode())
         val nextUnresolvedCount = unresolvedCount
-        val diagnostic = "sourceCount=$sourceCount authors=${nextAuthors.size} selected=${selection.size} " +
-            "selectionKey=$selectionKey interceptedOnly=$interceptedOnly included=${positions.size} " +
+        val diagnostic = "sourceCount=$sourceCount authors=${nextAuthors.size} selected=${criteria.authors.size} " +
+            "selectionKey=$selectionKey interceptedOnly=${criteria.interceptedOnly} dateFrom=${criteria.dateFrom} " +
+            "dateTo=${criteria.dateTo} types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()} " +
+            "queryActive=${criteria.query.isNotBlank()} included=${positions.size} " +
             "snsInfo=$snsInfoCount rowAuthor=$rowAuthorCount unresolved=$nextUnresolvedCount"
         if (diagnostic != lastMappingDiagnostic) {
             lastMappingDiagnostic = diagnostic
             MoodLog.i("MOMENTS_FILTER_MAPPING $diagnostic")
         }
-        if (nextAuthors != lastAuthors || nextUnresolvedCount != lastUnresolvedCount) {
+        if (nextAuthors != lastAuthors || nextUnresolvedCount != lastUnresolvedCount || nextLoadedPosts != lastLoadedPosts) {
             lastAuthors = nextAuthors
             lastUnresolvedCount = nextUnresolvedCount
-            onMappingChanged(nextAuthors, nextUnresolvedCount)
+            lastLoadedPosts = nextLoadedPosts
+            onMappingChanged(nextAuthors, nextUnresolvedCount, nextLoadedPosts)
         }
     }
 

@@ -2,12 +2,14 @@ package dev.jev.wechatmood.hook
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -34,10 +36,24 @@ internal object MomentsFilterHook {
     private val recyclerAdapters = Collections.synchronizedMap(WeakHashMap<RecyclerView, MomentsFilterRecyclerAdapter>())
     private val buttons = Collections.synchronizedMap(WeakHashMap<Activity, TopButtons>())
     private val panels = Collections.synchronizedMap(WeakHashMap<Activity, WeakReference<MomentsFilterPanel>>())
+    private val ensureStates = Collections.synchronizedMap(WeakHashMap<Activity, EnsureState>())
+    private val installStates = Collections.synchronizedMap(WeakHashMap<View, String>())
     private var installed = false
 
     private data class TopButtons(val filter: TopButton, val archive: TopButton)
     private data class ButtonHost(val parent: ViewGroup, val slotGroup: ViewGroup?, val reservedWidth: Int)
+
+    private class EnsureState(activity: Activity) : Runnable {
+        val activity = WeakReference(activity)
+        val startedAt = SystemClock.uptimeMillis()
+        var attempts = 0
+        var lastTimelineSignature: String? = null
+
+        override fun run() {
+            val host = activity.get() ?: return
+            ensure(host, this)
+        }
+    }
 
     private class TopButton(val root: ImageView, private val baseDescription: String) {
         fun setActive(active: Boolean, count: Int = 0, description: String = baseDescription) {
@@ -66,88 +82,126 @@ internal object MomentsFilterHook {
             })
             hooks++
         }.onFailure { MoodLog.e("MOMENTS_FILTER_HOOK_FAILED onResume", it) }
+        listOf("setAdapter", "swapAdapter").forEach { methodName ->
+            runCatching {
+                XposedBridge.hookAllMethods(RecyclerView::class.java, methodName, object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        if (param.args.firstOrNull() is MomentsFilterRecyclerAdapter) return
+                        val recycler = param.thisObject as? RecyclerView ?: return
+                        val activity = activityFrom(recycler.context) ?: return
+                        if (activity.javaClass.name == ACTIVITY_NAME) attach(activity)
+                    }
+                })
+                hooks++
+            }.onFailure { MoodLog.e("MOMENTS_FILTER_HOOK_FAILED $methodName", it) }
+        }
         installed = hooks > 0
         MoodLog.i("MOMENTS_FILTER_HOOKS class=$ACTIVITY_NAME count=$hooks installed=$installed")
     }
 
     fun attach(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed) return
-        main.post { ensure(activity, 0) }
+        main.post {
+            if (activity.isFinishing || activity.isDestroyed || ensureStates.containsKey(activity)) return@post
+            val state = EnsureState(activity)
+            ensureStates[activity] = state
+            main.post(state)
+        }
     }
 
-    private fun ensure(activity: Activity, attempt: Int) {
-        if (activity.isFinishing || activity.isDestroyed) return
-        val list = findTimelineList(activity.window?.decorView)
-        when (list) {
+    private fun ensure(activity: Activity, state: EnsureState) {
+        if (activity.isFinishing || activity.isDestroyed) {
+            ensureStates.remove(activity)
+            return
+        }
+        val list = findTimelineList(activity.window?.decorView, ++state.attempts, state)
+        val attached = when (list) {
             is ListView -> installAdapter(activity, list)
             is RecyclerView -> installRecyclerAdapter(activity, list)
+            else -> false
         }
         installButtons(activity)
-        if (attempt < 30) {
-            main.postDelayed({ ensure(activity, attempt + 1) }, 350L)
+        if (attached) {
+            ensureStates.remove(activity)
+            return
         }
+        val interval = if (SystemClock.uptimeMillis() - state.startedAt < 10_000L) 350L else 1_000L
+        main.postDelayed(state, interval)
     }
 
-    private fun installAdapter(activity: Activity, list: ListView) {
-        val source = list.adapter ?: return
+    private fun installAdapter(activity: Activity, list: ListView): Boolean {
+        val source = list.adapter ?: return false
         val existing = adapters[list]
         if (existing != null && existing.source === source) {
             existing.refresh()
-            return
+            logInstallState(list, "list-source:${source.javaClass.name}", "MOMENTS_FILTER_ADAPTER_REUSED class=${source.javaClass.name} count=${source.count}")
+            return true
         }
         if (existing != null) existing.close()
         val filter = MomentsFilterAdapter(
             source = source,
             list = list,
-            selectedAuthors = { MomentsFilterState.selectedAuthors(activity) },
-            selectedInterceptedOnly = { MomentsFilterState.interceptedOnly(activity) },
-            onMappingChanged = { authors, unresolved ->
+            selectedCriteria = { MomentsFilterState.criteria(activity) },
+            onMappingChanged = { authors, unresolved, posts ->
                 val state = panels[activity]?.get()
-                state?.updateAuthors(authors, unresolved)
+                state?.updateData(authors, unresolved, posts.map(MomentsFeedItem::toSavedMoment))
             },
         )
         adapters[list] = filter
-        runCatching {
+        return runCatching {
             list.tag = filter
             list.adapter = filter
             MoodLog.i("MOMENTS_FILTER_ADAPTER_ATTACHED class=${source.javaClass.name} count=${source.count}")
+            true
         }.onFailure { error ->
             adapters.remove(list)
             filter.close()
             MoodLog.e("MOMENTS_FILTER_ADAPTER_FAILED", error)
-        }
+            false
+        }.getOrDefault(false)
     }
 
-    private fun installRecyclerAdapter(activity: Activity, recycler: RecyclerView) {
-        val source = recycler.adapter ?: return
+    private fun installRecyclerAdapter(activity: Activity, recycler: RecyclerView): Boolean {
+        val source = recycler.adapter
+        if (source == null) {
+            recyclerAdapters.remove(recycler)?.close()
+            logInstallState(recycler, "recycler:null", "MOMENTS_FILTER_RECYCLER_STATE adapterNull=true action=wait")
+            return false
+        }
         val existing = recyclerAdapters[recycler]
         if (existing != null && !MomentsTimelineSelection.adapterChanged(existing.source, source)) {
             existing.refresh()
-            return
+            logInstallState(recycler, "recycler:wrapped:${source.javaClass.name}", "MOMENTS_FILTER_RECYCLER_STATE adapterNull=false status=wrapped source=${source.javaClass.name}")
+            return true
         }
         if (source is MomentsFilterRecyclerAdapter) {
             recyclerAdapters[recycler] = source
-            return
+            logInstallState(recycler, "recycler:filter:${source.source.javaClass.name}", "MOMENTS_FILTER_RECYCLER_STATE adapterNull=false status=alreadyWrapped source=${source.source.javaClass.name}")
+            return true
         }
         existing?.close()
         val filter = MomentsFilterRecyclerAdapter(
             source = source,
             recyclerView = recycler,
-            selectedAuthors = { MomentsFilterState.selectedAuthors(activity) },
-            selectedInterceptedOnly = { MomentsFilterState.interceptedOnly(activity) },
-            onMappingChanged = { authors, unresolved -> panels[activity]?.get()?.updateAuthors(authors, unresolved) },
+            selectedCriteria = { MomentsFilterState.criteria(activity) },
+            onMappingChanged = { authors, unresolved, posts ->
+                panels[activity]?.get()?.updateData(authors, unresolved, posts.map(MomentsFeedItem::toSavedMoment))
+            },
         )
         recyclerAdapters[recycler] = filter
-        runCatching {
+        return runCatching {
             recycler.tag = filter
             recycler.adapter = filter
             MoodLog.i(MomentsTimelineSelection.attachmentLog(source.javaClass.name, source.itemCount, filter.observerRegistered))
             if (!filter.observerRegistered) MoodLog.w("MOMENTS_FILTER_RECYCLER_OBSERVER_UNAVAILABLE adapter=${source.javaClass.name}")
+            logInstallState(recycler, "recycler:wrapped:${source.javaClass.name}", "MOMENTS_FILTER_RECYCLER_STATE adapterNull=false status=wrapped source=${source.javaClass.name}")
+            true
         }.onFailure { error ->
             recyclerAdapters.remove(recycler)
             filter.close()
             MoodLog.e("MOMENTS_FILTER_RECYCLER_FAILED", error)
-        }
+            false
+        }.getOrDefault(false)
     }
 
     private fun installButtons(activity: Activity) {
@@ -234,35 +288,36 @@ internal object MomentsFilterHook {
             is RecyclerView -> recyclerAdapters[list]?.unresolvedCount ?: 0
             else -> 0
         }
-        val selected = MomentsFilterState.selectedAuthors(activity)
-        val interceptedOnly = MomentsFilterState.interceptedOnly(activity)
-        val panel = MomentsFilterPanel.showAuthorFilter(activity, authors, selected, unresolved, interceptedOnly) { next, nextInterceptedOnly ->
-            MomentsFilterState.saveSelectedAuthors(activity, next)
-            MomentsFilterState.saveInterceptedOnly(activity, nextInterceptedOnly)
+        val criteria = MomentsFilterState.criteria(activity)
+        val loadedPosts = when (list) {
+            is ListView -> adapters[list]?.loadedPosts.orEmpty()
+            is RecyclerView -> recyclerAdapters[list]?.loadedPosts.orEmpty()
+            else -> emptyList()
+        }.map(MomentsFeedItem::toSavedMoment)
+        val panel = MomentsFilterPanel.showAuthorFilter(activity, authors, unresolved, loadedPosts, criteria) { next ->
+            MomentsFilterState.saveCriteria(activity, next)
             adapters.values.toList().forEach(MomentsFilterAdapter::refresh)
             recyclerAdapters.values.toList().forEach(MomentsFilterRecyclerAdapter::refresh)
             updateButtonState(activity, buttons[activity])
-            MoodLog.i("MOMENTS_FILTER_APPLY selected=${next.size}")
+            MoodLog.i("MOMENTS_FILTER_APPLY selected=${next.authors.size} interceptedOnly=${next.interceptedOnly} dateFrom=${next.dateFrom} dateTo=${next.dateTo} types=${next.types.map { it.name }.sorted()} tags=${next.tags.sorted()} search=${next.query.isNotBlank()}")
         }
         panels[activity] = WeakReference(panel)
-        MoodLog.i("MOMENTS_FILTER_OPEN authors=${authors.size} unresolved=$unresolved selected=${selected.size} interceptedOnly=$interceptedOnly")
+        MoodLog.i("MOMENTS_FILTER_OPEN authors=${authors.size} unresolved=$unresolved selected=${criteria.authors.size} interceptedOnly=${criteria.interceptedOnly} dateFrom=${criteria.dateFrom} dateTo=${criteria.dateTo} types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()}")
     }
 
     private fun openArchive(activity: Activity) {
-        val selected = MomentsFilterState.selectedAuthors(activity, archive = true)
-        val interceptedOnly = MomentsFilterState.interceptedOnly(activity, archive = true)
-        MoodLog.i("WEKIT_MOMENTS_OPEN selected=${selected.size}")
+        val criteria = MomentsFilterState.criteria(activity, archive = true)
+        MoodLog.i("WEKIT_MOMENTS_OPEN selected=${criteria.authors.size}")
         Thread {
             val page = runCatching { MomentsDatabaseHistory.load() }.onFailure {
                 MoodLog.e("WEKIT_MOMENTS_LOAD_FAILED", it)
             }.getOrDefault(MomentsDatabaseHistory.Page(0, emptyList(), 0, emptyList()))
             main.post {
                 if (activity.isFinishing || activity.isDestroyed) return@post
-                val panel = MomentsFilterPanel.showArchive(activity, page, selected, interceptedOnly) { next, nextInterceptedOnly ->
-                    MomentsFilterState.saveSelectedAuthors(activity, next, archive = true)
-                    MomentsFilterState.saveInterceptedOnly(activity, nextInterceptedOnly, archive = true)
+                val panel = MomentsFilterPanel.showArchive(activity, page, criteria) { next ->
+                    MomentsFilterState.saveCriteria(activity, next, archive = true)
                     updateButtonState(activity, buttons[activity])
-                    MoodLog.i("WEKIT_MOMENTS_FILTER_APPLY selected=${next.size}")
+                    MoodLog.i("WEKIT_MOMENTS_FILTER_APPLY selected=${next.authors.size} interceptedOnly=${next.interceptedOnly} dateFrom=${next.dateFrom} dateTo=${next.dateTo} types=${next.types.map { it.name }.sorted()} tags=${next.tags.sorted()}")
                 }
                 panels[activity] = WeakReference(panel)
             }
@@ -275,65 +330,38 @@ internal object MomentsFilterHook {
 
     private fun openExport(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed) return
-        val selectedAuthors = MomentsFilterState.selectedAuthors(activity)
+        val criteria = MomentsFilterState.criteria(activity)
         val timeline = findTimelineList(activity.window?.decorView)
         val feedItems = when (timeline) {
             is ListView -> adapters[timeline]?.filteredPosts.orEmpty()
             is RecyclerView -> recyclerAdapters[timeline]?.filteredPosts.orEmpty()
             else -> emptyList()
         }
-        val current = feedItems.map { item ->
-            SavedMoment(
-                snsId = item.snsId,
-                author = item.author,
-                createdAt = item.createdAt,
-                body = item.body,
-                intercepted = item.intercepted,
-                sourceType = item.sourceType,
-                type = item.type,
-                mediaUrls = (item.mediaUrls + MomentsExportNaming.extractUrls(item.body)).distinct(),
-                comments = item.comments,
-            )
-        }.filter { MomentsFilterLogic.matchesAuthor(it.author.id, selectedAuthors) }
+        val current = MomentsFilterLogic.filterMoments(feedItems.map(MomentsFeedItem::toSavedMoment), criteria)
             .distinctBy { it.snsId.ifBlank { "${it.author.id}:${it.createdAt}:${it.body}" } }
-        if (current.isNotEmpty()) {
-            MomentsExportPanel.show(activity, current)
-            MoodLog.i("MOMENTS_EXPORT_OPEN source=current count=${current.size} selectedAuthors=${selectedAuthors.size}")
-            return
-        }
-        Thread {
-            val page = runCatching { MomentsDatabaseHistory.load() }.onFailure {
-                MoodLog.e("MOMENTS_EXPORT_HISTORY_FAILED", it)
-            }.getOrDefault(MomentsDatabaseHistory.Page(0, emptyList(), 0, emptyList()))
-            val fallback = page.records.filter { MomentsFilterLogic.matchesAuthor(it.author.id, selectedAuthors) }
-            main.post {
-                if (activity.isFinishing || activity.isDestroyed) return@post
-                MomentsExportPanel.show(activity, fallback)
-                MoodLog.i("MOMENTS_EXPORT_OPEN source=history count=${fallback.size} selectedAuthors=${selectedAuthors.size}")
-            }
-        }.apply {
-            name = "yanwai-moments-export-history"
-            isDaemon = true
-            start()
-        }
+        MomentsExportPanel.show(activity, current)
+        MoodLog.i("MOMENTS_EXPORT_OPEN source=current count=${current.size} selectedAuthors=${criteria.authors.size} interceptedOnly=${criteria.interceptedOnly} dateFrom=${criteria.dateFrom} dateTo=${criteria.dateTo} types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()}")
     }
 
     private fun updateButtonState(activity: Activity, state: TopButtons?) {
         state ?: return
-        val count = MomentsFilterState.selectedAuthors(activity).size
-        val interceptedOnly = MomentsFilterState.interceptedOnly(activity)
+        val criteria = MomentsFilterState.criteria(activity)
+        val count = criteria.authors.size
         val filterDescription = buildString {
             append("朋友圈筛选")
             if (count > 0) append("，已筛选 $count 位作者")
-            if (interceptedOnly) append("，只看拦截删除")
+            if (criteria.interceptedOnly) append("，只看拦截删除")
+            if (criteria.dateFrom != null || criteria.dateTo != null) append("，已按日期筛选")
+            if (criteria.types.isNotEmpty()) append("，类型 ${criteria.types.size} 项")
+            if (criteria.tags.isNotEmpty()) append("，标签 ${criteria.tags.size} 项")
+            if (criteria.query.isNotBlank()) append("，已搜索")
         }
-        state.filter.setActive(count > 0 || interceptedOnly, count, filterDescription)
+        state.filter.setActive(criteria.isActive, count, filterDescription)
         state.archive.setActive(false, description = "保存朋友圈")
     }
 
     private fun clearFilter(activity: Activity): Boolean {
-        MomentsFilterState.saveSelectedAuthors(activity, emptySet())
-        MomentsFilterState.saveInterceptedOnly(activity, false)
+        MomentsFilterState.saveCriteria(activity, MomentsFilterCriteria())
         adapters.values.toList().forEach(MomentsFilterAdapter::refresh)
         recyclerAdapters.values.toList().forEach(MomentsFilterRecyclerAdapter::refresh)
         updateButtonState(activity, buttons[activity])
@@ -350,11 +378,12 @@ internal object MomentsFilterHook {
         return MomentsFilterLogic.filterAuthors(authors, "")
     }
 
-    private fun findTimelineList(root: View?): View? {
+    private fun findTimelineList(root: View?, attempt: Int? = null, state: EnsureState? = null): View? {
         if (root == null) return null
         var fallback: ListView? = null
         var preferredList: ListView? = null
         val recyclers = ArrayList<RecyclerView>()
+        val lists = ArrayList<ListView>()
         fun visit(view: View) {
             if (view is RecyclerView) {
                 val className = view.javaClass.name
@@ -364,8 +393,13 @@ internal object MomentsFilterHook {
             if (view is ListView) {
                 val className = view.javaClass.name
                 val resource = runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
-                if (className == "com.tencent.mm.ui.widget.listview.PullDownListView") preferredList = view
-                else if (resource == "list" || view.id == android.R.id.list) fallback = view
+                if (className == "com.tencent.mm.ui.widget.listview.PullDownListView") {
+                    preferredList = view
+                    if (view !in lists) lists += view
+                } else if (resource == "list" || view.id == android.R.id.list) {
+                    fallback = view
+                    if (view !in lists) lists += view
+                }
             }
             if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))
         }
@@ -374,8 +408,50 @@ internal object MomentsFilterHook {
             val adapter = candidate.adapter
             MomentsTimelineCandidate(adapter != null, runCatching { adapter?.itemCount ?: 0 }.getOrDefault(0))
         }
-        val recyclerIndex = MomentsTimelineSelection.choose(candidates, preferredList != null || fallback != null)
-        return recyclerIndex?.let(recyclers::getOrNull) ?: preferredList ?: fallback ?: recyclers.firstOrNull()
+        val recyclerIndex = MomentsTimelineSelection.choose(candidates, hasLegacyList = false)
+        val chosen = recyclerIndex?.let(recyclers::getOrNull) ?: preferredList ?: fallback
+        if (attempt != null && state != null) {
+            val recyclerStatus = recyclers.joinToString(";") { timelineDescriptor(it) }
+            val listStatus = lists.joinToString(";") { timelineDescriptor(it) }
+            val chosenStatus = chosen?.let(::timelineDescriptor) ?: "none"
+            val adapterNull = when (chosen) {
+                is RecyclerView -> chosen.adapter == null
+                is ListView -> chosen.adapter == null
+                else -> true
+            }
+            val signature = "$recyclerStatus|$listStatus|$chosenStatus|$adapterNull"
+            if (signature != state.lastTimelineSignature) {
+                state.lastTimelineSignature = signature
+                MoodLog.i("MOMENTS_FILTER_TIMELINE attempt=$attempt recyclers=[$recyclerStatus] lists=[$listStatus] chosen=$chosenStatus adapterNull=$adapterNull")
+            }
+        }
+        return chosen
+    }
+
+    private fun timelineDescriptor(view: View): String {
+        val resource = runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
+        val adapter = when (view) {
+            is RecyclerView -> view.adapter?.let { "${it.javaClass.name}:${runCatching { it.itemCount }.getOrDefault(-1)}" }
+            is ListView -> view.adapter?.let { "${it.javaClass.name}:${runCatching { it.count }.getOrDefault(-1)}" }
+            else -> null
+        }
+        return "${view.javaClass.name}/id=${view.id}:${resource.ifBlank { "-" }}/count=${adapter?.substringAfterLast(':') ?: 0}/adapter=${adapter?.substringBeforeLast(':') ?: "null"}"
+    }
+
+    private fun logInstallState(view: View, signature: String, message: String) {
+        if (installStates[view] == signature) return
+        installStates[view] = signature
+        MoodLog.i(message)
+    }
+
+    private fun activityFrom(context: Context): Activity? {
+        var current = context
+        while (current is ContextWrapper && current !is Activity) {
+            val next = current.baseContext
+            if (next === current) break
+            current = next
+        }
+        return current as? Activity
     }
 
     private fun findButtonParent(root: View?): ButtonHost? {

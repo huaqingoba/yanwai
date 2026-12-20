@@ -47,6 +47,18 @@ internal data class SavedMoment(
     fun searchableText(): String = listOf(author.id, author.name, body, snsId).joinToString(" ")
 }
 
+internal fun MomentsFeedItem.toSavedMoment(): SavedMoment = SavedMoment(
+    snsId = snsId,
+    author = author,
+    createdAt = createdAt,
+    body = body,
+    intercepted = intercepted,
+    sourceType = sourceType,
+    type = type,
+    mediaUrls = (mediaUrls + MomentsExportNaming.extractUrls(body)).distinct(),
+    comments = comments,
+)
+
 internal object MomentsFilterLogic {
     fun normalizedSelection(selection: Set<String>): Set<String> = selection
         .map(String::trim)
@@ -98,9 +110,32 @@ internal object MomentsFilterLogic {
         selected: Set<String>,
         query: String,
         interceptedOnly: Boolean = false,
-    ): List<SavedMoment> = moments
-        .filter { matchesAuthor(it.author.id, selected) && matchesSearch(it, query) && (!interceptedOnly || it.intercepted || it.sourceType == 0) }
+    ): List<SavedMoment> = filterMoments(
+        moments,
+        MomentsFilterCriteria(authors = selected, query = query, interceptedOnly = interceptedOnly),
+    )
+
+    fun filterMoments(moments: Collection<SavedMoment>, criteria: MomentsFilterCriteria): List<SavedMoment> = moments
+        .filter { matches(it, criteria) }
         .sortedByDescending { it.createdAt }
+
+    fun matches(moment: SavedMoment, criteria: MomentsFilterCriteria): Boolean {
+        val filter = criteria.normalized()
+        return matchesAuthor(moment.author.id, filter.authors) &&
+            (!filter.interceptedOnly || moment.intercepted || moment.sourceType == 0) &&
+            (filter.dateFrom == null || moment.createdAt >= filter.dateFrom) &&
+            (filter.dateTo == null || moment.createdAt <= filter.dateTo) &&
+            (filter.types.isEmpty() || MomentsPostType.classify(moment.body, moment.mediaUrls, moment.type) in filter.types) &&
+            (filter.tags.isEmpty() || MomentsFilterTags.extract(moment.body).any(filter.tags::contains)) &&
+            matchesSearch(moment, filter.query)
+    }
+
+    fun matchesLivePost(post: MomentsFeedItem, criteria: MomentsFilterCriteria): Boolean = matches(post.toSavedMoment(), criteria)
+
+    fun matchesUnresolvedLive(authorId: String?, intercepted: Boolean, criteria: MomentsFilterCriteria): Boolean =
+        !criteria.hasPostConstraints &&
+            (criteria.authors.isEmpty() || authorId != null && authorId in criteria.authors) &&
+            (!criteria.interceptedOnly || intercepted)
 
     fun selectedOrAll(authors: Collection<MomentsAuthor>, selectAll: Boolean): Set<String> =
         if (selectAll) authors.map { it.id }.filter(String::isNotBlank).toSet() else emptySet()

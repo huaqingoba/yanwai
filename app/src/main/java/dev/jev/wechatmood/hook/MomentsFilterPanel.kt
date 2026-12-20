@@ -1,11 +1,10 @@
 package dev.jev.wechatmood.hook
 
+import android.app.DatePickerDialog
 import android.app.Dialog
 import android.content.Context
-import android.content.res.ColorStateList
-import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.graphics.Typeface
-import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -14,8 +13,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
-import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -30,18 +30,23 @@ internal class MomentsFilterPanel private constructor(
     private val titleText: String,
     private val subtitleText: String,
     initialAuthors: Collection<MomentsAuthor>,
-    initialSelection: Set<String>,
+    initialCriteria: MomentsFilterCriteria,
+    initialMoments: Collection<SavedMoment>,
     private val archive: MomentsDatabaseHistory.Page?,
     initialUnresolvedCount: Int,
-    initialInterceptedOnly: Boolean,
-    private val onApply: (Set<String>, Boolean) -> Unit,
+    private val onApply: (MomentsFilterCriteria) -> Unit,
 ) : Dialog(context) {
     private val theme = ReplyTheme(context)
     private val authors = LinkedHashMap<String, MomentsAuthor>()
-    private val selected = initialSelection.toMutableSet()
+    private val moments = LinkedHashMap<String, SavedMoment>()
+    private val selected = initialCriteria.authors.toMutableSet()
     private var unresolvedCount = initialUnresolvedCount
-    private var interceptedOnly = initialInterceptedOnly
-    private var query = ""
+    private var interceptedOnly = initialCriteria.interceptedOnly
+    private var dateFrom = initialCriteria.dateFrom
+    private var dateTo = initialCriteria.dateTo
+    private val selectedTypes = initialCriteria.types.toMutableSet()
+    private val selectedTags = initialCriteria.tags.toMutableSet()
+    private var query = initialCriteria.query
     private var list: LinearLayout? = null
     private var countLabel: TextView? = null
     private var infoLabel: TextView? = null
@@ -50,6 +55,7 @@ internal class MomentsFilterPanel private constructor(
 
     init {
         initialAuthors.forEach { if (it.id.isNotBlank()) authors[it.id] = it }
+        initialMoments.forEach { moments[momentKey(it)] = it }
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         setCanceledOnTouchOutside(true)
         rootView = buildContent()
@@ -80,8 +86,11 @@ internal class MomentsFilterPanel private constructor(
         render()
     }
 
-    fun updateAuthors(next: Collection<MomentsAuthor>, unresolved: Int) {
+    fun updateData(next: Collection<MomentsAuthor>, unresolved: Int, nextMoments: Collection<SavedMoment>) {
+        authors.clear()
         next.forEach { if (it.id.isNotBlank()) authors[it.id] = it }
+        moments.clear()
+        nextMoments.forEach { moments[momentKey(it)] = it }
         unresolvedCount = unresolved
         if (isShowing) render()
     }
@@ -104,8 +113,9 @@ internal class MomentsFilterPanel private constructor(
         }, LinearLayout.LayoutParams(-1, -2))
 
         search = EditText(context).also { input ->
-            input.hint = if (archive == null) "搜索作者昵称或 wxid" else "搜索作者、正文或 snsId"
+            input.hint = "搜索作者、正文或标签"
             input.setSingleLine(true)
+            input.setText(query)
             input.contentDescription = input.hint
             input.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             AppDialog(context).input(input)
@@ -135,20 +145,6 @@ internal class MomentsFilterPanel private constructor(
         }, LinearLayout.LayoutParams(theme.dp(68), theme.dp(42)))
         root.addView(controls)
 
-        root.addView(CheckBox(context).apply {
-            text = "只看拦截删除"
-            textSize = 13f
-            setTextColor(theme.ink)
-            minHeight = theme.dp(42)
-            buttonTintList = checkboxTint()
-            isChecked = interceptedOnly
-            contentDescription = "只看拦截删除"
-            setOnClickListener {
-                interceptedOnly = isChecked
-                render()
-            }
-        }, LinearLayout.LayoutParams(-1, theme.dp(42)))
-
         infoLabel = theme.label("", 11f, theme.muted)
         root.addView(infoLabel, LinearLayout.LayoutParams(-1, -2))
 
@@ -163,7 +159,7 @@ internal class MomentsFilterPanel private constructor(
         val footer = LinearLayout(context).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
         footer.addView(theme.action("取消", quiet = true) { dismiss() }, LinearLayout.LayoutParams(theme.dp(72), theme.dp(48)))
         footer.addView(theme.action("确认", primary = true) {
-            onApply(MomentsFilterLogic.normalizedSelection(selected), interceptedOnly)
+            onApply(currentCriteria())
             dismiss()
         }, LinearLayout.LayoutParams(theme.dp(82), theme.dp(48)))
         root.addView(footer)
@@ -175,8 +171,16 @@ internal class MomentsFilterPanel private constructor(
         target.removeAllViews()
         val visibleAuthors = MomentsFilterLogic.filterAuthors(authors.values, query)
         countLabel?.text = if (selected.isEmpty()) "当前：全部作者" else "已选 ${selected.size} 位作者"
+        addCheckRow(target, "只看拦截删除", interceptedOnly) {
+            interceptedOnly = !interceptedOnly
+            render()
+        }
+        addDateControls(target)
+        addTypeControls(target)
+        addTagControls(target)
         if (archive == null) {
             updateLiveInfo()
+            addSection(target, "按作者筛选")
             addAllRow(target)
             visibleAuthors.forEach { addAuthorRow(target, it) }
             if (visibleAuthors.isEmpty()) addEmpty(target, "没有匹配的作者")
@@ -191,45 +195,176 @@ internal class MomentsFilterPanel private constructor(
             visibleAuthors.forEach { addAuthorRow(target, it) }
             if (visibleAuthors.isEmpty()) addEmpty(target, "没有匹配的作者")
             addSection(target, "WeKit 保存的朋友圈")
-            val moments = MomentsFilterLogic.filterMoments(archive.records, selected, query, interceptedOnly)
-            moments.forEach { addMomentRow(target, it) }
-            if (moments.isEmpty()) addEmpty(target, "没有匹配的保存记录")
+            val filtered = MomentsFilterLogic.filterMoments(archive.records, currentCriteria())
+            filtered.forEach { addMomentRow(target, it) }
+            if (filtered.isEmpty()) addEmpty(target, "没有匹配的保存记录")
         }
+    }
+
+    private fun addDateControls(parent: LinearLayout) {
+        addSection(parent, "日期范围")
+        val now = System.currentTimeMillis()
+        val today = MomentsFilterDates.recentDays(now, 1)
+        val week = MomentsFilterDates.recentDays(now, 7)
+        val month = MomentsFilterDates.recentDays(now, 30)
+        val ranges = listOf(
+            Triple("今天", today.first, today.second),
+            Triple("近7天", week.first, week.second),
+            Triple("近30天", month.first, month.second),
+            Triple("全部", null, null),
+        )
+        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        ranges.forEach { (label, from, to) ->
+            val active = dateFrom == from && dateTo == to
+            row.addView(filterChip(label, active) {
+                dateFrom = from
+                dateTo = to
+                render()
+            }, LinearLayout.LayoutParams(0, theme.dp(36), 1f).apply {
+                marginEnd = theme.dp(5)
+            })
+        }
+        parent.addView(row, LinearLayout.LayoutParams(-1, theme.dp(40)))
+        val custom = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        custom.addView(dateButton("自定义起", true), LinearLayout.LayoutParams(0, theme.dp(40), 1f).apply {
+            marginEnd = theme.dp(4)
+        })
+        custom.addView(dateButton("自定义止", false), LinearLayout.LayoutParams(0, theme.dp(40), 1f))
+        parent.addView(custom, LinearLayout.LayoutParams(-1, theme.dp(40)))
+    }
+
+    private fun dateButton(label: String, isFrom: Boolean): TextView {
+        val timestamp = if (isFrom) dateFrom else dateTo
+        return theme.action("$label：${timestamp?.let(::formatDate) ?: "不限"}", quiet = true) {
+            val initial = timestamp ?: System.currentTimeMillis()
+            val (year, month, day) = MomentsFilterDates.parts(initial)
+            DatePickerDialog(context, { _, pickedYear, pickedMonth, pickedDay ->
+                val boundary = MomentsFilterDates.dateBoundary(pickedYear, pickedMonth, pickedDay, endOfDay = !isFrom)
+                if (isFrom) dateFrom = boundary else dateTo = boundary
+                render()
+            }, year, month, day).show()
+        }.apply {
+            textSize = 11f
+            maxLines = 1
+            contentDescription = "${label}日期，长按清空"
+            setOnLongClickListener {
+                if (isFrom) dateFrom = null else dateTo = null
+                render()
+                true
+            }
+        }
+    }
+
+    private fun addTypeControls(parent: LinearLayout) {
+        addSection(parent, "内容类型（可多选）")
+        val options = MomentsPostType.values().map { it.label to (it in selectedTypes) }
+        addChipRow(parent, options) { label ->
+            val type = MomentsPostType.values().firstOrNull { it.label == label } ?: return@addChipRow
+            if (type in selectedTypes) selectedTypes -= type else selectedTypes += type
+            render()
+        }
+    }
+
+    private fun addTagControls(parent: LinearLayout) {
+        addSection(parent, "话题标签（含任意一个）")
+        val available = (moments.values.flatMap { MomentsFilterTags.extract(it.body) } + selectedTags)
+            .distinct().sortedBy { it.lowercase(java.util.Locale.ROOT) }
+        if (available.isEmpty()) {
+            addEmpty(parent, "已加载内容没有话题标签")
+            return
+        }
+        addChipRow(parent, available.map { "#$it" to (it in selectedTags) }) { label ->
+            val tag = label.removePrefix("#")
+            if (tag in selectedTags) selectedTags -= tag else selectedTags += tag
+            render()
+        }
+    }
+
+    private fun addChipRow(parent: LinearLayout, options: List<Pair<String, Boolean>>, onClick: (String) -> Unit) {
+        val scroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+        val chips = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        options.forEach { (value, selectedValue) ->
+            chips.addView(filterChip(value, selectedValue) { onClick(value) },
+                LinearLayout.LayoutParams(-2, theme.dp(36)).apply { marginEnd = theme.dp(6) })
+        }
+        scroll.addView(chips, ViewGroup.LayoutParams(-2, theme.dp(38)))
+        parent.addView(scroll, LinearLayout.LayoutParams(-1, theme.dp(40)))
+    }
+
+    private fun filterChip(label: String, selectedValue: Boolean, onClick: () -> Unit): TextView = TextView(context).apply {
+        text = label
+        textSize = 12f
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        setPadding(theme.dp(10), theme.dp(4), theme.dp(10), theme.dp(4))
+        setTextColor(if (selectedValue) theme.onAccent else theme.ink)
+        background = theme.shape(if (selectedValue) theme.accent else theme.soft, 18, if (selectedValue) theme.accent else theme.border)
+        isSelected = selectedValue
+        isClickable = true
+        isFocusable = true
+        contentDescription = "$label，${if (selectedValue) "已选择" else "未选择"}"
+        setOnClickListener { onClick() }
+    }
+
+    private fun currentCriteria(): MomentsFilterCriteria = MomentsFilterCriteria(
+        authors = selected,
+        interceptedOnly = interceptedOnly,
+        dateFrom = dateFrom,
+        dateTo = dateTo,
+        types = selectedTypes,
+        tags = selectedTags,
+        query = query,
+    ).normalized()
+
+    private fun momentKey(moment: SavedMoment): String = moment.snsId.ifBlank {
+        "${moment.author.id}:${moment.createdAt}:${moment.body.hashCode()}"
     }
 
     private fun addAllRow(parent: LinearLayout) {
-        val row = CheckBox(context).apply {
-            text = "全部作者（不筛选）"
-            textSize = 14f
-            setTextColor(theme.ink)
-            minHeight = theme.dp(48)
-            buttonTintList = checkboxTint()
-            isChecked = selected.isEmpty()
-            setOnClickListener {
-                selected.clear()
-                render()
-            }
-            setPadding(theme.dp(4), 0, theme.dp(4), 0)
+        addCheckRow(parent, "全部作者（不筛选）", selected.isEmpty()) {
+            selected.clear()
+            render()
         }
-        parent.addView(row)
     }
 
     private fun addAuthorRow(parent: LinearLayout, author: MomentsAuthor) {
-        val row = CheckBox(context).apply {
-            text = author.label
-            textSize = 14f
-            setTextColor(theme.ink)
-            minHeight = theme.dp(48)
-            buttonTintList = checkboxTint()
-            isChecked = author.id in selected
-            setOnCheckedChangeListener { _, checked ->
-                if (checked) selected += author.id else selected -= author.id
-                countLabel?.text = if (selected.isEmpty()) "当前：全部作者" else "已选 ${selected.size} 位作者"
-                updateLiveInfo()
-            }
-            setPadding(theme.dp(4), 0, theme.dp(4), 0)
+        addCheckRow(parent, author.label, author.id in selected) {
+            if (author.id in selected) selected -= author.id else selected += author.id
+            render()
         }
-        parent.addView(row)
+    }
+
+    private fun addCheckRow(parent: LinearLayout, label: String, checked: Boolean, onToggle: () -> Unit) {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = theme.dp(46)
+            setPadding(theme.dp(4), 0, theme.dp(4), 0)
+            isClickable = true
+            isFocusable = true
+            isSelected = checked
+            contentDescription = "$label，${if (checked) "已选择" else "未选择"}"
+        }
+        val icon = FrameLayout(context).apply { isSelected = checked }
+        val box = View(context).apply {
+            isSelected = checked
+            background = GradientDrawable().apply {
+                cornerRadius = theme.dp(4).toFloat()
+                setColor(if (checked) theme.accent else android.graphics.Color.TRANSPARENT)
+                setStroke(theme.dp(1).coerceAtLeast(1), if (checked) theme.accent else theme.border)
+            }
+        }
+        icon.addView(box, FrameLayout.LayoutParams(theme.dp(24), theme.dp(24), Gravity.CENTER))
+        val mark = theme.label("✓", 15f, theme.onAccent, true).apply {
+            gravity = Gravity.CENTER
+            isSelected = checked
+            visibility = if (checked) View.VISIBLE else View.GONE
+        }
+        icon.addView(mark, FrameLayout.LayoutParams(theme.dp(24), theme.dp(24), Gravity.CENTER))
+        row.addView(icon, LinearLayout.LayoutParams(theme.dp(34), theme.dp(40)))
+        row.addView(theme.label(label, 14f, theme.ink), LinearLayout.LayoutParams(0, -2, 1f))
+        row.setOnClickListener { onToggle() }
+        parent.addView(row, LinearLayout.LayoutParams(-1, theme.dp(46)))
     }
 
     private fun updateLiveInfo() {
@@ -237,7 +372,7 @@ internal class MomentsFilterPanel private constructor(
         val unresolvedHint = if (MomentsFilterLogic.shouldShowUnresolvedAuthorHint(unresolvedCount, selected)) {
             "$unresolvedCount 条无法识别作者，筛选时不会被选中"
         } else null
-        infoLabel?.text = listOfNotNull("已从当前已加载内容识别 ${authors.size} 位作者", unresolvedHint).joinToString(" · ")
+        infoLabel?.text = listOfNotNull("已从当前已加载内容识别 ${authors.size} 位作者、${moments.size} 条朋友圈", unresolvedHint).joinToString(" · ")
     }
 
     private fun addMomentRow(parent: LinearLayout, moment: SavedMoment) {
@@ -298,30 +433,24 @@ internal class MomentsFilterPanel private constructor(
         })
     }
 
-    private fun checkboxTint() = ColorStateList(
-        arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-        intArrayOf(theme.accent, theme.muted),
-    )
-
     companion object {
         fun showAuthorFilter(
             activity: android.app.Activity,
             authors: Collection<MomentsAuthor>,
-            selected: Set<String>,
             unresolvedCount: Int,
-            interceptedOnly: Boolean,
-            onApply: (Set<String>, Boolean) -> Unit,
-        ): MomentsFilterPanel = MomentsFilterPanel(activity, "朋友圈筛选", "按作者多选；确认后只显示选中作者的朋友圈", authors,
-            selected, null, unresolvedCount, interceptedOnly, onApply).also { it.show() }
+            moments: Collection<SavedMoment>,
+            criteria: MomentsFilterCriteria,
+            onApply: (MomentsFilterCriteria) -> Unit,
+        ): MomentsFilterPanel = MomentsFilterPanel(activity, "朋友圈筛选", "作者、日期、类型、标签和搜索条件同时生效", authors,
+            criteria, moments, null, unresolvedCount, onApply).also { it.show() }
 
         fun showArchive(
             activity: android.app.Activity,
             page: MomentsDatabaseHistory.Page,
-            selected: Set<String>,
-            interceptedOnly: Boolean,
-            onApply: (Set<String>, Boolean) -> Unit,
-        ): MomentsFilterPanel = MomentsFilterPanel(activity, "WeKit 保存的朋友圈", "仅展示微信 SnsInfo 中被 WeKit 反撤回保留的记录；点击记录可展开全文", page.records.map { it.author },
-            selected, page, 0, interceptedOnly, onApply).also { it.show() }
+            criteria: MomentsFilterCriteria,
+            onApply: (MomentsFilterCriteria) -> Unit,
+        ): MomentsFilterPanel = MomentsFilterPanel(activity, "WeKit 保存的朋友圈", "作者、日期、类型、标签和搜索条件同时生效；点击记录可展开全文", page.records.map { it.author },
+            criteria, page.records, page, 0, onApply).also { it.show() }
 
         private fun hostDecor(context: Context): View? = when (context) {
             is android.app.Activity -> context.window.decorView
@@ -330,5 +459,9 @@ internal class MomentsFilterPanel private constructor(
 
         private val timeFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
         private fun formatTime(value: Long): String = if (value <= 0L) "时间未知" else timeFormat.get()!!.format(Date(value))
+        private val dateFormat = ThreadLocal.withInitial {
+            SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = java.util.TimeZone.getTimeZone("Asia/Shanghai") }
+        }
+        private fun formatDate(value: Long): String = dateFormat.get()!!.format(Date(value))
     }
 }
