@@ -73,6 +73,7 @@ internal object MomentsMenuTargetResolver {
         val hasPhoto = images.isNotEmpty()
         val time = ((invokeNoArg(snsInfo, "getCreateTime") as? Number)?.toLong() ?: 0L) * 1000L
         val comments = visibleComments(row, author, body)
+        MoodLog.i("MOMENTS_COMMENTS snsId=$snsId count=${comments.size} items=${comments.joinToString(" | ") { it.take(48) }}")
         MoodLog.i("MOMENTS_IMAGE_DETECT snsId=$snsId hasPhoto=$hasPhoto candidates=${images.size} " +
             "classes=${images.joinToString(",") { view ->
                 val resource = if (view.id == View.NO_ID) "" else runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
@@ -133,32 +134,112 @@ internal object MomentsMenuTargetResolver {
         .firstOrNull { it != username && it != body && it.length in 1..60 && !it.contains(':') &&
             !it.matches(Regex(".*(分钟前|小时前|昨天|刚刚|\u5206\u949f).*")) }.orEmpty()
 
-    private fun visibleComments(row: View, author: String, body: String): List<String> = buildList {
-        addAll(textViews(row))
-        // SnsCommentDetailUI keeps the post header in one ListView item and places actual
-        // comments in the other visible items. Improve/legacy timeline rows remain self-contained.
-        (row.parent as? android.widget.ListView)?.let { list ->
+    private data class StructuredComments(val foundContainer: Boolean, val comments: List<String>)
+
+    private fun visibleComments(row: View, author: String, body: String): List<String> {
+        // rowFor() stops immediately below a ListView/RecyclerView. On SnsCommentDetailUI this
+        // makes row the post header item; comments live in sibling c8b items under list id p7.
+        val detail = (row.parent as? ListView)
+            ?.takeIf { viewIdName(it) == "p7" }
+            ?.let(::detailPageComments)
+            ?: StructuredComments(foundContainer = false, comments = emptyList())
+        // Timeline rows keep each ImproveCommentView below row, including views inflated from a stub.
+        val timeline = improveTimelineComments(row)
+        val structuredCandidates = if (detail.foundContainer || timeline.foundContainer) {
+            detail.comments + timeline.comments
+        } else {
+            null
+        }
+        val fallbackCandidates = if (structuredCandidates == null) buildList {
+            addAll(textViews(row))
+            // Older host layouts may not expose either known comment container. Preserve the
+            // compatibility scan only in that case, including visible detail-list siblings.
+            (row.parent as? ListView)?.let { list ->
+                for (index in 0 until list.childCount) {
+                    val sibling = list.getChildAt(index)
+                    if (sibling !== row && sibling.isShown) addAll(textViews(sibling))
+                }
+            }
+        } else {
+            emptyList()
+        }
+        return MomentsCommentExtraction.visibleCandidates(
+            structuredCandidates, fallbackCandidates, author, body,
+        )
+    }
+
+    private fun detailPageComments(list: ListView): StructuredComments {
+        var foundContainer = false
+        val comments = buildList {
             for (index in 0 until list.childCount) {
-                val sibling = list.getChildAt(index)
-                if (sibling !== row && sibling.isShown) addAll(textViews(sibling))
+                val item = list.getChildAt(index)
+                if (viewIdName(item) != "c8b") continue
+                foundContainer = true
+                if (!item.isShown) continue
+                val nickname = textById(item, "p_").orEmpty()
+                val commentBody = textById(item, "p2").orEmpty()
+                MomentsCommentExtraction.detailComment(nickname, commentBody)?.let(::add)
+            }
+        }
+        return StructuredComments(foundContainer, comments)
+    }
+
+    private fun improveTimelineComments(row: View): StructuredComments {
+        var foundContainer = false
+        val comments = buildList {
+            visitCommentViews(row) { view ->
+                if (!view.javaClass.name.endsWith("ImproveCommentView")) return@visitCommentViews
+                foundContainer = true
+                if (!view.isShown) return@visitCommentViews
+                textById(view, "c6p")?.let { addAll(MomentsCommentExtraction.listCommentLines(it)) }
+            }
+        }
+        return StructuredComments(foundContainer, comments)
+    }
+
+    private fun textById(root: View, entryName: String): String? {
+        var result: String? = null
+        visitCommentViews(root) { view ->
+            if (result == null && view.isShown && viewIdName(view) == entryName && view is TextView) {
+                result = view.text?.toString()?.trim()?.takeIf(String::isNotBlank)
+            }
+        }
+        return result
+    }
+
+    private fun textViews(root: View): List<String> = buildList {
+        visitCommentViews(root) { view ->
+            if (size <= 1000 && view.isShown) {
+                (view as? TextView)?.text?.toString()?.trim()?.takeIf(String::isNotBlank)?.let(::add)
             }
         }
     }
-        .asSequence().filter { MomentsCommentFilter.isVisibleComment(it, author, body) }
-        .distinct().take(6).toList()
 
-    private fun textViews(root: View): List<String> = buildList {
-        fun visit(view: View, depth: Int) {
-            if (depth > 24 || size > 1000 || !view.isShown) return
-            // The card, glass extension, detail wrapper and frosted result each own a complete
-            // subtree of TextViews. None of those labels are host comments.
-            if (view.tag is MomentsInlineAnalysisCard || view is MomentsGlassBar ||
-                view is FrostedAnalysisView || view.tag == MomentsDetailOverlay.DETAIL_OVERLAY_TAG) return
-            (view as? TextView)?.text?.toString()?.trim()?.takeIf(String::isNotBlank)?.let(::add)
-            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index), depth + 1)
+    /** Walks even GONE views to detect an empty-but-present host container. */
+    private fun visitCommentViews(root: View, visit: (View) -> Unit) {
+        val visited = Collections.newSetFromMap(java.util.IdentityHashMap<View, Boolean>())
+        var count = 0
+        fun walk(view: View, depth: Int) {
+            if (depth > 24 || ++count > 3000 || !visited.add(view) || isExcludedCommentSubtree(view)) return
+            visit(view)
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) walk(view.getChildAt(index), depth + 1)
+            }
         }
-        visit(root, 0)
+        walk(root, 0)
     }
+
+    private fun isExcludedCommentSubtree(view: View): Boolean {
+        // Ignore module-owned overlays and all likes UI. Structured c6p extraction below also
+        // excludes row nickname/body/time ids (kbq/cut/n93) by only accepting c6p.
+        if (view.tag is MomentsInlineAnalysisCard || view is MomentsGlassBar ||
+            view is FrostedAnalysisView || view.tag == MomentsDetailOverlay.DETAIL_OVERLAY_TAG) return true
+        val id = viewIdName(view)
+        return view.javaClass.name.endsWith("SnsLikesTextView") || id == "hbr" || id == "n9v"
+    }
+
+    private fun viewIdName(view: View): String = if (view.id == View.NO_ID) "" else
+        runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
 
     private fun invokeNoArg(receiver: Any, name: String): Any? = runCatching {
         receiver.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 0 }?.invoke(receiver)
