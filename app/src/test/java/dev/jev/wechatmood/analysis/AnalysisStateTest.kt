@@ -123,4 +123,28 @@ class AnalysisStateTest {
         assertTrue(background.has("contact_profile"))
         assertFalse(background.has("contact_voice_style"))
     }
+
+    @Test fun supplementIsEvidenceAndGuidesBothPromptsOnlyWhenPresent() {
+        val base = AnalysisInput("这周加班很多", "moments:1")
+        val supplement = "这是我同事，想看他是不是在阴阳我"
+        val withoutEvidence = org.json.JSONObject(AnalysisState.llmContent(base) as String)
+        val withInput = base.copy(supplement = supplement)
+        val withEvidence = org.json.JSONObject(AnalysisState.llmContent(withInput) as String)
+        assertFalse(withoutEvidence.has("supplement"))
+        assertEquals(supplement, withEvidence.getString("supplement"))
+
+        val llmWithout = LlmEmotionProtocol.payload(base, dev.jev.wechatmood.reply.ReplySettings.empty())
+            .getJSONArray("messages").getJSONObject(0).getString("content")
+        val llmWith = LlmEmotionProtocol.payload(withInput, dev.jev.wechatmood.reply.ReplySettings.empty())
+            .getJSONArray("messages").getJSONObject(0).getString("content")
+        val intentWithout = IntentProtocol.payload(base, dev.jev.wechatmood.reply.ReplySettings.empty())
+            .getJSONArray("messages").getJSONObject(0).getString("content")
+        val intentWith = IntentProtocol.payload(withInput, dev.jev.wechatmood.reply.ReplySettings.empty())
+            .getJSONArray("messages").getJSONObject(0).getString("content")
+        val guidance = "supplement 是用户给出的本次分析背景或意图补充"
+        assertFalse(llmWithout.contains(guidance))
+        assertFalse(intentWithout.contains(guidance))
+        assertTrue(llmWith.contains(guidance))
+        assertTrue(intentWith.contains(guidance))
+    }
 }

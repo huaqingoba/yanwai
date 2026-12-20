@@ -89,6 +89,11 @@ class MomentsContextTest {
         assertTrue(MomentsImageCandidatePolicy.accepts("android.widget.ImageView", "sns_photo", "", 140f, 110f))
     }
 
+    @Test fun analysisInputCarriesThePerRequestSupplement() {
+        val input = post().analysisInput(supplement = "这是同事，想了解这句话的意图")
+        assertEquals("这是同事，想了解这句话的意图", input.supplement)
+    }
+
     @Test fun everyMomentsReplyImageIsPreservedAndMarkedAsCommentContext() {
         val images = (1..3).map { "data:image/jpeg;base64,$it" }
         val context = post().replyContext(1, imageDataUris = images)

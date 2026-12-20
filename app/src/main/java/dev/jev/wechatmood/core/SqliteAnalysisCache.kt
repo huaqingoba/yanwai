@@ -25,7 +25,8 @@ data class AnalysisCacheKey(val value: String) {
             if (input.voice != null && input.voiceState != dev.jev.wechatmood.voice.VoiceState.READY) return null
             if (!input.accountScope.matches(Regex("[0-9a-f]{64}")) || input.talker.isBlank() || normalize(input.text).isEmpty()) return null
             val learnedContext = (input.contactProfile.takeIf(String::isNotBlank)?.let { "|profile:${digest(it)}" }.orEmpty() +
-                input.contactVoiceStyle.takeIf(String::isNotBlank)?.let { "|voice-style:${digest(it)}" }.orEmpty())
+                input.contactVoiceStyle.takeIf(String::isNotBlank)?.let { "|voice-style:${digest(it)}" }.orEmpty() +
+                input.supplement.takeIf(String::isNotBlank)?.let { "|supplement:${digest(it)}" }.orEmpty())
             input.imageKey?.let {
                 val values = mutableListOf("analysis-image-v2", conversationKey(input), it,
                     input.imageAccompaniesText.toString(), input.imageUnavailable.toString(),
@@ -38,7 +39,8 @@ data class AnalysisCacheKey(val value: String) {
                 .joinToString("") { "%02x".format(it) })
         }
         internal fun legacyKeys(input: AnalysisInput, settings: RuntimeSettings): List<AnalysisCacheKey> {
-            if (input.imageKey != null || of(input, settings) == null || input.messageId <= 0 || input.createdAt <= 0 ||
+            if (input.supplement.isNotBlank() || input.imageKey != null || of(input, settings) == null ||
+                input.messageId <= 0 || input.createdAt <= 0 ||
                 settings.styleUsage != ReplyContextSwitches.DEFAULT_STYLE || settings.profileUsage != ReplyContextSwitches.DEFAULT_PROFILE)
                 return emptyList()
             return listOfNotNull(settings.analysisFingerprint(), settings.legacyAnalysisFingerprint()).distinct().flatMap { fingerprint ->
