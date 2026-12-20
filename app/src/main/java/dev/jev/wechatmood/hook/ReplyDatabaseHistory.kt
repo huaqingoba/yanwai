@@ -117,6 +117,23 @@ object ReplyDatabaseHistory {
         handles.mapNotNull { reference -> reference.get()?.let { db -> runCatching { scope(db) }.getOrNull() } }
     }.distinct().singleOrNull()
 
+    /** Best-effort contact label lookup for read-only Moments archive rows. */
+    internal fun contactName(username: String): String? {
+        val normalized = username.trim().takeIf(String::isNotBlank) ?: return null
+        val databases = synchronized(this) { handles.mapNotNull { it.get() }.distinct() }
+        for (database in databases) {
+            val label = runCatching {
+                query(database,
+                    "SELECT COALESCE(NULLIF(conRemark, ''), NULLIF(nickname, ''), username) " +
+                        "FROM rcontact WHERE username = ? LIMIT 1", arrayOf(normalized)).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0)?.trim()?.takeIf(String::isNotBlank) else null
+                }
+            }.getOrNull()
+            if (!label.isNullOrBlank()) return label
+        }
+        return null
+    }
+
     /** Keep the verified account handle and ID upper bound together for one in-chat search session. */
     internal fun conversationSearchReader(page: ReplyContext): ConversationSearchReader? {
         val anchor = page.historyAnchor?.takeIf { it.id > 0 && it.time > 0 } ?: return null
