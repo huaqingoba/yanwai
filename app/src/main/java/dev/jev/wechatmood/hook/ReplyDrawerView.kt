@@ -71,7 +71,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private var expandedResults = false
     private var homeViewportClipHeight: Int? = null
     private var homeViewportCleanupPending = false
+    private var homeViewportSettlementPending = false
     private var homeViewportTargetHeight = -1
+    private var homeViewportVisiblePageHeight = -1
+    private var homeViewportReservedPageHeight = 0
+    private var homeViewportSettlementDiagnostic: (() -> Unit)? = null
     private val homeViewportOutlineProvider = object : ViewOutlineProvider() {
         override fun getOutline(view: View, outline: Outline) {
             val clipHeight = homeViewportClipHeight?.coerceIn(0, view.height) ?: view.height
@@ -106,13 +110,33 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
 
     private val homeViewportLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-        if (homeViewportCleanupPending && kotlin.math.abs(body.height - homeViewportTargetHeight) <= dp(1)) {
-            clearHomeViewportTransition()
+        if (homeViewportCleanupPending) {
+            if (homeViewportSettlementPending && ReplyHomeViewportFrame.canClearAfterLayout(body.height, homeViewportTargetHeight)) {
+                clearHomeViewportTransition()
+            } else {
+                updateHomeViewport(homeViewportVisiblePageHeight, homeViewportReservedPageHeight,
+                    registerLayoutListener = false)
+                if (homeViewportSettlementPending && ReplyHomeViewportFrame.canClearAfterLayout(body.height, homeViewportTargetHeight)) {
+                    clearHomeViewportTransition()
+                }
+            }
         }
     }
 
-    private fun updateHomeViewport(visiblePageHeight: Int, reservedPageHeight: Int) {
+    fun prepareHomeViewportTransition(visiblePageHeight: Int, reservedPageHeight: Int) {
+        homeViewportSettlementPending = false
+        homeViewportSettlementDiagnostic = null
+        updateHomeViewport(visiblePageHeight, reservedPageHeight)
+    }
+
+    private fun updateHomeViewport(visiblePageHeight: Int, reservedPageHeight: Int,
+        registerLayoutListener: Boolean = true) {
         if (body.width <= 0 || body.height <= 0 || reservedPageHeight <= 0) return
+        homeViewportVisiblePageHeight = visiblePageHeight
+        homeViewportReservedPageHeight = reservedPageHeight
+        if (registerLayoutListener && !homeViewportCleanupPending) {
+            body.addOnLayoutChangeListener(homeViewportLayoutListener)
+        }
         // pageHost can receive unused weighted space when the body is EXACTLY-sized. Exclude
         // that space from the stable chrome height, then add the fixed page dots explicitly.
         val baseHeight = ReplyHomeViewportFrame.chromeHeight(
@@ -131,24 +155,27 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
 
     private fun prepareHomeViewportSettlement() {
         if (!homeViewportCleanupPending) return
+        homeViewportSettlementPending = true
         if (!body.isAttachedToWindow || !homePager.isShown) {
             clearHomeViewportTransition()
             return
         }
-        body.addOnLayoutChangeListener(homeViewportLayoutListener)
-        if (kotlin.math.abs(body.height - homeViewportTargetHeight) <= dp(1)) {
+        if (ReplyHomeViewportFrame.canClearAfterLayout(body.height, homeViewportTargetHeight)) {
             clearHomeViewportTransition()
-            return
         }
     }
 
     private fun clearHomeViewportTransition() {
         homeViewportCleanupPending = false
+        homeViewportSettlementPending = false
         val outlineChanged = homeViewportClipHeight != null
         homeViewportClipHeight = null
         body.removeOnLayoutChangeListener(homeViewportLayoutListener)
         if (body.translationY != 0f) body.translationY = 0f
         if (outlineChanged) body.invalidateOutline()
+        val diagnostic = homeViewportSettlementDiagnostic
+        homeViewportSettlementDiagnostic = null
+        diagnostic?.invoke()
     }
     private val contentPaddingLeft = body.paddingLeft
     private val contentPaddingTop = body.paddingTop
@@ -821,10 +848,24 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
     }
     val homePager = ReplyHomePager(activity, ::updateHomePageDots, singlePageMode = momentsOnly).apply {
+        isPageExpanded = { page -> expandedResults && page == ReplyHomePage.MAIN }
         onViewportFrame = ::updateHomeViewport
         onViewportWillSettle = ::prepareHomeViewportSettlement
+        onTransitionDiagnostic = ::logHomeViewportTransition
     }
 
+    private fun logHomeViewportTransition(phase: String, fromHeight: Int, targetHeight: Int, viewportHeight: Int) {
+        if (phase == "settle" && homeViewportCleanupPending) {
+            homeViewportSettlementDiagnostic = { logHomeViewportTransition(phase, fromHeight, targetHeight, viewportHeight) }
+            return
+        }
+        val message = StringBuilder("REPLY_HOME_TRANSITION phase=")
+        message.append(phase).append(" fromHeight=").append(fromHeight).append(" targetHeight=").append(targetHeight)
+        message.append(" viewportHeight=").append(viewportHeight).append(" body.height=").append(body.height)
+        message.append(" homePager.measuredHeight=").append(homePager.measuredHeight)
+        message.append(" clipHeight=").append(homeViewportClipHeight ?: body.height).append(" translationY=").append(body.translationY)
+        MoodLog.i(message.toString())
+    }
     private fun toolSection(title: String) = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL

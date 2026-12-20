@@ -120,14 +120,14 @@ internal class MomentsFilterPanel private constructor(
         val controls = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         countLabel = theme.label("", 12f, theme.muted)
         controls.addView(countLabel, LinearLayout.LayoutParams(0, theme.dp(42), 1f))
-        controls.addView(theme.action("全部", quiet = true) {
-            selected.clear()
+        controls.addView(theme.action("全选", quiet = true) {
+            selected += MomentsFilterLogic.visibleAuthorIds(authors.values, query)
             render()
         }, LinearLayout.LayoutParams(theme.dp(58), theme.dp(42)))
-        controls.addView(theme.action("清空", quiet = true) {
+        controls.addView(theme.action("不筛选", quiet = true) {
             selected.clear()
             render()
-        }, LinearLayout.LayoutParams(theme.dp(58), theme.dp(42)))
+        }, LinearLayout.LayoutParams(theme.dp(68), theme.dp(42)))
         root.addView(controls)
 
         infoLabel = theme.label("", 11f, theme.muted)
@@ -165,7 +165,7 @@ internal class MomentsFilterPanel private constructor(
             infoLabel?.text = if (archive.handles == 0) {
                 "尚未观察到微信 SnsMicroMsg.db 句柄；请先进入朋友圈并稍等片刻后重试"
             } else {
-                "保存记录 ${archive.total} 条；最多展示 ${archive.records.size} 条，搜索可按作者或正文定位"
+                "共 ${archive.total} 条，按时间显示最近 ${archive.records.size} 条，搜索可在其中过滤"
             }
             addSection(target, "按作者筛选")
             addAllRow(target)

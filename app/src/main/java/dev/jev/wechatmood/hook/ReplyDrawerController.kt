@@ -154,6 +154,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var contentFitPosted = false
     private var lastFitDiagnostic: String? = null
     private var lastAppliedFit: ReplyDrawerAppliedFit? = null
+    private var homeTransitionPreparation: androidx.core.view.OneShotPreDrawListener? = null
     private var deferredPageFit: Runnable? = null
     private val fitAfterContentLayout = Runnable {
         contentFitPosted = false
@@ -192,6 +193,25 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         drawer.homePager.onTransitionSettled = {
             if (window.isShowing) fitWindow()
         }
+        drawer.homePager.onTransitionPreparing = ::prepareHomeTransition
+        drawer.homePager.onTransitionPreparationCancelled = ::cancelHomeTransitionPreparation
+    }
+
+    private fun prepareHomeTransition(fromPage: ReplyHomePage, toPage: ReplyHomePage, fromHeight: Int,
+        reservedHeight: Int, ready: () -> Unit) {
+        cancelHomeTransitionPreparation()
+        drawer.prepareHomeViewportTransition(fromHeight, reservedHeight)
+        fitWindow(homeTransitionPages = fromPage to toPage)
+        val body = drawer.body
+        homeTransitionPreparation = androidx.core.view.OneShotPreDrawListener.add(body) {
+            homeTransitionPreparation = null
+            if (window.isShowing && drawer.homePager.isTransitionActive) ready()
+        }
+    }
+
+    private fun cancelHomeTransitionPreparation() {
+        homeTransitionPreparation?.removeListener()
+        homeTransitionPreparation = null
     }
     private fun refreshUsageEstimate() {
         if (momentsOnly) return
@@ -262,17 +282,18 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         return ReplyDrawerFitInsets(value?.left ?: 0, value?.top ?: 0, value?.right ?: 0, value?.bottom ?: 0)
     }
 
-    private fun fitWindow(insets: WindowInsetsCompat? = ViewCompat.getRootWindowInsets(drawer.body)) {
-        if (drawer.homePager.isTransitionActive) {
+    private fun fitWindow(insets: WindowInsetsCompat? = ViewCompat.getRootWindowInsets(drawer.body), homeTransitionPages: Pair<ReplyHomePage, ReplyHomePage>? = null) {
+        if (drawer.homePager.isTransitionActive && homeTransitionPages == null) {
             return
         }
-        if (deferredPageFit != null) return
+        if (deferredPageFit != null && homeTransitionPages == null) return
         val panelWindow = window.window ?: return
         val host = activity.window.decorView
         val page = drawer.pageHost.navigation.current
+        val transitionIncludesMain = homeTransitionPages?.let { it.first == ReplyHomePage.MAIN || it.second == ReplyHomePage.MAIN }
         val expandedResults = ReplyDrawerSizing.expandsHomeResults(
             isHomePage = page == ReplyPage.HOME,
-            isMainHomePage = drawer.homePager.navigation.current == ReplyHomePage.MAIN,
+            isMainHomePage = transitionIncludesMain ?: (drawer.homePager.navigation.current == ReplyHomePage.MAIN),
             hasResult = composition.result != null,
             hasTopicBatch = composition.result?.topics != null,
         )
@@ -299,7 +320,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             mandatoryGestures = fitInsets(insets, WindowInsetsCompat.Type.mandatorySystemGestures()),
         )
         val currentAttributes = panelWindow.attributes
-        if (ReplyDrawerFitPolicy.isNoOp(lastAppliedFit, mode, environment,
+        if (homeTransitionPages == null && ReplyDrawerFitPolicy.isNoOp(lastAppliedFit, mode, environment,
                 currentAttributes.width, currentAttributes.height)) return
 
         // Current Activity bounds also cover rotation and split-screen; maximum display metrics do not.
@@ -336,12 +357,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
         }
         val safeInsets = ReplyDrawerFitInsets(safe.left, safe.top, safe.right, safe.bottom)
-        if (windowHeight != 0) lastAppliedFit = ReplyDrawerAppliedFit(mode, environment, surfaceHeight,
+        if (homeTransitionPages == null && windowHeight != 0) lastAppliedFit = ReplyDrawerAppliedFit(mode, environment, surfaceHeight,
             ViewGroup.LayoutParams.MATCH_PARENT, windowHeight, safeInsets)
         val resultCount = composition.result?.suggestion?.parts?.size ?: 0
         val homePage = drawer.homePager.navigation.current
         val diagnosticKey = "$mode/$resultCount/$windowHeight/${safe.left},${safe.top},${safe.right},${safe.bottom}"
-        if (diagnosticKey != lastFitDiagnostic) {
+        if (homeTransitionPages == null && diagnosticKey != lastFitDiagnostic) {
             lastFitDiagnostic = diagnosticKey
             dev.jev.wechatmood.core.MoodLog.i(
                 "REPLY_DRAWER_WINDOW_FIT page=$page home=$homePage resultCount=$resultCount " +
@@ -1656,12 +1677,15 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
     private fun close() = with(drawer) {
         if (tasks.closed) return
+        cancelHomeTransitionPreparation()
         reportFullscreen.close()
         fullscreenWindow?.restore()
         activity.window.decorView.removeOnLayoutChangeListener(hostLayoutListener)
         drawer.body.removeCallbacks(fitAfterContentLayout)
         cancelDeferredPageFit()
         drawer.homePager.onTransitionSettled = null
+        drawer.homePager.onTransitionPreparing = null
+        drawer.homePager.onTransitionPreparationCancelled = null
         contentFitPosted = false
         ViewCompat.setOnApplyWindowInsetsListener(body, null)
         remember()

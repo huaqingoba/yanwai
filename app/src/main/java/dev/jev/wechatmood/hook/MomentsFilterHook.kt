@@ -86,7 +86,8 @@ internal object MomentsFilterHook {
         val list = findTimelineList(activity.window?.decorView)
         if (list != null) installAdapter(activity, list)
         installButtons(activity)
-        if ((list == null || !buttons.containsKey(activity)) && attempt < 30) {
+        val sourceCount = list?.let { adapters[it]?.source?.count ?: it.adapter?.count } ?: 0
+        if ((list == null || sourceCount == 0 || !buttons.containsKey(activity)) && attempt < 30) {
             main.postDelayed({ ensure(activity, attempt + 1) }, 350L)
         }
     }
@@ -101,6 +102,7 @@ internal object MomentsFilterHook {
         if (existing != null) existing.close()
         val filter = MomentsFilterAdapter(
             source = source,
+            list = list,
             selectedAuthors = { MomentsFilterState.selectedAuthors(activity) },
             onAuthorsChanged = { authors ->
                 val state = panels[activity]?.get()
@@ -248,12 +250,7 @@ internal object MomentsFilterHook {
 
     private fun filterAuthors(list: ListView?): List<MomentsAuthor> {
         val adapter = list?.let { adapters[it] } ?: return emptyList()
-        val authors = ArrayList<MomentsAuthor>()
-        val count = runCatching { adapter.source.count }.getOrDefault(0)
-        for (position in 0 until count) {
-            MomentsSnsReflection.extract(runCatching { adapter.source.getItem(position) }.getOrNull())?.author?.let(authors::add)
-        }
-        return MomentsFilterLogic.filterAuthors(authors, "")
+        return MomentsFilterLogic.filterAuthors(adapter.authors, "")
     }
 
     private fun findTimelineList(root: View?): ListView? {

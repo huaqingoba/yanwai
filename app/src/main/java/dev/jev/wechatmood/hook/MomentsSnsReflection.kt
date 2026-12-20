@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.hook
 
 import android.view.View
+import android.widget.TextView
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.util.Collections
@@ -17,7 +18,8 @@ internal data class MomentsFeedItem(
 /** Best-effort SnsInfo access shared by adapter rows and the existing Moments menu resolver. */
 internal object MomentsSnsReflection {
     private const val SNS_INFO = "com.tencent.mm.plugin.sns.storage.SnsInfo"
-    private const val MAX_DEPTH = 6
+    private const val MAX_DEPTH = 8
+    private const val MAX_COLLECTION_ITEMS = 32
 
     fun extract(value: Any?): MomentsFeedItem? {
         val snsInfo = findSnsInfo(value) ?: return null
@@ -55,16 +57,20 @@ internal object MomentsSnsReflection {
         return findSnsInfo(value, 0, visited)
     }
 
-    fun isLikelyPostItem(value: Any?): Boolean {
-        val name = value?.javaClass?.name.orEmpty()
-        return name == SNS_INFO || name.startsWith("com.tencent.mm.plugin.sns.ui.item") ||
-            name.contains("SnsInfo") || name.endsWith("BaseViewHolder")
+    fun rowAuthorName(row: View, packageName: String): String? {
+        val authorId = runCatching { row.resources.getIdentifier("kbq", "id", packageName) }.getOrDefault(0)
+        if (authorId == 0) return null
+        return runCatching { row.findViewById<TextView>(authorId)?.text?.toString()?.trim() }
+            .getOrNull()?.takeIf(String::isNotBlank)
     }
 
     fun invokeNoArg(receiver: Any?, name: String): Any? = receiver?.let {
         runCatching {
-            it.javaClass.methods.firstOrNull { method -> method.name == name && method.parameterCount == 0 }
-                ?.invoke(it)
+            val method = it.javaClass.methods.firstOrNull { candidate ->
+                candidate.name == name && candidate.parameterCount == 0
+            } ?: return@runCatching null
+            runCatching { method.isAccessible = true }
+            method.invoke(it)
         }.getOrNull()
     }
 
@@ -87,19 +93,27 @@ internal object MomentsSnsReflection {
         if (value is View) {
             findSnsInfo(runCatching { value.tag }.getOrNull(), depth + 1, visited)?.let { return it }
             findSnsInfo(runCatching { value.getTag(0x7f0a6c41) }.getOrNull(), depth + 1, visited)?.let { return it }
+            return null
+        }
+        when (value) {
+            is Array<*> -> value.asSequence().take(MAX_COLLECTION_ITEMS).forEach { item ->
+                findSnsInfo(item, depth + 1, visited)?.let { return it }
+            }
+            is Iterable<*> -> value.asSequence().take(MAX_COLLECTION_ITEMS).forEach { item ->
+                findSnsInfo(item, depth + 1, visited)?.let { return it }
+            }
+            is Map<*, *> -> value.values.asSequence().take(MAX_COLLECTION_ITEMS).forEach { item ->
+                findSnsInfo(item, depth + 1, visited)?.let { return it }
+            }
         }
         val className = value.javaClass.name
-        val likelyContainer = className.startsWith("com.tencent.mm.plugin.sns") ||
-            className.endsWith("BaseViewHolder") || className.contains("Sns")
-        if (!likelyContainer && depth > 0) return null
+        if (className.startsWith("android.") || className.startsWith("java.") ||
+            className.startsWith("javax.") || className.startsWith("kotlin.") ||
+            className.startsWith("dalvik.") || className.startsWith("sun.")) return null
+        findSnsInfo(invokeNoArg(value, "getSnsInfo"), depth + 1, visited)?.let { return it }
         for (field in fields(value.javaClass)) {
             val fieldValue = runCatching { field.get(value) }.getOrNull() ?: continue
-            val fieldType = field.type.name
-            if (fieldType == SNS_INFO || fieldType.endsWith("BaseViewHolder") || fieldType.startsWith("com.tencent.mm.plugin.sns")) {
-                findSnsInfo(fieldValue, depth + 1, visited)?.let { return it }
-            } else if (fieldValue is View) {
-                findSnsInfo(fieldValue, depth + 1, visited)?.let { return it }
-            }
+            findSnsInfo(fieldValue, depth + 1, visited)?.let { return it }
         }
         return null
     }

@@ -3,10 +3,13 @@ package dev.jev.wechatmood.hook
 import android.database.DataSetObserver
 import android.widget.BaseAdapter
 import android.widget.ListAdapter
+import android.widget.ListView
+import dev.jev.wechatmood.core.MoodLog
 
 /** Keeps WeChat's adapter and view holders intact while presenting only matching post positions. */
 internal class MomentsFilterAdapter(
     val source: ListAdapter,
+    private val list: ListView,
     private val selectedAuthors: () -> Set<String>,
     private val onAuthorsChanged: (Collection<MomentsAuthor>) -> Unit,
 ) : BaseAdapter() {
@@ -14,15 +17,32 @@ internal class MomentsFilterAdapter(
     private var mappedPositions = IntArray(0)
     private var lastSelection = emptySet<String>()
     private var lastAuthors = emptyList<MomentsAuthor>()
+    private var lastMappingDiagnostic: String? = null
+    private val fallbackNames = HashMap<Int, String?>()
+    private val loggedItemResolutions = HashSet<String>()
+
+    private data class SourceItem(
+        val position: Int,
+        val post: MomentsFeedItem?,
+        val fallbackName: String?,
+    )
+
+    val authors: List<MomentsAuthor>
+        get() {
+            ensureMapping()
+            return lastAuthors
+        }
 
     private val sourceObserver = object : DataSetObserver() {
         override fun onChanged() {
             dirty = true
+            fallbackNames.clear()
             notifyDataSetChanged()
         }
 
         override fun onInvalidated() {
             dirty = true
+            fallbackNames.clear()
             notifyDataSetInvalidated()
         }
     }
@@ -81,27 +101,99 @@ internal class MomentsFilterAdapter(
     private fun ensureMapping() {
         val selection = MomentsFilterLogic.normalizedSelection(selectedAuthors())
         if (!dirty && selection == lastSelection) return
-        val positions = ArrayList<Int>()
-        val authors = LinkedHashMap<String, MomentsAuthor>()
         val sourceCount = runCatching { source.count }.getOrDefault(0).coerceAtLeast(0)
+        val items = ArrayList<SourceItem>(sourceCount)
+        var snsInfoCount = 0
+        var rowAuthorCount = 0
+        var unresolvedCount = 0
         for (position in 0 until sourceCount) {
             val item = runCatching { source.getItem(position) }.getOrNull()
             val post = runCatching { MomentsSnsReflection.extract(item) }.getOrNull()
-            post?.author?.takeIf { it.id.isNotBlank() }?.let { author ->
-                val old = authors[author.id]
-                authors[author.id] = if (old == null || (old.name == old.id && author.name != author.id)) author else old
+            val fallbackName = if (post?.author?.id.isNullOrBlank()) rowFallbackName(position) else null
+            val hasSnsAuthor = !post?.author?.id.isNullOrBlank()
+            val resolution = when {
+                hasSnsAuthor -> "snsInfo"
+                !fallbackName.isNullOrBlank() -> "rowAuthor"
+                else -> "unresolved"
             }
-            val include = selection.isEmpty() || post?.author?.id in selection ||
-                (post == null && !MomentsSnsReflection.isLikelyPostItem(item))
-            if (include) positions += position
+            logItemResolution(item, resolution)
+            when (resolution) {
+                "snsInfo" -> snsInfoCount++
+                "rowAuthor" -> rowAuthorCount++
+                else -> unresolvedCount++
+            }
+            items += SourceItem(position, post, fallbackName)
+        }
+
+        val canonicalAuthors = LinkedHashMap<String, MomentsAuthor>()
+        items.mapNotNull { it.post?.author?.takeIf { author -> author.id.isNotBlank() } }
+            .forEach { author -> putAuthor(canonicalAuthors, author) }
+        val canonicalIdsByName = canonicalAuthors.values.groupBy { normalizedName(it) }
+            .mapValues { (_, authors) -> authors.map { it.id }.toSet() }
+        val authorsByPosition = HashMap<Int, MomentsAuthor>()
+        val authors = LinkedHashMap(canonicalAuthors)
+        for (item in items) {
+            val postAuthor = item.post?.author?.takeIf { it.id.isNotBlank() }
+            val author = postAuthor ?: item.fallbackName?.let { name ->
+                val matchingIds = canonicalIdsByName[normalizedName(name)].orEmpty()
+                when {
+                    matchingIds.size == 1 -> canonicalAuthors[matchingIds.single()]
+                    matchingIds.size > 1 -> null
+                    else -> MomentsAuthor(name, name)
+                }
+            }
+            if (author != null) {
+                authorsByPosition[item.position] = author
+                putAuthor(authors, author)
+            }
+        }
+
+        val positions = ArrayList<Int>()
+        for (item in items) {
+            val authorId = authorsByPosition[item.position]?.id
+            if (MomentsFilterLogic.matchesAuthor(authorId, selection)) positions += item.position
         }
         mappedPositions = positions.toIntArray()
         lastSelection = selection
         dirty = false
         val nextAuthors = authors.values.toList()
+        val selectionKey = java.lang.Integer.toHexString(selection.sorted().joinToString("\u0000").hashCode())
+        val diagnostic = "sourceCount=$sourceCount authors=${nextAuthors.size} selected=${selection.size} " +
+            "selectionKey=$selectionKey included=${positions.size} snsInfo=$snsInfoCount " +
+            "rowAuthor=$rowAuthorCount unresolved=$unresolvedCount"
+        if (diagnostic != lastMappingDiagnostic) {
+            lastMappingDiagnostic = diagnostic
+            MoodLog.i("MOMENTS_FILTER_MAPPING $diagnostic")
+        }
         if (nextAuthors != lastAuthors) {
             lastAuthors = nextAuthors
             onAuthorsChanged(nextAuthors)
+        }
+    }
+
+    private fun rowFallbackName(position: Int): String? {
+        if (fallbackNames.containsKey(position)) return fallbackNames[position]
+        val name = runCatching {
+            val row = source.getView(position, null, list)
+            MomentsSnsReflection.rowAuthorName(row, list.context.packageName)
+        }.getOrNull()
+        fallbackNames[position] = name
+        return name
+    }
+
+    private fun putAuthor(target: LinkedHashMap<String, MomentsAuthor>, author: MomentsAuthor) {
+        val old = target[author.id]
+        target[author.id] = if (old == null || (old.name == old.id && author.name != author.id)) author else old
+    }
+
+    private fun normalizedName(author: MomentsAuthor): String = normalizedName(author.name.ifBlank { author.id })
+
+    private fun normalizedName(name: String): String = name.trim().lowercase(java.util.Locale.ROOT)
+
+    private fun logItemResolution(item: Any?, resolution: String) {
+        val className = item?.javaClass?.name ?: "null"
+        if (loggedItemResolutions.add("$className/$resolution")) {
+            MoodLog.i("MOMENTS_FILTER_ITEM_CLASS class=$className resolution=$resolution")
         }
     }
 }

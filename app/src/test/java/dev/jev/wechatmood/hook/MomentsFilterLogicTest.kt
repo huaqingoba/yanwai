@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 
 class MomentsFilterLogicTest {
     private val alice = MomentsAuthor("wx_alice", "Alice")
@@ -18,6 +19,7 @@ class MomentsFilterLogicTest {
     @Test fun selectedAuthorsAreAnIntersectionFilter() {
         assertTrue(MomentsFilterLogic.matchesAuthor(alice.id, setOf(alice.id)))
         assertFalse(MomentsFilterLogic.matchesAuthor(bob.id, setOf(alice.id)))
+        assertFalse(MomentsFilterLogic.matchesAuthor(null, setOf(alice.id)))
         assertEquals(emptySet<String>(), MomentsFilterLogic.selectedOrAll(listOf(alice, bob), false))
     }
 
@@ -47,9 +49,54 @@ class MomentsFilterLogicTest {
     }
 
     @Test fun protobufTextDecoderKeepsInterceptMarkerWithoutThrowing() {
-        val decoded = MomentsContentDecoder.decode("\u0000[拦截删除] 这是保留下来的文字\u0000")
-        assertTrue(decoded.startsWith("[拦截删除]"))
-        assertTrue(MomentsContentDecoder.isIntercepted("[拦截删除] text"))
-        assertEquals("（正文暂无法从 SnsObject protobuf 提取）", MomentsContentDecoder.decode(byteArrayOf(0, 1, 2)))
+        val encoded = protobufField(5, "[拦截删除] 这是保留下来的文字".toByteArray(Charsets.UTF_8))
+        assertEquals("[拦截删除] 这是保留下来的文字", MomentsContentDecoder.decode(encoded))
+        assertTrue(MomentsContentDecoder.isIntercepted(encoded))
+        val plain = protobufField(5, "普通朋友圈正文".toByteArray(Charsets.UTF_8))
+        assertEquals("普通朋友圈正文", MomentsContentDecoder.decode(plain))
+        assertFalse(MomentsContentDecoder.isIntercepted(plain))
+    }
+
+    @Test fun protobufTextDecoderSkipsFourBytePacketHeaderAndUnknownFields() {
+        val content = protobufField(5, "带包头的正文".toByteArray(Charsets.UTF_8))
+        val payload = byteArrayOf(0x08, 0x7f) + byteArrayOf(0x11) + ByteArray(8) +
+            byteArrayOf(0x1a, 0x03, 0x00, 0x01, 0x02) + byteArrayOf(0x25, 1, 2, 3, 4) + content
+        val packet = byteArrayOf(0, 0, 0, payload.size.toByte()) + payload
+        assertEquals("带包头的正文", MomentsContentDecoder.decode(packet))
+    }
+
+    @Test fun protobufTextDecoderUsesReadableStringFieldOnlyAsFallback() {
+        val fallback = protobufField(7, "Readable fallback body".toByteArray(Charsets.UTF_8))
+        val malformed = protobufField(5, byteArrayOf(0xff.toByte(), 0xc3.toByte()))
+        assertEquals("Readable fallback body", MomentsContentDecoder.decode(fallback))
+        assertEquals(MomentsContentDecoder.FALLBACK, MomentsContentDecoder.decode(malformed))
+        assertEquals(MomentsContentDecoder.FALLBACK, MomentsContentDecoder.decode(byteArrayOf(0, 1, 2)))
+    }
+
+    @Test fun interceptedMarkerIsFoundInRawBytesAfterBinaryPrefix() {
+        val bytes = byteArrayOf(0, 0xff.toByte(), 0x01) + "[拦截删除]".toByteArray(Charsets.UTF_8)
+        assertTrue(MomentsContentDecoder.isIntercepted(bytes))
+    }
+
+    @Test fun selectingVisibleAuthorsIncludesOnlyTheCurrentSearchResults() {
+        assertEquals(setOf("wx_alice"), MomentsFilterLogic.visibleAuthorIds(listOf(alice, bob), "alice"))
+        assertEquals(setOf("wx_alice", "wx_bob"), MomentsFilterLogic.visibleAuthorIds(listOf(alice, bob), ""))
+    }
+
+    private fun protobufField(number: Int, value: ByteArray): ByteArray {
+        val output = ByteArrayOutputStream()
+        writeVarint(output, (number shl 3) or 2)
+        writeVarint(output, value.size)
+        output.write(value)
+        return output.toByteArray()
+    }
+
+    private fun writeVarint(output: ByteArrayOutputStream, value: Int) {
+        var remaining = value
+        while (remaining and 0x7f.inv() != 0) {
+            output.write((remaining and 0x7f) or 0x80)
+            remaining = remaining ushr 7
+        }
+        output.write(remaining)
     }
 }

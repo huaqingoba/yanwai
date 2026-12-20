@@ -168,7 +168,13 @@ object MomentsDatabaseHistory {
                 val type = readInt(cursor, "type")
                 val intercepted = MomentsContentDecoder.isIntercepted(contentValue) || sourceType == 0
                 val body = MomentsContentDecoder.decode(contentValue)
-                val authorName = ReplyDatabaseHistory.contactName(userName).orEmpty().ifBlank { userName }
+                val contactName = ReplyDatabaseHistory.contactName(userName)?.trim()?.takeIf(String::isNotBlank)
+                val authorName = contactName ?: userName
+                if (rows.size < 5) {
+                    MoodLog.i("WEKIT_MOMENTS_ROW_SAMPLE index=${rows.size} userName=${diagnosticValue(userName)} " +
+                        "authorName=${diagnosticValue(authorName)} contactFound=${contactName != null} " +
+                        "contentDecoded=${body != MomentsContentDecoder.FALLBACK}")
+                }
                 val createdAt = normalizeTime(readLong(cursor, "createTime"))
                 rows += SavedMoment(
                     snsId = snsId,
@@ -222,6 +228,8 @@ object MomentsDatabaseHistory {
     private fun readInt(cursor: Cursor, alias: String): Int? = readLong(cursor, alias)?.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())?.toInt()
 
     private fun normalizeTime(value: Long?): Long = value?.let { if (it < 10_000_000_000L) it * 1_000L else it } ?: 0L
+
+    private fun diagnosticValue(value: String): String = value.replace(Regex("[\\r\\n\\t]"), " ").take(80)
 
     private fun quote(identifier: String): String = "\"${identifier.replace("\"", "\"\"")}\""
 }

@@ -1,5 +1,9 @@
 package dev.jev.wechatmood.hook
 
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
+
 /** Immutable data shared by the live timeline filter and the WeKit archive view. */
 internal data class MomentsAuthor(
     val id: String,
@@ -29,8 +33,8 @@ internal object MomentsFilterLogic {
         .filter(String::isNotBlank)
         .toSet()
 
-    fun matchesAuthor(authorId: String, selected: Set<String>): Boolean =
-        selected.isEmpty() || authorId in selected
+    fun matchesAuthor(authorId: String?, selected: Set<String>): Boolean =
+        selected.isEmpty() || (authorId != null && authorId in selected)
 
     fun matchesSearch(author: MomentsAuthor, query: String): Boolean {
         val needle = query.trim().lowercase()
@@ -47,6 +51,9 @@ internal object MomentsFilterLogic {
         .distinctBy { it.id }
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name.ifBlank { it.id } })
 
+    fun visibleAuthorIds(authors: Collection<MomentsAuthor>, query: String): Set<String> =
+        filterAuthors(authors, query).map { it.id }.filter(String::isNotBlank).toSet()
+
     fun filterMoments(
         moments: Collection<SavedMoment>,
         selected: Set<String>,
@@ -61,48 +68,131 @@ internal object MomentsFilterLogic {
 
 internal object MomentsContentDecoder {
     const val INTERCEPTED_MARKER = "[拦截删除]"
-    private const val FALLBACK = "（正文暂无法从 SnsObject protobuf 提取）"
+    internal const val FALLBACK = "（正文暂无法从 SnsObject protobuf 提取）"
+    private val markerBytes = INTERCEPTED_MARKER.toByteArray(StandardCharsets.UTF_8)
+
+    private data class Varint(val value: Long, val nextOffset: Int)
+    private data class TextField(val number: Int, val text: String?)
 
     fun decode(value: Any?): String {
-        val raw = when (value) {
-            null -> ""
-            is ByteArray -> value.toString(Charsets.UTF_8)
-            else -> value.toString()
+        if (value is ByteArray) return decodeSnsObject(value)
+        val text = value?.toString()?.takeIf(String::isNotBlank)
+        return format(text, isIntercepted(value))
+    }
+
+    fun isIntercepted(value: Any?): Boolean = when (value) {
+        is ByteArray -> containsMarker(value)
+        else -> value?.toString()?.contains(INTERCEPTED_MARKER) == true
+    }
+
+    private fun decodeSnsObject(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return FALLBACK
+        val start = if (bytes.size >= 4 && bytes[0].toInt() == 0) 4 else 0
+        val fields = readTextFields(bytes, start)
+        val body = fields.asSequence()
+            .filter { it.number == 5 }
+            .mapNotNull { it.text?.let(::readableText) }
+            .firstOrNull()
+            ?: fields.asSequence()
+                .filter { it.number != 5 }
+                .mapNotNull { it.text?.let(::fallbackText) }
+                .firstOrNull()
+        return format(body, containsMarker(bytes))
+    }
+
+    private fun readTextFields(bytes: ByteArray, start: Int): List<TextField> {
+        val fields = ArrayList<TextField>()
+        var offset = start
+        while (offset < bytes.size) {
+            val tag = readVarint(bytes, offset) ?: break
+            offset = tag.nextOffset
+            val fieldNumber = tag.value ushr 3
+            if (fieldNumber !in 1L..536_870_911L) break
+            when ((tag.value and 7L).toInt()) {
+                0 -> {
+                    val next = readVarint(bytes, offset) ?: break
+                    offset = next.nextOffset
+                }
+                1 -> {
+                    if (bytes.size - offset < 8) break
+                    offset += 8
+                }
+                2 -> {
+                    val length = readVarint(bytes, offset) ?: break
+                    offset = length.nextOffset
+                    if (length.value < 0L || length.value > (bytes.size - offset).toLong()) break
+                    val count = length.value.toInt()
+                    fields += TextField(fieldNumber.toInt(), decodeUtf8(bytes, offset, count))
+                    offset += count
+                }
+                5 -> {
+                    if (bytes.size - offset < 4) break
+                    offset += 4
+                }
+                else -> break
+            }
         }
-        val marker = raw.contains(INTERCEPTED_MARKER)
-        val readable = printableRuns(raw).joinToString(" ").trim()
-        val body = readable.replace(INTERCEPTED_MARKER, "").trim()
+        return fields
+    }
+
+    private fun readVarint(bytes: ByteArray, start: Int): Varint? {
+        var value = 0L
+        var offset = start
+        for (index in 0 until 10) {
+            if (offset >= bytes.size) return null
+            val next = bytes[offset++].toInt() and 0xff
+            if (index == 9 && next > 1) return null
+            value = value or ((next and 0x7f).toLong() shl (index * 7))
+            if (next and 0x80 == 0) return Varint(value, offset)
+        }
+        return null
+    }
+
+    private fun decodeUtf8(bytes: ByteArray, offset: Int, length: Int): String? = runCatching {
+        StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes, offset, length))
+            .toString()
+    }.getOrNull()
+
+    private fun readableText(value: String): String? = value.trim().takeIf { text ->
+        text.isNotBlank() && text.none { it.isISOControl() && it !in "\n\r\t" }
+    }
+
+    private fun fallbackText(value: String): String? {
+        val text = readableText(value) ?: return null
+        if (text.startsWith("wxid_", ignoreCase = true) || text.startsWith("gh_", ignoreCase = true)) return null
+        val hasCjk = text.any { it.code in 0x2E80..0x9FFF || it.code in 0xF900..0xFAFF }
+        val hasWhitespace = text.any { it.isWhitespace() }
+        val hasSentencePunctuation = text.any { it in "，。！？；：,.!?;:" }
+        return text.takeIf { hasCjk || hasWhitespace || hasSentencePunctuation }
+    }
+
+    private fun format(body: String?, intercepted: Boolean): String {
+        val text = body?.let(::readableText)
+        val hasMarker = intercepted || text?.contains(INTERCEPTED_MARKER) == true
+        val cleanBody = text.orEmpty().replace(INTERCEPTED_MARKER, "").trim()
         return when {
-            body.isNotBlank() && marker -> "$INTERCEPTED_MARKER $body"
-            body.isNotBlank() -> body
-            marker -> INTERCEPTED_MARKER
+            cleanBody.isNotBlank() && hasMarker -> "$INTERCEPTED_MARKER $cleanBody"
+            cleanBody.isNotBlank() -> cleanBody
+            hasMarker -> INTERCEPTED_MARKER
             else -> FALLBACK
         }
     }
 
-    fun isIntercepted(value: Any?): Boolean = when (value) {
-        is ByteArray -> value.toString(Charsets.UTF_8).contains(INTERCEPTED_MARKER)
-        else -> value?.toString()?.contains(INTERCEPTED_MARKER) == true
-    }
-
-    private fun printableRuns(value: String): List<String> {
-        val runs = ArrayList<String>()
-        var current = StringBuilder()
-        fun flush() {
-            val text = current.toString().trim()
-            if (text.length >= 2) runs += text
-            current = StringBuilder()
+    private fun containsMarker(bytes: ByteArray): Boolean {
+        if (bytes.size < markerBytes.size) return false
+        for (start in 0..bytes.size - markerBytes.size) {
+            var matches = true
+            for (index in markerBytes.indices) {
+                if (bytes[start + index] != markerBytes[index]) {
+                    matches = false
+                    break
+                }
+            }
+            if (matches) return true
         }
-        for (char in value) {
-            val printable = !char.isISOControl() && !char.isWhitespace() || char == ' ' || char == '\n'
-            if (printable) current.append(char) else flush()
-        }
-        flush()
-        return runs
-            .flatMap { it.split(Regex("\\s{2,}")) }
-            .map { it.trim() }
-            .filter { it.length >= 2 }
-            .distinct()
-            .take(8)
+        return false
     }
 }
