@@ -153,8 +153,9 @@ internal object MomentsCommentImagePolicy {
         "更多", "箭头", "红点", "表情", "贴纸")
 
     fun rejectionReason(className: String, resourceName: String, description: String, widthDp: Float, heightDp: Float,
-        visible: Boolean = true, alpha: Float = 1f): String? {
+        visible: Boolean = true, alpha: Float = 1f, isPostMedia: Boolean = false): String? {
         val label = "$className $resourceName $description".lowercase()
+        if (isPostMedia) return "post_media"
         if (!visible) return "not_visible"
         if (alpha <= 0f) return "transparent"
         if (excludedLabels.any(label::contains)) return "excluded_label"
@@ -164,15 +165,15 @@ internal object MomentsCommentImagePolicy {
             .any("$resourceName $description".lowercase()::contains)
         if (controlImage && !explicitMedia && listOf("comment", "评论").any(label::contains))
             return "excluded_control_label"
-        if (widthDp < 24f || heightDp < 24f) return "below_24dp"
-        val imageLike = listOf("imageview", "imagebutton", "photo", "maskimage", "qimage", "pictureview", "weimage")
+        if (widthDp < 16f || heightDp < 16f) return "below_16dp"
+        val imageLike = listOf("image", "photo", "picture")
             .any(className.lowercase()::contains)
         return if (imageLike) null else "unmatched_image_type"
     }
 
     fun accepts(className: String, resourceName: String, description: String, widthDp: Float, heightDp: Float,
-        visible: Boolean = true, alpha: Float = 1f): Boolean =
-        rejectionReason(className, resourceName, description, widthDp, heightDp, visible, alpha) == null
+        visible: Boolean = true, alpha: Float = 1f, isPostMedia: Boolean = false): Boolean =
+        rejectionReason(className, resourceName, description, widthDp, heightDp, visible, alpha, isPostMedia) == null
 }
 
 /** Content captured from one visible WeChat Moments item; it never consults or writes chat history. */

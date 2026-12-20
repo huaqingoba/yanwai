@@ -37,6 +37,13 @@ internal object ReplyDrawerSizing {
     fun availableHeight(screenHeight: Int, statusBarHeight: Int, navigationBarHeight: Int): Int =
         (screenHeight - statusBarHeight - navigationBarHeight).coerceAtLeast(0)
 
+    fun fitMode(page: ReplyPage, isMainHomePage: Boolean, hasResult: Boolean, hasTopicBatch: Boolean,
+        fullscreen: Boolean): ReplyDrawerFitMode = ReplyDrawerFitMode(
+        detail = page == ReplyPage.DETAIL,
+        expandedResults = expandsHomeResults(page == ReplyPage.HOME, isMainHomePage, hasResult, hasTopicBatch),
+        fullscreen = page == ReplyPage.DETAIL && fullscreen,
+    )
+
     /** Only the report reader fills the bounds; other pages keep their natural height up to 95%. */
     fun height(page: ReplyPage, available: Int, contentHeight: Int, expandResults: Boolean = false): Int =
         if (page == ReplyPage.DETAIL) available.coerceAtLeast(0)
@@ -91,7 +98,15 @@ internal data class ReplyDrawerAppliedFit(
     val safeInsets: ReplyDrawerFitInsets,
 )
 
+internal enum class ReplyDrawerWindowHeightMode { MATCH_PARENT, WRAP_CONTENT, FIXED }
+
 internal object ReplyDrawerFitPolicy {
+    fun windowHeightMode(mode: ReplyDrawerFitMode): ReplyDrawerWindowHeightMode = when {
+        mode.fullscreen -> ReplyDrawerWindowHeightMode.MATCH_PARENT
+        mode.detail || mode.expandedResults -> ReplyDrawerWindowHeightMode.FIXED
+        else -> ReplyDrawerWindowHeightMode.WRAP_CONTENT
+    }
+
     fun isNoOp(previous: ReplyDrawerAppliedFit?, mode: ReplyDrawerFitMode,
         environment: ReplyDrawerFitEnvironment, actualWidth: Int, actualHeight: Int): Boolean =
         previous != null && previous.mode == mode && previous.environment == environment &&

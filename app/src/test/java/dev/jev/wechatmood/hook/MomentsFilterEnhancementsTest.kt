@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
 
 class MomentsFilterEnhancementsTest {
     private val alice = MomentsAuthor("wx_alice", "Alice")
@@ -64,5 +66,52 @@ class MomentsFilterEnhancementsTest {
         assertTrue(MomentsFilterLogic.isIntercepted(0, emptyList()))
         assertTrue(MomentsFilterLogic.isIntercepted(null, listOf("[拦截删除]")))
         assertFalse(MomentsFilterLogic.isIntercepted(1, listOf("ordinary content")))
+    }
+
+    @Test fun filterDatesUseShanghaiInclusiveDayBounds() {
+        val now = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
+            clear(); set(2026, Calendar.NOVEMBER, 21, 13, 14, 15); set(Calendar.MILLISECOND, 987)
+        }.timeInMillis
+        val start = Calendar.getInstance(TimeZone.getTimeZone("Asia/Shanghai")).apply {
+            clear(); set(2026, Calendar.NOVEMBER, 21, 0, 0, 0)
+        }.timeInMillis
+        assertEquals(start, MomentsFilterDates.startOfDay(now))
+        assertEquals(start + 86_399_999L, MomentsFilterDates.endOfDay(now))
+        assertEquals(start - 6 * 86_400_000L, MomentsFilterDates.recentDays(now, 7).first)
+    }
+
+    @Test fun postTypesAndTagsHaveStableRules() {
+        assertEquals(MomentsPostType.VIDEO, MomentsPostType.classify("", type = 3))
+        assertEquals(MomentsPostType.IMAGE, MomentsPostType.classify("", type = 2))
+        assertEquals(MomentsPostType.LINK, MomentsPostType.classify("body", type = 5))
+        assertEquals(MomentsPostType.TEXT, MomentsPostType.classify("plain text"))
+        assertEquals(setOf("旅行", "美食"), MomentsFilterTags.extract("#旅行# 周末 #美食"))
+        assertTrue(MomentsFilterTags.extract("ordinary body").isEmpty())
+    }
+
+    @Test fun dateFromAndDateToCanBeAppliedSeparately() {
+        val posts = listOf(SavedMoment("early", alice, 9L, "", false), SavedMoment("start", alice, 10L, "", false),
+            SavedMoment("end", alice, 20L, "", false), SavedMoment("late", alice, 21L, "", false))
+        assertEquals(listOf("late", "end", "start"),
+            MomentsFilterLogic.filterMoments(posts, MomentsFilterCriteria(dateFrom = 10L)).map { it.snsId })
+        assertEquals(listOf("end", "start", "early"),
+            MomentsFilterLogic.filterMoments(posts, MomentsFilterCriteria(dateTo = 20L)).map { it.snsId })
+    }
+
+    @Test fun criteriaCodecRestoresTypedValuesAndAllDimensionsUseAnd() {
+        val criteria = MomentsFilterCriteria(setOf(alice.id), true, 100L, 200L,
+            setOf(MomentsPostType.VIDEO), setOf("美食"), "晚餐")
+        val stored = MomentsFilterCriteriaCodec.encode(criteria, MomentsFilterState.KEY_LIVE_AUTHORS,
+            MomentsFilterState.KEY_LIVE_INTERCEPTED_ONLY)
+        assertTrue(stored[MomentsFilterState.KEY_DATE_FROM] is Long)
+        assertEquals(setOf("VIDEO"), stored[MomentsFilterState.KEY_TYPES])
+        assertEquals(criteria, MomentsFilterCriteriaCodec.decode(stored, MomentsFilterState.KEY_LIVE_AUTHORS,
+            MomentsFilterState.KEY_LIVE_INTERCEPTED_ONLY))
+
+        val post = SavedMoment("match", alice, 150L, "晚餐 #美食#", true, type = 3)
+        assertTrue(MomentsFilterLogic.matches(post, criteria))
+        assertFalse(MomentsFilterLogic.matches(post.copy(author = bob), criteria))
+        assertFalse(MomentsFilterLogic.matches(post.copy(createdAt = 201L), criteria))
+        assertFalse(MomentsFilterLogic.matches(post.copy(body = "午餐 #电影#"), criteria))
     }
 }

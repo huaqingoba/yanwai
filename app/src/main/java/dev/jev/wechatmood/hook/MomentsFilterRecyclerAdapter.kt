@@ -8,23 +8,21 @@ import java.lang.reflect.Method
 internal class MomentsFilterRecyclerAdapter(
     val source: RecyclerView.Adapter<*>,
     private val recyclerView: RecyclerView,
-    private val selectedAuthors: () -> Set<String>,
-    private val selectedInterceptedOnly: () -> Boolean,
-    private val onMappingChanged: (Collection<MomentsAuthor>, Int) -> Unit,
+    private val selectedCriteria: () -> MomentsFilterCriteria,
+    private val onMappingChanged: (Collection<MomentsAuthor>, Int, Collection<MomentsFeedItem>) -> Unit,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     @Suppress("UNCHECKED_CAST")
     private val delegatedSource = source as RecyclerView.Adapter<RecyclerView.ViewHolder>
     private var dirty = true
     private var mappedPositions = IntArray(0)
-    private var lastSelection = emptySet<String>()
-    private var lastInterceptedOnly = false
+    private var lastCriteria = MomentsFilterCriteria()
     private var lastAuthors = emptyList<MomentsAuthor>()
+    private var lastLoadedPosts = emptyList<MomentsFeedItem>()
     private var lastUnresolvedCount = 0
     private var lastMappingDiagnostic: String? = null
     private val resolvedItems = HashMap<Int, Any>()
     private val feedItemCache = MomentsFeedItemCache()
     private val loggedItemResolutions = HashSet<String>()
-    private val getItemMethod by lazy { locateGetItem(source.javaClass) }
 
     val authors: List<MomentsAuthor>
         get() {
@@ -44,6 +42,12 @@ internal class MomentsFilterRecyclerAdapter(
             return mappedPositions.asSequence().mapNotNull { position ->
                 feedItemCache.get(sourceItemAt(position))
             }.toList()
+        }
+
+    val loadedPosts: List<MomentsFeedItem>
+        get() {
+            ensureMapping()
+            return lastLoadedPosts
         }
 
     private val observer = object : RecyclerView.AdapterDataObserver() {
@@ -131,15 +135,31 @@ internal class MomentsFilterRecyclerAdapter(
     }
 
     private fun sourceItemAt(position: Int): Any? {
-        val item = runCatching { getItemMethod?.invoke(source, position) }.getOrNull()
+        val item = readSourceItem(source, position)
         if (item != null && feedItemCache.get(item) != null) return item
         return resolvedItems[position] ?: item
     }
 
+    private fun readSourceItem(adapter: RecyclerView.Adapter<*>, position: Int): Any? {
+        if (adapter.javaClass.name == "androidx.recyclerview.widget.ConcatAdapter") {
+            val children = runCatching {
+                adapter.javaClass.getMethod("getAdapters").invoke(adapter) as? List<*>
+            }.getOrNull().orEmpty().filterIsInstance<RecyclerView.Adapter<*>>()
+            var childPosition = position
+            for (child in children) {
+                val childCount = runCatching { child.itemCount }.getOrDefault(0).coerceAtLeast(0)
+                if (childPosition < childCount) return readSourceItem(child, childPosition)
+                childPosition -= childCount
+            }
+            return null
+        }
+        val method = locateGetItem(adapter.javaClass) ?: return null
+        return runCatching { method.invoke(adapter, position) }.getOrNull()
+    }
+
     private fun ensureMapping() {
-        val selection = MomentsFilterLogic.normalizedSelection(selectedAuthors())
-        val interceptedOnly = selectedInterceptedOnly()
-        if (!dirty && selection == lastSelection && interceptedOnly == lastInterceptedOnly) return
+        val criteria = selectedCriteria().normalized()
+        if (!dirty && criteria == lastCriteria) return
         val sourceCount = runCatching { source.itemCount }.getOrDefault(0).coerceAtLeast(0)
         val items = ArrayList<Pair<Int, MomentsFeedItem?>>(sourceCount)
         val authors = LinkedHashMap<String, MomentsAuthor>()
@@ -155,24 +175,28 @@ internal class MomentsFilterRecyclerAdapter(
         }
         val positions = items.indices.filter { index ->
             val post = items[index].second
-            MomentsFilterLogic.matchesLiveFilter(post?.author?.id, post?.intercepted == true, selection, interceptedOnly)
+            post?.let { MomentsFilterLogic.matchesLivePost(it, criteria) }
+                ?: MomentsFilterLogic.matchesUnresolvedLive(null, false, criteria)
         }
         mappedPositions = positions.toIntArray()
-        lastSelection = selection
-        lastInterceptedOnly = interceptedOnly
+        lastCriteria = criteria
         val unresolvedCount = items.count { it.second == null }
         dirty = false
         val nextAuthors = authors.values.toList()
-        val diagnostic = "source=$sourceCount authors=${nextAuthors.size} selected=${selection.size} " +
-            "interceptedOnly=$interceptedOnly included=${positions.size} unresolved=$unresolvedCount"
+        val nextLoadedPosts = items.mapNotNull { it.second }
+        val diagnostic = "source=$sourceCount authors=${nextAuthors.size} selected=${criteria.authors.size} " +
+            "interceptedOnly=${criteria.interceptedOnly} dateFrom=${criteria.dateFrom} dateTo=${criteria.dateTo} " +
+            "types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()} " +
+            "queryActive=${criteria.query.isNotBlank()} included=${positions.size} unresolved=$unresolvedCount"
         if (diagnostic != lastMappingDiagnostic) {
             lastMappingDiagnostic = diagnostic
-            MoodLog.i("MOMENTS_FILTER_RECYCLER_MAPPING $diagnostic")
+            MoodLog.i("MOMENTS_FILTER_MAPPING $diagnostic")
         }
-        if (nextAuthors != lastAuthors || unresolvedCount != lastUnresolvedCount) {
+        if (nextAuthors != lastAuthors || unresolvedCount != lastUnresolvedCount || nextLoadedPosts != lastLoadedPosts) {
             lastAuthors = nextAuthors
             lastUnresolvedCount = unresolvedCount
-            onMappingChanged(nextAuthors, unresolvedCount)
+            lastLoadedPosts = nextLoadedPosts
+            onMappingChanged(nextAuthors, unresolvedCount, nextLoadedPosts)
         }
     }
 

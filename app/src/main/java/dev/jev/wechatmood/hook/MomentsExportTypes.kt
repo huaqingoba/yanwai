@@ -19,7 +19,10 @@ internal data class MomentsExportResource(
     val fileStem: String,
     val commentIndex: Int? = null,
     val commentNumber: Int? = null,
-)
+    val urlVariants: List<String> = emptyList(),
+) {
+    fun allUrls(): List<String> = (listOf(url) + urlVariants).distinct()
+}
 
 internal data class MomentsExportMediaFile(val resource: MomentsExportResource, val fileName: String)
 internal data class MomentsExportFailure(val resource: MomentsExportResource, val reason: String)

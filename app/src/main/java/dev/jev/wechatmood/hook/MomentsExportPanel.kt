@@ -3,7 +3,6 @@ package dev.jev.wechatmood.hook
 import android.app.Activity
 import android.app.Dialog
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,7 +15,6 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.view.Window
 import android.view.WindowManager
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -178,9 +176,11 @@ internal class MomentsExportPanel private constructor(
         .map(ExportRowCache::moment)
 
     private fun mediaCounts(moment: SavedMoment): String {
-        val kinds = (moment.mediaUrls + MomentsExportNaming.extractUrls(moment.body) +
-            moment.comments.flatMap(MomentsExportNaming::extractUrls))
-            .mapNotNull(MomentsExportNaming::mediaKind).groupingBy { it }.eachCount()
+        val urls = moment.mediaUrls + MomentsExportNaming.extractUrls(moment.body) +
+            moment.comments.flatMap(MomentsExportNaming::extractUrls)
+        val kinds = MomentsMediaUrlCandidates.groupVariants(urls)
+            .mapNotNull { it.firstOrNull()?.let(MomentsExportNaming::mediaKind) }
+            .groupingBy { it }.eachCount()
         return listOfNotNull(kinds[MediaKind.IMAGE]?.let { "图$it" }, kinds[MediaKind.VIDEO]?.let { "视频$it" })
             .joinToString("  ·  ")
     }
@@ -277,17 +277,23 @@ internal class MomentsExportPanel private constructor(
 
     private fun openExportDirectory() {
         val path = "/storage/emulated/0/Download/言外"
-        runCatching {
+        val documentIntent = runCatching {
             val uri = DocumentsContract.buildDocumentUri(
                 "com.android.externalstorage.documents",
                 "primary:Download/言外",
             )
-            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "vnd.android.document/directory")
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, "vnd.android.document/directory")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            activity.startActivity(intent)
-        }.onFailure {
-            Toast.makeText(activity, "无法打开目录：$path", Toast.LENGTH_LONG).show()
-        }
+        }.getOrNull()
+        val opened = documentIntent?.let { intent ->
+            runCatching { activity.startActivity(intent); true }.getOrDefault(false)
+        } == true
+        if (opened) return
+        val treeIntent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        val selectorOpened = runCatching { activity.startActivity(treeIntent); true }.getOrDefault(false)
+        if (!selectorOpened) Toast.makeText(activity, "导出目录路径：$path", Toast.LENGTH_LONG).show()
     }
 
     private inner class ExportRowsAdapter : RecyclerView.Adapter<ExportRowHolder>() {
@@ -307,41 +313,68 @@ internal class MomentsExportPanel private constructor(
                 background = theme.shape(theme.card, 12, theme.border)
                 layoutParams = RecyclerView.LayoutParams(-1, -2).apply { bottomMargin = theme.dp(6) }
             }
-            val checkbox = CheckBox(activity).apply {
-                textSize = 13f
-                setTextColor(theme.ink)
-                buttonTintList = ColorStateList.valueOf(theme.accent)
+            val heading = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+            val checkmark = TextView(activity).apply {
+                gravity = Gravity.CENTER
+                textSize = 16f
+                setTextColor(android.graphics.Color.WHITE)
+                background = theme.shape(theme.card, 4, theme.border)
             }
+            heading.addView(checkmark, LinearLayout.LayoutParams(theme.dp(24), theme.dp(24)))
+            val title = theme.label("", 13f, theme.ink, true).apply {
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(theme.dp(10), 0, 0, 0)
+            }
+            heading.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(heading)
             val summary = theme.label("", 12f, theme.muted).apply {
                 maxLines = 4
                 setPadding(theme.dp(34), 0, 0, 0)
             }
-            row.addView(checkbox)
             row.addView(summary)
-            return ExportRowHolder(row, checkbox, summary)
+            return ExportRowHolder(row, checkmark, title, summary)
         }
 
         override fun onBindViewHolder(holder: ExportRowHolder, position: Int) {
             val row = rows[position]
             val moment = row.moment
-            holder.checkbox.setOnCheckedChangeListener(null)
-            holder.checkbox.text = "${moment.author.name.ifBlank { moment.author.id }} (${moment.author.id})  ·  ${MomentsExportNaming.dateTimeText(moment.createdAt)}"
-            holder.checkbox.isChecked = key(moment) in selected
-            holder.checkbox.isEnabled = cancelSignal == null
+            val rowEnabled = cancelSignal == null
+            val checked = key(moment) in selected
+            holder.title.text = "${moment.author.name.ifBlank { moment.author.id }} (${moment.author.id})  ·  ${MomentsExportNaming.dateTimeText(moment.createdAt)}"
+            holder.title.isEnabled = rowEnabled
+            holder.markSelection(checked, rowEnabled)
             val body = moment.body.replace(Regex("\\s+"), " ").take(40).ifBlank { "（无正文）" }
             val exportTime = row.historyEntry?.lastExportedAt?.let {
                 "已导出 · ${MomentsExportNaming.dateTimeText(it).take(16)}"
             }
             val failure = lastFailures[row.key]?.let { "上次失败：${it.take(100)}" }
             holder.summary.text = listOfNotNull(body, row.mediaSummary.ifBlank { "无媒体" }, exportTime, failure).joinToString("\n")
-            holder.checkbox.setOnCheckedChangeListener { _, checked ->
-                if (checked) selected += row.key else selected -= row.key
+            holder.row.isEnabled = rowEnabled
+            holder.row.setOnClickListener {
+                val boundPosition = holder.adapterPosition
+                if (boundPosition == RecyclerView.NO_POSITION || cancelSignal != null) return@setOnClickListener
+                val boundRow = rows[boundPosition]
+                if (boundRow.key in selected) selected -= boundRow.key else selected += boundRow.key
+                holder.markSelection(boundRow.key in selected, true)
                 countLabel?.text = "已选 ${selected.size} / 共 ${moments.size}"
             }
         }
     }
 
-    private inner class ExportRowHolder(view: View, val checkbox: CheckBox, val summary: TextView) : RecyclerView.ViewHolder(view)
+    private inner class ExportRowHolder(
+        val row: LinearLayout,
+        private val checkmark: TextView,
+        val title: TextView,
+        val summary: TextView,
+    ) : RecyclerView.ViewHolder(row) {
+        fun markSelection(checked: Boolean, enabled: Boolean) {
+            checkmark.text = if (checked) "✓" else ""
+            checkmark.background = if (checked) theme.shape(theme.accent, 4, theme.accent)
+            else theme.shape(theme.card, 4, theme.border)
+            checkmark.alpha = if (enabled) 1f else .45f
+        }
+    }
 
     private data class ExportRowCache(
         val moment: SavedMoment,

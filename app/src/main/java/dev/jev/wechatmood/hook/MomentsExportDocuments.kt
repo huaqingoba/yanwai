@@ -63,7 +63,7 @@ internal object MomentsExportDocumentsBuilder {
                 val failure = failures.firstOrNull { it.resource == item }
                 when {
                     file != null -> "评论图 ${item.commentNumber} (${file.fileName})"
-                    failure != null -> "评论图 ${item.commentNumber}（下载失败：${failure.reason}）"
+                    failure != null -> "评论图 ${item.commentNumber}（下载失败：${failureDescription(failure.reason)}）"
                     else -> null
                 }
             }
@@ -81,7 +81,9 @@ internal object MomentsExportDocumentsBuilder {
             else if (item.resource.kind == MediaKind.IMAGE) "图 ${++imageNumber}" else "视频 ${++videoNumber}"
             appendLine("- $label：${item.fileName}")
         }
-        failures.forEach { appendLine("- ${it.resource.url}（下载失败：${it.reason}）") }
+        failures.forEach { failure ->
+            appendLine("- ${failureLabel(failure.resource)}：下载失败（${failureDescription(failure.reason)}） 链接: ${failure.resource.url}")
+        }
     }
 
     private fun markdown(
@@ -113,7 +115,9 @@ internal object MomentsExportDocumentsBuilder {
             val cleanBody = attachments.fold(body) { result, item -> result.replace(item.url, "").trim() }
             val note = attachments.mapNotNull { item ->
                 media.firstOrNull { it.resource == item }?.let { "[评论图 ${item.commentNumber}](${it.fileName})" }
-                    ?: failures.firstOrNull { it.resource == item }?.let { "评论图 ${item.commentNumber}（下载失败：${it.reason}）" }
+                    ?: failures.firstOrNull { it.resource == item }?.let {
+                        "评论图 ${item.commentNumber}（下载失败：${failureDescription(it.reason)}）"
+                    }
             }
             val bodyText = listOf(markdownLinks(cleanBody), note.joinToString(" "))
                 .filter(String::isNotBlank).joinToString(" ").ifBlank { "（图片评论）" }
@@ -134,9 +138,22 @@ internal object MomentsExportDocumentsBuilder {
             if (item.resource.kind == MediaKind.IMAGE) appendLine("![图 ${++imageNumber}](${item.fileName})")
             else appendLine("[视频 ${++videoNumber}](${item.fileName})")
         }
-        failures.filter { it.resource.commentIndex == null }.forEach {
-            appendLine("- ${it.resource.url}（下载失败：${it.reason}）")
+        failures.filter { it.resource.commentIndex == null }.forEach { failure ->
+            appendLine("- ${failureLabel(failure.resource)}：下载失败（${failureDescription(failure.reason)}） 链接: ${failure.resource.url}")
         }
+    }
+
+    private fun failureLabel(resource: MomentsExportResource): String = when {
+        resource.commentIndex != null -> "评论图 ${resource.commentNumber}"
+        resource.kind == MediaKind.IMAGE -> "图 ${resource.fileStem.toIntOrNull() ?: "?"}"
+        resource.kind == MediaKind.VIDEO -> "视频 ${resource.fileStem.toIntOrNull() ?: "?"}"
+        else -> "媒体"
+    }
+
+    private fun failureDescription(reason: String): String = when (reason) {
+        MomentsMediaValidation.PLACEHOLDER_120 -> "占位图，未导出"
+        MomentsMediaValidation.SMALL_ICON -> "小图标（不大于 64×64），未导出"
+        else -> reason
     }
 
     private fun parseComment(value: String): Pair<String, String> {

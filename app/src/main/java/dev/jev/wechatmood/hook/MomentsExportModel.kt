@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.hook
 
+import java.net.URI
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -10,7 +11,7 @@ internal data class MomentsMediaRef(val url: String, val kind: MediaKind)
 internal enum class MediaKind { IMAGE, VIDEO, UNKNOWN }
 
 internal object MomentsLinkExtractor {
-    private val urlPattern = Regex("""https?://[^\s<>"'\p{Cntrl}]+""", RegexOption.IGNORE_CASE)
+    private val urlPattern = Regex("""https?://[A-Za-z0-9._~:/?#@\[\]!&*;=%+\x24-]+""", RegexOption.IGNORE_CASE)
     private val trailingPunctuation = ".,;:!?)]}，。；：！？）】》"
 
     fun urls(string: String): List<String> = urlPattern.findAll(string)
@@ -35,7 +36,7 @@ internal object MomentsLinkExtractor {
             var end = start
             while (end < blob.size) {
                 val value = blob[end].toInt() and 0xff
-                if (value !in 0x21..0x7e || value == '"'.code || value == '\''.code || value == '<'.code || value == '>'.code) break
+                if (!isUrlByte(value)) break
                 end++
             }
             if (end > start) {
@@ -67,6 +68,40 @@ internal object MomentsLinkExtractor {
             (bytes[offset + index].toInt() and 0xff).toChar().lowercaseChar() == expected[index]
         }
     }
+
+    private fun isUrlByte(value: Int): Boolean = value in 'a'.code..'z'.code ||
+        value in 'A'.code..'Z'.code || value in '0'.code..'9'.code ||
+        value.toChar() in "-._~:/?#@[]!&*;=%+" || value == '$'.code
+}
+
+internal object MomentsMediaUrlCandidates {
+    private val scheme = Regex("^https?://", RegexOption.IGNORE_CASE)
+    private val wechatImageHosts = setOf("mmsns.qpic.cn", "shmmsns.qpic.cn")
+
+    fun forUrl(url: String): List<String> {
+        val match = scheme.find(url) ?: return listOf(url)
+        val address = url.substring(match.range.last + 1)
+        return listOf("http://$address", "https://$address").distinct()
+    }
+
+    fun groupVariants(urls: List<String>): List<List<String>> {
+        val groups = LinkedHashMap<String, MutableList<String>>()
+        urls.distinct().forEach { url ->
+            val key = variantKey(url) ?: scheme.replaceFirst(url, "//")
+            groups.getOrPut(key) { ArrayList() }.add(url)
+        }
+        return groups.values.map { it.toList() }
+    }
+
+    private fun variantKey(url: String): String? = runCatching {
+        val uri = URI(url)
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return@runCatching null
+        if (host !in wechatImageHosts) return@runCatching null
+        val path = uri.path ?: return@runCatching null
+        val suffix = path.substringAfterLast('/')
+        if (suffix.length !in 1..5 || suffix.any { !it.isDigit() }) return@runCatching null
+        "$host:${path.substringBeforeLast('/')}?${uri.rawQuery.orEmpty()}"
+    }.getOrNull()
 }
 
 internal object MomentsExportNaming {
@@ -218,6 +253,93 @@ internal object MomentsMediaKindDetector {
 
     private fun ByteArray.ascii(offset: Int, length: Int): String =
         String(this, offset, length, Charsets.US_ASCII)
+}
+
+internal object MomentsMediaValidation {
+    const val PLACEHOLDER_120 = "placeholder_120"
+    const val SMALL_ICON = "icon_small"
+    private const val PLACEHOLDER_MAX_BYTES = 10L * 1024L
+
+    fun failureReason(bytes: ByteArray?, size: Long): String? {
+        if (bytes == null) return null
+        val extension = MomentsMediaKindDetector.kindOf(bytes) ?: return null
+        if (extension == "mp4") return null
+        val dimensions = dimensions(bytes, extension) ?: return null
+        if (extension == "png" && dimensions.first == 120 && dimensions.second == 120 && size < PLACEHOLDER_MAX_BYTES) {
+            return PLACEHOLDER_120
+        }
+        return SMALL_ICON.takeIf { dimensions.first <= 64 && dimensions.second <= 64 }
+    }
+
+    private fun dimensions(bytes: ByteArray, extension: String): Pair<Int, Int>? = when (extension) {
+        "png" -> if (bytes.size >= 24) u32(bytes, 16) to u32(bytes, 20) else null
+        "gif" -> if (bytes.size >= 10) u16(bytes, 6) to u16(bytes, 8) else null
+        "jpg" -> jpegDimensions(bytes)
+        "webp" -> webpDimensions(bytes)
+        "avif", "heic" -> itemPropertyDimensions(bytes)
+        else -> null
+    }?.takeIf { it.first > 0 && it.second > 0 }
+
+    private fun jpegDimensions(bytes: ByteArray): Pair<Int, Int>? {
+        if (bytes.size < 4 || u16(bytes, 0) != 0xffd8) return null
+        var offset = 2
+        while (offset + 3 < bytes.size) {
+            while (offset < bytes.size && (bytes[offset].toInt() and 0xff) != 0xff) offset++
+            while (offset < bytes.size && (bytes[offset].toInt() and 0xff) == 0xff) offset++
+            if (offset >= bytes.size) return null
+            val marker = bytes[offset].toInt() and 0xff
+            offset++
+            if (marker == 0xd8 || marker == 0xd9 || marker == 0x01 || marker in 0xd0..0xd7) continue
+            if (offset + 1 >= bytes.size) return null
+            val segmentLength = u16(bytes, offset)
+            if (segmentLength < 2 || offset + segmentLength > bytes.size) return null
+            if (marker in setOf(0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf)) {
+                if (offset + 6 >= bytes.size) return null
+                return u16(bytes, offset + 5) to u16(bytes, offset + 3)
+            }
+            offset += segmentLength
+        }
+        return null
+    }
+
+    private fun webpDimensions(bytes: ByteArray): Pair<Int, Int>? {
+        if (bytes.size < 25) return null
+        return when (String(bytes, 12, 4, Charsets.US_ASCII)) {
+            "VP8X" -> if (bytes.size >= 30) u24Little(bytes, 24) + 1 to u24Little(bytes, 27) + 1 else null
+            "VP8L" -> if ((bytes[20].toInt() and 0xff) == 0x2f) {
+                val second = bytes[22].toInt() and 0xff
+                val third = bytes[23].toInt() and 0xff
+                val fourth = bytes[24].toInt() and 0xff
+                (1 + (bytes[21].toInt() and 0xff) + ((second and 0x3f) shl 8)) to
+                    (1 + ((second and 0xc0) shr 6) + (third shl 2) + ((fourth and 0x0f) shl 10))
+            } else null
+            "VP8 " -> if (bytes.size >= 30 && bytes.copyOfRange(23, 26).contentEquals(byteArrayOf(0x9d.toByte(), 0x01, 0x2a))) {
+                (u16(bytes, 26) and 0x3fff) to (u16(bytes, 28) and 0x3fff)
+            } else null
+            else -> null
+        }
+    }
+
+    private fun itemPropertyDimensions(bytes: ByteArray): Pair<Int, Int>? {
+        for (offset in 4 until bytes.size - 15) {
+            if (bytes[offset] == 'i'.code.toByte() && bytes[offset + 1] == 's'.code.toByte() &&
+                bytes[offset + 2] == 'p'.code.toByte() && bytes[offset + 3] == 'e'.code.toByte()) {
+                return u32(bytes, offset + 8) to u32(bytes, offset + 12)
+            }
+        }
+        return null
+    }
+
+    private fun u16(bytes: ByteArray, offset: Int): Int =
+        ((bytes[offset].toInt() and 0xff) shl 8) or (bytes[offset + 1].toInt() and 0xff)
+
+    private fun u24Little(bytes: ByteArray, offset: Int): Int =
+        (bytes[offset].toInt() and 0xff) or ((bytes[offset + 1].toInt() and 0xff) shl 8) or
+            ((bytes[offset + 2].toInt() and 0xff) shl 16)
+
+    private fun u32(bytes: ByteArray, offset: Int): Int =
+        ((bytes[offset].toInt() and 0xff) shl 24) or ((bytes[offset + 1].toInt() and 0xff) shl 16) or
+            ((bytes[offset + 2].toInt() and 0xff) shl 8) or (bytes[offset + 3].toInt() and 0xff)
 }
 
 internal object MomentsExportText {

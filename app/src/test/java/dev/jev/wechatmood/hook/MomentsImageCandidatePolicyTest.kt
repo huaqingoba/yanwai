@@ -28,8 +28,13 @@ class MomentsImageCandidatePolicyTest {
         assertFalse(MomentsCommentImagePolicy.accepts("SnsAvatarImageView", "avatar", "", 40f, 40f))
         assertFalse(MomentsCommentImagePolicy.accepts("ImageButton", "like_icon", "点赞", 32f, 32f))
         assertFalse(MomentsCommentImagePolicy.accepts("ImageView", "arrow_small", "", 20f, 20f))
+        assertFalse(MomentsCommentImagePolicy.accepts("android.widget.ImageView", "comment_photo", "", 15f, 20f))
+        assertTrue(MomentsCommentImagePolicy.accepts("android.widget.ImageView", "comment_photo", "", 16f, 20f))
+        assertTrue(MomentsCommentImagePolicy.accepts("com.tencent.mm.ui.PhotoSurface", "p2", "", 18f, 22f))
         assertTrue(MomentsCommentImagePolicy.accepts("MaskImageView", "comment_photo", "图片", 48f, 60f))
         assertTrue(MomentsCommentImagePolicy.accepts("ImageButton", "p2", "图片", 40f, 40f))
         assertTrue(MomentsCommentImagePolicy.accepts("ImageButton", "comment_image", "评论图片", 40f, 40f))
+        assertFalse(MomentsCommentImagePolicy.accepts("MaskImageView", "jc5", "", 128f, 128f,
+            isPostMedia = true))
     }
 }
