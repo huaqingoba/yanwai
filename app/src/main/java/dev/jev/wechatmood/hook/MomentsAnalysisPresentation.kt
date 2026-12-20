@@ -32,7 +32,7 @@ internal object MomentsAnalysisPresentation {
     fun resultText(mood: Mood, scope: String, imageStatus: String): String = buildList {
         add("朋友圈分析 · $scope")
         val emotions = EmotionIndicator.from(mood.distribution)
-        add("情绪：${emotions.joinToString("、") { "${it.label} ${it.percent}%" }}")
+        add("情绪：${emotions.joinToString("、") { "${it.label} ${it.percent}" }}")
         imageStatus.takeIf(String::isNotBlank)?.let(::add)
         AnalysisCardContent.lines(mood, CardDisplaySettings()).asSequence()
             .filterNot { it.emotion || it.label == "智能分析" || it.label == "朋友圈分析" }
