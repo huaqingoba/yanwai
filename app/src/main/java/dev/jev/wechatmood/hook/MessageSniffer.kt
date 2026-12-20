@@ -739,7 +739,6 @@ object MessageSniffer {
     }
 
     private fun scan(activity: Activity) {
-        ModulePrefs.requestReload()
         // Embedded ChattingUILayout is a sibling of LauncherUI's content frame.
         val root = activity.window.decorView as? ViewGroup ?: return
         updateScanNodes(root)
