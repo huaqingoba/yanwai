@@ -318,7 +318,7 @@ class ReplyDrawerSizingTest {
         assertTrue(measure.contains("super.onMeasure(widthMeasureSpec, heightMeasureSpec)"))
         assertTrue(measure.contains("pages.getOrNull(navigation.current.index)?.measuredHeight"))
         assertTrue(measure.contains("if (viewportHeight < 0 || alignOnLayout || !animationsAvailable())"))
-        assertTrue(measure.contains("else if (!touching && (settling || viewportHeight != contentHeight))"))
+        assertTrue(measure.contains("else if (!touching && animator == null && (settling || viewportHeight != contentHeight))"))
         assertTrue(measure.contains("postOnAnimation(transition)"))
         assertFalse(measure.contains("navigation.pageAt") || measure.contains("scrollTo("))
         assertTrue(measure.contains("setMeasuredDimension(measuredWidth, resolveSize(viewportHeight, heightMeasureSpec))"))
@@ -499,7 +499,7 @@ class ReplyDrawerSizingTest {
         }
     }
 
-    @Test fun `home transition reserves one height then animates only the rail without per frame relayout`() {
+    @Test fun `home transition animates rail and measured viewport without reserving the taller page`() {
         val startX = 0
         val endX = 360
         for ((fraction, expected) in listOf(0f to 0, .25f to 90, .5f to 180, .75f to 270, 1f to 360)) {
@@ -510,6 +510,10 @@ class ReplyDrawerSizingTest {
             assertEquals("visible sheet height fraction=$fraction", expected,
                 ReplyHomePageTransitionFrame.at(560, 720, fraction))
         }
+        for ((fraction, expected) in listOf(0f to 720, .25f to 680, .5f to 640, .75f to 600, 1f to 560)) {
+            assertEquals("reverse visible sheet height fraction=$fraction", expected,
+                ReplyHomePageTransitionFrame.at(720, 560, fraction))
+        }
         val pager = source("ReplyHomePager")
         val end = pager.substringAfter("override fun onSizeChanged(").substringBefore("private fun animationsAvailable()")
         assertFalse("a height-only frame cannot reset the scroll position", end.contains("showPage(navigation.current, smooth = false)"))
@@ -518,46 +522,65 @@ class ReplyDrawerSizingTest {
         assertTrue(frame.contains("(start + (end - start) * fraction).roundToInt()"))
         val transition = pager.substringAfter("private fun startTransition()").substringBefore("private fun stopTransition()")
         assertTrue(transition.contains("val reservedHeight = if (scrollX != targetX) maxOf(contentHeight, otherHeight) else contentHeight"))
-        assertTrue(transition.contains("viewportHeight = reservedHeight"))
+        assertTrue(transition.contains("transitionReservedHeight = reservedHeight"))
+        assertFalse("the taller page is only a geometry bound, never the measured viewport", transition.contains("viewportHeight = reservedHeight"))
         assertTrue(transition.contains("requestLayout()"))
         val frameUpdate = transition.substringAfter("addUpdateListener {").substringBefore("addListener(")
         assertTrue(frameUpdate.contains("scrollTo(frameX, 0)"))
-        assertFalse(frameUpdate.contains("requestLayout()"))
+        assertTrue(frameUpdate.contains("viewportHeight = frameHeight"))
+        assertTrue(frameUpdate.contains("requestLayout()"))
         assertFalse(frameUpdate.contains("fitWindow") || frameUpdate.contains("MoodLog") ||
             frameUpdate.contains("GlassBackdrop") || frameUpdate.contains("capture("))
+        assertTrue(pager.contains("super.onMeasure(widthMeasureSpec, heightMeasureSpec)"))
+        assertTrue(pager.contains("animator == null && (settling || viewportHeight != contentHeight)"))
         assertTrue(pager.contains("val isTransitionActive get() = settling || animator != null || transitionPosted"))
         assertTrue(pager.contains("onTransitionSettled: (() -> Unit)?") || pager.contains("var onTransitionSettled: (() -> Unit)?"))
         assertTrue(transition.contains("duration = 240L"))
     }
 
-    @Test fun `home viewport frames stay bottom aligned while either page height animates`() {
+    @Test fun `home viewport height is monotonic in both directions and never exceeds either page`() {
         val baseHeight = 200
         val mainPageHeight = 560
         val toolsPageHeight = 720
-        val reservedBodyHeight = baseHeight + toolsPageHeight
-        val visiblePageHeights = listOf(560, 600, 640, 680, 720)
-        val expectedTranslations = listOf(160f, 120f, 80f, 40f, 0f)
+        val up = listOf(560, 600, 640, 680, 720)
+        val down = up.reversed()
 
-        for ((visiblePageHeight, expectedTranslation) in visiblePageHeights.zip(expectedTranslations)) {
-            val frame = ReplyHomeViewportFrame.at(baseHeight, visiblePageHeight, toolsPageHeight, reservedBodyHeight)
-            assertEquals(baseHeight + visiblePageHeight, frame.visibleBodyHeight)
-            assertEquals(reservedBodyHeight, frame.reservedBodyHeight)
-            assertEquals(baseHeight + visiblePageHeight, frame.clipHeight)
-            assertEquals(expectedTranslation, frame.translationY)
-            assertEquals(reservedBodyHeight, frame.clipHeight + frame.translationY.toInt())
+        fun assertMonotonic(heights: List<Int>, increasing: Boolean, bodyHeight: (Int) -> Int) {
+            var previous = heights.first()
+            for (height in heights) {
+                val frame = ReplyHomeViewportFrame.at(baseHeight, height, toolsPageHeight, bodyHeight(height))
+                val visiblePageHeight = frame.visibleBodyHeight - baseHeight
+                assertEquals(height, visiblePageHeight)
+                assertTrue(visiblePageHeight in mainPageHeight..toolsPageHeight)
+                assertEquals(baseHeight + height, frame.clipHeight)
+                assertTrue(frame.translationY >= 0f)
+                if (increasing) assertTrue("height should only rise: $previous -> $height", height >= previous)
+                else assertTrue("height should only fall: $previous -> $height", height <= previous)
+                previous = height
+            }
         }
 
-        val firstGrowthFrame = ReplyHomeViewportFrame.at(baseHeight, mainPageHeight, toolsPageHeight,
-            bodyHeight = baseHeight + mainPageHeight)
-        assertEquals(baseHeight + mainPageHeight, firstGrowthFrame.clipHeight)
-        assertEquals(160f, firstGrowthFrame.translationY)
+        // WRAP_CONTENT follows each page frame directly in both transition directions.
+        assertMonotonic(up, increasing = true) { baseHeight + it }
+        assertMonotonic(down, increasing = false) { baseHeight + it }
 
-        // The final shrink frame is drawn in the reserved window. Its geometry must be ready
-        // before the pager requests the smaller body/window layout.
-        val finalShrinkFrame = ReplyHomeViewportFrame.at(baseHeight, mainPageHeight, toolsPageHeight,
-            bodyHeight = reservedBodyHeight)
-        assertEquals(baseHeight + mainPageHeight, finalShrinkFrame.clipHeight)
-        assertEquals(160f, finalShrinkFrame.translationY)
+        // EXACTLY mode can leave flex space under pageHost. The viewport stays bottom-aligned
+        // inside that fixed surface while its clipped visible height remains monotonic.
+        val exactBodyHeight = 1000
+        for (height in up) {
+            val frame = ReplyHomeViewportFrame.at(baseHeight, height, toolsPageHeight, exactBodyHeight)
+            assertEquals(baseHeight + height, frame.clipHeight)
+            assertEquals(exactBodyHeight, frame.clipHeight + frame.translationY.toInt())
+            assertEquals(exactBodyHeight - (baseHeight + height), frame.translationY.toInt())
+        }
+        for (height in down) {
+            val frame = ReplyHomeViewportFrame.at(baseHeight, height, toolsPageHeight, exactBodyHeight)
+            assertEquals(baseHeight + height, frame.clipHeight)
+            assertEquals(exactBodyHeight, frame.clipHeight + frame.translationY.toInt())
+        }
+
+        assertEquals(608, ReplyHomeViewportFrame.chromeHeight(bodyHeight = 2857, pageHostHeight = 2357, pageDotsHeight = 108))
+        assertEquals(308, ReplyHomeViewportFrame.chromeHeight(bodyHeight = 1800, pageHostHeight = 1600, pageDotsHeight = 108))
     }
 
     @Test fun `window fitting is deferred through a home animation and fit logs key only real state`() {
@@ -580,8 +603,10 @@ class ReplyDrawerSizingTest {
 
         val pager = source("ReplyHomePager")
         val update = pager.substringAfter("addUpdateListener {").substringBefore("addListener(")
-        assertFalse(update.contains("requestLayout()"))
+        assertTrue(update.contains("requestLayout()"))
         val view = source("ReplyDrawerView")
+        assertTrue(view.contains("ReplyHomeViewportFrame.chromeHeight("))
+        assertTrue(view.contains("body.measuredHeight, pageHost.measuredHeight, homePageDots.measuredHeight"))
         assertTrue(view.contains("onViewportFrame = ::updateHomeViewport"))
         assertTrue(view.contains("onViewportWillSettle = ::prepareHomeViewportSettlement"))
         assertTrue(view.contains("outline.setRoundRect(0, 0, view.width, clipHeight, dp(24).toFloat())"))
@@ -601,8 +626,8 @@ class ReplyDrawerSizingTest {
             frame.contains("GlassBackdrop.capture"))
         val settlement = view.substringAfter("private fun prepareHomeViewportSettlement(")
             .substringBefore("private fun clearHomeViewportTransition(")
-        assertTrue(settlement.indexOf("addOnLayoutChangeListener(homeViewportLayoutListener)") in
-            0 until settlement.indexOf("postOnAnimation"))
+        assertTrue(settlement.contains("addOnLayoutChangeListener(homeViewportLayoutListener)"))
+        assertFalse(settlement.contains("body.postOnAnimation"))
         val clear = view.substringAfter("private fun clearHomeViewportTransition(")
             .substringBefore("private val contentPaddingLeft")
         assertFalse(clear.contains("body.elevation"))

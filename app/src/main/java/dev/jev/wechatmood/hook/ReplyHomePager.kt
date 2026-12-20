@@ -24,7 +24,7 @@ internal object ReplyHomePageTransitionFrame {
         (start + (end - start) * fraction).roundToInt()
 }
 
-/** Body geometry for one frame while the pager keeps the taller page reserved. */
+/** Body geometry for one frame while the pager viewport follows the visible page height. */
 internal data class ReplyHomeViewportFrame(
     val visibleBodyHeight: Int,
     val reservedBodyHeight: Int,
@@ -32,6 +32,9 @@ internal data class ReplyHomeViewportFrame(
     val translationY: Float,
 ) {
     companion object {
+        fun chromeHeight(bodyHeight: Int, pageHostHeight: Int, pageDotsHeight: Int) =
+            (bodyHeight - pageHostHeight + pageDotsHeight).coerceAtLeast(0)
+
         fun at(baseHeight: Int, visiblePageHeight: Int, reservedPageHeight: Int, bodyHeight: Int): ReplyHomeViewportFrame {
             val stableBodyHeight = baseHeight.coerceAtLeast(0)
             val reservedBody = stableBodyHeight + reservedPageHeight
@@ -40,7 +43,9 @@ internal data class ReplyHomeViewportFrame(
                 visibleBodyHeight = visibleBody,
                 reservedBodyHeight = reservedBody,
                 clipHeight = visibleBody.coerceAtMost(bodyHeight.coerceAtLeast(0)),
-                translationY = (reservedBody - visibleBody).coerceAtLeast(0).toFloat(),
+                // The body can be taller than its natural pages in EXACTLY mode. Anchor the
+                // clipped frame to its actual bottom edge so unused weighted space is not shown.
+                translationY = (bodyHeight - visibleBody).coerceAtLeast(0).toFloat(),
             )
         }
     }
@@ -78,6 +83,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     private var viewportHeight = -1
     private var contentHeight = 0
     private var transitionFrameHeight = 0
+    private var transitionReservedHeight = 0
     private var settling = false
     private var animator: ValueAnimator? = null
     private var transitionPosted = false
@@ -191,7 +197,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
 
         // Measure BOTH pages against the parent's height cap, never the animated viewport. The
         // rail keeps their natural sizes so incoming rows/scroll regions are not squeezed by the
-        // shorter page. Only this viewport shrinks; an idle drawer still fits the selected page.
+        // shorter page. Only the pager viewport follows the selected page's animated height.
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         contentHeight = (pages.getOrNull(navigation.current.index)?.measuredHeight ?: 0) +
             rail.paddingTop + rail.paddingBottom + paddingTop + paddingBottom
@@ -200,7 +206,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
             viewportHeight = contentHeight
             transitionFrameHeight = contentHeight
             settling = false
-        } else if (!touching && (settling || viewportHeight != contentHeight)) {
+        } else if (!touching && animator == null && (settling || viewportHeight != contentHeight)) {
             // LinearLayout may measure twice for overflow. Coalesce and read the FINAL dimensions
             // on the next animation frame, rather than starting an animator inside measurement.
             if (!transitionPosted) {
@@ -236,10 +242,11 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         val reservedHeight = if (scrollX != targetX) maxOf(contentHeight, otherHeight) else contentHeight
         val fromHeight = transitionFrameHeight.takeIf { it > 0 } ?: viewportHeight
         val targetHeight = contentHeight
-        if (viewportHeight != reservedHeight) {
-            // One parent remeasure reserves the taller page. The 240 ms animation below only
-            // scrolls the rail, so it cannot cascade requestLayout through the drawer each frame.
-            viewportHeight = reservedHeight
+        transitionReservedHeight = reservedHeight
+        if (viewportHeight != fromHeight) {
+            // Keep measurement aligned with the already visible frame; never grow the viewport
+            // to the taller page before its height animation reaches that size.
+            viewportHeight = fromHeight
             requestLayout()
         }
         transitionFrameHeight = fromHeight
@@ -259,6 +266,10 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
                 val frameX = ReplyHomePageTransitionFrame.at(fromX, endX, fraction)
                 val frameHeight = ReplyHomePageTransitionFrame.at(fromHeight, targetHeight, fraction)
                 transitionFrameHeight = frameHeight
+                if (viewportHeight != frameHeight) {
+                    viewportHeight = frameHeight
+                    requestLayout()
+                }
                 scrollTo(frameX, 0)
                 onViewportFrame?.invoke(frameHeight, reservedHeight)
             }
@@ -278,8 +289,8 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     }
 
     private fun finishTransition() {
-        val reservedHeight = viewportHeight
-        val heightChanged = reservedHeight != contentHeight
+        val reservedHeight = transitionReservedHeight.coerceAtLeast(contentHeight)
+        val heightChanged = viewportHeight != contentHeight
         transitionFrameHeight = contentHeight
         onViewportFrame?.invoke(contentHeight, reservedHeight)
         viewportHeight = contentHeight
@@ -343,7 +354,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         clearTransitionLayers()
         touching = false
         settling = false
-        val reserved = viewportHeight.coerceAtLeast(contentHeight)
+        val reserved = transitionReservedHeight.coerceAtLeast(contentHeight)
         transitionFrameHeight = contentHeight
         onViewportFrame?.invoke(contentHeight, reserved)
         viewportHeight = -1
