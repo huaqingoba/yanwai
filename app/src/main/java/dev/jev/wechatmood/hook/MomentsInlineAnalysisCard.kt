@@ -104,12 +104,16 @@ internal class MomentsInlineAnalysisCard(
         setAutoSizeTextTypeUniformWithConfiguration(10, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
     }
     private val sourceParent = sourceText?.parent
+    private val rowIdentitySnapshot = MomentsInlineAnalysisHost.captureRowIdentity(
+        target.row, sourceText, target.images.firstOrNull(),
+    )
+    private val rowIdentityTextViews = MomentsInlineAnalysisHost.rowIdentityTextViews(target.row, sourceText)
     private var alignmentParent: ViewGroup? = null
     private var alignmentColumn: View? = null
     private var alignmentPosted = false
     private var lastAlignmentLog: String? = null
     private val alignmentListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-        scheduleInlineAlignment()
+        if (!isCurrent()) remove("recycled") else scheduleInlineAlignment()
     }
     private val analysisScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var generation = 0L
@@ -127,7 +131,7 @@ internal class MomentsInlineAnalysisCard(
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
         override fun afterTextChanged(s: android.text.Editable?) {
-            if (s?.toString()?.trim()?.contains(target.post.text) != true) root.post { if (!isCurrent()) remove("recycled") }
+            if (!isCurrent()) root.post { if (!isCurrent()) remove("recycled") }
         }
     }
 
@@ -143,7 +147,7 @@ internal class MomentsInlineAnalysisCard(
                         "distribution=$summary emotionSpanCount=$spanCount availableWidth=$width")
             }
         }
-        sourceText?.addTextChangedListener(sourceWatcher)
+        rowIdentityTextViews.distinct().forEach { it.addTextChangedListener(sourceWatcher) }
         val heading = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(theme.label("朋友圈 · ${target.post.author}", 13f, theme.ink, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
@@ -265,12 +269,18 @@ internal class MomentsInlineAnalysisCard(
             requestAnalysis?.invoke()
         }
     }
-    fun isCurrent(): Boolean = !removed && root.tag === this && root.parent != null &&
-        (sourceText == null || (sourceText.parent === sourceParent && sourceText.text?.toString()?.trim()?.contains(target.post.text) == true))
+    fun isCurrent(): Boolean {
+        if (removed || root.tag !== this || root.parent == null ||
+            sourceText != null && sourceText.parent !== sourceParent) return false
+        return runCatching {
+            rowIdentitySnapshot.matches(MomentsInlineAnalysisHost.currentRowIdentity(target.row, sourceText))
+        }.getOrDefault(false)
+    }
     fun remove(reason: String) {
         if (removed) return
         removed = true; generation++; analysisJob?.cancel(); analysisJob = null; analysisScope.cancel()
-        sourceText?.removeTextChangedListener(sourceWatcher); root.tag = null
+        rowIdentityTextViews.distinct().forEach { it.removeTextChangedListener(sourceWatcher) }
+        root.tag = null
         removeInlineAlignmentListeners()
         (root.parent as? ViewGroup)?.removeView(root)
         MoodLog.d("MOMENTS_INLINE_REMOVED snsId=$postId reason=$reason")
@@ -405,7 +415,7 @@ internal class MomentsInlineAnalysisCard(
             removeInlineAlignmentListeners()
             alignmentParent = parent
             alignmentColumn = column
-            listOfNotNull(parent, column, root).distinct().forEach {
+            listOfNotNull(parent, column, root, target.row as? ViewGroup).distinct().forEach {
                 it.addOnLayoutChangeListener(alignmentListener)
             }
         }
@@ -413,7 +423,7 @@ internal class MomentsInlineAnalysisCard(
     }
 
     private fun removeInlineAlignmentListeners() {
-        listOfNotNull(alignmentParent, alignmentColumn, root).distinct().forEach {
+        listOfNotNull(alignmentParent, alignmentColumn, root, target.row as? ViewGroup).distinct().forEach {
             it.removeOnLayoutChangeListener(alignmentListener)
         }
     }

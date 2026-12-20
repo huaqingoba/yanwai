@@ -69,19 +69,20 @@ internal object MomentsInlineAnalysisHost {
                     "bodyFound=${bodyView != null} imageCount=${target.images.size}",
             )
         }
-        findInlineCards(target.row).firstOrNull { it.postId == target.post.snsId }?.let { existing ->
-            if (existing.isCurrent()) {
-                existing.alignToContent(parent, contentColumn)
-                MoodLog.i("MOMENTS_INLINE_REUSED snsId=${target.post.snsId}")
-                return existing
-            }
-            existing.remove("recycled")
+        val existingCards = findInlineCards(target.row)
+        val reusable = existingCards.firstOrNull { it.postId == target.post.snsId && it.isCurrent() }
+        existingCards.filter { it !== reusable }.forEach { it.remove("recycled") }
+        if (reusable != null) {
+            reusable.alignToContent(parent, contentColumn)
+            MoodLog.i("MOMENTS_INLINE_REUSED snsId=${target.post.snsId}")
+            return reusable
         }
         val state = MomentsInlineAnalysisCard(activity, target, bodyView)
         val params = inlineLayoutParams(parent, fallback, activity)
         return runCatching {
             parent.addView(state.root, index.coerceIn(0, parent.childCount), params)
             state.alignToContent(parent, contentColumn)
+            state.root.post { if (!state.isCurrent()) state.remove("recycled") }
             MoodLog.i(
                 "MOMENTS_INLINE_ATTACHED snsId=${target.post.snsId} placement=${if (fallback) "itemBottom" else "belowTime"} " +
                     "timeFound=${timeView != null} bodyFound=${bodyView != null} contentColumn=${contentColumn.javaClass.name} " +
@@ -142,7 +143,69 @@ internal object MomentsInlineAnalysisHost {
         return candidates.minByOrNull { it.text?.toString()?.trim()?.length ?: Int.MAX_VALUE }
     }
 
-    private fun timeTextView(row: View): TextView? {
+    internal fun rowIdentityTextViews(row: View, sourceText: TextView?): List<TextView> = buildList {
+        listOfNotNull(textViewById(row, "kbq"), textViewById(row, "cut"), timeTextView(row), sourceText)
+            .distinct().forEach(::add)
+    }
+
+    internal fun captureRowIdentity(
+        row: View,
+        sourceText: TextView?,
+        firstImage: View?,
+    ): MomentsInlineRowIdentity {
+        val bodyView = textViewById(row, "cut") ?: sourceText?.takeIf { isWithin(row, it) }
+        return MomentsInlineRowIdentity(
+            author = textViewById(row, "kbq")?.text?.toString()?.trim()?.takeIf(String::isNotEmpty),
+            body = bodyView?.text?.toString()?.trim(),
+            time = timeTextView(row)?.text?.toString()?.trim()?.takeIf(String::isNotEmpty),
+            snsId = rowSnsId(row),
+            firstImageToken = firstImage?.takeIf { isWithin(row, it) }?.let(::imageToken),
+        )
+    }
+
+    internal fun currentRowIdentity(row: View, sourceText: TextView?): MomentsInlineRowIdentity {
+        val currentImage = MediaImage.momentsImageViewsIn(row).firstOrNull()
+        return captureRowIdentity(row, sourceText, currentImage)
+    }
+
+    private fun textViewById(root: View, expectedId: String): TextView? {
+        var result: TextView? = null
+        fun visit(view: View, depth: Int) {
+            if (result != null || depth > 24) return
+            if (viewIdName(view) == expectedId) result = view as? TextView
+            if (result == null && view is ViewGroup)
+                for (index in 0 until view.childCount) visit(view.getChildAt(index), depth + 1)
+        }
+        visit(root, 0)
+        return result
+    }
+
+    private fun viewIdName(view: View): String = if (view.id == View.NO_ID) "" else
+        runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
+
+    private fun rowSnsId(row: View): String? = generateSequence(row as View?) { it.parent as? View }
+        .take(4).mapNotNull { candidate ->
+            val holder = candidate.takeIf { it.javaClass.name.endsWith("BaseViewHolder") }
+            val tagged = listOfNotNull(runCatching { candidate.tag }.getOrNull(),
+                runCatching { candidate.getTag(0x7f0a6c41) }.getOrNull(), holder)
+            tagged.firstNotNullOfOrNull { value ->
+                val info = MomentsSnsReflection.findSnsInfo(value) ?: return@firstNotNullOfOrNull null
+                MomentsSnsReflection.invokeNoArg(info, "getSnsId")?.toString()?.takeIf(String::isNotBlank)
+            }
+        }.firstOrNull()
+
+    private fun imageToken(view: View): String = "${System.identityHashCode(view)}:${view.width}x${view.height}"
+
+    private fun isWithin(root: View, candidate: View): Boolean {
+        var current: View? = candidate
+        while (current != null) {
+            if (current === root) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    internal fun timeTextView(row: View): TextView? {
         val candidates = mutableListOf<TextView>()
         fun visit(view: View, depth: Int) {
             if (depth > 24 || candidates.size > 1000 || !view.isShown) return

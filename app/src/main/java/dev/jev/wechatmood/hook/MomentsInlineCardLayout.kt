@@ -32,3 +32,22 @@ internal object MomentsInlineCardLayout {
             contentLeft, contentRight)
     }
 }
+
+internal data class MomentsInlineRowIdentity(
+    val author: String?,
+    val body: String?,
+    val time: String?,
+    val snsId: String? = null,
+    val firstImageToken: String? = null,
+) {
+    fun matches(current: MomentsInlineRowIdentity): Boolean {
+        if (!matchesField(author, current.author) || !matchesField(body, current.body) ||
+            !matchesField(time, current.time)) return false
+        if (snsId != null && snsId != current.snsId) return false
+        if (firstImageToken != null && firstImageToken != current.firstImageToken) return false
+        return listOf(author, body, time, snsId, firstImageToken).any { !it.isNullOrBlank() }
+    }
+
+    private fun matchesField(expected: String?, actual: String?): Boolean =
+        expected == null || expected == actual
+}

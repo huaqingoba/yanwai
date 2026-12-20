@@ -7,6 +7,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MomentsCommentExtractionTest {
+    @Test fun commentImageScanCoversNamedInteractionAreasWithoutIncludingPostMedia() {
+        val source = MomentsMenuTestSource.read("MomentsMenuTargetResolver.kt")
+
+        assertTrue(source.contains("className.contains(\"ImproveInteractionLayout\")"))
+        assertTrue(source.contains("id == \"n94\" || id == \"r33\""))
+        assertTrue(source.contains("commentImageViews(it, postImages)"))
+        assertTrue(source.contains("viewIdName(view) in setOf(\"n96\", \"jc5\")"))
+        assertTrue(source.contains("isDescendantOrSelf(media, view)"))
+        assertTrue(source.contains("MOMENTS_COMMENT_TREE snsId="))
+        assertTrue(source.contains("comment="))
+        assertTrue(source.contains("SnsTimelineVideoView"))
+        assertTrue(source.contains("commentTreeLogsToday >= 40"))
+        assertTrue(source.contains("candidates.size >= 50"))
+    }
+
     @Test fun detailCommentJoinsNicknameAndBodyWithoutRepeatingNickname() {
         assertEquals("高欣_240805：祝你周一来了上班✌",
             MomentsCommentExtraction.detailComment("高欣_240805", "祝你周一来了上班✌"))

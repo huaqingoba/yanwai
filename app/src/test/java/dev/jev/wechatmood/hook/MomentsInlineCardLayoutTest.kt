@@ -1,10 +1,29 @@
 package dev.jev.wechatmood.hook
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MomentsInlineCardLayoutTest {
+    @Test fun `row identity requires the captured author body and time to stay stable`() {
+        val identity = MomentsInlineRowIdentity("作者甲", "正文甲", "12月20日", "sns-a")
+
+        assertTrue(identity.matches(MomentsInlineRowIdentity("作者甲", "正文甲", "12月20日", "sns-a")))
+        assertFalse(identity.matches(MomentsInlineRowIdentity("作者乙", "正文甲", "12月20日", "sns-a")))
+        assertFalse(identity.matches(MomentsInlineRowIdentity("作者甲", "正文乙", "12月20日", "sns-a")))
+        assertFalse(identity.matches(MomentsInlineRowIdentity("作者甲", "正文甲", "12月21日", "sns-a")))
+    }
+
+    @Test fun `empty body rows still reject changed author or time`() {
+        val identity = MomentsInlineRowIdentity("作者甲", "", "12月20日")
+
+        assertTrue(identity.matches(MomentsInlineRowIdentity("作者甲", "", "12月20日")))
+        assertFalse(identity.matches(MomentsInlineRowIdentity("作者乙", "", "12月20日")))
+        assertFalse(identity.matches(MomentsInlineRowIdentity("作者甲", "", "12月21日")))
+        assertFalse(identity.matches(MomentsInlineRowIdentity("作者甲", "新正文", "12月20日")))
+    }
+
     @Test fun `item bottom card tracks the content column instead of a full width row`() {
         val aligned = MomentsInlineCardLayout.align(
             parentWidth = 1080,

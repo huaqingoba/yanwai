@@ -9,6 +9,17 @@ import org.junit.Test
 class MomentsMenuPresentationTest {
     private val source = MomentsMenuTestSource.readAll()
 
+    @Test fun commentRowsUseThemeIndependentCustomSelectionIndicators() {
+        val scopeDialog = File("src/main/java/dev/jev/wechatmood/hook/MomentsScopeDialog.kt").readText()
+
+        assertFalse(scopeDialog.contains("CheckBox(activity)"))
+        assertTrue(scopeDialog.contains("val indicator = TextView(activity)"))
+        assertTrue(scopeDialog.contains("indicator.text = if (checked) \"✓\" else \"\""))
+        assertTrue(scopeDialog.contains("row.setOnClickListener"))
+        assertTrue(scopeDialog.contains("minimumHeight = style.theme.dp(42)"))
+        assertTrue(scopeDialog.contains("style.theme.dp(40), style.theme.dp(40)"))
+    }
+
     @Test fun nativeActionsStayInPlaceBelowOneSharedAppGlassCard() {
         val show = source.substringAfter("fun show() {").substringBefore("private fun applyNativeMenuBackground")
         assertTrue(show.contains("MomentsGlassBar(activity, style, ::popupGeometryState)"))
@@ -84,11 +95,12 @@ class MomentsMenuPresentationTest {
         assertTrue(source.contains("val contentColumn = detailColumn ?: contentColumn(target.row, bodyView, timeView, target.images)"))
         assertTrue(source.contains("val placement = if (isDetailPage) null else timeView?.let { time ->"))
         assertTrue(source.contains("verticalPlacement(target.row, contentColumn, time)"))
-        assertTrue(source.contains("private fun timeTextView(row: View)"))
+        assertTrue(source.contains("internal fun timeTextView(row: View)"))
         assertTrue(source.contains("placement=${'$'}{if (fallback) \"itemBottom\" else \"belowTime\"}"))
         assertTrue(source.contains("MOMENTS_INLINE_REUSED"))
-        assertTrue(source.contains("existing.isCurrent()"))
-        assertTrue(source.contains("existing.remove(\"recycled\")"))
+        assertTrue(source.contains("it.postId == target.post.snsId && it.isCurrent()"))
+        assertTrue(source.contains("existingCards.filter { it !== reusable }"))
+        assertTrue(source.contains("it.remove"))
         assertTrue(source.contains("removeInlineAnalysisCard(target: MomentsMenu.BoundTarget)"))
         assertTrue(source.contains("parent.addView(state.root, index.coerceIn(0, parent.childCount), params)"))
         assertTrue(source.contains("state.alignToContent(parent, contentColumn)"))

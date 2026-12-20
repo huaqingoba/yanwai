@@ -8,7 +8,6 @@ import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -86,7 +85,8 @@ internal object MomentsScopeDialog {
         } else null
 
         lateinit var updateSelection: () -> Unit
-        val commentChecks = mutableListOf<Pair<Int, CheckBox>>()
+        data class CommentCheckViews(val entryIndex: Int, val row: LinearLayout, val indicator: TextView)
+        val commentChecks = mutableListOf<CommentCheckViews>()
         if (commentEntries.isNotEmpty()) {
             val header = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -119,6 +119,9 @@ internal object MomentsScopeDialog {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     minimumHeight = style.theme.dp(42)
+                    setPadding(style.theme.dp(3), 0, style.theme.dp(3), 0)
+                    isClickable = true
+                    isFocusable = true
                 }
                 if (entry.kind == MomentsCommentKind.IMAGE) {
                     val bitmap = entry.imageIndex?.let(thumbnails::getOrNull)
@@ -130,14 +133,34 @@ internal object MomentsScopeDialog {
                         marginEnd = style.theme.dp(5)
                     })
                 }
-                val checkbox = CheckBox(activity).apply {
+                val label = TextView(activity).apply {
                     text = entry.text.replace(Regex("\\s+"), " ").trim()
                     textSize = 12f
                     setTextColor(style.theme.ink)
                     minHeight = style.theme.dp(40)
                 }
-                commentChecks += index to checkbox
-                row.addView(checkbox, LinearLayout.LayoutParams(0, -2, 1f))
+                val indicator = TextView(activity).apply {
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                row.addView(indicator, LinearLayout.LayoutParams(style.theme.dp(20), style.theme.dp(20)).apply {
+                    marginEnd = style.theme.dp(8)
+                })
+                commentChecks += CommentCheckViews(index, row, indicator)
+                row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+                row.setOnClickListener {
+                    val nextComments = draft.selectedCommentIndices(commentEntries.size).toMutableSet()
+                    val checked = index !in nextComments
+                    if (checked) nextComments += index else nextComments -= index
+                    val nextImages = draft.selectedIndices(safeImageCount).toMutableSet()
+                    entry.imageIndex?.let { imageIndex ->
+                        if (checked) nextImages += imageIndex else nextImages -= imageIndex
+                    }
+                    draft = draft.copy(commentIndices = nextComments, imageIndices = nextImages)
+                    updateSelection()
+                }
                 content.addView(row, LinearLayout.LayoutParams(-1, -2))
             }
         }
@@ -174,23 +197,20 @@ internal object MomentsScopeDialog {
                 image.contentDescription = "图片 ${index + 1}${if (checked) "，已选择" else "，未选择"}"
                 tileViews[index].contentDescription = image.contentDescription
             }
-            commentChecks.forEach { (entryIndex, checkbox) ->
-                checkbox.setOnCheckedChangeListener(null)
+            commentChecks.forEach { (entryIndex, row, indicator) ->
                 val entry = commentEntries[entryIndex]
                 val commentSelection = draft.selectedCommentIndices(commentEntries.size)
-                checkbox.isChecked = entryIndex in commentSelection &&
+                val checked = entryIndex in commentSelection &&
                     (entry.kind != MomentsCommentKind.IMAGE || entry.imageIndex?.let { it in picked } == true)
-                checkbox.setOnCheckedChangeListener { _, checked ->
-                    val nextComments = draft.selectedCommentIndices(commentEntries.size).toMutableSet()
-                    if (checked) nextComments += entryIndex else nextComments -= entryIndex
-                    val entry = commentEntries[entryIndex]
-                    val nextImages = selected()
-                    entry.imageIndex?.let { imageIndex ->
-                        if (checked) nextImages += imageIndex else nextImages -= imageIndex
-                    }
-                    draft = draft.copy(commentIndices = nextComments, imageIndices = nextImages)
-                    updateSelection()
-                }
+                indicator.text = if (checked) "✓" else ""
+                indicator.setTextColor(if (checked) style.theme.onAccent else style.theme.muted)
+                indicator.background = style.theme.shape(
+                    if (checked) style.theme.accent else style.theme.card,
+                    4,
+                    if (checked) style.theme.accent else style.theme.border,
+                )
+                row.isSelected = checked
+                row.contentDescription = "${if (checked) "已选择" else "未选择"}：${entry.text}"
             }
             textToggle.setOnCheckedChangeListener(null)
             textToggle.isChecked = draft.text
