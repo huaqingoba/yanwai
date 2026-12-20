@@ -15,6 +15,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URL
+import java.security.MessageDigest
 import java.util.Locale
 
 internal object MomentsExporter {
@@ -67,8 +68,7 @@ internal object MomentsExporter {
                 }
                 var downloaded: MediaFile? = null
                 try {
-                    val media = findCachedMedia(context, resource.url, resource.kind)
-                        ?: downloadMedia(context, resource.url, resource.kind, cancelled)
+                    val media = acquireMedia(context, resource, cancelled)
                     downloaded = media
                     val fileName = "${resource.fileStem}.${media.extension}"
                     val outputPath = writeFile(context, destination, fileName, { output ->
@@ -125,22 +125,29 @@ internal object MomentsExporter {
     }
 
     private fun resources(moment: SavedMoment): List<MomentsExportResource> {
-        val commentResources = moment.comments.flatMapIndexed { commentIndex, comment ->
-            MomentsExportNaming.extractUrls(comment).mapNotNull { url ->
-                if (MomentsExportNaming.mediaKind(url) != MediaKind.IMAGE) null else url
+        val commentUrls = moment.comments.flatMap(MomentsExportNaming::extractUrls)
+            .filter { MomentsExportNaming.mediaKind(it) == MediaKind.IMAGE }.toSet()
+        val primary = MomentsMediaUrlCandidates.groupVariants((moment.mediaUrls + MomentsExportNaming.extractUrls(moment.body))
+            .distinct().filterNot(commentUrls::contains))
+            .mapNotNull { variants ->
+                val url = variants.firstOrNull() ?: return@mapNotNull null
+                val kind = MomentsExportNaming.mediaKind(url) ?: return@mapNotNull null
+                variants to kind
             }
-        }
-        val commentUrls = commentResources.toSet()
-        val primary = (moment.mediaUrls + MomentsExportNaming.extractUrls(moment.body)).distinct()
-            .filterNot(commentUrls::contains)
-            .mapNotNull { url -> MomentsExportNaming.mediaKind(url)?.let { url to it } }
-            .mapIndexed { index, (url, kind) -> MomentsExportResource(url, kind, "%02d".format(Locale.ROOT, index + 1)) }
+            .mapIndexed { index, (variants, kind) ->
+                MomentsExportResource(variants.first(), kind, "%02d".format(Locale.ROOT, index + 1),
+                    urlVariants = variants.drop(1))
+            }
         var commentNumber = 0
         val comments = moment.comments.flatMapIndexed { commentIndex, comment ->
-            MomentsExportNaming.extractUrls(comment).mapNotNull { url ->
+            val urls = MomentsExportNaming.extractUrls(comment)
+                .filter { MomentsExportNaming.mediaKind(it) == MediaKind.IMAGE }
+            MomentsMediaUrlCandidates.groupVariants(urls).mapNotNull { variants ->
+                val url = variants.firstOrNull() ?: return@mapNotNull null
                 if (MomentsExportNaming.mediaKind(url) != MediaKind.IMAGE) null else {
                     commentNumber++
-                    MomentsExportResource(url, MediaKind.IMAGE, "comment_%02d".format(Locale.ROOT, commentNumber), commentIndex, commentNumber)
+                    MomentsExportResource(url, MediaKind.IMAGE, "comment_%02d".format(Locale.ROOT, commentNumber),
+                        commentIndex, commentNumber, variants.drop(1))
                 }
             }
         }
@@ -210,10 +217,15 @@ internal object MomentsExporter {
 
     private fun findExistingMedia(context: Context, destination: Destination, resource: MomentsExportResource): String? {
         val prefix = "${resource.fileStem}."
-        destination.direct?.listFiles().orEmpty().firstOrNull { file ->
-            file.isFile && file.name.startsWith(prefix) && file.length() in 1..MAX_MEDIA_BYTES &&
-                mediaKind(readHeader(file)) == resource.kind
-        }?.let { return it.name }
+        destination.direct?.listFiles().orEmpty().filter { file -> file.isFile && file.name.startsWith(prefix) }
+            .forEach { file ->
+                if (file.length() !in 1..MAX_MEDIA_BYTES) return@forEach
+                val failure = mediaFailure(readProbe(file), file.length(), resource.kind)
+                if (failure == null) return file.name
+                if (failure == MomentsMediaValidation.PLACEHOLDER_120 || failure == MomentsMediaValidation.SMALL_ICON) {
+                    file.delete()
+                }
+            }
         if (Build.VERSION.SDK_INT < 29) return null
         return runCatching {
             val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -228,8 +240,13 @@ internal object MomentsExporter {
                     val name = cursor.getString(nameColumn) ?: continue
                     if (!name.startsWith(prefix) || cursor.getLong(sizeColumn) !in 1..MAX_MEDIA_BYTES) continue
                     val uri = ContentUris.withAppendedId(collection, cursor.getLong(idColumn))
-                    val kind = context.contentResolver.openInputStream(uri)?.use { mediaKind(readHeader(it)) }
-                    if (kind == resource.kind) return@runCatching name
+                    val mediaSize = cursor.getLong(sizeColumn)
+                    val probe = context.contentResolver.openInputStream(uri)?.use(::readProbe) ?: continue
+                    val failure = mediaFailure(probe, mediaSize, resource.kind)
+                    if (failure == null) return@runCatching name
+                    if (failure == MomentsMediaValidation.PLACEHOLDER_120 || failure == MomentsMediaValidation.SMALL_ICON) {
+                        runCatching { context.contentResolver.delete(uri, null, null) }
+                    }
                 }
                 null
             }
@@ -249,6 +266,49 @@ internal object MomentsExporter {
             offset += count
         }
         return bytes.copyOf(offset)
+    }
+
+    private fun readProbe(file: File): ByteArray = file.inputStream().use(::readProbe)
+
+    private fun readProbe(input: java.io.InputStream): ByteArray {
+        val bytes = ByteArray(64 * 1024)
+        var offset = 0
+        while (offset < bytes.size) {
+            val count = input.read(bytes, offset, bytes.size - offset)
+            if (count < 0) break
+            offset += count
+        }
+        return bytes.copyOf(offset)
+    }
+
+    private fun mediaFailure(bytes: ByteArray, size: Long, expectedKind: MediaKind): String? {
+        val extension = MomentsMediaKindDetector.kindOf(bytes) ?: return "媒体格式无法识别"
+        val actualKind = if (extension == "mp4") MediaKind.VIDEO else MediaKind.IMAGE
+        if (actualKind != expectedKind) return "媒体类型与链接不符"
+        return MomentsMediaValidation.failureReason(bytes, size)
+    }
+
+    private fun acquireMedia(
+        context: Context,
+        resource: MomentsExportResource,
+        cancelled: () -> Boolean,
+    ): MediaFile {
+        var lastFailure: Exception? = null
+        var placeholderSeen = false
+        for (url in resource.allUrls()) {
+            for (candidate in MomentsMediaUrlCandidates.forUrl(url)) {
+                try {
+                    return findCachedMedia(context, candidate, resource.kind)
+                        ?: downloadMedia(context, candidate, resource.kind, cancelled)
+                } catch (error: Exception) {
+                    if (error.message == CANCELLED_MESSAGE || cancelled()) throw error
+                    if (error.message == MomentsMediaValidation.PLACEHOLDER_120) placeholderSeen = true
+                    lastFailure = error
+                }
+            }
+        }
+        if (placeholderSeen) throw IOException(MomentsMediaValidation.PLACEHOLDER_120)
+        throw IOException(lastFailure?.message?.takeIf(String::isNotBlank) ?: "媒体地址均不可用")
     }
 
     private fun writeFile(
@@ -353,10 +413,12 @@ internal object MomentsExporter {
                 if (++inspected > 30_000) return null
                 if (!file.isFile || file.length() !in 1..MAX_MEDIA_BYTES) continue
                 val name = file.name.lowercase(Locale.ROOT)
-                if (tokens.none { it in name }) continue
+                val cacheId = name.removePrefix("snsu_").removePrefix("snst_").substringBeforeLast('.', name)
+                if (cacheId !in tokens) continue
                 val extension = MomentsExportNaming.mediaExtension(readHeader(file)) ?: continue
                 val actualKind = if (extension == "mp4") MediaKind.VIDEO else MediaKind.IMAGE
                 if (actualKind != expectedKind) continue
+                if (mediaFailure(readProbe(file), file.length(), expectedKind) != null) continue
                 val copy = File.createTempFile("yanwai-sns-", ".$extension", context.cacheDir)
                 runCatching { file.inputStream().use { input -> copy.outputStream().use(input::copyTo) } }
                     .onSuccess { return MediaFile(copy, extension, actualKind) }
@@ -381,7 +443,11 @@ internal object MomentsExporter {
         val values = LinkedHashSet<String>()
         runCatching {
             val uri = URI(mediaUrl)
-            uri.path?.substringAfterLast('/')?.takeIf { it.length >= 8 }?.let(values::add)
+            uri.path?.let { path ->
+                values += path
+                values += path.split('/').filter { it.length >= 8 }
+            }
+            values += mediaUrl
             uri.rawQuery.orEmpty().split('&').mapNotNull { part ->
                 val raw = part.substringAfter('=', "")
                 val decoded = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
@@ -389,7 +455,15 @@ internal object MomentsExporter {
             }
                 .forEach(values::add)
         }
-        return values.map { it.lowercase(Locale.ROOT) }.toSet()
+        val tokens = LinkedHashSet<String>()
+        values.filter { it.length >= 8 }.forEach { value ->
+            tokens += value.lowercase(Locale.ROOT)
+            listOf("MD5", "SHA-1", "SHA-256").forEach { algorithm ->
+                tokens += MessageDigest.getInstance(algorithm).digest(value.toByteArray(Charsets.UTF_8))
+                    .joinToString("") { byte -> "%02x".format(Locale.ROOT, byte.toInt() and 0xff) }
+            }
+        }
+        return tokens
     }
 
     private fun downloadMedia(context: Context, mediaUrl: String, expectedKind: MediaKind, cancelled: () -> Boolean): MediaFile {
@@ -419,9 +493,11 @@ internal object MomentsExporter {
                 }
             }
             if (total == 0L) throw IOException("媒体内容为空")
-            val extension = MomentsExportNaming.mediaExtension(readHeader(temporary)) ?: throw IOException("媒体格式无法识别")
+            val probe = readProbe(temporary)
+            val extension = MomentsExportNaming.mediaExtension(probe) ?: throw IOException("媒体格式无法识别")
             val kind = if (extension == "mp4") MediaKind.VIDEO else MediaKind.IMAGE
             if (kind != expectedKind) throw IOException("媒体类型与链接不符")
+            MomentsMediaValidation.failureReason(probe, total)?.let { throw IOException(it) }
             return MediaFile(temporary, extension, kind)
         } catch (error: Throwable) {
             temporary.delete()

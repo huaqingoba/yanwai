@@ -64,4 +64,22 @@ class MomentsExportWorkflowTest {
         assertTrue(docs.text.contains("评论图 1 (comment_01.jpg)"))
         assertTrue(docs.text.contains(commentUrl))
     }
+
+    @Test fun placeholderFailureIsDocumentedAsUnexportedLinkNotMediaFile() {
+        val url = "http:" + "//shmmsns.qpic.cn/mmsns/token/0"
+        val post = SavedMoment("sns", MomentsAuthor("wxid_1", "吴霞"), 1L, "", false)
+        val resource = MomentsExportResource(url, MediaKind.IMAGE, "01")
+        val docs = MomentsExportDocumentsBuilder.build(
+            post,
+            "sns",
+            listOf(resource),
+            emptyList(),
+            listOf(MomentsExportFailure(resource, MomentsMediaValidation.PLACEHOLDER_120)),
+        )
+
+        assertTrue(docs.text.contains("- 图 1：下载失败（占位图，未导出） 链接: $url"))
+        assertTrue(docs.markdown.contains("- 图 1：下载失败（占位图，未导出） 链接: $url"))
+        assertFalse(docs.text.contains("01.png"))
+        assertFalse(docs.markdown.contains("![图 1](01.png)"))
+    }
 }
