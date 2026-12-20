@@ -935,13 +935,13 @@ internal class MomentsActionCard(
 
     private fun launchReply() {
         replyJob = scope.launch {
-            val captures = if (target.post.hasPhoto) target.images.take(9).mapIndexed { index, image ->
+            val captures = (target.images + target.commentImages).take(MAX_MOMENTS_TOTAL_IMAGES).mapIndexed { index, image ->
                 runCatching { MediaImage.capture(image) }.onSuccess { uri ->
                     MoodLog.i("MOMENTS_IMAGE_CAPTURED snsId=${target.post.snsId} index=$index bytes=${MediaImage.dataUriBytes(uri)}")
                 }.onFailure { error ->
                     MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=${target.post.snsId} index=$index reason=${error.javaClass.simpleName}")
                 }.getOrNull()
-            } else emptyList()
+            }
             // Preserve failed capture slots so the range picker keeps host image indices stable.
             val context = target.post.replyContext(historyLimit, imageDataUris = captures)
             val host = withContext(Dispatchers.Main.immediate) {

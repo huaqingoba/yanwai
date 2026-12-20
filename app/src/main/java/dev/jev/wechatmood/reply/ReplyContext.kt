@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.reply
 
 import dev.jev.wechatmood.hook.MessageMetadata
+import dev.jev.wechatmood.core.MomentsCommentEntry
 import java.security.MessageDigest
 import dev.jev.wechatmood.voice.VoiceSource
 import dev.jev.wechatmood.voice.VoiceState
@@ -53,6 +54,8 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
     val momentsMode: Boolean = false, val momentsSnsId: String? = null,
     val momentsImageCount: Int = targetImages.size, val momentsImageUnavailable: Boolean = false,
     val momentsVisibleComments: List<String> = emptyList(), val momentsTargetComment: String? = null,
+    val momentsCommentEntries: List<MomentsCommentEntry> = emptyList(),
+    val momentsPostImageCount: Int = momentsImageCount, val momentsAuthor: String = "", val momentsPostText: String = "",
     val focusWindow: ReplyFocusWindow? = null, val focusAnchor: ReplyHistoryAnchor? = null) {
     val fingerprint: String get() {
         val text = messages.joinToString("\u0000") { "${it.id}:${it.speaker.length}:${it.speaker}:${it.time}:${it.text.length}:${it.text}:${it.voice?.key.orEmpty()}:${it.voiceState}" }

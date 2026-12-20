@@ -35,6 +35,7 @@ import dev.jev.wechatmood.core.CardOpacityEdit
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.ApiCredentials
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.core.LogLevelPolicy
 import dev.jev.wechatmood.core.Diagnostics
 import dev.jev.wechatmood.core.ReplyEnvironment
 import dev.jev.wechatmood.core.SettingsProvider
@@ -239,6 +240,20 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "重新启动微信后生效", Toast.LENGTH_SHORT).show()
             }
         }
+        val storedLogLevel = LogLevelPolicy.Level.parse(getSharedPreferences(
+            MoodLog.LEVEL_PREFERENCES, MODE_PRIVATE).getString(MoodLog.LEVEL_KEY, null))
+        binding.logLevelGroup.check(when (storedLogLevel) {
+            LogLevelPolicy.Level.DEBUG -> R.id.logLevelDebug
+            LogLevelPolicy.Level.INFO -> R.id.logLevelInfo
+            LogLevelPolicy.Level.OFF -> R.id.logLevelOff
+        })
+        binding.logLevelGroup.addOnButtonCheckedListener { _, checkedId, checked ->
+            if (checked) MoodLog.setLevel(this, when (checkedId) {
+                R.id.logLevelDebug -> LogLevelPolicy.Level.DEBUG
+                R.id.logLevelOff -> LogLevelPolicy.Level.OFF
+                else -> LogLevelPolicy.Level.INFO
+            })
+        }
         binding.buttonDebug.setOnClickListener {
             val open = binding.debugPanel.visibility != View.VISIBLE
             binding.debugPanel.visibility = if (open) View.VISIBLE else View.GONE
@@ -415,6 +430,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        MoodLog.syncLevel(this)
         refresh()
         if (currentPage == R.id.tabReply) roleManagerUi?.onShown()
         if (currentPage == R.id.tabArchive) { archiveContactsUi?.onShown(); voiceProfileUi?.onShown() }

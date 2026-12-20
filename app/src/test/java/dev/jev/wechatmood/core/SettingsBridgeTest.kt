@@ -16,7 +16,7 @@ class SettingsBridgeTest {
                 "https://analysis.test/v1", key, "analysis-model")))
             .let { SettingsCandidate(it, it) }
 
-    @Test fun `scan requests are deferred coalesced and rate limited`() {
+    @Test fun `requests are deferred coalesced and rate limited`() {
         val tasks = ArrayDeque<() -> Unit>()
         val session = SettingsSession()
         var reads = 0
@@ -34,7 +34,156 @@ class SettingsBridgeTest {
         time = 1000
         bridge.requestReload()
         tasks.removeFirst().invoke()
+        assertEquals(1, reads)
+        time = 30_000
+        bridge.requestReload()
+        tasks.removeFirst().invoke()
         assertEquals(2, reads)
+    }
+
+    @Test fun `non-forced reload requests stay throttled for thirty seconds`() {
+        val tasks = ArrayDeque<() -> Unit>()
+        var reads = 0
+        var time = 0L
+        val bridge = SettingsBridge(SettingsSession(), tasks::addLast, { time }, { reads++; snapshot() }, {})
+
+        bridge.requestReload()
+        tasks.removeFirst().invoke()
+        assertEquals(1, reads)
+
+        time = 29_999L
+        bridge.requestReload()
+        tasks.removeFirst().invoke()
+        assertEquals(1, reads)
+
+        time = 30_000L
+        bridge.requestReload()
+        tasks.removeFirst().invoke()
+        assertEquals(2, reads)
+    }
+
+    @Test fun `reload policy exposes skip reason and remaining delay`() {
+        assertEquals(
+            SettingsReloadSkip(SettingsReloadSkipReason.THROTTLE, 1L),
+            SettingsReloadPolicy.skip(29_999L, 0L, 0),
+        )
+        assertEquals(
+            SettingsReloadSkip(SettingsReloadSkipReason.BACKOFF, 1L),
+            SettingsReloadPolicy.skip(4_999L, 0L, 1),
+        )
+        assertNull(SettingsReloadPolicy.skip(30_000L, 0L, 0))
+        assertNull(SettingsReloadPolicy.skip(5_000L, 0L, 1))
+    }
+
+    @Test fun `failed reloads back off from five seconds to a sixty second cap`() {
+        val tasks = ArrayDeque<() -> Unit>()
+        var reads = 0
+        var time = 0L
+        val bridge = SettingsBridge(SettingsSession(), tasks::addLast, { time }, {
+            reads++
+            if (reads <= 4) null else snapshot()
+        }, {})
+
+        fun requestAndDrain(expectedReads: Int) {
+            bridge.requestReload()
+            tasks.removeFirst().invoke()
+            assertEquals(expectedReads, reads)
+        }
+
+        requestAndDrain(1)
+        time = 4_999L
+        requestAndDrain(1)
+        time = 5_000L
+        requestAndDrain(2)
+        time = 14_999L
+        requestAndDrain(2)
+        time = 15_000L
+        requestAndDrain(3)
+        time = 44_999L
+        requestAndDrain(3)
+        time = 45_000L
+        requestAndDrain(4)
+        time = 104_999L
+        requestAndDrain(4)
+        time = 105_000L
+        requestAndDrain(5)
+    }
+
+    @Test fun `failure backoff starts after the provider read completes`() {
+        val tasks = ArrayDeque<() -> Unit>()
+        var reads = 0
+        var time = 0L
+        val bridge = SettingsBridge(SettingsSession(), tasks::addLast, { time }, {
+            reads++
+            if (reads == 1) {
+                time = 4_000L
+                null
+            } else snapshot()
+        }, {})
+
+        bridge.requestReload()
+        tasks.removeFirst().invoke()
+        assertEquals(1, reads)
+
+        time = 8_999L
+        bridge.requestReload()
+        tasks.removeFirst().invoke()
+        assertEquals(1, reads)
+
+        time = 9_000L
+        bridge.requestReload()
+        tasks.removeFirst().invoke()
+        assertEquals(2, reads)
+    }
+
+    @Test fun `forced reload bypasses throttle and failure backoff`() {
+        val tasks = ArrayDeque<() -> Unit>()
+        var reads = 0
+        var time = 0L
+        val bridge = SettingsBridge<RuntimeSettings>(SettingsSession(), tasks::addLast, { time }, { reads++; null }, {})
+
+        bridge.requestReload()
+        tasks.removeFirst().invoke()
+        assertEquals(1, reads)
+
+        time = 1L
+        bridge.reload(force = true)
+        assertEquals(2, reads)
+
+        time = 2L
+        bridge.requestReload(force = true)
+        tasks.removeFirst().invoke()
+        assertEquals(3, reads)
+    }
+
+    @Test fun `successful reload resets failure backoff`() {
+        val tasks = ArrayDeque<() -> Unit>()
+        var reads = 0
+        var time = 0L
+        val bridge = SettingsBridge(SettingsSession(), tasks::addLast, { time }, {
+            reads++
+            if (reads == 1 || reads == 3) null else snapshot()
+        }, {})
+
+        fun requestAndDrain(expectedReads: Int) {
+            bridge.requestReload()
+            tasks.removeFirst().invoke()
+            assertEquals(expectedReads, reads)
+        }
+
+        requestAndDrain(1)
+        time = 1L
+        bridge.reload(force = true)
+        assertEquals(2, reads)
+
+        time = 2L
+        requestAndDrain(2)
+        time = 30_001L
+        requestAndDrain(3)
+        time = 35_000L
+        requestAndDrain(3)
+        time = 35_001L
+        requestAndDrain(4)
     }
 
     @Test fun `new installation broadcast invalidates credentials before blocked provider returns`() {

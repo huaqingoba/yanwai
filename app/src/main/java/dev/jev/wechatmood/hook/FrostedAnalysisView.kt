@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.*
@@ -14,6 +15,9 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.DecelerateInterpolator
 import android.widget.TextView
+import java.lang.ref.WeakReference
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.WeakHashMap
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.MoodLog
@@ -45,6 +49,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     private var attachedRoot: View? = null
     private val radius get() = 18f * resources.displayMetrics.density
     private var contentAlpha = 1f
+    private var snapshotReleased = false
     private var contentAnimator: ValueAnimator? = null
     private var heightAnimator: ValueAnimator? = null
     private var desired: AnalysisCardMotion.Content? = null
@@ -91,11 +96,15 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     fun render(content: AnalysisCardMotion.Content, change: AnalysisCardMotion.Change) {
         if (change == AnalysisCardMotion.Change.NONE) return
+        val wasLoading = rendered?.loading == true || desired?.loading == true
+        desired = content
         if (!momentsSurface) {
             snapshotState.render(change)
-            requestBackdropIfNeeded()
+            if (!content.loading) {
+                if (wasLoading) snapshotState.refresh()
+                requestBackdropIfNeeded()
+            }
         }
-        desired = content
         if (change == AnalysisCardMotion.Change.RINGS && rendered?.lines == content.lines &&
             rendered?.emotions?.map { it.label } == content.emotions.map { it.label }) {
             val spans = (text as? Spanned)?.getSpans(0, text.length, EmotionRingSpan::class.java)
@@ -308,7 +317,14 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         snapshotState.attach()
         val root = rootView
         attachedRoot = root
-        backdrop = backdrops.getOrPut(root) { Backdrop(root) }.also { it.users++ }
+        ensureTrimCallbacks(context)
+        backdrop = synchronized(backdrops) {
+            backdrops.getOrPut(root) { Backdrop(root) }.also { it.add(this) }
+        }
+        if (snapshotReleased) {
+            snapshotReleased = false
+            snapshotState.refresh()
+        }
         requestBackdropIfNeeded()
     }
 
@@ -320,15 +336,22 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         }
         snapshotState.detach()
         val root = attachedRoot
-        backdrop?.let {
-            it.cancel(this)
-            if (--it.users == 0) { it.close(); if (root != null) backdrops.remove(root) }
+        val currentBackdrop = backdrop
+        currentBackdrop?.let {
+            if (it.remove(this)) {
+                it.close()
+                if (root != null) synchronized(backdrops) {
+                    if (backdrops[root] === it) backdrops.remove(root)
+                }
+            }
         }
         backdrop = null; attachedRoot = null
         super.onDetachedFromWindow()
     }
 
     private fun requestBackdropIfNeeded() {
+        if (momentsSurface || (rendered == null && desired == null) ||
+            rendered?.loading == true || desired?.loading == true) return
         if (snapshotState.needsCapture) backdrop?.request(this)
     }
 
@@ -340,9 +363,18 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         paint.style = Paint.Style.FILL
         paint.alpha = 255 // Reset the translucent stroke alpha left by the previous frame.
         paint.shader = null
+        val loading = rendered?.loading == true || desired?.loading == true
         val image = snapshot?.image?.takeUnless { it.isRecycled }?.takeUnless { momentsSurface }
-        val crop = image?.let { drawing.crop(it.width, it.height, bounds.width(), bounds.height()) }
-        if (AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = crop != null, opacity = surface.opacity)) {
+        val crop = if (loading) null else image?.let {
+            drawing.crop(it.width, it.height, bounds.width(), bounds.height())
+        }
+        if (loading) {
+            paint.shader = drawing.gradient(bounds.height(), false, surface.opacity, dark, momentsSurface)
+            canvas.drawRect(bounds, paint)
+            paint.shader = null
+            paint.color = if (dark) 0x6634403B else 0x66EEF3F0
+            canvas.drawRoundRect(bounds, radius, radius, paint)
+        } else if (AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = crop != null, opacity = surface.opacity)) {
             val transform = requireNotNull(crop)
             if (matrixCrop !== transform) {
                 snapshotMatrix.setScale(transform.scale, transform.scale)
@@ -351,11 +383,16 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             }
             paint.color = Color.WHITE
             canvas.drawBitmap(requireNotNull(image), snapshotMatrix, paint)
+            // One full-card gradient: missing snapshots and 100% opacity use the opaque palette.
+            paint.shader = drawing.gradient(bounds.height(), true, surface.opacity, dark, momentsSurface)
+            canvas.drawRect(bounds, paint)
+            paint.shader = null
+        } else {
+            // One full-card gradient: missing snapshots and 100% opacity use the opaque palette.
+            paint.shader = drawing.gradient(bounds.height(), crop != null, surface.opacity, dark, momentsSurface)
+            canvas.drawRect(bounds, paint)
+            paint.shader = null
         }
-        // One full-card gradient: missing snapshots and 100% opacity use the opaque palette.
-        paint.shader = drawing.gradient(bounds.height(), crop != null, surface.opacity, dark, momentsSurface)
-        canvas.drawRect(bounds, paint)
-        paint.shader = null
         paint.color = if (momentsSurface) AnalysisCardBackdrop.momentsStrokeColor(dark)
             else if (dark) 0x32E3E8F0 else 0x322B2D34
         paint.style = Paint.Style.STROKE
@@ -367,92 +404,151 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         super.draw(canvas)
     }
 
-    private fun acceptSnapshot(value: Snapshot?) {
-        if (!snapshotState.consume()) return
+    private fun acceptSnapshot(value: Snapshot?): Bitmap? {
+        if (!snapshotState.consume()) return null
+        val previous = snapshot?.image
         snapshot = value
         invalidate()
+        return previous
     }
+
+    private fun releaseSnapshotForBackdrop(): Bitmap? {
+        val image = snapshot?.image
+        if (image != null) snapshotReleased = true
+        snapshot = null
+        matrixCrop = null
+        invalidate()
+        return image
+    }
+
+    private fun holdsSnapshot(image: Bitmap): Boolean = snapshot?.image === image
 
     private data class Snapshot(val image: Bitmap, val rootWidth: Int, val rootHeight: Int)
 
-    private class Backdrop(private val root: View) : ViewTreeObserver.OnPreDrawListener, Choreographer.FrameCallback {
-        var users = 0
-        private val pending = mutableSetOf<FrostedAnalysisView>()
-        private val frames = AnalysisCardFrameCache<Snapshot>()
+    private class Backdrop(root: View) : ViewTreeObserver.OnPreDrawListener, Choreographer.FrameCallback {
+        private val rootReference = WeakReference(root)
+        private val root get() = rootReference.get()
+        private val cards = Collections.newSetFromMap(WeakHashMap<FrostedAnalysisView, Boolean>())
+        private val pending = Collections.newSetFromMap(WeakHashMap<FrostedAnalysisView, Boolean>())
+        private var lastCapture: Long? = null
+        private var cachedFrame: Snapshot? = null
         private val schedule = AnalysisCardCaptureSchedule()
         private var observer: ViewTreeObserver? = null
         private val choreographer = Choreographer.getInstance()
         private var frameTimeNanos: Long? = null
 
+        fun add(card: FrostedAnalysisView) { cards += card }
+
+        fun remove(card: FrostedAnalysisView): Boolean {
+            pending.remove(card)
+            val image = card.releaseSnapshotForBackdrop()
+            cards.remove(card)
+            recycleIfUnreferenced(image)
+            return cards.isEmpty()
+        }
+
         fun request(card: FrostedAnalysisView) {
+            if (root == null) return
             pending.add(card)
             if (observer?.isAlive != true) {
                 choreographer.removeFrameCallback(this)
                 schedule.stop()
                 frameTimeNanos = null
-                observer = root.viewTreeObserver.also { it.addOnPreDrawListener(this) }
+                observer = root?.viewTreeObserver?.also { it.addOnPreDrawListener(this) }
             }
             wake()
         }
 
-        private fun ready() = root.width > 0 && root.height > 0 &&
-            pending.any { it.snapshotState.needsCapture && it.width > 0 && it.height > 0 }
+        private fun ready(): Boolean {
+            val currentRoot = root ?: return false
+            return currentRoot.width > 0 && currentRoot.height > 0 &&
+                pending.any { it.snapshotState.needsCapture && it.width > 0 && it.height > 0 }
+        }
 
         private fun wake() {
             if (schedule.request(ready())) {
                 choreographer.postFrameCallback(this)
-                root.invalidate()
+                root?.invalidate()
             }
         }
 
         override fun doFrame(frameTimeNanos: Long) {
             this.frameTimeNanos = frameTimeNanos
             schedule.frame()
-            if (ready()) root.invalidate() else this.frameTimeNanos = null
-        }
-
-        fun cancel(card: FrostedAnalysisView) {
-            pending.remove(card)
-            if (pending.isEmpty()) stopListening()
+            if (ready()) root?.invalidate() else this.frameTimeNanos = null
         }
 
         override fun onPreDraw(): Boolean {
-            if (capturing || root.width == 0 || root.height == 0) return true
+            val currentRoot = root ?: return true
+            if (capturing || currentRoot.width == 0 || currentRoot.height == 0) return true
             val ready = pending.filter { it.snapshotState.needsCapture && it.width > 0 && it.height > 0 }
             if (ready.isEmpty()) return true
             val frame = frameTimeNanos ?: run { wake(); return true }
-            val value = frames.capture(frame) { capture() }
-            ready.forEach { it.acceptSnapshot(value); pending.remove(it) }
+            val value = captureFrame(frame)
+            val released = Collections.newSetFromMap(IdentityHashMap<Bitmap, Boolean>())
+            ready.forEach { it.acceptSnapshot(value)?.let(released::add); pending.remove(it) }
+            released.forEach(::recycleIfUnreferenced)
             if (pending.isEmpty()) stopListening() // No capture listener remains while chatting/scrolling.
             else frameTimeNanos = null // A later layout must capture its own frame, not reuse a sleeping request's image.
             return true
         }
 
         private fun capture(): Snapshot? {
+            val currentRoot = root ?: return null
             var image: Bitmap? = null
             return try {
                 val scale = minOf(1f / AnalysisCardBackdrop.DOWNSAMPLE,
-                    AnalysisCardBackdrop.MAX_WIDTH.toFloat() / root.width,
-                    AnalysisCardBackdrop.MAX_HEIGHT.toFloat() / root.height)
-                val w = (root.width * scale).toInt().coerceAtLeast(1)
-                val h = (root.height * scale).toInt().coerceAtLeast(1)
+                    AnalysisCardBackdrop.MAX_WIDTH.toFloat() / currentRoot.width,
+                    AnalysisCardBackdrop.MAX_HEIGHT.toFloat() / currentRoot.height)
+                val w = (currentRoot.width * scale).toInt().coerceAtLeast(1)
+                val h = (currentRoot.height * scale).toInt().coerceAtLeast(1)
                 val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 image = bitmap
                 bitmap.eraseColor(AnalysisCardBackdrop.opaqueTop)
                 val canvas = Canvas(bitmap)
-                canvas.scale(w.toFloat() / root.width, h.toFloat() / root.height)
+                canvas.scale(w.toFloat() / currentRoot.width, h.toFloat() / currentRoot.height)
                 capturing = true
-                root.draw(canvas)
+                currentRoot.draw(canvas)
                 val pixels = IntArray(w * h)
                 bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
                 AnalysisCardBackdrop.soften(pixels, w, h)
                 bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
-                Snapshot(bitmap, root.width, root.height)
+                Snapshot(bitmap, currentRoot.width, currentRoot.height)
             } catch (error: Exception) {
                 image?.recycle()
                 MoodLog.e("CARD_SNAPSHOT_FAILED 使用配色回退", error)
                 null // Settle once onto the 92% palette gradient; no content-area message.
             } finally { capturing = false }
+        }
+
+        private fun captureFrame(frame: Long): Snapshot? {
+            if (lastCapture != frame) {
+                val previous = cachedFrame
+                cachedFrame = capture()
+                lastCapture = frame
+                recycleIfUnreferenced(previous?.image)
+            }
+            return cachedFrame
+        }
+
+        private fun recycleIfUnreferenced(image: Bitmap?) {
+            if (image == null || image.isRecycled || cachedFrame?.image === image || cards.any { it.holdsSnapshot(image) }) return
+            image.recycle()
+        }
+
+        fun trimMemory() {
+            stopListening()
+            pending.clear()
+            val images = Collections.newSetFromMap(IdentityHashMap<Bitmap, Boolean>())
+            cachedFrame?.image?.let(images::add)
+            cachedFrame = null
+            lastCapture = null
+            cards.forEach { card ->
+                card.releaseSnapshotForBackdrop()?.let(images::add)
+                card.snapshotState.refresh()
+                card.invalidate()
+            }
+            images.forEach(::recycleIfUnreferenced)
         }
 
         private fun stopListening() {
@@ -466,12 +562,39 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         fun close() {
             stopListening()
             pending.clear()
-            // Published images are immutable and may still be held by detached cards; GC owns them.
+            val image = cachedFrame?.image
+            cachedFrame = null
+            lastCapture = null
+            recycleIfUnreferenced(image)
         }
     }
 
     companion object {
         private var capturing = false
         private val backdrops = WeakHashMap<View, Backdrop>()
+        private var trimApplication: WeakReference<Context>? = null
+        private val trimCallbacks = object : ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+            override fun onLowMemory() = trimBackdrops()
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) trimBackdrops()
+            }
+        }
+
+        private fun ensureTrimCallbacks(context: Context) {
+            val application = runCatching {
+                context.javaClass.getMethod("getApplicationContext").invoke(context) as? Context
+            }.getOrNull() ?: return
+            synchronized(backdrops) {
+                if (trimApplication?.get() === application) return
+                trimApplication = WeakReference(application)
+                application.registerComponentCallbacks(trimCallbacks)
+            }
+        }
+
+        private fun trimBackdrops() {
+            val values = synchronized(backdrops) { backdrops.values.toList() }
+            values.forEach { it.trimMemory() }
+        }
     }
 }

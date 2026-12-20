@@ -44,6 +44,7 @@ internal class MomentsInlineAnalysisCard(
     private val sourceText: TextView?,
 ) {
     val postId: String get() = target.post.snsId
+    private val allImages: List<View> get() = target.images + target.commentImages
     private val theme = ReplyTheme(activity)
     private val hostActivity = activity
     private val preferences = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
@@ -72,12 +73,12 @@ internal class MomentsInlineAnalysisCard(
                 reanalyze = { requestAnalysis?.invoke() },
                 close = { remove("closeMenu") },
                 copyResult = lastMood?.takeUnless { it.intentFailed }?.let { mood ->
-                    val text = MomentsAnalysisPresentation.shareText(mood, scope.label(target.images.size), imageReadStatus)
+                    val text = MomentsAnalysisPresentation.shareText(mood, scope.label(allImages.size, target.post.commentEntries), imageReadStatus)
                     val action: () -> Unit = { this@MomentsInlineAnalysisCard.copyResult(text) }
                     action
                 },
                 shareResult = lastMood?.takeUnless { it.intentFailed }?.let { mood ->
-                    val text = MomentsAnalysisPresentation.shareText(mood, scope.label(target.images.size), imageReadStatus)
+                    val text = MomentsAnalysisPresentation.shareText(mood, scope.label(allImages.size, target.post.commentEntries), imageReadStatus)
                     val action: () -> Unit = { this@MomentsInlineAnalysisCard.shareResult(text) }
                     action
                 },
@@ -135,10 +136,10 @@ internal class MomentsInlineAnalysisCard(
             diagnosticMood?.let { mood ->
                 val summary = mood.distribution.joinToString(",") { "${it.label}:${it.percent}%" }
                 val state = if (content.loading) "loading" else if (expanded) "expanded" else "summary"
-                MoodLog.i("MOMENTS_INLINE_RENDER snsId=$postId state=$state emotionsCount=${content.emotions.size} " +
+                MoodLog.d("MOMENTS_INLINE_RENDER snsId=$postId state=$state emotionsCount=${content.emotions.size} " +
                     "distribution=$summary emotionSpanCount=$spanCount availableWidth=$width")
                 if (!content.loading && !mood.intentFailed)
-                    MoodLog.i("MOMENTS_INLINE_RESULT_READY snsId=$postId emotionsCount=${content.emotions.size} " +
+                    MoodLog.d("MOMENTS_INLINE_RESULT_READY snsId=$postId emotionsCount=${content.emotions.size} " +
                         "distribution=$summary emotionSpanCount=$spanCount availableWidth=$width")
             }
         }
@@ -178,8 +179,8 @@ internal class MomentsInlineAnalysisCard(
     }
     fun track(token: Long, job: Job) { if (token != generation || !isCurrent()) job.cancel() else analysisJob = job }
     fun update(token: Long, value: String): Boolean {
-        if (token != generation) { MoodLog.i("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=superseded"); return false }
-        if (!isCurrent()) { MoodLog.i("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=removedOrRecycled"); remove("recycled"); return false }
+        if (token != generation) { MoodLog.d("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=superseded"); return false }
+        if (!isCurrent()) { MoodLog.d("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=removedOrRecycled"); remove("recycled"); return false }
         analysisJob = null; failureVisible = true
         val current = lastMood ?: Mood("不明确", 0.0, 0, "", "")
         val failed = current.copy(detail = "分析失败：${value.substringAfter('：', value)}\n点击此卡重试", intentFailed = true)
@@ -195,8 +196,8 @@ internal class MomentsInlineAnalysisCard(
         scopePicker.text = scopeLabel()
         scopePicker.contentDescription = "分析范围：${scopeLabel()}，点击更改"
         if (!failureVisible) {
-            val text = MomentsAnalysisPresentation.shareText(mood, scope.label(target.images.size), imageReadStatus)
-            history.save(postId, text, scope.label(target.images.size), System.currentTimeMillis(), mood)
+            val text = MomentsAnalysisPresentation.shareText(mood, scope.label(allImages.size, target.post.commentEntries), imageReadStatus)
+            history.save(postId, text, scope.label(allImages.size, target.post.commentEntries), System.currentTimeMillis(), mood)
             maybeShowFirstCardTip()
         }
         return true
@@ -208,7 +209,7 @@ internal class MomentsInlineAnalysisCard(
         result.render(MomentsAnalysisPresentation.content(mood,
             ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings(), expanded, imageReadStatus), change)
         val emotionDescription = mood.distribution.joinToString("，") { "${it.label} ${it.percent}%" }
-        result.contentDescription = "朋友圈分析卡，情绪：$emotionDescription。范围：${scope.label(target.images.size)}。$imageReadStatus。" +
+        result.contentDescription = "朋友圈分析卡，情绪：$emotionDescription。范围：${scope.label(allImages.size, target.post.commentEntries)}。$imageReadStatus。" +
             if (expanded) "已展开全文，点按收起；长按打开操作菜单。" else "摘要，点按展开全文；长按打开操作菜单。"
         imageRetryButton.visibility = if (imageReadStatus.contains("读取失败")) View.VISIBLE else View.GONE
         updateExpandButton()
@@ -234,14 +235,14 @@ internal class MomentsInlineAnalysisCard(
     }
     fun setProfileBound(value: Boolean) { profileBound = value; scopePicker.text = scopeLabel() }
     private fun scopeLabel() = buildString {
-        append(scope.label(target.images.size))
-        if (target.images.isNotEmpty()) append(" · 已选${scope.selectedIndices(target.images.size).size}图")
+        append(scope.label(allImages.size, target.post.commentEntries))
+        if (allImages.isNotEmpty()) append(" · 已选${scope.selectedIndices(allImages.size).size}图")
         if (profileBound) append(" · 已结合联系人档案")
         if (supplement.isNotBlank()) append(" · 有补充")
     }
 
     private fun chooseScope(activity: Activity) {
-        val images = target.images.take(MAX_MOMENTS_IMAGES)
+        val images = allImages.take(MAX_MOMENTS_TOTAL_IMAGES)
         val thumbnails = images.map { MediaImage.thumbnail(it, theme.dp(108)) }
         MomentsScopeDialog.show(
             activity = activity,
@@ -249,7 +250,10 @@ internal class MomentsInlineAnalysisCard(
             positive = "开始分析",
             thumbnails = thumbnails,
             imageCount = images.size,
+            postImageCount = target.images.size,
             initialScope = scope,
+            comments = target.post.comments,
+            commentEntries = target.post.commentEntries,
             showComments = false,
             showSupplement = true,
             initialSupplement = supplement,
@@ -269,7 +273,7 @@ internal class MomentsInlineAnalysisCard(
         sourceText?.removeTextChangedListener(sourceWatcher); root.tag = null
         removeInlineAlignmentListeners()
         (root.parent as? ViewGroup)?.removeView(root)
-        MoodLog.i("MOMENTS_INLINE_REMOVED snsId=$postId reason=$reason")
+        MoodLog.d("MOMENTS_INLINE_REMOVED snsId=$postId reason=$reason")
     }
 
     private fun copyResult(text: String) {
@@ -454,7 +458,7 @@ internal class MomentsInlineAnalysisCard(
         val diagnostic = inlineLayoutDiagnostic()
         if (diagnostic != lastAlignmentLog) {
             lastAlignmentLog = diagnostic
-            MoodLog.i("MOMENTS_INLINE_ALIGNED snsId=$postId $diagnostic")
+            MoodLog.d("MOMENTS_INLINE_ALIGNED snsId=$postId $diagnostic")
         }
     }
 
@@ -481,17 +485,17 @@ internal class MomentsInlineAnalysisCard(
                     ModulePrefs.analysisSettings()
                 } ?: error("言外设置尚未连接")
                 val mediaEnabled = settings.analysisMediaEnabled && ModulePrefs.analysisMediaEnabled
-                val selected = scope.selectedIndices(target.images.size)
-                val captures = MutableList<String?>(target.images.size) { null }
+                val selected = scope.selectedIndices(allImages.size)
+                val captures = MutableList<String?>(allImages.size) { null }
                 imageReadStatus = when {
                     selected.isNotEmpty() -> "正在读取 0/${selected.size} 张图"
-                    target.images.isNotEmpty() -> "已读 0/0 张图 · 本次范围仅文字"
+                    allImages.isNotEmpty() -> "已读 0/0 张图 · 本次范围仅文字"
                     else -> ""
                 }
                 if (mediaEnabled) selected.forEach { index ->
-                    val image = target.images[index]
+                    val image = allImages[index]
                     captures[index] = runCatching { MediaImage.capture(image) }
-                        .onSuccess { uri -> MoodLog.i("MOMENTS_IMAGE_CAPTURED snsId=$postId index=$index bytes=${MediaImage.dataUriBytes(uri)}") }
+                        .onSuccess { uri -> MoodLog.d("MOMENTS_IMAGE_CAPTURED snsId=$postId index=$index bytes=${MediaImage.dataUriBytes(uri)}") }
                         .onFailure { error -> MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=$postId index=$index reason=${error.javaClass.simpleName}") }
                         .getOrNull()
                 }
@@ -527,13 +531,13 @@ internal class MomentsInlineAnalysisCard(
                     input = input.copy(background = profile.first, contactProfile = profile.second,
                         contactVoiceStyle = profile.third)
                     setProfileBound(profile.second.isNotBlank())
-                    MoodLog.i("MOMENTS_PROFILE_BOUND snsId=$postId author=${target.post.authorUsername} " +
+                    MoodLog.d("MOMENTS_PROFILE_BOUND snsId=$postId author=${target.post.authorUsername} " +
                         "talker=${target.post.talker} profileScopes=${settings.profileUsage.wire} styleScopes=${settings.styleUsage.wire} " +
                         "hasProfile=${profile.second.isNotBlank()} hasVoiceStyle=${profile.third.isNotBlank()}")
                 } else setProfileBound(false)
                 val resultMood = withContext(Dispatchers.IO) {
                     input = input.copy(ambient = ModulePrefs.replyAmbient())
-                    MoodLog.i("MOMENTS_ANALYSIS_SUPPLEMENT snsId=$postId length=${supplement.length}")
+                    MoodLog.d("MOMENTS_ANALYSIS_SUPPLEMENT snsId=$postId length=${supplement.length}")
                     val recorder = UsageScope.host(account, input.talker, "朋友圈分析").recorder()
                     val client = ReplyHttpClient(recordUsage = recorder)
                     AnalysisRouter.analyze(input, settings,

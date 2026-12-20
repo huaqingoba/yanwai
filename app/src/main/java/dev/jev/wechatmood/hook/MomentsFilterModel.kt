@@ -15,6 +15,22 @@ internal data class MomentsAuthor(
         } ?: id
 }
 
+internal data class MomentsTimelineCandidate(val hasAdapter: Boolean, val itemCount: Int)
+
+internal object MomentsTimelineSelection {
+    fun choose(candidates: List<MomentsTimelineCandidate>, hasLegacyList: Boolean): Int? =
+        candidates.indexOfFirst { it.hasAdapter && it.itemCount > 0 }.takeIf { it >= 0 }
+            ?: if (hasLegacyList) null
+            else candidates.indexOfFirst(MomentsTimelineCandidate::hasAdapter).takeIf { it >= 0 }
+                ?: candidates.indices.firstOrNull()
+
+    fun adapterChanged(wrappedSource: Any?, currentAdapter: Any?): Boolean =
+        currentAdapter != null && wrappedSource !== currentAdapter
+
+    fun attachmentLog(adapterName: String, count: Int, observerRegistered: Boolean): String =
+        "MOMENTS_FILTER_RECYCLER_ATTACHED adapter=$adapterName count=$count observer=${if (observerRegistered) 1 else 0}"
+}
+
 internal data class SavedMoment(
     val snsId: String,
     val author: MomentsAuthor,
@@ -23,6 +39,10 @@ internal data class SavedMoment(
     val intercepted: Boolean,
     val sourceType: Int? = null,
     val type: Int? = null,
+    val attrBuf: ByteArray? = null,
+    val postBuf: ByteArray? = null,
+    val mediaUrls: List<String> = emptyList(),
+    val comments: List<String> = emptyList(),
 ) {
     fun searchableText(): String = listOf(author.id, author.name, body, snsId).joinToString(" ")
 }
@@ -35,6 +55,25 @@ internal object MomentsFilterLogic {
 
     fun matchesAuthor(authorId: String?, selected: Set<String>): Boolean =
         selected.isEmpty() || (authorId != null && authorId in selected)
+
+    fun matchesLiveFilter(
+        authorId: String?,
+        intercepted: Boolean,
+        selected: Set<String>,
+        interceptedOnly: Boolean,
+    ): Boolean = (authorId == null || matchesAuthor(authorId, selected)) &&
+        (!interceptedOnly || intercepted)
+
+    fun shouldShowUnresolvedAuthorHint(count: Int, selected: Set<String>): Boolean =
+        count > 0 && selected.isEmpty()
+
+    fun isIntercepted(sourceType: Int?, values: Iterable<Any?>): Boolean =
+        sourceType == 0 || values.any(MomentsContentDecoder::isIntercepted)
+
+    fun filteredPositions(authorIds: List<String?>, selected: Set<String>): List<Int> = authorIds.indices.filter { position ->
+        val authorId = authorIds[position]
+        authorId == null || matchesAuthor(authorId, selected)
+    }
 
     fun matchesSearch(author: MomentsAuthor, query: String): Boolean {
         val needle = query.trim().lowercase()
@@ -58,8 +97,9 @@ internal object MomentsFilterLogic {
         moments: Collection<SavedMoment>,
         selected: Set<String>,
         query: String,
+        interceptedOnly: Boolean = false,
     ): List<SavedMoment> = moments
-        .filter { matchesAuthor(it.author.id, selected) && matchesSearch(it, query) }
+        .filter { matchesAuthor(it.author.id, selected) && matchesSearch(it, query) && (!interceptedOnly || it.intercepted || it.sourceType == 0) }
         .sortedByDescending { it.createdAt }
 
     fun selectedOrAll(authors: Collection<MomentsAuthor>, selectAll: Boolean): Set<String> =

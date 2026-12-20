@@ -161,6 +161,13 @@
                 <com.google.android.material.button.MaterialButton android:id="@+id/buttonDebug" style="@style/Yanwai.Button.Text" android:text="查看详细排查信息" />
                 <LinearLayout android:id="@+id/debugPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                     <TextView style="@style/Yanwai.Caption" android:text="桌面页包含本应用日志和微信最近上报的记录。若未收到微信日志，请在微信内长按「分析」或「言外」入口直接导出。" />
+                    <TextView style="@style/Yanwai.Section" android:layout_marginTop="12dp" android:text="诊断日志级别" />
+                    <com.google.android.material.button.MaterialButtonToggleGroup android:id="@+id/logLevelGroup" android:layout_width="match_parent" android:layout_height="wrap_content" app:singleSelection="true" app:selectionRequired="true" app:checkedButton="@id/logLevelInfo">
+                        <com.google.android.material.button.MaterialButton android:id="@+id/logLevelDebug" style="@style/Yanwai.ModelTab" android:text="详细" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/logLevelInfo" style="@style/Yanwai.ModelTab" android:text="标准" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/logLevelOff" style="@style/Yanwai.ModelTab" android:text="关闭" />
+                    </com.google.android.material.button.MaterialButtonToggleGroup>
+                    <TextView style="@style/Yanwai.Caption" android:text="详细记录逐次扫描和渲染；标准保留常规摘要；关闭仅保留告警、错误和关键生命周期记录。" />
                     <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchExplore" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:text="记录微信适配信息" />
                     <TextView style="@style/Yanwai.Caption" android:text="排查版本兼容问题时开启，重启微信后生效。" />
                     <com.google.android.material.button.MaterialButton android:id="@+id/buttonRefreshLog" style="@style/Yanwai.Button.Text" android:text="刷新状态与日志" />

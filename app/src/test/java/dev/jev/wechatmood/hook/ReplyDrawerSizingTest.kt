@@ -698,7 +698,7 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("homePager.measuredHeight="))
         assertTrue(view.contains("clipHeight="))
         assertTrue(view.contains("translationY="))
-        assertTrue(view.contains("MoodLog.i(message.toString())"))
+        assertTrue(view.contains("MoodLog.d(message.toString())"))
         assertTrue(view.contains("ReplyHomeViewportFrame.chromeHeight("))
         assertTrue(view.contains("body.measuredHeight, pageHost.measuredHeight, homePageDots.measuredHeight"))
         assertTrue(view.contains("onViewportFrame = ::updateHomeViewport"))

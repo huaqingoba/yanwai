@@ -2,6 +2,7 @@ package dev.jev.wechatmood.hook
 
 /** Pure formatting and selection rules shared by the host-view comment readers and tests. */
 internal object MomentsCommentExtraction {
+    private const val MAX_VISIBLE_COMMENTS = 30
     /** A null structured list means no known comment container was found; empty means it was found. */
     internal fun visibleCandidates(
         structuredCandidates: List<String>?,
@@ -13,7 +14,7 @@ internal object MomentsCommentExtraction {
         .map(String::trim)
         .filter { MomentsCommentFilter.isVisibleComment(it, author, body) }
         .distinct()
-        .take(6)
+        .take(MAX_VISIBLE_COMMENTS)
         .toList()
 
     /** Combines the detail-page author label and body without repeating a leading author label. */

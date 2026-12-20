@@ -466,7 +466,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         onMomentsOptionsChanged?.invoke()
     }
     fun setMomentsComment(comment: String?) {
-        val next = comment?.takeIf { it in momentsComments }
+        val next = comment?.lineSequence()?.map(String::trim)?.filter { it in momentsComments }
+            ?.distinct()?.joinToString("\n")?.takeIf(String::isNotBlank)
         if (selectedMomentsComment == next) return
         selectedMomentsComment = next
         updateMomentsOptions()
@@ -492,7 +493,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         if (!momentsOnly) return
         val selectedComment = selectedMomentsComment
         val availableCount = momentsImages.size
-        val totalCount = momentsImageCount.coerceAtMost(MAX_MOMENTS_IMAGES)
+        val totalCount = momentsImageCount.coerceAtMost(MAX_MOMENTS_TOTAL_IMAGES)
         val selectedCount = selectedMomentsScope.selectedIndices(availableCount).size
         val scopeLabel = when {
             totalCount > 0 && selectedMomentsScope.imageIndices == null ->
@@ -504,12 +505,17 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
                 selectedCount == totalCount -> "仅图片"
             else -> selectedMomentsScope.label(availableCount)
         }
-        val objectLabel = selectedComment?.replace(Regex("\\s+"), " ")?.take(18) ?: "整条朋友圈"
+        val comments = selectedComment?.lineSequence()?.filter(String::isNotBlank)?.toList().orEmpty()
+        val objectLabel = when (comments.size) {
+            0 -> "整条朋友圈"
+            1 -> comments.single().replace(Regex("\\s+"), " ").take(18)
+            else -> "已选${comments.size}条评论"
+        }
         val pickerText = "回复：$objectLabel · $scopeLabel · 已选${selectedCount}图"
         momentsTargetPicker.text = pickerLabel(pickerText)
-        momentsTargetPicker.contentDescription = selectedComment?.let {
-            "当前针对评论：$it；回复范围：$scopeLabel，已选${selectedCount}张图片，点击更改"
-        } ?: "当前回复对象为整条朋友圈；回复范围：$scopeLabel，已选${selectedCount}张图片，点击更改"
+        momentsTargetPicker.contentDescription = if (comments.isEmpty())
+            "当前回复对象为整条朋友圈；回复范围：$scopeLabel，已选${selectedCount}张图片，点击更改"
+        else "当前选择${comments.size}条评论；回复范围：$scopeLabel，已选${selectedCount}张图片，点击更改"
         momentsLengthPicker.text = pickerLabel("长度：${selectedMomentsLength.label}")
         momentsLengthPicker.contentDescription = "评论候选长度：${selectedMomentsLength.label}"
         toneChipButtons.forEach { (tone, button) ->
@@ -864,7 +870,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         message.append(" viewportHeight=").append(viewportHeight).append(" body.height=").append(body.height)
         message.append(" homePager.measuredHeight=").append(homePager.measuredHeight)
         message.append(" clipHeight=").append(homeViewportClipHeight ?: body.height).append(" translationY=").append(body.translationY)
-        MoodLog.i(message.toString())
+        MoodLog.d(message.toString())
     }
     private fun toolSection(title: String) = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL

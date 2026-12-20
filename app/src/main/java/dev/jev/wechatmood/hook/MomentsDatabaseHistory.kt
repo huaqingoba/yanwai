@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.hook
 
 import android.database.Cursor
+import android.os.SystemClock
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.core.MoodLog
@@ -12,10 +13,17 @@ object MomentsDatabaseHistory {
     private const val DATABASE_SUFFIX = "SnsMicroMsg.db"
     private const val TABLE = "SnsInfo"
     private const val MAX_ROWS = 500
+    private const val CACHE_TTL_MS = 60_000L
     private val known = WeakHashMap<Any, Boolean>()
     private val handles = ArrayList<WeakReference<Any>>()
     private val moduleQuery = ThreadLocal<Boolean>()
+    private val observedDatabase = ThreadLocal<ObservedDatabase>()
+    @Volatile private var cachedPage: Page? = null
+    @Volatile private var cachedLimit = 0
+    @Volatile private var cachedAt = 0L
     @Volatile private var hooksInstalled = false
+
+    private data class ObservedDatabase(val reference: WeakReference<Any>, val isSnsDatabase: Boolean)
 
     internal data class Page(
         val total: Int,
@@ -46,24 +54,55 @@ object MomentsDatabaseHistory {
         MoodLog.i("WEKIT_MOMENTS_HOOKS count=$hooks")
     }
 
-    @Synchronized private fun observe(database: Any) {
+    private fun observe(database: Any) {
         if (moduleQuery.get() == true) return
-        val isSnsDatabase = known.getOrPut(database) {
-            runCatching {
+        if (observedDatabase.get()?.reference?.get() === database) return
+        val isSnsDatabase = synchronized(this) {
+            val knownValue = known[database] ?: runCatching {
                 (database.javaClass.getMethod("getPath").invoke(database) as? String)
                     ?.replace('\\', '/')?.endsWith(DATABASE_SUFFIX) == true
-            }.getOrDefault(false)
+            }.getOrDefault(false).also { known[database] = it }
+            if (knownValue) {
+                val firstObservation = handles.none { it.get() === database }
+                handles.removeAll { it.get() == null || it.get() === database }
+                handles.add(0, WeakReference(database))
+                while (handles.size > 4) handles.removeAt(handles.lastIndex)
+                if (firstObservation) {
+                    invalidateLocked()
+                    MoodLog.i("WEKIT_MOMENTS_HANDLE_OBSERVED count=${handles.size}")
+                }
+            }
+            knownValue
         }
-        if (!isSnsDatabase) return
-        val firstObservation = handles.none { it.get() === database }
-        handles.removeAll { it.get() == null || it.get() === database }
-        handles.add(0, WeakReference(database))
-        while (handles.size > 4) handles.removeAt(handles.lastIndex)
-        if (firstObservation) MoodLog.i("WEKIT_MOMENTS_HANDLE_OBSERVED count=${handles.size}")
+        observedDatabase.set(ObservedDatabase(WeakReference(database), isSnsDatabase))
     }
 
-    internal fun load(limit: Int = MAX_ROWS): Page {
+    fun invalidate() {
+        synchronized(this) { invalidateLocked() }
+    }
+
+    internal fun load(limit: Int = MAX_ROWS, force: Boolean = false): Page {
         val boundedLimit = limit.coerceIn(1, MAX_ROWS)
+        val now = SystemClock.elapsedRealtime()
+        if (!force) synchronized(this) {
+            cachedPage?.takeIf { cachedLimit == boundedLimit && now - cachedAt < CACHE_TTL_MS }?.let { return it }
+        }
+        val page = loadFresh(boundedLimit)
+        synchronized(this) {
+            cachedPage = page
+            cachedLimit = boundedLimit
+            cachedAt = SystemClock.elapsedRealtime()
+        }
+        return page
+    }
+
+    private fun invalidateLocked() {
+        cachedPage = null
+        cachedLimit = 0
+        cachedAt = 0L
+    }
+
+    private fun loadFresh(boundedLimit: Int): Page {
         val databases = synchronized(this) { handles.mapNotNull { it.get() }.distinct() }
         if (databases.isEmpty()) {
             MoodLog.w("WEKIT_MOMENTS_NO_HANDLE SnsMicroMsg.db 尚未被微信打开")
@@ -104,6 +143,8 @@ object MomentsDatabaseHistory {
         val createTime: String?,
         val sourceType: String?,
         val type: String?,
+        val attrBuf: String?,
+        val postBuf: String?,
     )
 
     private fun readColumns(database: Any): Columns {
@@ -118,7 +159,7 @@ object MomentsDatabaseHistory {
         }
         fun find(name: String): String? = names.firstOrNull { it.equals(name, ignoreCase = true) }
         return Columns(names, find("snsId"), find("userName"), find("content"), find("createTime"),
-            find("sourceType"), find("type"))
+            find("sourceType"), find("type"), find("attrBuf"), find("postBuf"))
     }
 
     private data class Where(val sql: String, val args: Array<String>)
@@ -154,6 +195,8 @@ object MomentsDatabaseHistory {
             columns.createTime?.let { "${quote(it)} AS createTime" } ?: "NULL AS createTime",
             columns.sourceType?.let { "${quote(it)} AS sourceType" } ?: "NULL AS sourceType",
             columns.type?.let { "${quote(it)} AS type" } ?: "NULL AS type",
+            columns.attrBuf?.let { "${quote(it)} AS attrBuf" } ?: "NULL AS attrBuf",
+            columns.postBuf?.let { "${quote(it)} AS postBuf" } ?: "NULL AS postBuf",
         ).joinToString(", ")
         val order = columns.createTime?.let { " ORDER BY ${quote(it)} DESC" }.orEmpty()
         val sql = "SELECT $projection FROM $TABLE WHERE ${where.sql}$order LIMIT ?"
@@ -164,6 +207,8 @@ object MomentsDatabaseHistory {
                 val snsId = readString(cursor, "snsId").orEmpty()
                 val userName = readString(cursor, "userName").orEmpty()
                 val contentValue = readValue(cursor, "content")
+                val attrBuf = readValue(cursor, "attrBuf") as? ByteArray
+                val postBuf = readValue(cursor, "postBuf") as? ByteArray
                 val sourceType = readInt(cursor, "sourceType")
                 val type = readInt(cursor, "type")
                 val intercepted = MomentsContentDecoder.isIntercepted(contentValue) || sourceType == 0
@@ -184,6 +229,15 @@ object MomentsDatabaseHistory {
                     intercepted = intercepted,
                     sourceType = sourceType,
                     type = type,
+                    attrBuf = attrBuf,
+                    postBuf = postBuf,
+                    mediaUrls = listOf(contentValue, attrBuf, postBuf).flatMap { value ->
+                        when (value) {
+                            is ByteArray -> MomentsLinkExtractor.mediaUrls(value).map { it.url }
+                            is String -> MomentsExportNaming.extractUrls(value)
+                            else -> emptyList()
+                        }
+                    }.distinct(),
                 )
             }
             rows

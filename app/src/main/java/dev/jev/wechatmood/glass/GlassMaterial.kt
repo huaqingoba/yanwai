@@ -2,8 +2,8 @@ package dev.jev.wechatmood.glass
 
 /** Resource/Android-free material policy. No preference, content or interaction state lives here. */
 internal object GlassMaterial {
-    const val SCENE_EDGE = 256
-    const val CAPTURE_EDGE = 320
+    const val SCENE_EDGE = 192
+    const val CAPTURE_EDGE = 192
     const val SETTLE_MS = 140L
     const val SAMPLE_BLEED_DP = 24
     const val SURFACE_TINT_ALPHA = .68f

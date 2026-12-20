@@ -66,25 +66,79 @@ internal object MomentsMenuTargetResolver {
         val body = readString(timeline, "ContentDesc").orEmpty().trim()
         val author = name.ifBlank { visibleAuthor(anchor, authorId, body) }.ifBlank { authorId.ifBlank { "朋友圈作者" } }
         val row = rowFor(anchor)
-        val images = MediaImage.momentsImageViewsIn(row)
-        val image = images.firstOrNull()
         val type = (invokeNoArg(snsInfo, "getTypeFlag") as? Number)?.toInt()
-        // The host type flag is only a hint. Count/render only photo views found inside this post row.
-        val hasPhoto = images.isNotEmpty()
+        val hasVideo = containsVideo(row)
+        val images = if (hasVideo) emptyList() else MediaImage.momentsImageViewsIn(row)
+        val image = images.firstOrNull()
         val time = ((invokeNoArg(snsInfo, "getCreateTime") as? Number)?.toLong() ?: 0L) * 1000L
         val comments = visibleComments(row, author, body)
         MoodLog.i("MOMENTS_COMMENTS snsId=$snsId count=${comments.size} items=${comments.joinToString(" | ") { it.take(48) }}")
+        val commentContent = runCatching { commentContent(row, author, body, images.size) }
+            .getOrElse { CommentContent(comments, emptyList(), comments.mapIndexed { index, text ->
+                MomentsCommentEntry("comment-$index-text", MomentsCommentKind.TEXT, text, commentIndex = index)
+            }) }
+        val commentImageCount = commentContent.images.size
+        MoodLog.i("MOMENTS_COMMENT_IMAGES snsId=$snsId count=$commentImageCount items=" +
+            commentContent.images.joinToString(",") { view ->
+                "${view.javaClass.simpleName}[${viewIdName(view)},${view.width}x${view.height}]"
+            })
+        logImageScan(snsId, row, images, hasVideo)
+        val hasPhoto = images.isNotEmpty() && !hasVideo
+        if (!hasPhoto && !hasVideo) MoodLog.w("MOMENTS_IMAGE_DETECT_EMPTY snsId=$snsId row=${row.javaClass.name} " +
+            "childCount=${(row as? ViewGroup)?.childCount ?: 0} typeFlag=$type reason=no_post_media_view")
         MoodLog.i("MOMENTS_IMAGE_DETECT snsId=$snsId hasPhoto=$hasPhoto candidates=${images.size} " +
-            "classes=${images.joinToString(",") { view ->
-                val resource = if (view.id == View.NO_ID) "" else runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
-                "${view.javaClass.simpleName}[${view.width}x${view.height},id=$resource,desc=${view.contentDescription?.toString()?.take(32).orEmpty()},drawable=${MediaImage.drawableOf(view)?.javaClass?.simpleName}]"
-            }}")
-        if (type == 2 && images.isEmpty()) MoodLog.w("MOMENTS_IMAGE_DETECT_EMPTY snsId=$snsId typeFlag=2 reason=no_post_media_view")
+            "classes=${images.joinToString(",") { view -> "${view.javaClass.simpleName}[${view.width}x${view.height},id=${viewIdName(view)}]" }}" +
+            if (hasVideo) " reason=video" else "")
         val post = MomentsContext(snsId, author, body, comments, time, hasPhoto, authorId,
-            images.size)
+            images.size, commentImageCount, commentContent.entries)
         if (authorId.isBlank()) MoodLog.w("MOMENTS_PROFILE_BOUND snsId=$snsId author=empty talker=${post.talker} hasProfile=false hasVoiceStyle=false")
-        return MomentsMenu.BoundTarget(activity, anchor, row, image, images, post,
+        return MomentsMenu.BoundTarget(activity, anchor, row, image, images, commentContent.images, post,
             popupAnchor = MomentsMenuPopup.capturePopupAnchor(anchor, activity, popupKind))
+    }
+
+    private fun containsVideo(row: View): Boolean {
+        var found = false
+        visitCommentViews(row) { view ->
+            if (view.javaClass.name.contains("ImproveVideoFrameLayout") ||
+                view.javaClass.name.contains("SnsTimelineVideoView")) found = true
+        }
+        return found
+    }
+
+    private fun logImageScan(snsId: String, row: View, accepted: List<View>, hasVideo: Boolean) {
+        val density = row.resources.displayMetrics.density.coerceAtLeast(1f)
+        val candidates = mutableListOf<String>()
+        visitCommentViews(row) { view ->
+            runCatching {
+                val className = view.javaClass.name
+                val isCandidate = view is ImageView || className.contains("Image") || className.contains("Photo") ||
+                    className.contains("MaskImage") || className.contains("LivePhoto") ||
+                    className.contains("SnsTimelineVideoView") || className.contains("ImproveVideoFrameLayout")
+                if (isCandidate) {
+                    val id = viewIdName(view)
+                    val description = view.contentDescription?.toString().orEmpty()
+                    val reason = when {
+                        className.contains("ImproveVideoFrameLayout") || className.contains("SnsTimelineVideoView") -> "video_view"
+                        !view.isShown -> "not_shown"
+                        view.alpha <= 0f -> "transparent"
+                        accepted.any { it === view } -> "accepted"
+                        MomentsImageCandidatePolicy.acceptsLivePhotoWrapper(className, id, description,
+                            view.width / density, view.height / density) -> "wrapper_bounds"
+                        else -> MomentsImageCandidatePolicy.rejectionReason(className, id, description,
+                            view.width / density, view.height / density) ?: "overlap_deduplicated"
+                    }
+                    val visibility = when (view.visibility) {
+                        View.VISIBLE -> "VISIBLE"
+                        View.INVISIBLE -> "INVISIBLE"
+                        else -> "GONE"
+                    }
+                    candidates += "${view.javaClass.simpleName}[${view.width}x${view.height},id=$id,vis=$visibility," +
+                        "shown=${view.isShown},alpha=${view.alpha},desc=${description.take(24)},accepts=$reason]"
+                }
+            }
+        }
+        MoodLog.i("MOMENTS_IMAGE_SCAN snsId=$snsId row=${row.javaClass.name} " +
+            "childCount=${(row as? ViewGroup)?.childCount ?: 0} hasVideo=$hasVideo items=${candidates.joinToString(";")}")
     }
 
     private fun findSnsInfo(listener: Any, anchor: View): Any? {
@@ -134,7 +188,12 @@ internal object MomentsMenuTargetResolver {
         .firstOrNull { it != username && it != body && it.length in 1..60 && !it.contains(':') &&
             !it.matches(Regex(".*(分钟前|小时前|昨天|刚刚|\u5206\u949f).*")) }.orEmpty()
 
-    private data class StructuredComments(val foundContainer: Boolean, val comments: List<String>)
+    private data class CommentSource(val comments: List<String>, val images: List<View>, val label: String)
+    private data class StructuredComments(
+        val foundContainer: Boolean,
+        val comments: List<String>,
+        val sources: List<CommentSource> = emptyList(),
+    )
 
     private fun visibleComments(row: View, author: String, body: String): List<String> {
         // rowFor() stops immediately below a ListView/RecyclerView. On SnsCommentDetailUI this
@@ -170,31 +229,108 @@ internal object MomentsMenuTargetResolver {
 
     private fun detailPageComments(list: ListView): StructuredComments {
         var foundContainer = false
-        val comments = buildList {
-            for (index in 0 until list.childCount) {
-                val item = list.getChildAt(index)
-                if (viewIdName(item) != "c8b") continue
-                foundContainer = true
-                if (!item.isShown) continue
+        val comments = mutableListOf<String>()
+        val sources = mutableListOf<CommentSource>()
+        for (index in 0 until list.childCount) {
+            val item = list.getChildAt(index)
+            if (viewIdName(item) != "c8b") continue
+            foundContainer = true
+            if (!item.isShown) continue
+            runCatching {
                 val nickname = textById(item, "p_").orEmpty()
                 val commentBody = textById(item, "p2").orEmpty()
-                MomentsCommentExtraction.detailComment(nickname, commentBody)?.let(::add)
+                val comment = MomentsCommentExtraction.detailComment(nickname, commentBody)
+                val images = commentImageViews(item)
+                if (comment != null) {
+                    comments += comment
+                    if (images.isNotEmpty()) sources += CommentSource(listOf(comment), images, "详情评论")
+                } else if (images.isNotEmpty()) {
+                    sources += CommentSource(emptyList(), images, "详情评论")
+                }
             }
         }
-        return StructuredComments(foundContainer, comments)
+        return StructuredComments(foundContainer, comments, sources)
     }
 
     private fun improveTimelineComments(row: View): StructuredComments {
         var foundContainer = false
-        val comments = buildList {
-            visitCommentViews(row) { view ->
-                if (!view.javaClass.name.endsWith("ImproveCommentView")) return@visitCommentViews
-                foundContainer = true
-                if (!view.isShown) return@visitCommentViews
-                textById(view, "c6p")?.let { addAll(MomentsCommentExtraction.listCommentLines(it)) }
+        val comments = mutableListOf<String>()
+        val sources = mutableListOf<CommentSource>()
+        visitCommentViews(row) { view ->
+            if (!view.javaClass.name.endsWith("ImproveCommentView")) return@visitCommentViews
+            foundContainer = true
+            if (!view.isShown) return@visitCommentViews
+            runCatching {
+                val lines = MomentsCommentExtraction.listCommentLines(textById(view, "c6p").orEmpty())
+                val images = commentImageViews(view)
+                comments += lines
+                if (lines.isNotEmpty() || images.isNotEmpty()) sources += CommentSource(lines, images, "列表评论")
             }
         }
-        return StructuredComments(foundContainer, comments)
+        return StructuredComments(foundContainer, comments, sources)
+    }
+
+    private fun commentImageViews(root: View): List<View> = runCatching {
+        val density = root.resources.displayMetrics.density.coerceAtLeast(1f)
+        val found = mutableListOf<View>()
+        visitCommentViews(root) { view ->
+            runCatching {
+                val className = view.javaClass.name
+                val imageLike = view is ImageView || className.contains("ImageView") || className.contains("ImageButton") ||
+                    className.contains("PhotoView") || className.contains("MaskImage") || className.contains("QImage")
+                if (!imageLike) return@runCatching
+                val id = viewIdName(view)
+                val description = view.contentDescription?.toString().orEmpty()
+                if (MomentsCommentImagePolicy.accepts(className, id, description, view.width / density,
+                        view.height / density, view.isShown, view.alpha)) found += view
+            }
+        }
+        found.distinctBy { System.identityHashCode(it) }
+    }.getOrDefault(emptyList())
+
+    private data class CommentContent(
+        val comments: List<String>,
+        val images: List<View>,
+        val entries: List<MomentsCommentEntry>,
+    )
+
+    private fun commentContent(row: View, author: String, body: String, postImageCount: Int): CommentContent {
+        val detail = (row.parent as? ListView)?.takeIf { viewIdName(it) == "p7" }?.let(::detailPageComments)
+            ?: StructuredComments(false, emptyList())
+        val timeline = improveTimelineComments(row)
+        val comments = visibleComments(row, author, body)
+        val imageByComment = mutableMapOf<Int, MutableList<Pair<View, String>>>()
+        val imageOnly = mutableListOf<Pair<View, String>>()
+        (detail.sources + timeline.sources).forEach { source ->
+            val valid = source.comments.map(String::trim)
+                .filter { MomentsCommentFilter.isVisibleComment(it, author, body) }
+            val targetIndex = valid.lastOrNull()?.let(comments::indexOf)?.takeIf { it >= 0 }
+            if (targetIndex != null) source.images.forEach { image ->
+                imageByComment.getOrPut(targetIndex, ::mutableListOf) += image to source.label
+            } else source.images.forEach { image -> imageOnly += image to source.label }
+        }
+        val entries = mutableListOf<MomentsCommentEntry>()
+        val images = mutableListOf<View>()
+        comments.forEachIndexed { commentIndex, comment ->
+            entries += MomentsCommentEntry("comment-$commentIndex-text", MomentsCommentKind.TEXT,
+                comment, commentIndex = commentIndex)
+            imageByComment[commentIndex].orEmpty().forEach { (image, label) ->
+                val imageIndex = postImageCount + images.size
+                images += image
+                entries += MomentsCommentEntry("comment-$commentIndex-image-${images.size}", MomentsCommentKind.IMAGE,
+                    "评论图片 ${images.size}", label, commentIndex, imageIndex)
+            }
+        }
+        imageOnly.forEach { (image, label) ->
+            val imageIndex = postImageCount + images.size
+            images += image
+            entries += MomentsCommentEntry("comment-image-only-${images.size}", MomentsCommentKind.IMAGE,
+                "评论图片 ${images.size}", label, imageIndex = imageIndex)
+        }
+        return CommentContent(comments, images.take(MAX_MOMENTS_IMAGES), entries.filter { entry ->
+            entry.kind == MomentsCommentKind.TEXT || entry.imageIndex != null &&
+                entry.imageIndex < postImageCount + MAX_MOMENTS_IMAGES
+        })
     }
 
     private fun textById(root: View, entryName: String): String? {
@@ -235,7 +371,13 @@ internal object MomentsMenuTargetResolver {
         if (view.tag is MomentsInlineAnalysisCard || view is MomentsGlassBar ||
             view is FrostedAnalysisView || view.tag == MomentsDetailOverlay.DETAIL_OVERLAY_TAG) return true
         val id = viewIdName(view)
-        return view.javaClass.name.endsWith("SnsLikesTextView") || id == "hbr" || id == "n9v"
+        val className = view.javaClass.name.lowercase()
+        val label = "$className $id ${view.contentDescription?.toString().orEmpty()}".lowercase()
+        return view.javaClass.name.endsWith("SnsLikesTextView") || id == "hbr" || id == "n9v" ||
+            listOf("snsavatarimageview", "headimg", "head_img", "portrait", "avatar", "like_icon",
+                "comment_icon", "comment_button", "location_icon", "menu_icon", "more_icon", "reply_icon",
+                "arrow_small", "red_dot", "reddot", "头像", "头像", "点赞", "回复", "小箭头", "红点")
+                .any(label::contains)
     }
 
     private fun viewIdName(view: View): String = if (view.id == View.NO_ID) "" else

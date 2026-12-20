@@ -8,17 +8,18 @@ import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Space
 import android.widget.Switch
 import android.widget.TextView
 import android.text.InputFilter
 import android.text.InputType
+import dev.jev.wechatmood.core.MomentsCommentEntry
+import dev.jev.wechatmood.core.MomentsCommentKind
 import kotlin.math.roundToInt
 
 /** Shared range picker used by Moments analysis and reply drawers. */
@@ -29,8 +30,12 @@ internal object MomentsScopeDialog {
         positive: String,
         thumbnails: List<Bitmap?>,
         imageCount: Int,
+        postImageCount: Int = imageCount,
         initialScope: MomentsAnalysisScope,
         comments: List<String> = emptyList(),
+        commentEntries: List<MomentsCommentEntry> = comments.mapIndexed { index, text ->
+            MomentsCommentEntry("comment-$index-text", MomentsCommentKind.TEXT, text, commentIndex = index)
+        },
         selectedComment: String? = null,
         showComments: Boolean = false,
         showSupplement: Boolean = false,
@@ -39,7 +44,8 @@ internal object MomentsScopeDialog {
         onConfirmed: (MomentsAnalysisScope, String?, String) -> Unit,
     ): AlertDialog {
         val style = AppDialog(activity)
-        val safeImageCount = imageCount.coerceIn(0, MAX_MOMENTS_IMAGES)
+        val safeImageCount = imageCount.coerceIn(0, MAX_MOMENTS_TOTAL_IMAGES)
+        val safePostImageCount = postImageCount.coerceIn(0, safeImageCount)
         var draft = initialScope
         var draftComment = selectedComment?.takeIf { it in comments }
         val content = LinearLayout(activity).apply {
@@ -47,8 +53,8 @@ internal object MomentsScopeDialog {
             setPadding(0, 0, 0, style.theme.dp(4))
         }
         val description = style.theme.label(
-            if (showComments) "先选择评论对象，再选择正文和配图范围。"
-            else "选择正文和配图范围；可先点快捷范围，再逐张微调。",
+            if (showComments) "逐条选择评论和图片；正文与主帖配图可分别勾选。"
+            else "选择正文、评论和配图范围；可先点快捷范围，再逐项微调。",
             12f, style.theme.muted,
         )
         content.addView(description, LinearLayout.LayoutParams(-1, -2).apply {
@@ -79,48 +85,74 @@ internal object MomentsScopeDialog {
             }
         } else null
 
-        if (showComments) {
-            content.addView(style.theme.label("评论对象", 12f, style.theme.muted, bold = true),
-                LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.theme.dp(3) })
-            val group = RadioGroup(activity).apply { orientation = RadioGroup.VERTICAL }
-            fun addChoice(label: String, comment: String?) {
-                val button = RadioButton(activity).apply {
-                    text = label
-                    textSize = 13f
-                    setTextColor(style.theme.ink)
-                    tag = comment
-                    id = View.generateViewId()
-                    minHeight = style.theme.dp(38)
-                    setPadding(0, 0, 0, 0)
-                    setOnClickListener { draftComment = tag as? String }
+        lateinit var updateSelection: () -> Unit
+        val commentChecks = mutableListOf<Pair<Int, CheckBox>>()
+        if (commentEntries.isNotEmpty()) {
+            val header = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            header.addView(style.theme.label("评论条目", 12f, style.theme.muted, bold = true),
+                LinearLayout.LayoutParams(0, style.theme.dp(38), 1f))
+            fun smallAction(label: String, click: () -> Unit) = TextView(activity).apply {
+                text = label
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(style.theme.accent)
+                setOnClickListener { click() }
+            }
+            header.addView(smallAction("全选") {
+                val images = (draft.imageIndices ?: (0 until safeImageCount).toSet()).toMutableSet()
+                commentEntries.mapNotNullTo(images) { it.imageIndex }
+                draft = draft.copy(commentIndices = commentEntries.indices.toSet(), imageIndices = images)
+                updateSelection()
+            }, LinearLayout.LayoutParams(style.theme.dp(45), style.theme.dp(38)))
+            header.addView(smallAction("清空") {
+                val images = (draft.imageIndices ?: (0 until safeImageCount).toSet()).toMutableSet()
+                images.removeAll(commentEntries.mapNotNull { it.imageIndex }.toSet())
+                draft = draft.copy(commentIndices = emptySet(), imageIndices = images)
+                updateSelection()
+            }, LinearLayout.LayoutParams(style.theme.dp(45), style.theme.dp(38)))
+            content.addView(header, LinearLayout.LayoutParams(-1, -2))
+            commentEntries.forEachIndexed { index, entry ->
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = style.theme.dp(42)
                 }
-                group.addView(button, RadioGroup.LayoutParams(-1, style.theme.dp(38)))
-                if (comment == draftComment || comment == null && draftComment == null) group.check(button.id)
+                if (entry.kind == MomentsCommentKind.IMAGE) {
+                    val bitmap = entry.imageIndex?.let(thumbnails::getOrNull)
+                    val preview = ImageView(activity).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        if (bitmap != null) setImageBitmap(bitmap)
+                    }
+                    row.addView(preview, LinearLayout.LayoutParams(style.theme.dp(40), style.theme.dp(40)).apply {
+                        marginEnd = style.theme.dp(5)
+                    })
+                }
+                val checkbox = CheckBox(activity).apply {
+                    text = entry.text.replace(Regex("\\s+"), " ").trim()
+                    textSize = 12f
+                    setTextColor(style.theme.ink)
+                    minHeight = style.theme.dp(40)
+                }
+                commentChecks += index to checkbox
+                row.addView(checkbox, LinearLayout.LayoutParams(0, -2, 1f))
+                content.addView(row, LinearLayout.LayoutParams(-1, -2))
             }
-            addChoice("整条朋友圈（不指定评论）", null)
-            comments.take(6).distinct().forEach { comment ->
-                addChoice(comment.replace(Regex("\\s+"), " ").trim(), comment)
-            }
-            group.setOnCheckedChangeListener { _, checkedId ->
-                draftComment = group.findViewById<RadioButton>(checkedId)?.tag as? String
-            }
-            content.addView(group, LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = style.theme.dp(7)
-            })
         }
 
         val textToggle = Switch(activity).apply {
-            text = "包含正文和可见评论"
+            text = "正文"
             textSize = 13f
             setTextColor(style.theme.ink)
             isChecked = draft.text
         }
         content.addView(textToggle, LinearLayout.LayoutParams(-1, style.theme.dp(48)))
         val selected = { draft.selectedIndices(safeImageCount).toMutableSet() }
-        val tiles = mutableListOf<Triple<ImageView, TextView, Bitmap?>>()
+        val tiles = mutableListOf<Pair<ImageView, TextView>>()
         val tileViews = mutableListOf<FrameLayout>()
         val quickChips = mutableListOf<TextView>()
-        lateinit var updateSelection: () -> Unit
         fun chip(label: String, onClick: () -> Unit) = TextView(activity).apply {
             text = label
             textSize = 12f
@@ -136,11 +168,29 @@ internal object MomentsScopeDialog {
         }
         updateSelection = {
             val picked = draft.selectedIndices(safeImageCount)
-            tiles.forEachIndexed { index, (image, check, _) ->
+            tiles.forEachIndexed { index, (image, check) ->
                 val checked = index in picked
                 check.visibility = if (checked) View.VISIBLE else View.GONE
                 image.contentDescription = "图片 ${index + 1}${if (checked) "，已选择" else "，未选择"}"
                 tileViews[index].contentDescription = image.contentDescription
+            }
+            commentChecks.forEach { (entryIndex, checkbox) ->
+                checkbox.setOnCheckedChangeListener(null)
+                val entry = commentEntries[entryIndex]
+                val commentSelection = draft.selectedCommentIndices(commentEntries.size)
+                checkbox.isChecked = entryIndex in commentSelection &&
+                    (entry.kind != MomentsCommentKind.IMAGE || entry.imageIndex?.let { it in picked } == true)
+                checkbox.setOnCheckedChangeListener { _, checked ->
+                    val nextComments = draft.selectedCommentIndices(commentEntries.size).toMutableSet()
+                    if (checked) nextComments += entryIndex else nextComments -= entryIndex
+                    val entry = commentEntries[entryIndex]
+                    val nextImages = selected()
+                    entry.imageIndex?.let { imageIndex ->
+                        if (checked) nextImages += imageIndex else nextImages -= imageIndex
+                    }
+                    draft = draft.copy(commentIndices = nextComments, imageIndices = nextImages)
+                    updateSelection()
+                }
             }
             textToggle.setOnCheckedChangeListener(null)
             textToggle.isChecked = draft.text
@@ -150,9 +200,19 @@ internal object MomentsScopeDialog {
             }
             if (quickChips.size == 3) {
                 val states = listOf(
-                    draft.text && picked.size == safeImageCount,
-                    draft.text && picked.isEmpty(),
-                    !draft.text,
+                    draft.text && picked.size == safeImageCount &&
+                        commentEntries.indices.all { index ->
+                            index in draft.selectedCommentIndices(commentEntries.size) &&
+                                (commentEntries[index].kind != MomentsCommentKind.IMAGE ||
+                                    commentEntries[index].imageIndex?.let { it in picked } == true)
+                        },
+                    draft.text && picked.isEmpty() && commentEntries.indices.filter {
+                        commentEntries[it].kind == MomentsCommentKind.TEXT
+                    }.all { it in draft.selectedCommentIndices(commentEntries.size) },
+                    !draft.text && picked.size == safeImageCount && commentEntries.indices.filter {
+                        commentEntries[it].kind == MomentsCommentKind.IMAGE
+                    }.all { it in draft.selectedCommentIndices(commentEntries.size) &&
+                        commentEntries[it].imageIndex?.let { imageIndex -> imageIndex in picked } == true },
                 )
                 quickChips.forEachIndexed { index, button ->
                     val active = states[index]
@@ -166,7 +226,7 @@ internal object MomentsScopeDialog {
             }
         }
 
-        if (safeImageCount > 0) {
+        if (safeImageCount > 0 || commentEntries.isNotEmpty()) {
             content.addView(style.theme.label("快捷范围", 12f, style.theme.muted, bold = true),
                 LinearLayout.LayoutParams(-1, -2).apply {
                     topMargin = style.theme.dp(4)
@@ -174,14 +234,15 @@ internal object MomentsScopeDialog {
                 })
             val quick = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
             val allChip = chip("全部", { draft = MomentsAnalysisScope(text = true) }).apply {
-                contentDescription = "全部（正文和所有 $safeImageCount 张配图）"
+                contentDescription = "全部（正文、可见评论和所有 $safeImageCount 张图片）"
             }
             val textChip = chip("仅文字", {
-                draft = MomentsAnalysisScope(text = true, imageIndices = emptySet())
+                draft = MomentsAnalysisScope(text = true, imageIndices = emptySet(), commentIndices =
+                    commentEntries.indices.filter { commentEntries[it].kind == MomentsCommentKind.TEXT }.toSet())
             }).apply { contentDescription = "仅文字（正文和可见评论）" }
             val imagesChip = chip("仅图片", {
-                val current = selected().ifEmpty { (0 until safeImageCount).toSet() }
-                draft = MomentsAnalysisScope(text = false, imageIndices = current)
+                draft = MomentsAnalysisScope(text = false, imageIndices = null, commentIndices =
+                    commentEntries.indices.filter { commentEntries[it].kind == MomentsCommentKind.IMAGE }.toSet())
             }).apply { contentDescription = "仅图片（当前已选配图）" }
             quickChips += listOf(allChip, textChip, imagesChip)
             quickChips.forEachIndexed { index, button ->
@@ -192,7 +253,7 @@ internal object MomentsScopeDialog {
             content.addView(quick, LinearLayout.LayoutParams(-1, -2).apply {
                 bottomMargin = style.theme.dp(8)
             })
-            content.addView(style.theme.label("配图 · $safeImageCount 张（最多 9 张）", 12f, style.theme.muted, bold = true),
+            content.addView(style.theme.label("主帖配图 · $safePostImageCount 张（最多 9 张）", 12f, style.theme.muted, bold = true),
                 LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = style.theme.dp(5) })
 
             class SquareTile(context: android.content.Context) : FrameLayout(context) {
@@ -207,7 +268,7 @@ internal object MomentsScopeDialog {
                 }
             }
             val grid = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-            (0 until safeImageCount).toList().chunked(3).forEachIndexed { rowIndex, rowImages ->
+            (0 until safePostImageCount).toList().chunked(3).forEachIndexed { rowIndex, rowImages ->
                 val row = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     isBaselineAligned = false
@@ -245,13 +306,13 @@ internal object MomentsScopeDialog {
                         .apply { topMargin = style.theme.dp(5); marginEnd = style.theme.dp(5) })
                     tile.contentDescription = "图片 ${imageIndex + 1}"
                     tileViews += tile
+                    tiles += preview to check
                     tile.setOnClickListener {
                         val next = selected()
                         if (imageIndex in next) next.remove(imageIndex) else next.add(imageIndex)
                         draft = draft.copy(imageIndices = next)
                         updateSelection()
                     }
-                    tiles += Triple(preview, check, bitmap)
                     row.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply {
                         val side = style.theme.dp(3)
                         setMargins(if (columnIndex == 0) 0 else side, 0,
@@ -266,7 +327,8 @@ internal object MomentsScopeDialog {
             content.addView(grid, LinearLayout.LayoutParams(-1, -2))
         } else {
             content.addView(chip("仅文字", {
-                draft = MomentsAnalysisScope(text = true, imageIndices = emptySet())
+                draft = MomentsAnalysisScope(text = true, imageIndices = emptySet(), commentIndices =
+                    commentEntries.indices.filter { commentEntries[it].kind == MomentsCommentKind.TEXT }.toSet())
             }), LinearLayout.LayoutParams(-1, -2).apply { topMargin = style.theme.dp(8) })
         }
 
@@ -290,17 +352,24 @@ internal object MomentsScopeDialog {
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val chosen = draft.selectedIndices(safeImageCount)
-                if (!draft.text && chosen.isEmpty()) {
-                    android.widget.Toast.makeText(activity, "请至少选择正文或一张图片", android.widget.Toast.LENGTH_SHORT).show()
+                val chosenComments = draft.selectedCommentIndices(commentEntries.size).mapNotNull(commentEntries::getOrNull)
+                    .filter { it.kind == MomentsCommentKind.TEXT }.map { it.text }
+                if (!draft.text && chosen.isEmpty() && chosenComments.isEmpty()) {
+                    android.widget.Toast.makeText(activity, "请至少选择正文、评论或一张图片", android.widget.Toast.LENGTH_SHORT).show()
                 } else {
                     val chosenSupplement = if (showSupplement) supplementInput?.text?.toString().orEmpty().trim() else ""
-                    onConfirmed(draft, draftComment, chosenSupplement)
+                    val joinedComments = chosenComments.joinToString("\n")
+                    val commentSelection = if (showComments) joinedComments.takeIf(String::isNotBlank)
+                        else joinedComments.takeIf(String::isNotBlank) ?: draftComment
+                    onConfirmed(draft, commentSelection, chosenSupplement)
                     dialog.dismiss()
                 }
             }
         }
         dialog.setOnDismissListener {
-            tiles.forEach { (_, _, bitmap) -> if (bitmap?.isRecycled == false) bitmap.recycle() }
+            thumbnails.distinctBy { System.identityHashCode(it) }.forEach { bitmap ->
+                if (bitmap?.isRecycled == false) bitmap.recycle()
+            }
         }
         dialog.show()
         updateSelection()

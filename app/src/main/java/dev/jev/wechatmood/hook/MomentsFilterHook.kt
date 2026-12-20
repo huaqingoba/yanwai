@@ -3,6 +3,8 @@ package dev.jev.wechatmood.hook
 import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
@@ -10,15 +12,16 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.RelativeLayout
-import android.widget.TextView
+import android.widget.Toast
+import androidx.recyclerview.widget.RecyclerView
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.core.MoodLog
-import dev.jev.wechatmood.glass.GlassMaterial
-import dev.jev.wechatmood.glass.LiquidGlass
+import dev.jev.wechatmood.R
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
@@ -28,6 +31,7 @@ internal object MomentsFilterHook {
     private const val OVERLAY_TAG = "dev.jev.wechatmood.moments.filter.buttons"
     private val main = Handler(Looper.getMainLooper())
     private val adapters = Collections.synchronizedMap(WeakHashMap<ListView, MomentsFilterAdapter>())
+    private val recyclerAdapters = Collections.synchronizedMap(WeakHashMap<RecyclerView, MomentsFilterRecyclerAdapter>())
     private val buttons = Collections.synchronizedMap(WeakHashMap<Activity, TopButtons>())
     private val panels = Collections.synchronizedMap(WeakHashMap<Activity, WeakReference<MomentsFilterPanel>>())
     private var installed = false
@@ -35,24 +39,14 @@ internal object MomentsFilterHook {
     private data class TopButtons(val filter: TopButton, val archive: TopButton)
     private data class ButtonHost(val parent: ViewGroup, val slotGroup: ViewGroup?, val reservedWidth: Int)
 
-    private class TopButton(
-        val root: LinearLayout,
-        private val icon: TextView,
-        private val label: TextView,
-        private val surface: dev.jev.wechatmood.glass.LiquidGlassDrawable,
-        private val baseLabel: String,
-    ) {
-        fun setActive(active: Boolean, count: Int = 0) {
-            val color = if (active) MomentsGlassPalette.accent(root.resources.configuration.uiMode and
-                android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES)
-            else MomentsGlassPalette.ink(root.resources.configuration.uiMode and
-                android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES)
-            icon.setTextColor(color)
-            label.setTextColor(color)
-            surface.setBorderColor(if (active) color else MomentsGlassPalette.border(
-                root.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES))
-            label.text = if (count > 0) "$baseLabel $count" else baseLabel
+    private class TopButton(val root: ImageView, private val baseDescription: String) {
+        fun setActive(active: Boolean, count: Int = 0, description: String = baseDescription) {
+            val dark = root.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+            val color = if (active) MomentsGlassPalette.accent(dark) else MomentsGlassPalette.ink(dark)
+            root.imageTintList = ColorStateList.valueOf(color)
             root.alpha = if (active) 1f else .82f
+            root.contentDescription = description
         }
     }
 
@@ -84,10 +78,12 @@ internal object MomentsFilterHook {
     private fun ensure(activity: Activity, attempt: Int) {
         if (activity.isFinishing || activity.isDestroyed) return
         val list = findTimelineList(activity.window?.decorView)
-        if (list != null) installAdapter(activity, list)
+        when (list) {
+            is ListView -> installAdapter(activity, list)
+            is RecyclerView -> installRecyclerAdapter(activity, list)
+        }
         installButtons(activity)
-        val sourceCount = list?.let { adapters[it]?.source?.count ?: it.adapter?.count } ?: 0
-        if ((list == null || sourceCount == 0 || !buttons.containsKey(activity)) && attempt < 30) {
+        if (attempt < 30) {
             main.postDelayed({ ensure(activity, attempt + 1) }, 350L)
         }
     }
@@ -104,9 +100,10 @@ internal object MomentsFilterHook {
             source = source,
             list = list,
             selectedAuthors = { MomentsFilterState.selectedAuthors(activity) },
-            onAuthorsChanged = { authors ->
+            selectedInterceptedOnly = { MomentsFilterState.interceptedOnly(activity) },
+            onMappingChanged = { authors, unresolved ->
                 val state = panels[activity]?.get()
-                state?.updateAuthors(authors)
+                state?.updateAuthors(authors, unresolved)
             },
         )
         adapters[list] = filter
@@ -118,6 +115,38 @@ internal object MomentsFilterHook {
             adapters.remove(list)
             filter.close()
             MoodLog.e("MOMENTS_FILTER_ADAPTER_FAILED", error)
+        }
+    }
+
+    private fun installRecyclerAdapter(activity: Activity, recycler: RecyclerView) {
+        val source = recycler.adapter ?: return
+        val existing = recyclerAdapters[recycler]
+        if (existing != null && !MomentsTimelineSelection.adapterChanged(existing.source, source)) {
+            existing.refresh()
+            return
+        }
+        if (source is MomentsFilterRecyclerAdapter) {
+            recyclerAdapters[recycler] = source
+            return
+        }
+        existing?.close()
+        val filter = MomentsFilterRecyclerAdapter(
+            source = source,
+            recyclerView = recycler,
+            selectedAuthors = { MomentsFilterState.selectedAuthors(activity) },
+            selectedInterceptedOnly = { MomentsFilterState.interceptedOnly(activity) },
+            onMappingChanged = { authors, unresolved -> panels[activity]?.get()?.updateAuthors(authors, unresolved) },
+        )
+        recyclerAdapters[recycler] = filter
+        runCatching {
+            recycler.tag = filter
+            recycler.adapter = filter
+            MoodLog.i(MomentsTimelineSelection.attachmentLog(source.javaClass.name, source.itemCount, filter.observerRegistered))
+            if (!filter.observerRegistered) MoodLog.w("MOMENTS_FILTER_RECYCLER_OBSERVER_UNAVAILABLE adapter=${source.javaClass.name}")
+        }.onFailure { error ->
+            recyclerAdapters.remove(recycler)
+            filter.close()
+            MoodLog.e("MOMENTS_FILTER_RECYCLER_FAILED", error)
         }
     }
 
@@ -142,11 +171,11 @@ internal object MomentsFilterHook {
             clipChildren = false
             clipToPadding = false
         }
-        val filter = makeButton(activity, "☷", "筛选", "朋友圈筛选") {
+        val filter = makeButton(activity, R.drawable.ic_moments_filter, "朋友圈筛选", onLongClick = { clearFilter(activity) }) {
             openFilter(activity)
         }
-        val archive = makeButton(activity, "▣", "保存", "查看 WeKit 保存的朋友圈") {
-            openArchive(activity)
+        val archive = makeButton(activity, R.drawable.ic_moments_save, "保存朋友圈") {
+            openExport(activity)
         }
         overlay.addView(filter.root, LinearLayout.LayoutParams(slotWidth, slotHeight))
         overlay.addView(archive.root, LinearLayout.LayoutParams(slotWidth, slotHeight))
@@ -166,59 +195,62 @@ internal object MomentsFilterHook {
         }.onFailure { MoodLog.e("MOMENTS_FILTER_BUTTONS_FAILED", it) }
     }
 
-    private fun makeButton(activity: Activity, glyph: String, text: String, description: String, onClick: () -> Unit): TopButton {
+    private fun makeButton(
+        activity: Activity,
+        iconRes: Int,
+        description: String,
+        onLongClick: (() -> Boolean)? = null,
+        onClick: () -> Unit,
+    ): TopButton {
         val dark = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val root = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+        val root = ImageView(activity).apply {
+            setImageResource(iconRes)
+            scaleType = ImageView.ScaleType.CENTER
+            imageTintList = ColorStateList.valueOf(MomentsGlassPalette.ink(dark))
             isClickable = true
             isFocusable = true
             contentDescription = description
-            setPadding(dp(activity, 4), dp(activity, 3), dp(activity, 4), dp(activity, 3))
+            background = RippleDrawable(
+                ColorStateList.valueOf((MomentsGlassPalette.accent(dark) and 0x00FFFFFF) or 0x33000000),
+                ColorDrawable(Color.TRANSPARENT),
+                ColorDrawable(Color.WHITE),
+            )
         }
-        val surface = LiquidGlass.surface(root, radiusDp = 18f, fill = MomentsGlassPalette.fill(dark),
-            tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA, border = MomentsGlassPalette.border(dark))
-        root.background = surface
-        LiquidGlass.bindActivityBackdrop(root, surface)
-        root.foreground = RippleDrawable(ColorStateList.valueOf((MomentsGlassPalette.accent(dark) and 0x00FFFFFF) or 0x33000000), null, null)
-        val icon = TextView(activity).apply {
-            this.text = glyph
-            textSize = 20f
-            gravity = Gravity.CENTER
-            setTextColor(MomentsGlassPalette.ink(dark))
-        }
-        val label = TextView(activity).apply {
-            this.text = text
-            textSize = 10f
-            gravity = Gravity.CENTER
-            setTextColor(MomentsGlassPalette.ink(dark))
-            maxLines = 1
-        }
-        root.addView(icon, LinearLayout.LayoutParams(-1, dp(activity, 27)))
-        root.addView(label, LinearLayout.LayoutParams(-1, dp(activity, 20)))
         root.setOnClickListener { onClick() }
-        return TopButton(root, icon, label, surface, text)
+        onLongClick?.let { listener -> root.setOnLongClickListener { listener() } }
+        return TopButton(root, description)
     }
 
     private fun openFilter(activity: Activity) {
         val list = findTimelineList(activity.window?.decorView)
-        val filter = list?.let { adapters[it] }
-        filter?.refresh()
+        when (list) {
+            is ListView -> adapters[list]?.refresh()
+            is RecyclerView -> recyclerAdapters[list]?.refresh()
+        }
         val authors = filterAuthors(list)
+        val unresolved = when (list) {
+            is ListView -> adapters[list]?.unresolvedCount ?: 0
+            is RecyclerView -> recyclerAdapters[list]?.unresolvedCount ?: 0
+            else -> 0
+        }
         val selected = MomentsFilterState.selectedAuthors(activity)
-        val panel = MomentsFilterPanel.showAuthorFilter(activity, authors, selected) { next ->
+        val interceptedOnly = MomentsFilterState.interceptedOnly(activity)
+        val panel = MomentsFilterPanel.showAuthorFilter(activity, authors, selected, unresolved, interceptedOnly) { next, nextInterceptedOnly ->
             MomentsFilterState.saveSelectedAuthors(activity, next)
+            MomentsFilterState.saveInterceptedOnly(activity, nextInterceptedOnly)
             adapters.values.toList().forEach(MomentsFilterAdapter::refresh)
+            recyclerAdapters.values.toList().forEach(MomentsFilterRecyclerAdapter::refresh)
             updateButtonState(activity, buttons[activity])
             MoodLog.i("MOMENTS_FILTER_APPLY selected=${next.size}")
         }
         panels[activity] = WeakReference(panel)
-        MoodLog.i("MOMENTS_FILTER_OPEN authors=${authors.size} selected=${selected.size}")
+        MoodLog.i("MOMENTS_FILTER_OPEN authors=${authors.size} unresolved=$unresolved selected=${selected.size} interceptedOnly=$interceptedOnly")
     }
 
     private fun openArchive(activity: Activity) {
         val selected = MomentsFilterState.selectedAuthors(activity, archive = true)
+        val interceptedOnly = MomentsFilterState.interceptedOnly(activity, archive = true)
         MoodLog.i("WEKIT_MOMENTS_OPEN selected=${selected.size}")
         Thread {
             val page = runCatching { MomentsDatabaseHistory.load() }.onFailure {
@@ -226,8 +258,9 @@ internal object MomentsFilterHook {
             }.getOrDefault(MomentsDatabaseHistory.Page(0, emptyList(), 0, emptyList()))
             main.post {
                 if (activity.isFinishing || activity.isDestroyed) return@post
-                val panel = MomentsFilterPanel.showArchive(activity, page, selected) { next ->
+                val panel = MomentsFilterPanel.showArchive(activity, page, selected, interceptedOnly) { next, nextInterceptedOnly ->
                     MomentsFilterState.saveSelectedAuthors(activity, next, archive = true)
+                    MomentsFilterState.saveInterceptedOnly(activity, nextInterceptedOnly, archive = true)
                     updateButtonState(activity, buttons[activity])
                     MoodLog.i("WEKIT_MOMENTS_FILTER_APPLY selected=${next.size}")
                 }
@@ -240,33 +273,109 @@ internal object MomentsFilterHook {
         }
     }
 
+    private fun openExport(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val selectedAuthors = MomentsFilterState.selectedAuthors(activity)
+        val timeline = findTimelineList(activity.window?.decorView)
+        val feedItems = when (timeline) {
+            is ListView -> adapters[timeline]?.filteredPosts.orEmpty()
+            is RecyclerView -> recyclerAdapters[timeline]?.filteredPosts.orEmpty()
+            else -> emptyList()
+        }
+        val current = feedItems.map { item ->
+            SavedMoment(
+                snsId = item.snsId,
+                author = item.author,
+                createdAt = item.createdAt,
+                body = item.body,
+                intercepted = item.intercepted,
+                sourceType = item.sourceType,
+                type = item.type,
+                mediaUrls = (item.mediaUrls + MomentsExportNaming.extractUrls(item.body)).distinct(),
+                comments = item.comments,
+            )
+        }.filter { MomentsFilterLogic.matchesAuthor(it.author.id, selectedAuthors) }
+            .distinctBy { it.snsId.ifBlank { "${it.author.id}:${it.createdAt}:${it.body}" } }
+        if (current.isNotEmpty()) {
+            MomentsExportPanel.show(activity, current)
+            MoodLog.i("MOMENTS_EXPORT_OPEN source=current count=${current.size} selectedAuthors=${selectedAuthors.size}")
+            return
+        }
+        Thread {
+            val page = runCatching { MomentsDatabaseHistory.load() }.onFailure {
+                MoodLog.e("MOMENTS_EXPORT_HISTORY_FAILED", it)
+            }.getOrDefault(MomentsDatabaseHistory.Page(0, emptyList(), 0, emptyList()))
+            val fallback = page.records.filter { MomentsFilterLogic.matchesAuthor(it.author.id, selectedAuthors) }
+            main.post {
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                MomentsExportPanel.show(activity, fallback)
+                MoodLog.i("MOMENTS_EXPORT_OPEN source=history count=${fallback.size} selectedAuthors=${selectedAuthors.size}")
+            }
+        }.apply {
+            name = "yanwai-moments-export-history"
+            isDaemon = true
+            start()
+        }
+    }
+
     private fun updateButtonState(activity: Activity, state: TopButtons?) {
         state ?: return
         val count = MomentsFilterState.selectedAuthors(activity).size
-        val archiveCount = MomentsFilterState.selectedAuthors(activity, archive = true).size
-        state.filter.setActive(count > 0, count)
-        state.archive.setActive(archiveCount > 0, archiveCount)
+        val interceptedOnly = MomentsFilterState.interceptedOnly(activity)
+        val filterDescription = buildString {
+            append("朋友圈筛选")
+            if (count > 0) append("，已筛选 $count 位作者")
+            if (interceptedOnly) append("，只看拦截删除")
+        }
+        state.filter.setActive(count > 0 || interceptedOnly, count, filterDescription)
+        state.archive.setActive(false, description = "保存朋友圈")
     }
 
-    private fun filterAuthors(list: ListView?): List<MomentsAuthor> {
-        val adapter = list?.let { adapters[it] } ?: return emptyList()
-        return MomentsFilterLogic.filterAuthors(adapter.authors, "")
+    private fun clearFilter(activity: Activity): Boolean {
+        MomentsFilterState.saveSelectedAuthors(activity, emptySet())
+        MomentsFilterState.saveInterceptedOnly(activity, false)
+        adapters.values.toList().forEach(MomentsFilterAdapter::refresh)
+        recyclerAdapters.values.toList().forEach(MomentsFilterRecyclerAdapter::refresh)
+        updateButtonState(activity, buttons[activity])
+        Toast.makeText(activity, "已清空筛选", Toast.LENGTH_SHORT).show()
+        return true
     }
 
-    private fun findTimelineList(root: View?): ListView? {
+    private fun filterAuthors(list: View?): List<MomentsAuthor> {
+        val authors = when (list) {
+            is ListView -> adapters[list]?.authors.orEmpty()
+            is RecyclerView -> recyclerAdapters[list]?.authors.orEmpty()
+            else -> emptyList()
+        }
+        return MomentsFilterLogic.filterAuthors(authors, "")
+    }
+
+    private fun findTimelineList(root: View?): View? {
         if (root == null) return null
         var fallback: ListView? = null
-        fun visit(view: View): ListView? {
+        var preferredList: ListView? = null
+        val recyclers = ArrayList<RecyclerView>()
+        fun visit(view: View) {
+            if (view is RecyclerView) {
+                val className = view.javaClass.name
+                val resource = runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
+                if ((resource == "hbs" || className.contains("ImproveRecyclerView")) && view !in recyclers) recyclers += view
+            }
             if (view is ListView) {
                 val className = view.javaClass.name
                 val resource = runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
-                if (className == "com.tencent.mm.ui.widget.listview.PullDownListView") return view
-                if (resource == "list" || view.id == android.R.id.list) fallback = view
+                if (className == "com.tencent.mm.ui.widget.listview.PullDownListView") preferredList = view
+                else if (resource == "list" || view.id == android.R.id.list) fallback = view
             }
-            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))?.let { return it }
-            return null
+            if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))
         }
-        return visit(root) ?: fallback
+        visit(root)
+        val candidates = recyclers.map { candidate ->
+            val adapter = candidate.adapter
+            MomentsTimelineCandidate(adapter != null, runCatching { adapter?.itemCount ?: 0 }.getOrDefault(0))
+        }
+        val recyclerIndex = MomentsTimelineSelection.choose(candidates, preferredList != null || fallback != null)
+        return recyclerIndex?.let(recyclers::getOrNull) ?: preferredList ?: fallback ?: recyclers.firstOrNull()
     }
 
     private fun findButtonParent(root: View?): ButtonHost? {

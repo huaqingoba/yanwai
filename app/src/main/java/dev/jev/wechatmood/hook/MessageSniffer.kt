@@ -162,7 +162,7 @@ object MessageSniffer {
                             it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType)) }
                     }
                     if (ModulePrefs.exploreMode) {
-                        MoodLog.i("聊天绑定适配：${method.declaringClass.name}.${method.name}，数据字段 ${adapterFields.size} 个")
+                        MoodLog.d("聊天绑定适配：${method.declaringClass.name}.${method.name}，数据字段 ${adapterFields.size} 个")
                     }
                     XposedBridge.hookMethod(method, object : XC_MethodHook() {
                         override fun beforeHookedMethod(param: MethodHookParam) {
@@ -739,7 +739,6 @@ object MessageSniffer {
     }
 
     private fun scan(activity: Activity) {
-        ModulePrefs.requestReload()
         // Embedded ChattingUILayout is a sibling of LauncherUI's content frame.
         val root = activity.window.decorView as? ViewGroup ?: return
         updateScanNodes(root)

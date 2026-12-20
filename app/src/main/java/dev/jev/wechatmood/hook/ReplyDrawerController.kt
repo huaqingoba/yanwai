@@ -364,7 +364,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val diagnosticKey = "$mode/$resultCount/$windowHeight/${safe.left},${safe.top},${safe.right},${safe.bottom}"
         if (homeTransitionPages == null && diagnosticKey != lastFitDiagnostic) {
             lastFitDiagnostic = diagnosticKey
-            dev.jev.wechatmood.core.MoodLog.i(
+            dev.jev.wechatmood.core.MoodLog.d(
                 "REPLY_DRAWER_WINDOW_FIT page=$page home=$homePage resultCount=$resultCount " +
                     "expanded=$expandedResults windowHeight=$windowHeight attrsHeight=${panelWindow.attributes.height}",
             )
@@ -1075,7 +1075,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             ?: run { prepareHistory(composition.historyLimit); return }
         val current = if (momentsOnly) {
             runCatching { MomentsReplyScope.apply(base, selectedMomentsScope) }.getOrElse {
-                toast("请至少选择正文或一张图片")
+                toast("请至少选择正文、评论或一张图片")
                 return
             }
         } else base
@@ -1258,8 +1258,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     positive = "确定",
                     thumbnails = thumbnails,
                     imageCount = live.momentsImageCount,
+                    postImageCount = live.momentsPostImageCount,
                     initialScope = selectedMomentsScope,
-                    comments = live.momentsVisibleComments.take(6),
+                    comments = live.momentsVisibleComments,
+                    commentEntries = live.momentsCommentEntries,
                     selectedComment = selectedMomentsComment,
                     showComments = true,
                     showSupplement = false,

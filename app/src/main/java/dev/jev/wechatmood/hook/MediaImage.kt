@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
 
 /** Snapshot the message bubble on the UI thread. Only owned, bounded bitmaps reach the encoder. */
 internal object MediaImage {
-    private const val MAX_EDGE = 1024
+    private const val MAX_EDGE = 768
     private const val MAX_BYTES = 512 * 1024
     private const val JPEG_QUALITY = 80
 
@@ -70,24 +70,53 @@ internal object MediaImage {
     fun momentsImageViewsIn(root: View): List<View> {
         val density = root.resources.displayMetrics.density.coerceAtLeast(1f)
         val found = mutableListOf<View>()
+        val wrappers = mutableListOf<View>()
+        fun resourceName(view: View) = if (view.id == View.NO_ID) "" else
+            runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
+        fun imageLike(view: View): Boolean = view is ImageView || listOf(
+            "QImageView", "QFadeImageView", "QPictureView", "TagImageView", "MaskImageView", "WeImageView",
+        ).any(view.javaClass.name::contains)
+        fun isCommentMediaContainer(view: View): Boolean = view.javaClass.name.endsWith("ImproveCommentView") ||
+            resourceName(view) == "c8b"
+        fun isDescendant(parent: View, candidate: View): Boolean {
+            var current = candidate.parent
+            while (current is View) {
+                if (current === parent) return true
+                current = current.parent
+            }
+            return false
+        }
         fun visit(view: View) {
-            if (!view.isShown || view.alpha <= 0f || view is FrostedAnalysisView) return
-            val resource = if (view.id == View.NO_ID) "" else
-                runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
+            if (view is FrostedAnalysisView || isCommentMediaContainer(view)) return
+            val resource = resourceName(view)
             val description = view.contentDescription?.toString().orEmpty()
-            val label = "$resource $description ${view.javaClass.simpleName}"
-            if (MomentsImageCandidatePolicy.isExcluded(label)) return
-            val customMedia = listOf(
-                "QImageView", "QFadeImageView", "QPictureView", "TagImageView", "MaskImageView", "WeImageView",
-            )
-                .any(view.javaClass.name::contains)
-            val imageLike = view is ImageView || customMedia
-            if (imageLike && view.width > 0 && view.height > 0 &&
-                MomentsImageCandidatePolicy.accepts(view.javaClass.simpleName, resource, description,
-                    view.width / density, view.height / density)) found += view
+            val className = view.javaClass.name
+            val widthDp = view.width / density
+            val heightDp = view.height / density
+            if (imageLike(view) && view.isShown && view.alpha > 0f &&
+                MomentsImageCandidatePolicy.accepts(className, resource, description, widthDp, heightDp)) found += view
+            if (view.isShown && view.alpha > 0f && MomentsImageCandidatePolicy.acceptsLivePhotoWrapper(
+                    className, resource, description, widthDp, heightDp)) wrappers += view
             if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
         }
         visit(root)
+        wrappers.forEach { wrapper ->
+            val innerMedia = found.filter { isDescendant(wrapper, it) }
+            val hasSmallMask = innerMedia.isEmpty() && wrapper is ViewGroup && runCatching {
+                fun containsSmallMask(view: View): Boolean {
+                    if (view !== wrapper && view.javaClass.name.contains("MaskImageView") &&
+                        MomentsImageCandidatePolicy.rejectionReason(view.javaClass.name, resourceName(view),
+                            view.contentDescription?.toString().orEmpty(), view.width / density,
+                            view.height / density) == "below_72dp") return true
+                    return view is ViewGroup && (0 until view.childCount).any { containsSmallMask(view.getChildAt(it)) }
+                }
+                containsSmallMask(wrapper)
+            }.getOrDefault(false)
+            if (hasSmallMask) {
+                found.removeAll { isDescendant(wrapper, it) }
+                found += wrapper
+            }
+        }
         val unique = mutableListOf<View>()
         found.distinctBy { System.identityHashCode(it) }
             .sortedByDescending { it.width.toLong() * it.height }
@@ -148,7 +177,8 @@ internal object MediaImage {
 
     private fun snapshot(bubble: View): Bitmap {
         require(bubble.width > 0 && bubble.height > 0) { "图片尚未显示" }
-        val source = imageViewIn(bubble) ?: bubble
+        val source = if (bubble.javaClass.name.contains("MaskImageWithLivePhotoTagView")) bubble
+            else imageViewIn(bubble) ?: bubble
         val original = drawableOf(source)
         val width = original?.width ?: source.width
         val height = original?.height ?: source.height

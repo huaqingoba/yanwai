@@ -13,6 +13,10 @@ internal data class MomentsFeedItem(
     val body: String,
     val createdAt: Long,
     val type: Int? = null,
+    val intercepted: Boolean = false,
+    val sourceType: Int? = null,
+    val mediaUrls: List<String> = emptyList(),
+    val comments: List<String> = emptyList(),
 )
 
 /** Best-effort SnsInfo access shared by adapter rows and the existing Moments menu resolver. */
@@ -42,6 +46,32 @@ internal object MomentsSnsReflection {
             ?.let { if (it < 10_000_000_000L) it * 1_000L else it } ?: 0L
         val type = (invokeNoArg(snsInfo, "getTypeFlag") as? Number)?.toInt()
             ?: (invokeNoArg(snsInfo, "getType") as? Number)?.toInt()
+        val sourceType = (invokeNoArg(snsInfo, "getSourceType") as? Number)?.toInt()
+            ?: (readValue(snsInfo, "sourceType") as? Number)?.toInt()
+        val content = invokeNoArg(snsInfo, "getContent")
+        val attrBuf = invokeNoArg(snsInfo, "getAttrBuf") ?: readValue(snsInfo, "attrBuf")
+        val postBuf = invokeNoArg(snsInfo, "getPostBuf") ?: readValue(snsInfo, "postBuf")
+        val timelineContent = invokeNoArg(timeline, "getContentObj")
+        val intercepted = MomentsFilterLogic.isIntercepted(
+            sourceType,
+            listOf(
+                body,
+                readString(timeline, "ContentDesc"),
+                readString(timeline, "contentDesc"),
+                content,
+                attrBuf,
+                postBuf,
+                timelineContent,
+            ),
+        )
+        val mediaSources = listOfNotNull(
+            timeline,
+            content, attrBuf, postBuf,
+            timelineContent, invokeNoArg(timeline, "getMediaList"),
+            readValue(snsInfo, "content"), readValue(snsInfo, "attrBuf"), readValue(snsInfo, "postBuf"),
+        )
+        val mediaUrls = mediaSources.flatMap(::collectMediaUrls).distinct()
+        val comments = extractComments(snsInfo, timeline)
         if (snsId.isBlank() && userName.isBlank()) return null
         return MomentsFeedItem(
             snsId = snsId,
@@ -49,6 +79,10 @@ internal object MomentsSnsReflection {
             body = body,
             createdAt = createdAt,
             type = type,
+            intercepted = intercepted,
+            sourceType = sourceType,
+            mediaUrls = mediaUrls,
+            comments = comments,
         )
     }
 
@@ -86,6 +120,56 @@ internal object MomentsSnsReflection {
         .filterNot { Modifier.isStatic(it.modifiers) }
         .onEach { field -> runCatching { field.isAccessible = true } }
         .toList()
+
+    private fun collectMediaUrls(root: Any?): List<String> {
+        val urls = LinkedHashSet<String>()
+        val visited = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+        fun visit(value: Any?, depth: Int) {
+            if (value == null || depth > 5 || visited.size >= 256 || !visited.add(value)) return
+            when (value) {
+                is String -> { if (value.isNotBlank() && value.length <= 1_000_000) urls += MomentsExportNaming.extractUrls(value); return }
+                is ByteArray -> { if (value.size <= 2_000_000) urls += MomentsLinkExtractor.mediaUrls(value).map { it.url }; return }
+                is Array<*> -> { value.take(32).forEach { visit(it, depth + 1) }; return }
+                is Iterable<*> -> { value.take(32).forEach { visit(it, depth + 1) }; return }
+                is Map<*, *> -> { value.values.take(32).forEach { visit(it, depth + 1) }; return }
+            }
+            val name = value.javaClass.name
+            if (name.startsWith("android.") || name.startsWith("java.") || name.startsWith("kotlin.")) return
+            fields(value.javaClass).take(32).forEach { field -> runCatching { visit(field.get(value), depth + 1) } }
+        }
+        visit(root, 0)
+        return urls.toList()
+    }
+
+    private fun extractComments(snsInfo: Any, timeline: Any?): List<String> {
+        val containers = listOfNotNull(
+            invokeNoArg(timeline, "getCommentList"), invokeNoArg(timeline, "getComments"),
+            readValue(timeline, "CommentList"), readValue(timeline, "commentList"),
+            invokeNoArg(snsInfo, "getCommentList"), invokeNoArg(snsInfo, "getComments"),
+        )
+        val entries = containers.flatMap { value -> when (value) {
+            is Iterable<*> -> value.toList()
+            is Array<*> -> value.toList()
+            else -> listOf(value)
+        } }
+        return entries.mapNotNull { entry ->
+            val author = listOf("getNickName", "getUserName", "getAuthorName").firstNotNullOfOrNull {
+                invokeNoArg(entry, it)?.toString()?.takeIf(String::isNotBlank)
+            } ?: listOf("NickName", "UserName", "authorName").firstNotNullOfOrNull {
+                readString(entry, it)?.takeIf(String::isNotBlank)
+            }
+            val body = listOf("getContent", "getContentDesc", "getComment").firstNotNullOfOrNull {
+                invokeNoArg(entry, it)?.toString()?.takeIf(String::isNotBlank)
+            } ?: listOf("Content", "ContentDesc", "comment").firstNotNullOfOrNull {
+                readString(entry, it)?.takeIf(String::isNotBlank)
+            }
+            body?.let { if (author == null) it else "$author: $it" }
+        }.distinct()
+    }
+
+    private fun readValue(receiver: Any?, name: String): Any? = receiver?.let {
+        runCatching { fields(it.javaClass).firstOrNull { field -> field.name == name }?.get(it) }.getOrNull()
+    }
 
     private fun findSnsInfo(value: Any?, depth: Int, visited: MutableSet<Any>): Any? {
         if (value == null || depth > MAX_DEPTH || !visited.add(value)) return null

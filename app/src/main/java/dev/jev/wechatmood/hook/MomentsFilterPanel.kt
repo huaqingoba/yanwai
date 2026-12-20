@@ -32,11 +32,15 @@ internal class MomentsFilterPanel private constructor(
     initialAuthors: Collection<MomentsAuthor>,
     initialSelection: Set<String>,
     private val archive: MomentsDatabaseHistory.Page?,
-    private val onApply: (Set<String>) -> Unit,
+    initialUnresolvedCount: Int,
+    initialInterceptedOnly: Boolean,
+    private val onApply: (Set<String>, Boolean) -> Unit,
 ) : Dialog(context) {
     private val theme = ReplyTheme(context)
     private val authors = LinkedHashMap<String, MomentsAuthor>()
     private val selected = initialSelection.toMutableSet()
+    private var unresolvedCount = initialUnresolvedCount
+    private var interceptedOnly = initialInterceptedOnly
     private var query = ""
     private var list: LinearLayout? = null
     private var countLabel: TextView? = null
@@ -76,8 +80,9 @@ internal class MomentsFilterPanel private constructor(
         render()
     }
 
-    fun updateAuthors(next: Collection<MomentsAuthor>) {
+    fun updateAuthors(next: Collection<MomentsAuthor>, unresolved: Int) {
         next.forEach { if (it.id.isNotBlank()) authors[it.id] = it }
+        unresolvedCount = unresolved
         if (isShowing) render()
     }
 
@@ -130,6 +135,20 @@ internal class MomentsFilterPanel private constructor(
         }, LinearLayout.LayoutParams(theme.dp(68), theme.dp(42)))
         root.addView(controls)
 
+        root.addView(CheckBox(context).apply {
+            text = "只看拦截删除"
+            textSize = 13f
+            setTextColor(theme.ink)
+            minHeight = theme.dp(42)
+            buttonTintList = checkboxTint()
+            isChecked = interceptedOnly
+            contentDescription = "只看拦截删除"
+            setOnClickListener {
+                interceptedOnly = isChecked
+                render()
+            }
+        }, LinearLayout.LayoutParams(-1, theme.dp(42)))
+
         infoLabel = theme.label("", 11f, theme.muted)
         root.addView(infoLabel, LinearLayout.LayoutParams(-1, -2))
 
@@ -144,7 +163,7 @@ internal class MomentsFilterPanel private constructor(
         val footer = LinearLayout(context).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
         footer.addView(theme.action("取消", quiet = true) { dismiss() }, LinearLayout.LayoutParams(theme.dp(72), theme.dp(48)))
         footer.addView(theme.action("确认", primary = true) {
-            onApply(MomentsFilterLogic.normalizedSelection(selected))
+            onApply(MomentsFilterLogic.normalizedSelection(selected), interceptedOnly)
             dismiss()
         }, LinearLayout.LayoutParams(theme.dp(82), theme.dp(48)))
         root.addView(footer)
@@ -157,7 +176,7 @@ internal class MomentsFilterPanel private constructor(
         val visibleAuthors = MomentsFilterLogic.filterAuthors(authors.values, query)
         countLabel?.text = if (selected.isEmpty()) "当前：全部作者" else "已选 ${selected.size} 位作者"
         if (archive == null) {
-            infoLabel?.text = "已从当前已加载内容识别 ${authors.size} 位作者"
+            updateLiveInfo()
             addAllRow(target)
             visibleAuthors.forEach { addAuthorRow(target, it) }
             if (visibleAuthors.isEmpty()) addEmpty(target, "没有匹配的作者")
@@ -172,7 +191,7 @@ internal class MomentsFilterPanel private constructor(
             visibleAuthors.forEach { addAuthorRow(target, it) }
             if (visibleAuthors.isEmpty()) addEmpty(target, "没有匹配的作者")
             addSection(target, "WeKit 保存的朋友圈")
-            val moments = MomentsFilterLogic.filterMoments(archive.records, selected, query)
+            val moments = MomentsFilterLogic.filterMoments(archive.records, selected, query, interceptedOnly)
             moments.forEach { addMomentRow(target, it) }
             if (moments.isEmpty()) addEmpty(target, "没有匹配的保存记录")
         }
@@ -206,10 +225,19 @@ internal class MomentsFilterPanel private constructor(
             setOnCheckedChangeListener { _, checked ->
                 if (checked) selected += author.id else selected -= author.id
                 countLabel?.text = if (selected.isEmpty()) "当前：全部作者" else "已选 ${selected.size} 位作者"
+                updateLiveInfo()
             }
             setPadding(theme.dp(4), 0, theme.dp(4), 0)
         }
         parent.addView(row)
+    }
+
+    private fun updateLiveInfo() {
+        if (archive != null) return
+        val unresolvedHint = if (MomentsFilterLogic.shouldShowUnresolvedAuthorHint(unresolvedCount, selected)) {
+            "$unresolvedCount 条无法识别作者，筛选时不会被选中"
+        } else null
+        infoLabel?.text = listOfNotNull("已从当前已加载内容识别 ${authors.size} 位作者", unresolvedHint).joinToString(" · ")
     }
 
     private fun addMomentRow(parent: LinearLayout, moment: SavedMoment) {
@@ -280,17 +308,20 @@ internal class MomentsFilterPanel private constructor(
             activity: android.app.Activity,
             authors: Collection<MomentsAuthor>,
             selected: Set<String>,
-            onApply: (Set<String>) -> Unit,
+            unresolvedCount: Int,
+            interceptedOnly: Boolean,
+            onApply: (Set<String>, Boolean) -> Unit,
         ): MomentsFilterPanel = MomentsFilterPanel(activity, "朋友圈筛选", "按作者多选；确认后只显示选中作者的朋友圈", authors,
-            selected, null, onApply).also { it.show() }
+            selected, null, unresolvedCount, interceptedOnly, onApply).also { it.show() }
 
         fun showArchive(
             activity: android.app.Activity,
             page: MomentsDatabaseHistory.Page,
             selected: Set<String>,
-            onApply: (Set<String>) -> Unit,
+            interceptedOnly: Boolean,
+            onApply: (Set<String>, Boolean) -> Unit,
         ): MomentsFilterPanel = MomentsFilterPanel(activity, "WeKit 保存的朋友圈", "仅展示微信 SnsInfo 中被 WeKit 反撤回保留的记录；点击记录可展开全文", page.records.map { it.author },
-            selected, page, onApply).also { it.show() }
+            selected, page, 0, interceptedOnly, onApply).also { it.show() }
 
         private fun hostDecor(context: Context): View? = when (context) {
             is android.app.Activity -> context.window.decorView

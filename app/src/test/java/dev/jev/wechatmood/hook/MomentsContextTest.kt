@@ -10,12 +10,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MomentsContextTest {
-    private fun post() = MomentsContext("sns-123", "小林", "春天到了", listOf("周末去公园吗？"),
+    private fun post() = MomentsContext("sns-123", "小林", "春天到了", listOf("小周：周末去公园吗？"),
         1_800_000_000_000L, hasPhoto = true)
 
     @Test fun analysisCarriesPostTextCommentsAndAnAttachedImageInOneInput() {
         val input = post().analysisInput("data:image/jpeg;base64,AA==")
-        assertEquals("朋友圈 · 作者：小林\n正文：春天到了\n可见评论：周末去公园吗？", input.text)
+        assertEquals("朋友圈 · 作者：小林\n正文：春天到了\n评论：\n1. 小周：周末去公园吗？", input.text)
         assertEquals("moments", input.coverage.source)
         assertEquals("data:image/jpeg;base64,AA==", input.imageDataUri)
         assertTrue(input.imageAccompaniesText)
@@ -25,7 +25,7 @@ class MomentsContextTest {
 
     @Test fun unreadablePhotoIsMarkedForTextOnlyFallbackAndDisclosure() {
         val input = post().analysisInput(imageUnavailable = true)
-        assertEquals("朋友圈 · 作者：小林\n正文：春天到了\n可见评论：周末去公园吗？", input.text)
+        assertEquals("朋友圈 · 作者：小林\n正文：春天到了\n评论：\n1. 小周：周末去公园吗？", input.text)
         assertNull(input.imageDataUri)
         assertTrue(input.imageUnavailable)
         assertTrue(input.imageAccompaniesText)
@@ -37,7 +37,7 @@ class MomentsContextTest {
         assertEquals(ReplyContextSource.LOADED_PAGE, context.source)
         assertEquals(12, context.requestedMessages)
         assertEquals(1, context.messages.size)
-        assertEquals("朋友圈 · 作者：小林\n正文：春天到了\n可见评论：周末去公园吗？", context.messages.single().text)
+        assertEquals("朋友圈 · 作者：小林\n正文：春天到了\n评论：\n1. 小周：周末去公园吗？", context.messages.single().text)
         assertEquals("小林", context.targetImage?.speaker)
         assertEquals("data:image/jpeg;base64,AA==", context.targetImage?.dataUri)
         assertTrue(context.momentsMode)
@@ -65,11 +65,11 @@ class MomentsContextTest {
         val authorPost = post().copy(authorUsername = "wxid_author", imageCount = 3)
         val uris = listOf("data:image/jpeg;base64,AA==", "data:image/jpeg;base64,BB==", "data:image/jpeg;base64,CC==")
         val selected = authorPost.analysisInput(imageDataUris = uris,
-            scope = MomentsAnalysisScope(text = false, imageIndices = setOf(2, 0)))
+            scope = MomentsAnalysisScope(text = false, imageIndices = setOf(2, 0), commentIndices = emptySet()))
         assertEquals("", selected.text)
         assertEquals(listOf(uris[0], uris[2]), selected.selectedImageDataUris)
         assertEquals(2, selected.imageExpectedCount)
-        assertEquals("仅图1、图3", selected.analysisScope)
+        assertEquals("图2", selected.analysisScope)
         assertNotEquals(authorPost.analysisInput(imageDataUris = uris).key, selected.key)
         assertNotEquals(selected.key, authorPost.analysisInput(imageDataUris = uris,
             scope = MomentsAnalysisScope(text = false, imageIndices = setOf(1, 2))).key)
@@ -78,7 +78,7 @@ class MomentsContextTest {
     @Test fun noImagePostHasOnlyTextAndCandidateRulesRejectDecorativeViews() {
         val textPost = post().copy(hasPhoto = false, imageCount = 0)
         val input = textPost.analysisInput(scope = MomentsAnalysisScope.DEFAULT)
-        assertEquals("仅文字", input.analysisScope)
+        assertEquals("正文+评论1", input.analysisScope)
         assertNull(input.imageKey)
         assertFalse(MomentsImageCandidatePolicy.accepts("android.widget.ImageView", "avatar", "", 120f, 120f))
         assertFalse(MomentsImageCandidatePolicy.accepts("EmojiImageView", "", "", 120f, 120f))
@@ -87,6 +87,31 @@ class MomentsContextTest {
         assertTrue(MomentsImageCandidatePolicy.accepts("MaskImageView", "jc5", "图片第1张共3张", 120.6f, 120.6f))
         assertFalse(MomentsImageCandidatePolicy.accepts("ImageView", "r2", "", 36.3f, 22.6f))
         assertTrue(MomentsImageCandidatePolicy.accepts("android.widget.ImageView", "sns_photo", "", 140f, 110f))
+    }
+
+    @Test fun evidenceTruncatesAtWholeCommentLinesWithinOneThousandCodePoints() {
+        val comments = (1..12).map { "昵称$it：${"🙂".repeat(100)}" }
+        val longPost = MomentsContext("sns-long", "作者", "", comments, 1_800_000_000_000L,
+            hasPhoto = false, imageCount = 0)
+        val evidence = longPost.analysisInput(scope = MomentsAnalysisScope(text = false,
+            imageIndices = emptySet())).text
+        val lines = evidence.lines()
+        val commentLines = comments.mapIndexed { index, comment -> "${index + 1}. $comment" }
+        assertTrue(evidence.codePointCount(0, evidence.length) <= 1000)
+        assertEquals("朋友圈 · 作者：作者", lines.first())
+        assertEquals("评论：", lines[1])
+        assertTrue(lines.drop(2).isNotEmpty())
+        assertTrue(lines.drop(2).all { it in commentLines })
+        assertTrue(lines.drop(2).size < commentLines.size)
+    }
+
+    @Test fun oversizedFirstCommentDoesNotLeaveAnEmptyCommentHeading() {
+        val oversizedComment = "小周：${"🙂".repeat(1000)}"
+        val longPost = MomentsContext("sns-oversized", "小林", "", listOf(oversizedComment),
+            1_800_000_000_000L, hasPhoto = false, imageCount = 0)
+        val evidence = longPost.analysisInput(scope = MomentsAnalysisScope(text = false,
+            imageIndices = emptySet())).text
+        assertEquals("朋友圈 · 作者：小林", evidence)
     }
 
     @Test fun analysisInputCarriesThePerRequestSupplement() {

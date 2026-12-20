@@ -3,6 +3,8 @@ package dev.jev.wechatmood.hook
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.ContextCoverage
+import dev.jev.wechatmood.core.MomentsCommentEntry
+import dev.jev.wechatmood.core.MomentsCommentKind
 import dev.jev.wechatmood.reply.ReplyContext
 import dev.jev.wechatmood.reply.ReplyContextSource
 import dev.jev.wechatmood.reply.ReplyImage
@@ -10,6 +12,7 @@ import dev.jev.wechatmood.reply.ReplyMessage
 
 private const val MAX_MOMENTS_EVIDENCE_CODEPOINTS = 1000
 internal const val MAX_MOMENTS_IMAGES = 9
+internal const val MAX_MOMENTS_TOTAL_IMAGES = MAX_MOMENTS_IMAGES * 2
 
 internal enum class MomentsAction { ANALYZE, REPLY }
 
@@ -20,15 +23,44 @@ internal val MOMENTS_ACTION_OPTIONS = listOf(
     MomentsActionOption(MomentsAction.REPLY, "帮我评论"),
 )
 
-/** null means every real image; a set (including empty) is an explicit arbitrary subset. */
-internal data class MomentsAnalysisScope(val text: Boolean = true, val imageIndices: Set<Int>? = null) {
+/** null means every item; a set (including empty) is an explicit arbitrary subset. */
+internal data class MomentsAnalysisScope(
+    val text: Boolean = true,
+    val imageIndices: Set<Int>? = null,
+    val commentIndices: Set<Int>? = null,
+) {
     fun selectedIndices(imageCount: Int): List<Int> {
-        val valid = 0 until imageCount.coerceAtMost(MAX_MOMENTS_IMAGES)
+        val valid = 0 until imageCount.coerceAtMost(MAX_MOMENTS_TOTAL_IMAGES)
         return if (imageIndices == null) valid.toList() else imageIndices.filter { it in valid }.sorted()
     }
 
-    fun label(imageCount: Int): String {
+    fun selectedCommentIndices(commentCount: Int): List<Int> {
+        val valid = 0 until commentCount
+        return if (commentIndices == null) valid.toList() else commentIndices.filter { it in valid }.sorted()
+    }
+
+    fun selectedCommentImageCount(imageCount: Int, commentEntries: List<MomentsCommentEntry>): Int {
+        val selectedImages = selectedIndices(imageCount).toSet()
+        return selectedCommentIndices(commentEntries.size).count { index ->
+            commentEntries[index].kind == MomentsCommentKind.IMAGE &&
+                commentEntries[index].imageIndex?.let { it in selectedImages } == true
+        }
+    }
+
+    fun label(imageCount: Int, commentEntries: List<MomentsCommentEntry> = emptyList()): String {
         val selected = selectedIndices(imageCount)
+        if (commentEntries.isNotEmpty()) {
+            val selectedComments = selectedCommentIndices(commentEntries.size).mapNotNull(commentEntries::getOrNull)
+            val textCount = selectedComments.count { it.kind == MomentsCommentKind.TEXT }
+            val commentImageCount = selectedCommentImageCount(imageCount, commentEntries)
+            return buildList {
+                if (text) add("正文")
+                if (textCount > 0) add("评论$textCount")
+                if (selected.isNotEmpty()) add("图${selected.size}")
+                if (isEmpty()) add("未选择内容")
+                if (commentImageCount > 0) add("评论图$commentImageCount")
+            }.joinToString("+")
+        }
         if (selected.isEmpty()) return "仅文字"
         val all = selected.size == imageCount
         val images = if (all) "全部图片" else selected.joinToString("、") { "图${it + 1}" }
@@ -38,15 +70,52 @@ internal data class MomentsAnalysisScope(val text: Boolean = true, val imageIndi
     companion object { val DEFAULT = MomentsAnalysisScope() }
 }
 
+internal fun momentsEvidenceText(author: String, postText: String, comments: List<String>, includePostText: Boolean,
+    commentImageCount: Int = 0): String {
+    val singleLine: (String) -> String = { it.trim().replace('\r', ' ').replace('\n', ' ') }
+    val lines = buildList {
+        add("朋友圈 · 作者：${author.ifBlank { "未知" }}")
+        if (includePostText && postText.isNotBlank()) add("正文：${singleLine(postText)}")
+        val selectedComments = comments.map(singleLine).filter(String::isNotBlank)
+        if (selectedComments.isNotEmpty()) {
+            add("评论：")
+            selectedComments.forEachIndexed { index, comment -> add("${index + 1}. $comment") }
+        }
+    }
+    val annotation = "（含评论图片 $commentImageCount 张）".takeIf { commentImageCount > 0 }
+    val result = mutableListOf<String>()
+    var codePoints = 0
+    var commentHeaderCodePoints = 0
+    for (line in lines) {
+        val separator = if (result.isEmpty()) 0 else 1
+        val reserved = annotation?.let { 1 + it.codePointCount(0, it.length) } ?: 0
+        val linePoints = line.codePointCount(0, line.length)
+        if (codePoints + separator + linePoints + reserved > MAX_MOMENTS_EVIDENCE_CODEPOINTS) {
+            if (line.startsWith("1. ") && result.lastOrNull() == "评论：") {
+                result.removeAt(result.lastIndex)
+                codePoints -= commentHeaderCodePoints
+            }
+            break
+        }
+        result += line
+        codePoints += separator + linePoints
+        if (line == "评论：") commentHeaderCodePoints = separator + linePoints
+    }
+    if (annotation != null && codePoints + 1 + annotation.codePointCount(0, annotation.length) <=
+        MAX_MOMENTS_EVIDENCE_CODEPOINTS) result += annotation
+    return result.joinToString("\n")
+}
+
 /** Pure candidate rules keep avatars, emoji and action icons out of the post's photo count. */
 internal object MomentsImageCandidatePolicy {
     private val excluded = listOf("avatar", "headimg", "headimage", "head_img", "portrait", "emoji", "sticker",
-        "icon", "like", "comment", "location", "头像", "表情", "贴纸", "图标")
+        "snsavatarimageview", "icon", "like", "comment", "location", "头像", "表情", "贴纸", "图标")
     private val explicitMedia = listOf("sns_image", "sns_media", "photo", "picture", "media_image", "图片")
 
-    fun accepts(className: String, resourceName: String, description: String, widthDp: Float, heightDp: Float): Boolean {
+    fun accepts(className: String, resourceName: String, description: String, widthDp: Float, heightDp: Float,
+        visible: Boolean = true): Boolean {
+        if (rejectionReason(className, resourceName, description, widthDp, heightDp, visible) != null) return false
         val label = "$className $resourceName $description".lowercase()
-        if (isExcluded(label) || widthDp < 72f || heightDp < 72f) return false
         val knownWeChatImage = listOf(
             "qimageview", "qfadeimageview", "qpictureview", "tagimageview", "maskimageview", "weimageview",
         )
@@ -55,7 +124,55 @@ internal object MomentsImageCandidatePolicy {
             (className.endsWith("ImageView") && minOf(widthDp, heightDp) >= 96f)
     }
 
+    fun rejectionReason(className: String, resourceName: String, description: String,
+        widthDp: Float, heightDp: Float, visible: Boolean = true): String? {
+        val label = "$className $resourceName $description".lowercase()
+        if (!visible) return "not_visible"
+        if (isExcluded(label)) return "excluded_label"
+        if (widthDp <= 0f || heightDp <= 0f) return "no_bounds"
+        if (widthDp < 72f || heightDp < 72f) return "below_72dp"
+        val knownWeChatImage = listOf("qimageview", "qfadeimageview", "qpictureview", "tagimageview",
+            "maskimageview", "weimageview").any(label::contains)
+        return if (knownWeChatImage || explicitMedia.any(label::contains) ||
+            className.endsWith("ImageView") && minOf(widthDp, heightDp) >= 96f) null else "unmatched_image_type"
+    }
+
+    fun acceptsLivePhotoWrapper(className: String, resourceName: String, description: String,
+        widthDp: Float, heightDp: Float, visible: Boolean = true): Boolean {
+        val label = "$className $resourceName $description".lowercase()
+        return visible && "maskimagewithlivephototagview" in label && !isExcluded(label) && widthDp >= 72f && heightDp >= 72f
+    }
+
     fun isExcluded(label: String) = excluded.any(label.lowercase()::contains)
+}
+
+internal object MomentsCommentImagePolicy {
+    private val excludedLabels = listOf("avatar", "headimg", "head_img", "portrait", "snsavatarimageview",
+        "icon", "like", "comment_icon", "comment_button", "commentbtn", "location", "menu", "more", "reply",
+        "arrow", "chevron", "red_dot", "reddot", "badge", "头像", "图标", "点赞", "回复", "定位", "菜单",
+        "更多", "箭头", "红点", "表情", "贴纸")
+
+    fun rejectionReason(className: String, resourceName: String, description: String, widthDp: Float, heightDp: Float,
+        visible: Boolean = true, alpha: Float = 1f): String? {
+        val label = "$className $resourceName $description".lowercase()
+        if (!visible) return "not_visible"
+        if (alpha <= 0f) return "transparent"
+        if (excludedLabels.any(label::contains)) return "excluded_label"
+        val controlImage = className.contains("ImageButton", ignoreCase = true) ||
+            className.contains("WeImageView", ignoreCase = true)
+        val explicitMedia = listOf("photo", "picture", "media", "image", "图片", "照片")
+            .any("$resourceName $description".lowercase()::contains)
+        if (controlImage && !explicitMedia && listOf("comment", "评论").any(label::contains))
+            return "excluded_control_label"
+        if (widthDp < 24f || heightDp < 24f) return "below_24dp"
+        val imageLike = listOf("imageview", "imagebutton", "photo", "maskimage", "qimage", "pictureview", "weimage")
+            .any(className.lowercase()::contains)
+        return if (imageLike) null else "unmatched_image_type"
+    }
+
+    fun accepts(className: String, resourceName: String, description: String, widthDp: Float, heightDp: Float,
+        visible: Boolean = true, alpha: Float = 1f): Boolean =
+        rejectionReason(className, resourceName, description, widthDp, heightDp, visible, alpha) == null
 }
 
 /** Content captured from one visible WeChat Moments item; it never consults or writes chat history. */
@@ -68,35 +185,47 @@ internal data class MomentsContext(
     val hasPhoto: Boolean,
     val authorUsername: String = "",
     val imageCount: Int = if (hasPhoto) 1 else 0,
+    val commentImageCount: Int = 0,
+    val commentEntries: List<MomentsCommentEntry> = comments.mapIndexed { index, comment ->
+        MomentsCommentEntry("comment-$index-text", MomentsCommentKind.TEXT, comment, commentIndex = index)
+    },
 ) {
     /** A real contact id makes profile/style lookup identical to the chat drawer. */
     val talker: String = authorUsername.ifBlank { "moments:${AnalysisCacheKey.digest(snsId).take(32)}" }
     val messageId: Long = AnalysisCacheKey.digest("moments-id", snsId).take(15).toLong(16).coerceAtLeast(1)
-    val imageKey: String? = if (hasPhoto) "moments:${AnalysisCacheKey.digest("moments-image", snsId)}" else null
+    val totalImageCount: Int get() = imageCount + commentImageCount
+    val imageKey: String? = if (totalImageCount > 0) "moments:${AnalysisCacheKey.digest("moments-image", snsId)}" else null
 
-    private fun evidenceText(): String = buildString {
-        append("朋友圈 · 作者：").append(author.ifBlank { "未知" })
-        if (text.isNotBlank()) append("\n正文：").append(text.trim())
-        if (comments.isNotEmpty()) append("\n可见评论：").append(comments.joinToString("；"))
-    }.codePoints().limit(MAX_MOMENTS_EVIDENCE_CODEPOINTS.toLong()).toArray().let { String(it, 0, it.size) }
+    private fun evidenceText(scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT): String {
+        val selectedCommentEntries = scope.selectedCommentIndices(commentEntries.size).mapNotNull(commentEntries::getOrNull)
+        val selectedComments = selectedCommentEntries
+            .filter { it.kind == MomentsCommentKind.TEXT }
+            .map { it.text.trim() }.filter(String::isNotBlank)
+        val commentImageCount = scope.selectedCommentImageCount(totalImageCount, commentEntries)
+        if (!scope.text && selectedComments.isEmpty() && commentImageCount == 0) return ""
+        return momentsEvidenceText(author, text, selectedComments, scope.text, commentImageCount)
+    }
 
     fun analysisInput(imageDataUri: String? = null, imageUnavailable: Boolean = false,
         imageDataUris: List<String?> = imageDataUri?.let(::listOf).orEmpty(),
         scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT,
         supplement: String = ""): AnalysisInput {
-        val selectedIndices = scope.selectedIndices(imageCount)
-        require(scope.text || selectedIndices.isNotEmpty()) { "请至少选择文字或一张图片" }
+        val selectedCommentEntries = scope.selectedCommentIndices(commentEntries.size).mapNotNull(commentEntries::getOrNull)
+        val selectedTextComments = selectedCommentEntries.filter { it.kind == MomentsCommentKind.TEXT }
+        val selectedIndices = scope.selectedIndices(totalImageCount)
+        require(scope.text || selectedTextComments.isNotEmpty() || selectedIndices.isNotEmpty()) { "请至少选择文字、评论或一张图片" }
         val selectedImages = selectedIndices.mapNotNull { imageDataUris.getOrNull(it) }
         val expectedImages = selectedIndices.size
         val imageScope = expectedImages > 0
-        return AnalysisInput(text = if (scope.text) evidenceText() else "", talker = talker, messageId = messageId,
+        val hasTextEvidence = scope.text || selectedTextComments.isNotEmpty()
+        return AnalysisInput(text = evidenceText(scope), talker = talker, messageId = messageId,
             speaker = author.ifBlank { "朋友圈作者" }, createdAt = createdAt,
-            coverage = ContextCoverage(source = "moments", scanned = comments.size),
+            coverage = ContextCoverage(source = "moments", scanned = selectedTextComments.size),
             zoneId = java.util.TimeZone.getDefault().id, imageKey = imageKey?.takeIf { imageScope },
             imageDataUri = selectedImages.firstOrNull(), imageDataUris = selectedImages, imageExpectedCount = expectedImages,
-            imageAccompaniesText = scope.text && imageScope,
+            imageAccompaniesText = hasTextEvidence && imageScope,
             imageUnavailable = imageScope && (selectedImages.size < expectedImages || imageUnavailable),
-            analysisScope = scope.label(imageCount), supplement = supplement)
+            analysisScope = scope.label(totalImageCount, commentEntries), supplement = supplement)
     }
 
     fun replyContext(limit: Int, imageDataUri: String? = null, imageDataUris: List<String?> = imageDataUri?.let(::listOf).orEmpty()): ReplyContext {
@@ -107,8 +236,10 @@ internal data class MomentsContext(
         return ReplyContext(talker, listOf(ReplyMessage(messageId, "对方", createdAt,
             evidenceText())), latestLoadedId = messageId, source = ReplyContextSource.LOADED_PAGE,
             requestedMessages = limit, targetImage = images.firstOrNull { it.dataUri.isNotBlank() }, targetImages = images,
-            momentsMode = true, momentsSnsId = snsId, momentsImageCount = imageCount,
-            momentsImageUnavailable = hasPhoto && (imageDataUris.size < imageCount || imageDataUris.any { it.isNullOrBlank() }),
-            momentsVisibleComments = comments.toList())
+            momentsMode = true, momentsSnsId = snsId, momentsImageCount = totalImageCount,
+            momentsImageUnavailable = totalImageCount > 0 && (imageDataUris.size < totalImageCount ||
+                imageDataUris.take(totalImageCount).any { it.isNullOrBlank() }),
+            momentsVisibleComments = comments.toList(), momentsCommentEntries = commentEntries,
+            momentsPostImageCount = imageCount, momentsAuthor = author, momentsPostText = text)
     }
 }

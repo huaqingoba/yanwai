@@ -44,6 +44,11 @@ class MomentsCommentExtractionTest {
         ))
     }
 
+    @Test fun visibleCommentSelectionKeepsMoreThanSixRowsForMultiSelect() {
+        val comments = (1..12).map { "可见评论条目 $it" }
+        assertEquals(12, MomentsCommentExtraction.visibleCandidates(comments, emptyList(), "作者", "正文").size)
+    }
+
     @Test fun hostResolverReadsOnlyObservedDetailAndTimelineCommentFields() {
         val source = MomentsMenuTestSource.read("MomentsMenuTargetResolver.kt")
         val detail = source.substringAfter("private fun detailPageComments(")

@@ -11,15 +11,19 @@ internal class MomentsFilterAdapter(
     val source: ListAdapter,
     private val list: ListView,
     private val selectedAuthors: () -> Set<String>,
-    private val onAuthorsChanged: (Collection<MomentsAuthor>) -> Unit,
+    private val selectedInterceptedOnly: () -> Boolean,
+    private val onMappingChanged: (Collection<MomentsAuthor>, Int) -> Unit,
 ) : BaseAdapter() {
     private var dirty = true
     private var mappedPositions = IntArray(0)
     private var lastSelection = emptySet<String>()
+    private var lastInterceptedOnly = false
     private var lastAuthors = emptyList<MomentsAuthor>()
+    private var lastUnresolvedCount = 0
     private var lastMappingDiagnostic: String? = null
     private val fallbackNames = HashMap<Int, String?>()
     private val loggedItemResolutions = HashSet<String>()
+    private val feedItemCache = MomentsFeedItemCache()
 
     private data class SourceItem(
         val position: Int,
@@ -33,16 +37,32 @@ internal class MomentsFilterAdapter(
             return lastAuthors
         }
 
+    val unresolvedCount: Int
+        get() {
+            ensureMapping()
+            return lastUnresolvedCount
+        }
+
+    val filteredPosts: List<MomentsFeedItem>
+        get() {
+            ensureMapping()
+            return mappedPositions.asSequence().mapNotNull { position ->
+                feedItemCache.get(source.getItem(position))
+            }.toList()
+        }
+
     private val sourceObserver = object : DataSetObserver() {
         override fun onChanged() {
             dirty = true
             fallbackNames.clear()
+            feedItemCache.clear()
             notifyDataSetChanged()
         }
 
         override fun onInvalidated() {
             dirty = true
             fallbackNames.clear()
+            feedItemCache.clear()
             notifyDataSetInvalidated()
         }
     }
@@ -58,6 +78,7 @@ internal class MomentsFilterAdapter(
 
     fun close() {
         runCatching { source.unregisterDataSetObserver(sourceObserver) }
+        feedItemCache.clear()
     }
 
     override fun getCount(): Int {
@@ -100,7 +121,8 @@ internal class MomentsFilterAdapter(
 
     private fun ensureMapping() {
         val selection = MomentsFilterLogic.normalizedSelection(selectedAuthors())
-        if (!dirty && selection == lastSelection) return
+        val interceptedOnly = selectedInterceptedOnly()
+        if (!dirty && selection == lastSelection && interceptedOnly == lastInterceptedOnly) return
         val sourceCount = runCatching { source.count }.getOrDefault(0).coerceAtLeast(0)
         val items = ArrayList<SourceItem>(sourceCount)
         var snsInfoCount = 0
@@ -108,7 +130,7 @@ internal class MomentsFilterAdapter(
         var unresolvedCount = 0
         for (position in 0 until sourceCount) {
             val item = runCatching { source.getItem(position) }.getOrNull()
-            val post = runCatching { MomentsSnsReflection.extract(item) }.getOrNull()
+            val post = feedItemCache.get(item)
             val fallbackName = if (post?.author?.id.isNullOrBlank()) rowFallbackName(position) else null
             val hasSnsAuthor = !post?.author?.id.isNullOrBlank()
             val resolution = when {
@@ -151,23 +173,28 @@ internal class MomentsFilterAdapter(
         val positions = ArrayList<Int>()
         for (item in items) {
             val authorId = authorsByPosition[item.position]?.id
-            if (MomentsFilterLogic.matchesAuthor(authorId, selection)) positions += item.position
+            if (MomentsFilterLogic.matchesLiveFilter(authorId, item.post?.intercepted == true, selection, interceptedOnly)) {
+                positions += item.position
+            }
         }
         mappedPositions = positions.toIntArray()
         lastSelection = selection
+        lastInterceptedOnly = interceptedOnly
         dirty = false
         val nextAuthors = authors.values.toList()
         val selectionKey = java.lang.Integer.toHexString(selection.sorted().joinToString("\u0000").hashCode())
+        val nextUnresolvedCount = unresolvedCount
         val diagnostic = "sourceCount=$sourceCount authors=${nextAuthors.size} selected=${selection.size} " +
-            "selectionKey=$selectionKey included=${positions.size} snsInfo=$snsInfoCount " +
-            "rowAuthor=$rowAuthorCount unresolved=$unresolvedCount"
+            "selectionKey=$selectionKey interceptedOnly=$interceptedOnly included=${positions.size} " +
+            "snsInfo=$snsInfoCount rowAuthor=$rowAuthorCount unresolved=$nextUnresolvedCount"
         if (diagnostic != lastMappingDiagnostic) {
             lastMappingDiagnostic = diagnostic
             MoodLog.i("MOMENTS_FILTER_MAPPING $diagnostic")
         }
-        if (nextAuthors != lastAuthors) {
+        if (nextAuthors != lastAuthors || nextUnresolvedCount != lastUnresolvedCount) {
             lastAuthors = nextAuthors
-            onAuthorsChanged(nextAuthors)
+            lastUnresolvedCount = nextUnresolvedCount
+            onMappingChanged(nextAuthors, nextUnresolvedCount)
         }
     }
 

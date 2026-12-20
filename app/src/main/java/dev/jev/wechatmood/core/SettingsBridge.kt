@@ -3,6 +3,29 @@ package dev.jev.wechatmood.core
 /** Preserve the transport payload separately from host-only overlays such as reply variants. */
 data class SettingsCandidate<T>(val settings: RuntimeSettings, val raw: T)
 
+internal enum class SettingsReloadSkipReason { THROTTLE, BACKOFF }
+
+internal data class SettingsReloadSkip(val reason: SettingsReloadSkipReason, val waitMs: Long)
+
+internal object SettingsReloadPolicy {
+    const val SUCCESS_THROTTLE_MS = 30_000L
+    private val failureBackoffMs = longArrayOf(5_000L, 10_000L, 30_000L, 60_000L)
+
+    fun skip(nowMs: Long, lastReadMs: Long?, consecutiveFailures: Int): SettingsReloadSkip? {
+        val lastRead = lastReadMs ?: return null
+        val requiredDelay = if (consecutiveFailures <= 0) SUCCESS_THROTTLE_MS else
+            failureBackoffMs[(consecutiveFailures - 1).coerceIn(0, failureBackoffMs.lastIndex)]
+        val elapsed = nowMs - lastRead
+        if (elapsed < 0L || elapsed >= requiredDelay) return null
+        return SettingsReloadSkip(
+            if (consecutiveFailures <= 0) SettingsReloadSkipReason.THROTTLE else SettingsReloadSkipReason.BACKOFF,
+            requiredDelay - elapsed,
+        )
+    }
+
+    fun nextFailureCount(current: Int): Int = (current + 1).coerceAtMost(failureBackoffMs.size)
+}
+
 /** Coordinates bridge work without doing transport work under the snapshot lock. */
 class SettingsBridge<T>(
     private val session: SettingsSession,
@@ -16,6 +39,7 @@ class SettingsBridge<T>(
     private val stateLock = Any()
     private val readLock = Any()
     private var lastRead: Long? = null
+    private var consecutiveReadFailures = 0
     private var broadcastEpoch = 0L
     private var receiveOrder = 0L
     private var reloadQueued = false
@@ -65,11 +89,25 @@ class SettingsBridge<T>(
         synchronized(readLock) {
             val epoch = synchronized(stateLock) {
                 val time = now()
-                if (!force && lastRead?.let { time - it in 0L until 1000L } == true) return
-                lastRead = time
+                if (!force && SettingsReloadPolicy.skip(time, lastRead, consecutiveReadFailures) != null) return
                 broadcastEpoch
             }
-            val stale = !adoptAtEpoch(read(), epoch)
+            val candidate = try {
+                read()
+            } catch (error: Throwable) {
+                synchronized(stateLock) {
+                    lastRead = now()
+                    consecutiveReadFailures = SettingsReloadPolicy.nextFailureCount(consecutiveReadFailures)
+                }
+                throw error
+            }
+            synchronized(stateLock) {
+                lastRead = now()
+                consecutiveReadFailures = if (candidate == null) {
+                    SettingsReloadPolicy.nextFailureCount(consecutiveReadFailures)
+                } else 0
+            }
+            val stale = !adoptAtEpoch(candidate, epoch)
             // Even a same-generation broadcast makes an overlapping read untrustworthy:
             // a reset can otherwise return an old installation after its invalidation.
             if (stale) requestReload(force = true)
