@@ -27,6 +27,14 @@ class MomentsExportModelTest {
     }
 
     @Test
+    fun stopsTextUrlsBeforeQuotesAndCommas() {
+        assertEquals(
+            listOf("https://example.com/one", "https://example.com/two"),
+            MomentsLinkExtractor.urls("https://example.com/one' https://example.com/two, then stop"),
+        )
+    }
+
+    @Test
     fun detectsPlaceholderPngAndTinyImageThresholds() {
         assertEquals(MomentsMediaValidation.PLACEHOLDER_120, MomentsMediaValidation.failureReason(png(120, 120), 5_093))
         assertEquals(null, MomentsMediaValidation.failureReason(png(120, 120), 10 * 1024L))

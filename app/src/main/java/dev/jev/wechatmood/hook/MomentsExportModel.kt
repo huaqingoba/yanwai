@@ -11,7 +11,7 @@ internal data class MomentsMediaRef(val url: String, val kind: MediaKind)
 internal enum class MediaKind { IMAGE, VIDEO, UNKNOWN }
 
 internal object MomentsLinkExtractor {
-    private val urlPattern = Regex("""https?://[A-Za-z0-9._~:/?#@\[\]!&'*;=%+\x24-]+""", RegexOption.IGNORE_CASE)
+    private val urlPattern = Regex("""https?://[A-Za-z0-9._~:/?#@\[\]!&*;=%+\x24-]+""", RegexOption.IGNORE_CASE)
     private val trailingPunctuation = ".,;:!?)]}，。；：！？）】》"
 
     fun urls(string: String): List<String> = urlPattern.findAll(string)
@@ -71,7 +71,7 @@ internal object MomentsLinkExtractor {
 
     private fun isUrlByte(value: Int): Boolean = value in 'a'.code..'z'.code ||
         value in 'A'.code..'Z'.code || value in '0'.code..'9'.code ||
-        value.toChar() in "-._~:/?#@[]!&'*;=%+" || value == '$'.code
+        value.toChar() in "-._~:/?#@[]!&*;=%+" || value == '$'.code
 }
 
 internal object MomentsMediaUrlCandidates {
