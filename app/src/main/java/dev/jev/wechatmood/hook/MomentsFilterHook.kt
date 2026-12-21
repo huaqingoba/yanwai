@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.ColorStateList
+import android.graphics.drawable.Drawable
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.RippleDrawable
@@ -21,6 +22,7 @@ import android.widget.RelativeLayout
 import android.widget.Toast
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
+import dev.jev.wechatmood.BuildConfig
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.R
 import java.lang.ref.WeakReference
@@ -44,6 +46,7 @@ internal object MomentsFilterHook {
     private val adapters = Collections.synchronizedMap(WeakHashMap<ListView, MomentsFilterAdapter>())
     private val recyclerBindings = Collections.synchronizedMap(WeakHashMap<Any, FilterBinding>())
     private val buttons = Collections.synchronizedMap(WeakHashMap<Activity, TopButtons>())
+    private val iconLogStates = Collections.synchronizedMap(WeakHashMap<Activity, MutableMap<Int, Boolean>>())
     private val panels = Collections.synchronizedMap(WeakHashMap<Activity, WeakReference<MomentsFilterPanel>>())
     private val ensureStates = Collections.synchronizedMap(WeakHashMap<Activity, EnsureState>())
     private val installStates = Collections.synchronizedMap(WeakHashMap<View, String>())
@@ -63,6 +66,7 @@ internal object MomentsFilterHook {
         val startedAt = SystemClock.uptimeMillis()
         var attempts = 0
         var lastTimelineSignature: String? = null
+        var lastButtonPendingSignature: String? = null
 
         override fun run() {
             val host = activity.get() ?: return
@@ -257,12 +261,12 @@ internal object MomentsFilterHook {
         }
         warmContactLabelsIfNeeded(activity)
         val list = findTimelineList(activity.window?.decorView, ++state.attempts, state)
-        val attached = when (list) {
+        val adapterAttached = when (list) {
             is ListView -> installAdapter(activity, list)
             else -> if (list != null && isRecyclerLike(list)) installRecyclerAdapter(activity, list) else false
         }
-        installButtons(activity)
-        if (attached) {
+        val buttonsAttached = installButtons(activity, state)
+        if (!MomentsFilterInstallPolicy.shouldContinue(adapterAttached, buttonsAttached)) {
             ensureStates.remove(activity)
             return
         }
@@ -273,7 +277,7 @@ internal object MomentsFilterHook {
     private fun installAdapter(activity: Activity, list: ListView): Boolean {
         val source = list.adapter ?: return false
         val existing = adapters[list]
-        if (existing != null && existing.source === source) {
+        if (existing != null && (existing.source === source || source === existing)) {
             existing.refresh()
             logInstallState(list, "list-source:${source.javaClass.name}", "MOMENTS_FILTER_ADAPTER_REUSED class=${source.javaClass.name} count=${source.count}")
             return true
@@ -541,20 +545,23 @@ internal object MomentsFilterHook {
         }.getOrNull()
     }
 
-    private fun installButtons(activity: Activity) {
-        if (activity.isFinishing || activity.isDestroyed) return
-        val host = findButtonParent(activity.window?.decorView) ?: return
+    private fun installButtons(activity: Activity, ensureState: EnsureState): Boolean {
+        if (activity.isFinishing || activity.isDestroyed) return false
+        val host = findButtonParent(activity.window?.decorView)
+        if (host == null) {
+            logButtonsPending(ensureState, hasParent = false, groupWidth = 0, hasOverlay = false)
+            return false
+        }
         val parent = host.parent
         val group = host.slotGroup
-        if (group != null && group.width <= 0 && (group.layoutParams?.width ?: 0) <= 0) return
         if (parent.findViewWithTag<View>(OVERLAY_TAG) != null) {
             buttons[activity]?.let { updateButtonState(activity, it) }
-            return
+            ensureState.lastButtonPendingSignature = null
+            return true
         }
-        val slotWidth = group?.let { group.children().map { child -> child.width }.maxOrNull()?.takeIf { it > 0 } }
-            ?: group?.layoutParams?.width?.takeIf { it > 0 }?.div(2)
-            ?: dp(activity, 56)
-        val slotHeight = group?.height?.takeIf { it > 0 } ?: group?.layoutParams?.height?.takeIf { it > 0 } ?: dp(activity, 56)
+        val fallbackSlotSize = dp(activity, 56)
+        val slotWidth = buttonSlotWidth(group, fallbackSlotSize)
+        val slotHeight = buttonSlotHeight(group, fallbackSlotSize)
         val overlay = LinearLayout(activity).apply {
             tag = OVERLAY_TAG
             orientation = LinearLayout.HORIZONTAL
@@ -570,20 +577,27 @@ internal object MomentsFilterHook {
         }
         overlay.addView(filter.root, LinearLayout.LayoutParams(slotWidth, slotHeight))
         overlay.addView(archive.root, LinearLayout.LayoutParams(slotWidth, slotHeight))
-        val endMargin = host.reservedWidth.takeIf { it > 0 } ?: slotWidth * 2
-        val params = if (parent is RelativeLayout) RelativeLayout.LayoutParams(slotWidth * 2, slotHeight).apply {
-            addRule(RelativeLayout.ALIGN_PARENT_END, RelativeLayout.TRUE)
-            marginEnd = endMargin
-        } else FrameLayout.LayoutParams(slotWidth * 2, slotHeight, Gravity.END or Gravity.CENTER_VERTICAL).apply {
-            rightMargin = endMargin
-        }
+        val params = buttonLayoutParams(parent, host, slotWidth, slotHeight)
+        var attached = false
         runCatching {
             parent.addView(overlay, params)
-            val state = TopButtons(filter, archive)
-            buttons[activity] = state
-            updateButtonState(activity, state)
-            MoodLog.i("MOMENTS_FILTER_BUTTONS_ATTACHED parent=${parent.javaClass.name} width=$slotWidth height=$slotHeight")
+            attached = parent.findViewWithTag<View>(OVERLAY_TAG) != null
+            if (attached) {
+                val state = TopButtons(filter, archive)
+                buttons[activity] = state
+                updateButtonState(activity, state)
+                watchButtonLayout(activity, host, overlay)
+                MoodLog.i("MOMENTS_FILTER_BUTTONS_ATTACHED parent=" + parent.javaClass.name +
+                    " width=" + slotWidth + " height=" + slotHeight)
+            }
         }.onFailure { MoodLog.e("MOMENTS_FILTER_BUTTONS_FAILED", it) }
+        if (!attached) {
+            logButtonsPending(ensureState, true, group?.width ?: 0,
+                parent.findViewWithTag<View>(OVERLAY_TAG) != null)
+        } else {
+            ensureState.lastButtonPendingSignature = null
+        }
+        return attached
     }
 
     private fun makeButton(
@@ -593,10 +607,11 @@ internal object MomentsFilterHook {
         onLongClick: (() -> Boolean)? = null,
         onClick: () -> Unit,
     ): TopButton {
+        val drawable = loadModuleDrawable(activity, iconRes)
         val dark = activity.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         val root = ImageView(activity).apply {
-            setImageResource(iconRes)
+            setImageDrawable(drawable)
             scaleType = ImageView.ScaleType.CENTER
             imageTintList = ColorStateList.valueOf(MomentsGlassPalette.ink(dark))
             isClickable = true
@@ -611,6 +626,132 @@ internal object MomentsFilterHook {
         root.setOnClickListener { onClick() }
         onLongClick?.let { listener -> root.setOnLongClickListener { listener() } }
         return TopButton(root, description)
+    }
+
+    private fun loadModuleDrawable(activity: Activity, resId: Int): Drawable? {
+        val result = runCatching {
+            val module = activity.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
+            MomentsFilterInstallPolicy.resolveModuleResource(resId, module.resources) { resources, id ->
+                resources.getDrawable(id, activity.theme)
+            }
+        }
+        val success = result.isSuccess
+        val shouldLog = synchronized(iconLogStates) {
+            val logged = iconLogStates.getOrPut(activity) { mutableMapOf() }
+            if (logged[resId] == success) false else {
+                logged[resId] = success
+                true
+            }
+        }
+        if (shouldLog) {
+            if (success) MoodLog.i("MOMENTS_FILTER_ICON res=0x${resId.toString(16)} ok=true")
+            else MoodLog.e("MOMENTS_FILTER_ICON_FAILED res=0x${resId.toString(16)}", result.exceptionOrNull())
+        }
+        return result.getOrNull()
+    }
+
+    private fun buttonSlotWidth(group: ViewGroup?, fallback: Int): Int {
+        val childWidth = group?.children()?.mapNotNull { child ->
+            child.width.takeIf { it > 0 } ?: child.layoutParams?.width?.takeIf { it > 0 }
+        }?.maxOrNull()
+        val groupWidth = group?.width?.takeIf { it > 0 }?.div(2)
+            ?: group?.layoutParams?.width?.takeIf { it > 0 }?.div(2)
+        return MomentsFilterInstallPolicy.slotSize(childWidth ?: 0, groupWidth, fallback)
+    }
+
+    private fun buttonSlotHeight(group: ViewGroup?, fallback: Int): Int {
+        val childHeight = group?.children()?.mapNotNull { child ->
+            child.height.takeIf { it > 0 } ?: child.layoutParams?.height?.takeIf { it > 0 }
+        }?.maxOrNull()
+        val groupHeight = group?.height?.takeIf { it > 0 } ?: group?.layoutParams?.height?.takeIf { it > 0 }
+        return MomentsFilterInstallPolicy.slotSize(childHeight ?: 0, groupHeight, fallback)
+    }
+
+    private fun buttonLayoutParams(
+        parent: ViewGroup,
+        host: ButtonHost,
+        slotWidth: Int,
+        slotHeight: Int,
+    ): ViewGroup.LayoutParams {
+        val endMargin = buttonEndMargin(host, slotWidth)
+        return if (parent is RelativeLayout) RelativeLayout.LayoutParams(slotWidth * 2, slotHeight).apply {
+            addRule(RelativeLayout.ALIGN_PARENT_END, RelativeLayout.TRUE)
+            marginEnd = endMargin
+        } else FrameLayout.LayoutParams(slotWidth * 2, slotHeight, Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            rightMargin = endMargin
+        }
+    }
+
+    private fun buttonEndMargin(host: ButtonHost, slotWidth: Int): Int {
+        val slotParent = host.slotGroup?.parent as? View
+        return host.reservedWidth.takeIf { it > 0 }
+            ?: slotParent?.width?.takeIf { it > 0 }
+            ?: slotParent?.layoutParams?.width?.takeIf { it > 0 }
+            ?: slotWidth * 2
+    }
+
+    private fun watchButtonLayout(activity: Activity, host: ButtonHost, overlay: ViewGroup) {
+        val group = host.slotGroup ?: return
+        val slotParent = group.parent as? View
+        val listener = object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(
+                view: View,
+                left: Int,
+                top: Int,
+                right: Int,
+                bottom: Int,
+                oldLeft: Int,
+                oldTop: Int,
+                oldRight: Int,
+                oldBottom: Int,
+            ) {
+                if (activity.isFinishing || activity.isDestroyed || overlay.parent !== host.parent) {
+                    group.removeOnLayoutChangeListener(this)
+                    slotParent?.removeOnLayoutChangeListener(this)
+                    return
+                }
+                updateButtonLayout(host, overlay)
+            }
+        }
+        group.addOnLayoutChangeListener(listener)
+        slotParent?.addOnLayoutChangeListener(listener)
+    }
+
+    private fun updateButtonLayout(host: ButtonHost, overlay: ViewGroup) {
+        val fallback = (56 * overlay.resources.displayMetrics.density + .5f).toInt()
+        val slotWidth = buttonSlotWidth(host.slotGroup, fallback)
+        val slotHeight = buttonSlotHeight(host.slotGroup, fallback)
+        overlay.children().forEach { child ->
+            val params = child.layoutParams ?: return@forEach
+            if (params.width != slotWidth || params.height != slotHeight) {
+                params.width = slotWidth
+                params.height = slotHeight
+                child.layoutParams = params
+            }
+        }
+        val params = overlay.layoutParams ?: return
+        val endMargin = buttonEndMargin(host, slotWidth)
+        val marginChanged = when (params) {
+            is RelativeLayout.LayoutParams -> params.marginEnd != endMargin
+            is FrameLayout.LayoutParams -> params.rightMargin != endMargin
+            else -> false
+        }
+        if (params.width == slotWidth * 2 && params.height == slotHeight && !marginChanged) return
+        params.width = slotWidth * 2
+        params.height = slotHeight
+        when (params) {
+            is RelativeLayout.LayoutParams -> params.marginEnd = endMargin
+            is FrameLayout.LayoutParams -> params.rightMargin = endMargin
+        }
+        overlay.layoutParams = params
+    }
+
+    private fun logButtonsPending(state: EnsureState, hasParent: Boolean, groupWidth: Int, hasOverlay: Boolean) {
+        val signature = "$hasParent:$groupWidth:$hasOverlay"
+        if (state.lastButtonPendingSignature == signature) return
+        state.lastButtonPendingSignature = signature
+        MoodLog.i("MOMENTS_FILTER_BUTTONS_PENDING attempt=" + state.attempts +
+            " hasParent=" + hasParent + " groupW=" + groupWidth + " hasOverlay=" + hasOverlay)
     }
 
     private fun openFilter(activity: Activity) {

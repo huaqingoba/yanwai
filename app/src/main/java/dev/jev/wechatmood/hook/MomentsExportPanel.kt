@@ -70,11 +70,11 @@ internal class MomentsExportPanel private constructor(
 
     override fun show() {
         super.show()
-        window?.setLayout((activity.resources.displayMetrics.widthPixels * .94f).toInt(),
-            (activity.resources.displayMetrics.heightPixels * .84f).toInt())
+        window?.setLayout((activity.resources.displayMetrics.widthPixels * .92f).toInt(),
+            (activity.resources.displayMetrics.heightPixels * .82f).toInt())
         window?.setGravity(Gravity.CENTER)
-        val surface = LiquidGlass.surface(rootView, radiusDp = 24f, fill = theme.dialogSurface,
-            tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA, border = theme.border)
+        val surface = LiquidGlass.surface(rootView, radiusDp = 24f, fill = MomentsGlassPalette.fill(theme.dark),
+            tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA, border = MomentsGlassPalette.border(theme.dark))
         rootView.background = surface
         LiquidGlass.frozenBackdrop(rootView, activity.window?.decorView ?: rootView, surface)
         render()
@@ -155,7 +155,7 @@ internal class MomentsExportPanel private constructor(
         footer.addView(theme.action("取消", quiet = true) { cancelOrDismiss() }, LinearLayout.LayoutParams(theme.dp(72), theme.dp(48)))
         openDirectoryButton = theme.action("打开导出目录", quiet = true) { openExportDirectory() }.apply { visibility = View.GONE }
         footer.addView(openDirectoryButton, LinearLayout.LayoutParams(theme.dp(132), theme.dp(48)))
-        saveButton = theme.action("保存", primary = true) { startExport() }
+        saveButton = theme.action("导出", primary = true) { startExport() }
         footer.addView(saveButton, LinearLayout.LayoutParams(theme.dp(90), theme.dp(48)))
         root.addView(footer)
         return root
@@ -310,9 +310,12 @@ internal class MomentsExportPanel private constructor(
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8))
-                background = theme.shape(theme.card, 12, theme.border)
                 layoutParams = RecyclerView.LayoutParams(-1, -2).apply { bottomMargin = theme.dp(6) }
             }
+            val rowGlass = LiquidGlass.surface(row, radiusDp = 12f, fill = MomentsGlassPalette.fill(theme.dark),
+                tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA, border = MomentsGlassPalette.border(theme.dark))
+            row.background = rowGlass
+            LiquidGlass.bindActivityBackdrop(row, rowGlass)
             val heading = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
             val checkmark = TextView(activity).apply {
                 gravity = Gravity.CENTER
