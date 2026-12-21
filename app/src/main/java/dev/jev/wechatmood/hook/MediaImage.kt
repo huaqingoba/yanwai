@@ -3,7 +3,9 @@ package dev.jev.wechatmood.hook
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +21,22 @@ internal object MediaImage {
     private const val MAX_EDGE = 768
     private const val MAX_BYTES = 512 * 1024
     private const val JPEG_QUALITY = 80
+
+    sealed class MomentsImageRef {
+        abstract suspend fun capture(): String?
+        abstract fun thumbnail(edge: Int): Bitmap?
+        open val view: View? = null
+
+        data class ViewRef(override val view: View) : MomentsImageRef() {
+            override suspend fun capture(): String = MediaImage.capture(view)
+            override fun thumbnail(edge: Int): Bitmap? = MediaImage.thumbnail(view, edge)
+        }
+
+        data class DrawableRef(val drawable: Drawable) : MomentsImageRef() {
+            override suspend fun capture(): String? = MediaImage.capture(drawable)
+            override fun thumbnail(edge: Int): Bitmap? = MediaImage.thumbnail(drawable, edge)
+        }
+    }
 
     fun imageViewIn(root: View, wholeRow: Boolean = false): View? {
         return imageViewsIn(root, wholeRow).firstOrNull()
@@ -119,7 +137,10 @@ internal object MediaImage {
         }
         val unique = mutableListOf<View>()
         found.distinctBy { System.identityHashCode(it) }
-            .sortedByDescending { it.width.toLong() * it.height }
+            .sortedWith(compareByDescending<View> {
+                MomentsImageCandidatePolicy.dedupPriority(it.javaClass.name, resourceName(it),
+                    it.contentDescription?.toString().orEmpty())
+            }.thenByDescending { it.width.toLong() * it.height })
             .forEach { candidate ->
                 val position = IntArray(2).also(candidate::getLocationOnScreen)
                 val right = position[0] + candidate.width
@@ -155,11 +176,22 @@ internal object MediaImage {
         }
     }.onFailure { MoodLog.w("MOMENTS_THUMBNAIL_FAILED ${it.javaClass.simpleName}") }.getOrNull()
 
+    private fun thumbnail(source: Drawable, edge: Int): Bitmap? = runCatching {
+        if (edge <= 0) return null
+        drawDrawable(source, edge)
+    }.onFailure { MoodLog.w("MOMENTS_THUMBNAIL_FAILED ${it.javaClass.simpleName}") }.getOrNull()
+
     private val avatarLabels = listOf("avatar", "headimg", "head_img", "portrait", "头像")
     private val mediaLabels = listOf("emoji", "sticker", "thumb", "表情", "图片")
 
     suspend fun capture(bubble: View): String {
         val frame = snapshot(bubble)
+        return try { withContext(Dispatchers.Default) { encode(frame) } }
+        finally { frame.recycle() }
+    }
+
+    private suspend fun capture(source: Drawable): String? {
+        val frame = drawDrawable(source, MAX_EDGE) ?: return null
         return try { withContext(Dispatchers.Default) { encode(frame) } }
         finally { frame.recycle() }
     }
@@ -205,6 +237,30 @@ internal object MediaImage {
         } catch (error: Throwable) {
             bitmap.recycle()
             throw error
+        }
+    }
+
+    private fun drawDrawable(source: Drawable, maxEdge: Int): Bitmap? {
+        val sourceWidth = source.intrinsicWidth
+        val sourceHeight = source.intrinsicHeight
+        if (sourceWidth <= 0 || sourceHeight <= 0 || maxEdge <= 0) return null
+        val scale = minOf(1f, maxEdge.toFloat() / maxOf(sourceWidth, sourceHeight))
+        val width = (sourceWidth * scale).roundToInt().coerceAtLeast(1)
+        val height = (sourceHeight * scale).roundToInt().coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val previousBounds = Rect(source.bounds)
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            canvas.scale(width.toFloat() / sourceWidth, height.toFloat() / sourceHeight)
+            source.setBounds(0, 0, sourceWidth, sourceHeight)
+            source.draw(canvas)
+            return bitmap
+        } catch (error: Throwable) {
+            bitmap.recycle()
+            throw error
+        } finally {
+            source.bounds = previousBounds
         }
     }
 

@@ -347,9 +347,8 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         onViewportFrame?.invoke(contentHeight, reservedHeight)
         onTransitionDiagnostic?.invoke("settle", transitionStartHeight, contentHeight, viewportHeight)
         settling = false
-        // Let the owner register its body layout listener before this request can shrink the
-        // WRAP_CONTENT window. The listener then clears the translated/clipped frame in layout,
-        // before that smaller surface is drawn.
+        // Let the owner register its body layout listener before compact content settles so the
+        // translated/clipped viewport clears before the drawer applies its next height fit.
         onViewportWillSettle?.invoke()
         if (heightChanged) requestLayout()
         releaseTransitionLayersAfterFrame()

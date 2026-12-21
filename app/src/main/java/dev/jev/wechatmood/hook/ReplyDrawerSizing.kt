@@ -98,19 +98,39 @@ internal data class ReplyDrawerAppliedFit(
     val safeInsets: ReplyDrawerFitInsets,
 )
 
-internal enum class ReplyDrawerWindowHeightMode { MATCH_PARENT, WRAP_CONTENT, FIXED }
+internal enum class ReplyDrawerWindowHeightMode { MATCH_PARENT, FIXED }
+
+internal enum class ReplyDrawerHeightReason(val diagnostic: String) {
+    OPEN("open"), RESULT("result"), PAGE("page"), CONTENT("content"), IME("ime"), OTHER("other")
+}
+
+internal object ReplyDrawerHeightTransition {
+    const val DURATION_MS = 180L
+
+    fun fromHeight(layoutHeight: Int, measuredHeight: Int): Int =
+        if (layoutHeight > 0) layoutHeight else measuredHeight.coerceAtLeast(1)
+
+    fun diagnosticHeight(layoutHeight: Int, pixelHeight: Int): Int =
+        if (layoutHeight == -2) -2 else if (layoutHeight > 0) layoutHeight else pixelHeight.coerceAtLeast(1)
+
+    fun shouldAnimate(from: Int, to: Int, reason: ReplyDrawerHeightReason, imeVisible: Boolean,
+        detailFullscreen: Boolean): Boolean = from > 0 && to > 0 && from != to &&
+        reason != ReplyDrawerHeightReason.OPEN && reason != ReplyDrawerHeightReason.IME &&
+        !imeVisible && !detailFullscreen
+}
 
 internal object ReplyDrawerFitPolicy {
     fun windowHeightMode(mode: ReplyDrawerFitMode): ReplyDrawerWindowHeightMode = when {
         mode.fullscreen -> ReplyDrawerWindowHeightMode.MATCH_PARENT
-        mode.detail || mode.expandedResults -> ReplyDrawerWindowHeightMode.FIXED
-        else -> ReplyDrawerWindowHeightMode.WRAP_CONTENT
+        else -> ReplyDrawerWindowHeightMode.FIXED
     }
 
     fun isNoOp(previous: ReplyDrawerAppliedFit?, mode: ReplyDrawerFitMode,
-        environment: ReplyDrawerFitEnvironment, actualWidth: Int, actualHeight: Int): Boolean =
+        environment: ReplyDrawerFitEnvironment, actualWidth: Int, actualHeight: Int,
+        targetWidth: Int = actualWidth, targetHeight: Int = actualHeight): Boolean =
         previous != null && previous.mode == mode && previous.environment == environment &&
-            previous.windowWidth == actualWidth && previous.windowHeight == actualHeight
+            previous.windowWidth == targetWidth && previous.windowHeight == targetHeight &&
+            actualWidth == targetWidth && actualHeight == targetHeight
 
     fun shouldSetLayout(actualWidth: Int, actualHeight: Int, targetWidth: Int, targetHeight: Int): Boolean =
         actualWidth != targetWidth || actualHeight != targetHeight

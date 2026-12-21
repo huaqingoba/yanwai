@@ -19,25 +19,31 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.RelativeLayout
 import android.widget.Toast
-import androidx.recyclerview.widget.RecyclerView
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.R
 import java.lang.ref.WeakReference
+import java.lang.reflect.Method
 import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.WeakHashMap
 
 internal object MomentsFilterHook {
     private const val ACTIVITY_NAME = "com.tencent.mm.plugin.sns.ui.improve.ImproveSnsTimelineUI"
+    private const val RECYCLER_VIEW_NAME = "androidx.recyclerview.widget.RecyclerView"
     private const val OVERLAY_TAG = "dev.jev.wechatmood.moments.filter.buttons"
     private val main = Handler(Looper.getMainLooper())
     private val adapters = Collections.synchronizedMap(WeakHashMap<ListView, MomentsFilterAdapter>())
-    private val recyclerAdapters = Collections.synchronizedMap(WeakHashMap<RecyclerView, MomentsFilterRecyclerAdapter>())
+    private val recyclerBindings = Collections.synchronizedMap(WeakHashMap<Any, FilterBinding>())
     private val buttons = Collections.synchronizedMap(WeakHashMap<Activity, TopButtons>())
     private val panels = Collections.synchronizedMap(WeakHashMap<Activity, WeakReference<MomentsFilterPanel>>())
     private val ensureStates = Collections.synchronizedMap(WeakHashMap<Activity, EnsureState>())
     private val installStates = Collections.synchronizedMap(WeakHashMap<View, String>())
+    private val hookedMethods = Collections.synchronizedSet(mutableSetOf<Method>())
+    private val twoArgumentBindContexts = ThreadLocal<IdentityHashMap<Any, MutableSet<Any>>>()
+    @Volatile private var appAdapterClass: Class<*>? = null
+    @Volatile private var appViewHolderClass: Class<*>? = null
     private var installed = false
 
     private data class TopButtons(val filter: TopButton, val archive: TopButton)
@@ -73,6 +79,27 @@ internal object MomentsFilterHook {
             MoodLog.w("MOMENTS_FILTER_LOCATE_FAILED class=$ACTIVITY_NAME")
             return
         }
+        val moduleLoader = MomentsFilterHook::class.java.classLoader
+        val moduleRecyclerClass = runCatching {
+            Class.forName(RECYCLER_VIEW_NAME, false, moduleLoader)
+        }.getOrNull()
+        val appRecyclerClass = runCatching {
+            Class.forName(RECYCLER_VIEW_NAME, false, context.classLoader)
+        }.getOrNull()
+        if (appRecyclerClass == null) {
+            MoodLog.w("MOMENTS_FILTER_LOCATE_FAILED class=$RECYCLER_VIEW_NAME loader=${context.classLoader}")
+            return
+        }
+        appAdapterClass = runCatching {
+            Class.forName("$RECYCLER_VIEW_NAME\$Adapter", false, context.classLoader)
+        }.getOrNull()
+        appViewHolderClass = runCatching {
+            Class.forName("$RECYCLER_VIEW_NAME\$ViewHolder", false, context.classLoader)
+        }.getOrNull()
+        MoodLog.i(
+            "MOMENTS_FILTER_RV_CLASS same=${moduleRecyclerClass === appRecyclerClass} " +
+                "module=${moduleLoader ?: "bootstrap"} app=${appRecyclerClass.classLoader ?: "bootstrap"}",
+        )
         var hooks = 0
         runCatching {
             XposedBridge.hookAllMethods(activityClass, "onResume", object : XC_MethodHook() {
@@ -84,16 +111,19 @@ internal object MomentsFilterHook {
         }.onFailure { MoodLog.e("MOMENTS_FILTER_HOOK_FAILED onResume", it) }
         listOf("setAdapter", "swapAdapter").forEach { methodName ->
             runCatching {
-                XposedBridge.hookAllMethods(RecyclerView::class.java, methodName, object : XC_MethodHook() {
+                XposedBridge.hookAllMethods(appRecyclerClass, methodName, object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
-                        if (param.args.firstOrNull() is MomentsFilterRecyclerAdapter) return
-                        val recycler = param.thisObject as? RecyclerView ?: return
+                        val recycler = param.thisObject as? View ?: return
+                        if (!isRecyclerLike(recycler)) return
                         val activity = activityFrom(recycler.context) ?: return
                         if (activity.javaClass.name == ACTIVITY_NAME) attach(activity)
                     }
                 })
                 hooks++
             }.onFailure { MoodLog.e("MOMENTS_FILTER_HOOK_FAILED $methodName", it) }
+        }
+        appAdapterClass?.let { adapterType ->
+            hooks += hookAdapterNotifications(adapterType)
         }
         installed = hooks > 0
         MoodLog.i("MOMENTS_FILTER_HOOKS class=$ACTIVITY_NAME count=$hooks installed=$installed")
@@ -117,8 +147,7 @@ internal object MomentsFilterHook {
         val list = findTimelineList(activity.window?.decorView, ++state.attempts, state)
         val attached = when (list) {
             is ListView -> installAdapter(activity, list)
-            is RecyclerView -> installRecyclerAdapter(activity, list)
-            else -> false
+            else -> if (list != null && isRecyclerLike(list)) installRecyclerAdapter(activity, list) else false
         }
         installButtons(activity)
         if (attached) {
@@ -161,47 +190,242 @@ internal object MomentsFilterHook {
         }.getOrDefault(false)
     }
 
-    private fun installRecyclerAdapter(activity: Activity, recycler: RecyclerView): Boolean {
-        val source = recycler.adapter
+    private fun installRecyclerAdapter(activity: Activity, recycler: View): Boolean {
+        val source = recyclerAdapter(recycler)
         if (source == null) {
-            recyclerAdapters.remove(recycler)?.close()
+            detachRecyclerBindings(recycler)
             logInstallState(recycler, "recycler:null", "MOMENTS_FILTER_RECYCLER_STATE adapterNull=true action=wait")
             return false
         }
-        val existing = recyclerAdapters[recycler]
-        if (existing != null && !MomentsTimelineSelection.adapterChanged(existing.source, source)) {
-            existing.refresh()
-            logInstallState(recycler, "recycler:wrapped:${source.javaClass.name}", "MOMENTS_FILTER_RECYCLER_STATE adapterNull=false status=wrapped source=${source.javaClass.name}")
-            return true
+        detachRecyclerBindings(recycler, source)
+        val activityReference = WeakReference(activity)
+        val criteriaProvider: () -> MomentsFilterCriteria = {
+            activityReference.get()?.let(MomentsFilterState::criteria) ?: MomentsFilterCriteria()
         }
-        if (source is MomentsFilterRecyclerAdapter) {
-            recyclerAdapters[recycler] = source
-            logInstallState(recycler, "recycler:filter:${source.source.javaClass.name}", "MOMENTS_FILTER_RECYCLER_STATE adapterNull=false status=alreadyWrapped source=${source.source.javaClass.name}")
-            return true
+        val mappingChanged: (MomentsFilterSnapshot) -> Unit = { snapshot ->
+            activityReference.get()?.let { owner ->
+                main.post {
+                    panels[owner]?.get()?.updateData(
+                        snapshot.authors,
+                        snapshot.unresolvedCount,
+                        snapshot.loadedPosts.map(MomentsFeedItem::toSavedMoment),
+                    )
+                }
+            }
         }
-        existing?.close()
-        val filter = MomentsFilterRecyclerAdapter(
-            source = source,
-            recyclerView = recycler,
-            selectedCriteria = { MomentsFilterState.criteria(activity) },
-            onMappingChanged = { authors, unresolved, posts ->
-                panels[activity]?.get()?.updateData(authors, unresolved, posts.map(MomentsFeedItem::toSavedMoment))
-            },
+        val binding = synchronized(recyclerBindings) {
+            recyclerBindings[source]?.also { it.updateCallbacks(criteriaProvider, mappingChanged) }
+                ?: FilterBinding(source, criteriaProvider, mappingChanged).also { recyclerBindings[source] = it }
+        }
+        binding.addRecycler(recycler)
+        if (!hookAdapterInstance(source)) return false
+        val reflectedCount = invokeIntMethod(source, "getItemCount") ?: 0
+        val count = binding.sourceCount.takeIf { it >= 0 } ?: reflectedCount
+        binding.filteredCount(count)
+        MoodLog.i(MomentsTimelineSelection.attachmentLog(source.javaClass.name, count))
+        logInstallState(
+            recycler,
+            "recycler:hooked:${source.javaClass.name}",
+            "MOMENTS_FILTER_RECYCLER_STATE adapterNull=false status=hooked source=${source.javaClass.name}",
         )
-        recyclerAdapters[recycler] = filter
+        return true
+    }
+
+    private fun hookAdapterInstance(adapter: Any): Boolean {
+        val type = adapter.javaClass
+        var countHooked = false
+        val countMethod = findAdapterMethod(type, "getItemCount", 0)
+        if (countMethod != null) {
+            countHooked = hookOnce(countMethod, object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val binding = bindingFor(param.thisObject) ?: return
+                    val rawCount = param.result as? Int ?: return
+                    param.result = binding.filteredCount(rawCount)
+                }
+            })
+        }
+        listOf("getItemViewType", "getItemId").forEach { name ->
+            findAdapterMethod(type, name, 1)?.let { method ->
+                hookOnce(method, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val binding = bindingFor(param.thisObject) ?: return
+                        val position = param.args.firstOrNull() as? Int ?: return
+                        param.args[0] = binding.sourcePosition(position)
+                    }
+                })
+            }
+        }
+        hookBindMethods(type)
+        appAdapterClass?.let(::hookAdapterNotifications)
+        return countHooked
+    }
+
+    private fun bindingFor(adapter: Any?): FilterBinding? = adapter?.let { recyclerBindings[it] }
+
+    private fun findAdapterMethod(type: Class<*>, name: String, parameterCount: Int): Method? =
+        generateSequence(type as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { it.name == name && it.parameterCount == parameterCount }
+            ?.also { runCatching { it.isAccessible = true } }
+
+    private fun hookOnce(method: Method, hook: XC_MethodHook): Boolean {
+        synchronized(hookedMethods) {
+            if (!hookedMethods.add(method)) return true
+        }
         return runCatching {
-            recycler.tag = filter
-            recycler.adapter = filter
-            MoodLog.i(MomentsTimelineSelection.attachmentLog(source.javaClass.name, source.itemCount, filter.observerRegistered))
-            if (!filter.observerRegistered) MoodLog.w("MOMENTS_FILTER_RECYCLER_OBSERVER_UNAVAILABLE adapter=${source.javaClass.name}")
-            logInstallState(recycler, "recycler:wrapped:${source.javaClass.name}", "MOMENTS_FILTER_RECYCLER_STATE adapterNull=false status=wrapped source=${source.javaClass.name}")
+            XposedBridge.hookMethod(method, hook)
             true
-        }.onFailure { error ->
-            recyclerAdapters.remove(recycler)
-            filter.close()
-            MoodLog.e("MOMENTS_FILTER_RECYCLER_FAILED", error)
-            false
+        }.onFailure {
+            hookedMethods.remove(method)
+            MoodLog.e("MOMENTS_FILTER_HOOK_FAILED method=${method.declaringClass.name}.${method.name}", it)
         }.getOrDefault(false)
+    }
+
+    private fun hookBindMethods(type: Class<*>) {
+        val bindTwo = findBindMethod(type, 2)
+        bindTwo?.let { method ->
+            hookOnce(method, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val binding = bindingFor(param.thisObject) ?: return
+                    val holder = param.args.firstOrNull() ?: return
+                    val position = param.args.getOrNull(1) as? Int ?: return
+                    nestedBindContexts(param.thisObject, holder, add = true)
+                    param.args[1] = binding.sourcePosition(position)
+                }
+
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val holder = param.args.firstOrNull() ?: return
+                    nestedBindContexts(param.thisObject, holder, add = false)
+                    val binding = bindingFor(param.thisObject) ?: return
+                    val sourcePosition = param.args.getOrNull(1) as? Int ?: return
+                    if (binding.captureBoundHolder(sourcePosition, holder)) refreshBinding(binding, scrollToTop = false)
+                }
+            })
+        }
+        val bindThree = findBindMethod(type, 3)
+        bindThree?.let { method ->
+            hookOnce(method, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val binding = bindingFor(param.thisObject) ?: return
+                    val holder = param.args.firstOrNull() ?: return
+                    if (nestedBindContexts(param.thisObject, holder, add = null)) return
+                    val position = param.args.getOrNull(1) as? Int ?: return
+                    param.args[1] = binding.sourcePosition(position)
+                }
+
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val binding = bindingFor(param.thisObject) ?: return
+                    val holder = param.args.firstOrNull() ?: return
+                    val sourcePosition = param.args.getOrNull(1) as? Int ?: return
+                    if (binding.captureBoundHolder(sourcePosition, holder)) refreshBinding(binding, scrollToTop = false)
+                }
+            })
+        }
+    }
+
+    private fun findBindMethod(type: Class<*>, parameterCount: Int): Method? =
+        generateSequence(type as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { method ->
+                method.name == "onBindViewHolder" && method.parameterCount == parameterCount &&
+                    method.parameterTypes.getOrNull(1) == Int::class.javaPrimitiveType &&
+                    method.parameterTypes.firstOrNull() === appViewHolderClass
+            }
+            ?.also { runCatching { it.isAccessible = true } }
+
+    private fun nestedBindContexts(adapter: Any, holder: Any, add: Boolean?): Boolean {
+        var contexts = twoArgumentBindContexts.get()
+        if (add == true && contexts == null) {
+            contexts = IdentityHashMap()
+            twoArgumentBindContexts.set(contexts)
+        }
+        val active = contexts ?: return false
+        if (add == true) {
+            val holders = active.getOrPut(adapter) { Collections.newSetFromMap(IdentityHashMap()) }
+            return holders.add(holder)
+        }
+        val holders = active[adapter] ?: return false
+        if (add == false) {
+            holders.remove(holder)
+            if (holders.isEmpty()) active.remove(adapter)
+            if (active.isEmpty()) twoArgumentBindContexts.remove()
+        }
+        return holders.contains(holder)
+    }
+
+    private fun hookAdapterNotifications(adapterType: Class<*>): Int {
+        val names = setOf(
+            "notifyDataSetChanged", "notifyItemChanged", "notifyItemRangeChanged", "notifyItemInserted",
+            "notifyItemRangeInserted", "notifyItemRemoved", "notifyItemRangeRemoved", "notifyItemMoved",
+            "notifyItemRangeMoved",
+        )
+        return adapterType.declaredMethods.filter { it.name in names }.count { method ->
+            hookOnce(method, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val binding = bindingFor(param.thisObject) ?: return
+                    if (!binding.isInternalRefresh()) binding.markSourceChanged()
+                }
+
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val binding = bindingFor(param.thisObject) ?: return
+                    if (!binding.isInternalRefresh()) binding.markSourceChanged()
+                }
+            })
+        }
+    }
+
+    private fun detachRecyclerBindings(recycler: View, keepAdapter: Any? = null) {
+        synchronized(recyclerBindings) {
+            recyclerBindings.entries.toList().forEach { entry ->
+                if (entry.key === keepAdapter) return@forEach
+                if (entry.value.removeRecycler(recycler)) recyclerBindings.remove(entry.key)
+            }
+        }
+    }
+
+    private fun refreshRecyclerBindings() {
+        synchronized(recyclerBindings) { recyclerBindings.values.toList() }.forEach {
+            it.markCriteriaChanged()
+            refreshBinding(it, scrollToTop = true)
+        }
+    }
+
+    private fun refreshBinding(binding: FilterBinding, scrollToTop: Boolean) {
+        binding.markCriteriaChanged()
+        main.post {
+            val adapter = binding.adapter ?: return@post
+            binding.beginInternalRefresh()
+            try {
+                invokeInstanceMethod(adapter, "notifyDataSetChanged")
+            } finally {
+                binding.endInternalRefresh()
+            }
+            if (scrollToTop) binding.recyclers().forEach { recycler ->
+                invokeInstanceMethod(recycler, "scrollToPosition", 0)
+            }
+        }
+    }
+
+    private fun recyclerAdapter(recycler: View): Any? = invokeInstanceMethod(recycler, "getAdapter")
+
+    private fun invokeIntMethod(receiver: Any, name: String): Int? = invokeInstanceMethod(receiver, name) as? Int
+
+    private fun invokeInstanceMethod(receiver: Any, name: String, vararg args: Any?): Any? {
+        val method = generateSequence(receiver.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { candidate ->
+                candidate.name == name && candidate.parameterCount == args.size &&
+                    candidate.parameterTypes.indices.all { index ->
+                        val argument = args[index] ?: return@all !candidate.parameterTypes[index].isPrimitive
+                        val parameterType = candidate.parameterTypes[index]
+                        parameterType.isInstance(argument) ||
+                            parameterType == Int::class.javaPrimitiveType && argument is Int
+                    }
+            } ?: return null
+        return runCatching {
+            method.isAccessible = true
+            method.invoke(receiver, *args)
+        }.getOrNull()
     }
 
     private fun installButtons(activity: Activity) {
@@ -278,26 +502,19 @@ internal object MomentsFilterHook {
 
     private fun openFilter(activity: Activity) {
         val list = findTimelineList(activity.window?.decorView)
-        when (list) {
-            is ListView -> adapters[list]?.refresh()
-            is RecyclerView -> recyclerAdapters[list]?.refresh()
-        }
+        if (list != null && isRecyclerLike(list)) installRecyclerAdapter(activity, list)
+        val recyclerBinding = list?.takeIf(::isRecyclerLike)?.let(::bindingForRecycler)
+        val recyclerSnapshot = recyclerBinding?.snapshot()
         val authors = filterAuthors(list)
-        val unresolved = when (list) {
-            is ListView -> adapters[list]?.unresolvedCount ?: 0
-            is RecyclerView -> recyclerAdapters[list]?.unresolvedCount ?: 0
-            else -> 0
-        }
+        val unresolved = if (list is ListView) adapters[list]?.unresolvedCount ?: 0
+            else recyclerSnapshot?.unresolvedCount ?: 0
         val criteria = MomentsFilterState.criteria(activity)
-        val loadedPosts = when (list) {
-            is ListView -> adapters[list]?.loadedPosts.orEmpty()
-            is RecyclerView -> recyclerAdapters[list]?.loadedPosts.orEmpty()
-            else -> emptyList()
-        }.map(MomentsFeedItem::toSavedMoment)
+        val loadedPosts = (if (list is ListView) adapters[list]?.loadedPosts.orEmpty()
+            else recyclerSnapshot?.loadedPosts.orEmpty()).map(MomentsFeedItem::toSavedMoment)
         val panel = MomentsFilterPanel.showAuthorFilter(activity, authors, unresolved, loadedPosts, criteria) { next ->
             MomentsFilterState.saveCriteria(activity, next)
             adapters.values.toList().forEach(MomentsFilterAdapter::refresh)
-            recyclerAdapters.values.toList().forEach(MomentsFilterRecyclerAdapter::refresh)
+            refreshRecyclerBindings()
             updateButtonState(activity, buttons[activity])
             MoodLog.i("MOMENTS_FILTER_APPLY selected=${next.authors.size} interceptedOnly=${next.interceptedOnly} dateFrom=${next.dateFrom} dateTo=${next.dateTo} types=${next.types.map { it.name }.sorted()} tags=${next.tags.sorted()} search=${next.query.isNotBlank()}")
         }
@@ -332,10 +549,10 @@ internal object MomentsFilterHook {
         if (activity.isFinishing || activity.isDestroyed) return
         val criteria = MomentsFilterState.criteria(activity)
         val timeline = findTimelineList(activity.window?.decorView)
+        if (timeline != null && isRecyclerLike(timeline)) installRecyclerAdapter(activity, timeline)
         val feedItems = when (timeline) {
             is ListView -> adapters[timeline]?.filteredPosts.orEmpty()
-            is RecyclerView -> recyclerAdapters[timeline]?.filteredPosts.orEmpty()
-            else -> emptyList()
+            else -> timeline?.takeIf(::isRecyclerLike)?.let(::bindingForRecycler)?.snapshot()?.filteredPosts.orEmpty()
         }
         val current = MomentsFilterLogic.filterMoments(feedItems.map(MomentsFeedItem::toSavedMoment), criteria)
             .distinctBy { it.snsId.ifBlank { "${it.author.id}:${it.createdAt}:${it.body}" } }
@@ -363,7 +580,7 @@ internal object MomentsFilterHook {
     private fun clearFilter(activity: Activity): Boolean {
         MomentsFilterState.saveCriteria(activity, MomentsFilterCriteria())
         adapters.values.toList().forEach(MomentsFilterAdapter::refresh)
-        recyclerAdapters.values.toList().forEach(MomentsFilterRecyclerAdapter::refresh)
+        refreshRecyclerBindings()
         updateButtonState(activity, buttons[activity])
         Toast.makeText(activity, "已清空筛选", Toast.LENGTH_SHORT).show()
         return true
@@ -372,8 +589,7 @@ internal object MomentsFilterHook {
     private fun filterAuthors(list: View?): List<MomentsAuthor> {
         val authors = when (list) {
             is ListView -> adapters[list]?.authors.orEmpty()
-            is RecyclerView -> recyclerAdapters[list]?.authors.orEmpty()
-            else -> emptyList()
+            else -> list?.takeIf(::isRecyclerLike)?.let(::bindingForRecycler)?.snapshot()?.authors.orEmpty()
         }
         return MomentsFilterLogic.filterAuthors(authors, "")
     }
@@ -382,10 +598,10 @@ internal object MomentsFilterHook {
         if (root == null) return null
         var fallback: ListView? = null
         var preferredList: ListView? = null
-        val recyclers = ArrayList<RecyclerView>()
+        val recyclers = ArrayList<View>()
         val lists = ArrayList<ListView>()
         fun visit(view: View) {
-            if (view is RecyclerView) {
+            if (isRecyclerLike(view)) {
                 val className = view.javaClass.name
                 val resource = runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
                 if ((resource == "hbs" || className.contains("ImproveRecyclerView")) && view !in recyclers) recyclers += view
@@ -405,8 +621,9 @@ internal object MomentsFilterHook {
         }
         visit(root)
         val candidates = recyclers.map { candidate ->
-            val adapter = candidate.adapter
-            MomentsTimelineCandidate(adapter != null, runCatching { adapter?.itemCount ?: 0 }.getOrDefault(0))
+            val adapter = recyclerAdapter(candidate)
+            val count = adapter?.let { bindingFor(it)?.sourceCount?.takeIf { raw -> raw >= 0 } ?: invokeIntMethod(it, "getItemCount") } ?: 0
+            MomentsTimelineCandidate(adapter != null, count)
         }
         val recyclerIndex = MomentsTimelineSelection.choose(candidates, hasLegacyList = false)
         val chosen = recyclerIndex?.let(recyclers::getOrNull) ?: preferredList ?: fallback
@@ -414,11 +631,8 @@ internal object MomentsFilterHook {
             val recyclerStatus = recyclers.joinToString(";") { timelineDescriptor(it) }
             val listStatus = lists.joinToString(";") { timelineDescriptor(it) }
             val chosenStatus = chosen?.let(::timelineDescriptor) ?: "none"
-            val adapterNull = when (chosen) {
-                is RecyclerView -> chosen.adapter == null
-                is ListView -> chosen.adapter == null
-                else -> true
-            }
+            val adapterNull = if (chosen != null && isRecyclerLike(chosen)) recyclerAdapter(chosen) == null
+                else (chosen as? ListView)?.adapter == null
             val signature = "$recyclerStatus|$listStatus|$chosenStatus|$adapterNull"
             if (signature != state.lastTimelineSignature) {
                 state.lastTimelineSignature = signature
@@ -430,13 +644,25 @@ internal object MomentsFilterHook {
 
     private fun timelineDescriptor(view: View): String {
         val resource = runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("")
-        val adapter = when (view) {
-            is RecyclerView -> view.adapter?.let { "${it.javaClass.name}:${runCatching { it.itemCount }.getOrDefault(-1)}" }
-            is ListView -> view.adapter?.let { "${it.javaClass.name}:${runCatching { it.count }.getOrDefault(-1)}" }
-            else -> null
+        val adapter = if (isRecyclerLike(view)) recyclerAdapter(view) else (view as? ListView)?.adapter
+        val count = when {
+            adapter == null -> 0
+            isRecyclerLike(view) -> bindingFor(adapter)?.sourceCount?.takeIf { it >= 0 } ?: invokeIntMethod(adapter, "getItemCount") ?: -1
+            else -> (adapter as? android.widget.ListAdapter)?.count ?: -1
         }
-        return "${view.javaClass.name}/id=${view.id}:${resource.ifBlank { "-" }}/count=${adapter?.substringAfterLast(':') ?: 0}/adapter=${adapter?.substringBeforeLast(':') ?: "null"}"
+        return "${view.javaClass.simpleName}/id=${resource.ifBlank { "-" }}/count=$count/adapter=${adapter?.javaClass?.name ?: "null"}"
     }
+
+    private fun isRecyclerLike(view: View): Boolean {
+        var type: Class<*>? = view.javaClass
+        while (type != null && View::class.java.isAssignableFrom(type)) {
+            if (type.name == RECYCLER_VIEW_NAME || type.simpleName.endsWith("RecyclerView")) return true
+            type = type.superclass
+        }
+        return false
+    }
+
+    private fun bindingForRecycler(recycler: View): FilterBinding? = recyclerAdapter(recycler)?.let(::bindingFor)
 
     private fun logInstallState(view: View, signature: String, message: String) {
         if (installStates[view] == signature) return

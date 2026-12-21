@@ -44,7 +44,7 @@ internal class MomentsInlineAnalysisCard(
     private val sourceText: TextView?,
 ) {
     val postId: String get() = target.post.snsId
-    private val allImages: List<View> get() = target.images + target.commentImages
+    private val allImages: List<MediaImage.MomentsImageRef> get() = target.images + target.commentImages
     private val theme = ReplyTheme(activity)
     private val hostActivity = activity
     private val preferences = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
@@ -105,7 +105,7 @@ internal class MomentsInlineAnalysisCard(
     }
     private val sourceParent = sourceText?.parent
     private val rowIdentitySnapshot = MomentsInlineAnalysisHost.captureRowIdentity(
-        target.row, sourceText, target.images.firstOrNull(),
+        target.row, sourceText, target.images.firstOrNull()?.view,
     )
     private val rowIdentityTextViews = MomentsInlineAnalysisHost.rowIdentityTextViews(target.row, sourceText)
     private var alignmentParent: ViewGroup? = null
@@ -247,7 +247,7 @@ internal class MomentsInlineAnalysisCard(
 
     private fun chooseScope(activity: Activity) {
         val images = allImages.take(MAX_MOMENTS_TOTAL_IMAGES)
-        val thumbnails = images.map { MediaImage.thumbnail(it, theme.dp(108)) }
+        val thumbnails = images.map { it.thumbnail(theme.dp(108)) }
         MomentsScopeDialog.show(
             activity = activity,
             title = "分析范围",
@@ -504,8 +504,10 @@ internal class MomentsInlineAnalysisCard(
                 }
                 if (mediaEnabled) selected.forEach { index ->
                     val image = allImages[index]
-                    captures[index] = runCatching { MediaImage.capture(image) }
-                        .onSuccess { uri -> MoodLog.d("MOMENTS_IMAGE_CAPTURED snsId=$postId index=$index bytes=${MediaImage.dataUriBytes(uri)}") }
+                    captures[index] = runCatching { image.capture() }
+                        .onSuccess { uri -> uri?.let {
+                            MoodLog.d("MOMENTS_IMAGE_CAPTURED snsId=$postId index=$index bytes=${MediaImage.dataUriBytes(it)}")
+                        } }
                         .onFailure { error -> MoodLog.w("MOMENTS_IMAGE_CAPTURE_FAILED snsId=$postId index=$index reason=${error.javaClass.simpleName}") }
                         .getOrNull()
                 }

@@ -143,7 +143,51 @@ internal object MomentsImageCandidatePolicy {
         return visible && "maskimagewithlivephototagview" in label && !isExcluded(label) && widthDp >= 72f && heightDp >= 72f
     }
 
+    fun dedupPriority(className: String, resourceName: String, description: String): Int {
+        val label = "$className $resourceName $description".lowercase()
+        return when {
+            "图片" in description -> 3
+            "maskimageview" in label || "maskimagewithlivephototagview" in label -> 2
+            "photo" in label || "picture" in label -> 1
+            else -> 0
+        }
+    }
+
     fun isExcluded(label: String) = excluded.any(label.lowercase()::contains)
+}
+
+internal data class MomentsCommentSpanPosition(val commentIndex: Int?, val start: Int, val end: Int)
+
+internal object MomentsCommentSpanPolicy {
+    fun isEmojiSpanClass(className: String): Boolean = listOf("emoji", "emotion", "smiley")
+        .any(className.lowercase()::contains)
+
+    fun hasValidDrawable(width: Int, height: Int): Boolean = width > 0 && height > 0
+
+    fun commentIndex(text: String, start: Int, end: Int): Int? {
+        if (start < 0 || end <= start || start > text.length) return null
+        var lineStart = 0
+        var commentIndex = 0
+        while (lineStart <= text.length) {
+            val lineEnd = text.indexOf('\n', lineStart).takeIf { it >= 0 } ?: text.length
+            val line = text.substring(lineStart, lineEnd)
+            val visibleLine = line.replace("\uFFFC", "").isNotBlank()
+            val overlaps = start <= lineEnd && end > lineStart
+            if (overlaps) return if (visibleLine) commentIndex else null
+            if (visibleLine) commentIndex++
+            if (lineEnd == text.length) break
+            lineStart = lineEnd + 1
+        }
+        return null
+    }
+
+    fun ordered(positions: List<MomentsCommentSpanPosition>): List<MomentsCommentSpanPosition> =
+        positions.sortedWith(compareBy<MomentsCommentSpanPosition> { it.commentIndex ?: Int.MAX_VALUE }
+            .thenBy { it.start }.thenBy { it.end })
+
+    fun <T> orderedByPosition(items: List<T>, position: (T) -> MomentsCommentSpanPosition): List<T> =
+        items.sortedWith(compareBy<T> { position(it).commentIndex ?: Int.MAX_VALUE }
+            .thenBy { position(it).start }.thenBy { position(it).end })
 }
 
 internal object MomentsCommentImagePolicy {
