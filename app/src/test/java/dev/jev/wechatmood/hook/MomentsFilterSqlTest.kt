@@ -350,6 +350,80 @@ class MomentsFilterSqlTest {
     }
 
     @Test
+    fun cachedSingleUserRewritesSnsIdLowerBoundIdempotently() {
+        val sql = "SELECT *,rowid FROM SnsInfo WHERE userName = 'wxid_author' " +
+            "AND (snsId >= -3465) AND SnsInfo.sourceType IN (8, 264) " +
+            "ORDER BY SnsInfo.createTime DESC LIMIT 10"
+        val first = MomentsFilterSql.rewrite(sql, MomentsFilterCriteria(), showCached = true)
+        val second = MomentsFilterSql.rewrite(first.sql, MomentsFilterCriteria(), showCached = true)
+
+        assertTrue(first.sql.contains("(1=1 or snsId >= -3465)"))
+        assertTrue(first.sql.contains("(1=1)"))
+        assertTrue(first.sql.contains("LIMIT 1000"))
+        assertTrue(first.conditions.contains("snsIdBypass"))
+        assertEquals(first.sql, second.sql)
+        assertFalse(second.matched)
+        assertFalse(second.sql.contains("(1=1 or (1=1 or", ignoreCase = true))
+    }
+
+    @Test
+    fun cachedSingleUserSupportsQualifiedCaseAndWhitespaceVariantsOfSnsIdBound() {
+        val sql = "SELECT * FROM SnsInfo WHERE userName='wxid_author' " +
+            "AND SnsInfo . snsId   >=   -3465 AND localFlag IN (2, 1026) LIMIT 10"
+        val result = MomentsFilterSql.rewrite(sql, MomentsFilterCriteria(), showCached = true)
+
+        assertTrue(result.sql.contains("(1=1 or SnsInfo . snsId   >=   -3465)"))
+        assertTrue(result.sql.contains("(1=1)"))
+        assertTrue(result.conditions.contains("snsIdBypass"))
+    }
+
+    @Test
+    fun cachedSingleUserDoesNotRewriteNonLowerBoundsAndAggregateQuery() {
+        val notEqual = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo WHERE userName='wxid_author' AND snsId != 0 LIMIT 10",
+            MomentsFilterCriteria(), showCached = true,
+        )
+        val otherComparisons = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo WHERE userName='wxid_author' AND snsId <= -3465 " +
+                "AND snsId < -2000 AND snsId != 0 LIMIT 10",
+            MomentsFilterCriteria(), showCached = true,
+        )
+        val disabled = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo WHERE userName='wxid_author' AND snsId >= -3465 LIMIT 10",
+            MomentsFilterCriteria(), showCached = false,
+        )
+        val timeline = "SELECT * FROM SnsInfo WHERE snsId >= -3465 ORDER BY createTime DESC LIMIT 10"
+        val multiUser = "SELECT * FROM SnsInfo WHERE userName IN ('wxid_one','wxid_two') " +
+            "AND snsId >= -3465 ORDER BY createTime DESC LIMIT 10"
+        val timelineResult = MomentsFilterSql.rewrite(timeline, MomentsFilterCriteria(), showCached = true)
+        val multiUserResult = MomentsFilterSql.rewrite(multiUser, MomentsFilterCriteria(), showCached = true)
+
+        assertTrue(notEqual.sql.contains("snsId != 0"))
+        assertFalse(notEqual.conditions.contains("snsIdBypass"))
+        assertTrue(otherComparisons.sql.contains("snsId <= -3465"))
+        assertTrue(otherComparisons.sql.contains("snsId < -2000"))
+        assertTrue(otherComparisons.sql.contains("snsId != 0"))
+        assertFalse(otherComparisons.conditions.contains("snsIdBypass"))
+        assertEquals("SELECT * FROM SnsInfo WHERE userName='wxid_author' AND snsId >= -3465 LIMIT 10", disabled.sql)
+        assertFalse(disabled.matched)
+        assertEquals(timeline, timelineResult.sql)
+        assertFalse(timelineResult.matched)
+        assertEquals(multiUser, multiUserResult.sql)
+        assertFalse(multiUserResult.matched)
+    }
+
+    @Test
+    fun cachedSnsIdReplacementSkipsQuotedAndCommentedText() {
+        val sql = "SELECT 'snsId >= -10' AS note, * FROM SnsInfo WHERE userName='wxid_author' " +
+            "AND snsId >= -3465 /* snsId >= -1 */ LIMIT 10"
+        val result = MomentsFilterSql.rewrite(sql, MomentsFilterCriteria(), showCached = true)
+
+        assertTrue(result.sql.startsWith("SELECT 'snsId >= -10'"))
+        assertTrue(result.sql.contains("(1=1 or snsId >= -3465)"))
+        assertTrue(result.sql.contains("/* snsId >= -1 */"))
+    }
+
+    @Test
     fun cachedModeLeavesAggregateTimelineUnchanged() {
         val sql = "SELECT *,rowid FROM SnsInfo WHERE (sourceType & 2 != 0) AND " +
             "localFlag in (2, 1026) ORDER BY createTime DESC LIMIT 10"

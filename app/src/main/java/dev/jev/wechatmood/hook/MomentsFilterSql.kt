@@ -18,6 +18,10 @@ internal object MomentsFilterSql {
             "\\(\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*\\)",
         RegexOption.IGNORE_CASE,
     )
+    private val cachedSnsIdLowerBoundPattern = Regex(
+        "(?<![\\w.])(?:SnsInfo\\s*\\.\\s*)?snsId\\s*>=\\s*(?:[+-]?\\d+|\\?)",
+        RegexOption.IGNORE_CASE,
+    )
     private val limitClausePattern = Regex(
         "^\\s*(\\?|\\d+)(?:\\s*,\\s*(\\?|\\d+)|\\s+offset\\s+(\\?|\\d+))?" +
             "(?=\\s*(?:;|--|/\\*|$))",
@@ -32,6 +36,8 @@ internal object MomentsFilterSql {
         val indexFallback: Boolean,
         val cachedUserName: String? = null,
     )
+
+    private data class CachedAlbumSqlRewrite(val sql: String, val snsIdBypass: Boolean)
 
     fun rewrite(
         sql: String,
@@ -97,11 +103,14 @@ internal object MomentsFilterSql {
         val cachedUserName = if (showCached) singleUserName(sql) else null
         val relaxCached = cachedUserName != null
         if (!filter.isActive && !relaxCached) return RewriteResult(sql, args, false, emptyList(), false)
-        val baseSql = if (filter.interceptedOnly || relaxCached) removeNormalPostGate(sql, relaxCached) else sql
+        val cachedAlbumRewrite = if (relaxCached) relaxCachedAlbumSql(sql) else null
+        val baseSql = cachedAlbumRewrite?.sql ?:
+            if (filter.interceptedOnly) removeNormalPostGate(sql) else sql
 
         val predicates = ArrayList<String>()
         val conditionNames = ArrayList<String>()
         if (relaxCached) conditionNames += "cached"
+        if (cachedAlbumRewrite?.snsIdBypass == true) conditionNames += "snsIdBypass"
         var indexFallback = false
         if (filter.authors.isNotEmpty()) {
             predicates += textSetPredicate("SnsInfo.userName", filter.authors)
@@ -273,6 +282,46 @@ internal object MomentsFilterSql {
             }
         }
         return output.toString()
+    }
+
+    private fun relaxCachedAlbumSql(sql: String): CachedAlbumSqlRewrite {
+        val withoutVisibilityGates = removeNormalPostGate(sql, removeCachedGates = true)
+        val output = StringBuilder(withoutVisibilityGates.length)
+        var index = 0
+        var snsIdBypass = false
+        while (index < withoutVisibilityGates.length) {
+            val end = nonCodeEnd(withoutVisibilityGates, index)
+            if (end > index) {
+                output.append(withoutVisibilityGates, index, end)
+                index = end
+                continue
+            }
+            val match = cachedSnsIdLowerBoundPattern.matchAt(withoutVisibilityGates, index)
+            if (match == null || alreadyBypassesSnsIdLowerBound(withoutVisibilityGates, match.range.first)) {
+                output.append(withoutVisibilityGates[index])
+                index++
+            } else {
+                var prefixEnd = output.length
+                while (prefixEnd > 0 && output[prefixEnd - 1].isWhitespace()) prefixEnd--
+                if (prefixEnd > 0 && output[prefixEnd - 1] == '(') {
+                    output.setLength(prefixEnd)
+                    output.append("1=1 or ")
+                    output.append(withoutVisibilityGates, match.range.first, match.range.last + 1)
+                } else {
+                    output.append("(1=1 or ")
+                    output.append(withoutVisibilityGates, match.range.first, match.range.last + 1)
+                    output.append(')')
+                }
+                index = match.range.last + 1
+                snsIdBypass = true
+            }
+        }
+        return CachedAlbumSqlRewrite(output.toString(), snsIdBypass)
+    }
+
+    private fun alreadyBypassesSnsIdLowerBound(sql: String, start: Int): Boolean {
+        val prefix = sql.substring(0, start)
+        return Regex("\\(\\s*1\\s*=\\s*1\\s+or\\s*$", RegexOption.IGNORE_CASE).containsMatchIn(prefix)
     }
 
     private fun nonCodeEnd(sql: String, index: Int): Int = when {

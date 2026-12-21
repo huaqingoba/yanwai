@@ -6,6 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MomentsUserAlbumToggleTest {
+    @Test fun flutterOverrideOnlyChangesTheSelfAlbumExperiment() {
+        assertEquals("0", MomentsUserAlbumToggle.overrideFlutterSelfPage("clicfg_sns_flutter_self_page", "1"))
+        assertEquals("0", MomentsUserAlbumToggle.overrideFlutterSelfPage("clicfg_sns_flutter_self_page", null))
+        assertEquals("1", MomentsUserAlbumToggle.overrideFlutterSelfPage("clicfg_other", "1"))
+        assertEquals(null, MomentsUserAlbumToggle.overrideFlutterSelfPage("clicfg_other", null))
+    }
+
     @Test fun repeatedClicksEnableThenDisableCachedPosts() {
         val enabled = MomentsUserAlbumToggle.nextEnabled(false)
         assertTrue(enabled)

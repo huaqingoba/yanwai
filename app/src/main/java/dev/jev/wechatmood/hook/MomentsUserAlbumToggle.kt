@@ -1,6 +1,11 @@
 package dev.jev.wechatmood.hook
 
 internal object MomentsUserAlbumToggle {
+    private const val FLUTTER_SELF_PAGE_KEY = "clicfg_sns_flutter_self_page"
+
+    fun overrideFlutterSelfPage(key: String, originalValue: String?): String? =
+        if (key == FLUTTER_SELF_PAGE_KEY) "0" else originalValue
+
     data class MenuState(val enabled: Boolean, val darkTheme: Boolean) {
         val description: String
             get() = if (enabled) "已显示本地缓存和已删除（点击隐藏）" else "显示本地缓存和已删除朋友圈"

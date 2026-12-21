@@ -20,18 +20,21 @@ import java.util.WeakHashMap
 /** The legacy personal album has its own MMActivity menu and ListView adapter. */
 internal object MomentsUserAlbumHook {
     private const val ACTIVITY_NAME = "com.tencent.mm.plugin.sns.ui.SnsUserUI"
+    private const val CONFIG_KEY = "clicfg_sns_flutter_self_page"
     private const val MENU_ID = 0x4d4d43
     private val main = Handler(Looper.getMainLooper())
     // Accessed only on the main thread; values never retain the Activity.
     private val menuStates = WeakHashMap<Activity, MomentsUserAlbumToggle.MenuState>()
     private val menuLogStates = WeakHashMap<Activity, String>()
     private val failureStates = WeakHashMap<Activity, MutableMap<String, String>>()
+    private var flutterOverrideLogState: String? = null
     private var installAttempted = false
 
     @Synchronized
     fun install(context: Context) {
         if (installAttempted) return
         installAttempted = true
+        installFlutterSelfAlbumOverride(context)
         runCatching {
             val activityClass = Class.forName(ACTIVITY_NAME, false, context.classLoader)
             val hooks = XposedBridge.hookAllMethods(activityClass, "onResume", object : XC_MethodHook() {
@@ -44,6 +47,72 @@ internal object MomentsUserAlbumHook {
             check(hooks.isNotEmpty()) { "onResume hook not found" }
         }.onFailure {
             MoodLog.w("MOMENTS_USER_ALBUM_HOOK_FAILED class=$ACTIVITY_NAME error=${failureText(it)}")
+        }
+    }
+
+    private fun installFlutterSelfAlbumOverride(context: Context) {
+        val methodNames = listOf("lb2.e", "jb2.d")
+        var found = 0
+        var hooks = 0
+        val loaders = sequenceOf(context.classLoader, ClassLoader.getSystemClassLoader()).distinct()
+        var routeGetterHooks = 0
+        for (loader in loaders) {
+            for (className in methodNames) {
+                val configClass = runCatching { Class.forName(className, false, loader) }.getOrNull() ?: continue
+                val methodName = if (className == "lb2.e") "a" else "lj"
+                val parameterTypes = if (className == "lb2.e") {
+                    arrayOf(String::class.java, String::class.java, Boolean::class.javaPrimitiveType,
+                        Boolean::class.javaPrimitiveType)
+                } else {
+                    arrayOf(String::class.java, String::class.java, Boolean::class.javaPrimitiveType)
+                }
+                val signatures = runCatching {
+                    configClass.declaredMethods.filter { method ->
+                        method.name == methodName && method.returnType == String::class.java &&
+                            method.parameterTypes.contentEquals(parameterTypes)
+                    }
+                }.onFailure {
+                    MoodLog.w("MOMENTS_USER_ALBUM_FLUTTER_OVERRIDE_LOCATE_FAILED class=$className " +
+                        "error=${failureText(it)}")
+                }.getOrDefault(emptyList())
+                if (signatures.isEmpty()) continue
+                found++
+                for (method in signatures) {
+                    val installed = runCatching {
+                        XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                            override fun afterHookedMethod(param: MethodHookParam) {
+                                if (param.hasThrowable()) return
+                                val key = param.args.firstOrNull() as? String ?: return
+                                val original = param.result as? String
+                                val overridden = MomentsUserAlbumToggle.overrideFlutterSelfPage(key, original)
+                                if (overridden != original) {
+                                    param.result = overridden
+                                    logFlutterOverride(found = true)
+                                }
+                            }
+                        })
+                        1
+                    }.onFailure {
+                        MoodLog.w("MOMENTS_USER_ALBUM_FLUTTER_OVERRIDE_HOOK_FAILED class=$className " +
+                            "method=${method.name} error=${failureText(it)}")
+                    }.getOrDefault(0)
+                    hooks += installed
+                    if (className == "jb2.d") routeGetterHooks += installed
+                }
+            }
+        }
+        logFlutterOverride(found = routeGetterHooks > 0)
+        if (found == 0 || hooks == 0 || routeGetterHooks == 0) {
+            MoodLog.w("MOMENTS_USER_ALBUM_FLUTTER_OVERRIDE_LOCATE_FAILED key=$CONFIG_KEY " +
+                "found=$found hooks=$hooks routeGetterHooks=$routeGetterHooks")
+        }
+    }
+
+    @Synchronized private fun logFlutterOverride(found: Boolean) {
+        val state = "found=$found"
+        if (flutterOverrideLogState != state) {
+            flutterOverrideLogState = state
+            MoodLog.i("MOMENTS_USER_ALBUM_FLUTTER_OVERRIDE key=$CONFIG_KEY value=0 $state")
         }
     }
 
