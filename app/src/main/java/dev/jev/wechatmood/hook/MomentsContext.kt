@@ -108,14 +108,17 @@ internal fun momentsEvidenceText(author: String, postText: String, comments: Lis
 
 /** Pure candidate rules keep avatars, emoji and action icons out of the post's photo count. */
 internal object MomentsImageCandidatePolicy {
+    private const val PHOTO_DESCRIPTION = "\u56fe\u7247"
     private val excluded = listOf("avatar", "headimg", "headimage", "head_img", "portrait", "emoji", "sticker",
         "snsavatarimageview", "icon", "like", "comment", "location", "头像", "表情", "贴纸", "图标")
     private val explicitMedia = listOf("sns_image", "sns_media", "photo", "picture", "media_image", "图片")
 
     fun accepts(className: String, resourceName: String, description: String, widthDp: Float, heightDp: Float,
-        visible: Boolean = true): Boolean {
-        if (rejectionReason(className, resourceName, description, widthDp, heightDp, visible) != null) return false
+        visible: Boolean = true, insideVideo: Boolean = false, gone: Boolean = false, alpha: Float = 1f): Boolean {
+        if (rejectionReason(className, resourceName, description, widthDp, heightDp, visible, insideVideo, gone,
+                alpha) != null) return false
         val label = "$className $resourceName $description".lowercase()
+        if (isVideoCover(className, description, insideVideo, gone)) return true
         val knownWeChatImage = listOf(
             "qimageview", "qfadeimageview", "qpictureview", "tagimageview", "maskimageview", "weimageview",
         )
@@ -125,17 +128,25 @@ internal object MomentsImageCandidatePolicy {
     }
 
     fun rejectionReason(className: String, resourceName: String, description: String,
-        widthDp: Float, heightDp: Float, visible: Boolean = true): String? {
+        widthDp: Float, heightDp: Float, visible: Boolean = true, insideVideo: Boolean = false,
+        gone: Boolean = false, alpha: Float = 1f): String? {
         val label = "$className $resourceName $description".lowercase()
-        if (!visible) return "not_visible"
+        val videoCover = isVideoCover(className, description, insideVideo, gone)
+        if (gone || !visible && !videoCover) return "not_visible"
+        if (alpha <= 0f) return "transparent"
         if (isExcluded(label)) return "excluded_label"
         if (widthDp <= 0f || heightDp <= 0f) return "no_bounds"
         if (widthDp < 72f || heightDp < 72f) return "below_72dp"
+        if (videoCover) return null
         val knownWeChatImage = listOf("qimageview", "qfadeimageview", "qpictureview", "tagimageview",
             "maskimageview", "weimageview").any(label::contains)
         return if (knownWeChatImage || explicitMedia.any(label::contains) ||
             className.endsWith("ImageView") && minOf(widthDp, heightDp) >= 96f) null else "unmatched_image_type"
     }
+
+    fun isVideoCover(className: String, description: String, insideVideo: Boolean, gone: Boolean = false): Boolean =
+        insideVideo && !gone && className.contains("MaskImageView", ignoreCase = true) &&
+            PHOTO_DESCRIPTION in description
 
     fun acceptsLivePhotoWrapper(className: String, resourceName: String, description: String,
         widthDp: Float, heightDp: Float, visible: Boolean = true): Boolean {

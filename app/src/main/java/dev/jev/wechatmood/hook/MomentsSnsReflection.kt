@@ -174,6 +174,9 @@ internal object MomentsSnsReflection {
     private fun findSnsInfo(value: Any?, depth: Int, visited: MutableSet<Any>): Any? {
         if (value == null || depth > MAX_DEPTH || !visited.add(value)) return null
         if (value.javaClass.name == SNS_INFO) return value
+        if (value is Lazy<*>) {
+            findSnsInfo(runCatching { value.value }.getOrNull(), depth + 1, visited)?.let { return it }
+        }
         if (value is View) {
             findSnsInfo(runCatching { value.tag }.getOrNull(), depth + 1, visited)?.let { return it }
             findSnsInfo(runCatching { value.getTag(0x7f0a6c41) }.getOrNull(), depth + 1, visited)?.let { return it }
@@ -194,7 +197,14 @@ internal object MomentsSnsReflection {
         if (className.startsWith("android.") || className.startsWith("java.") ||
             className.startsWith("javax.") || className.startsWith("kotlin.") ||
             className.startsWith("dalvik.") || className.startsWith("sun.")) return null
-        findSnsInfo(invokeNoArg(value, "getSnsInfo"), depth + 1, visited)?.let { return it }
+        val accessors = when (className) {
+            "lk4.b" -> listOf("n")
+            "jk4.p" -> listOf("Z0")
+            else -> listOf("getSnsInfo")
+        }
+        for (accessor in accessors) {
+            findSnsInfo(invokeNoArg(value, accessor), depth + 1, visited)?.let { return it }
+        }
         for (field in fields(value.javaClass)) {
             val fieldValue = runCatching { field.get(value) }.getOrNull() ?: continue
             findSnsInfo(fieldValue, depth + 1, visited)?.let { return it }

@@ -73,7 +73,8 @@ internal object MomentsMenuTargetResolver {
         val body = readString(timeline, "ContentDesc").orEmpty().trim()
         val author = name.ifBlank { visibleAuthor(anchor, authorId, body) }.ifBlank { authorId.ifBlank { "朋友圈作者" } }
         val row = rowFor(anchor)
-        val type = (invokeNoArg(snsInfo, "getTypeFlag") as? Number)?.toInt()
+        val typeFlag = (invokeNoArg(snsInfo, "getTypeFlag") as? Number)?.toInt()
+            ?: (invokeNoArg(snsInfo, "getType") as? Number)?.toInt()
         val hasVideo = containsVideo(row)
         val imageViews = MediaImage.momentsImageViewsIn(row)
         val images = imageViews.map(MediaImage.MomentsImageRef::ViewRef)
@@ -104,10 +105,10 @@ internal object MomentsMenuTargetResolver {
         logImageScan(snsId, row, imageViews, hasVideo)
         val hasPhoto = images.isNotEmpty()
         if (!hasPhoto && !hasVideo) MoodLog.w("MOMENTS_IMAGE_DETECT_EMPTY snsId=$snsId row=${row.javaClass.name} " +
-            "childCount=${(row as? ViewGroup)?.childCount ?: 0} typeFlag=$type reason=no_post_media_view")
+            "childCount=${(row as? ViewGroup)?.childCount ?: 0} typeFlag=$typeFlag reason=no_post_media_view")
         MoodLog.i("MOMENTS_IMAGE_DETECT snsId=$snsId hasPhoto=$hasPhoto candidates=${images.size} " +
             "classes=${imageViews.joinToString(",") { view -> "${view.javaClass.simpleName}[${view.width}x${view.height},id=${viewIdName(view)}]" }}" +
-            " hasVideo=$hasVideo" + if (images.isEmpty() && hasVideo) " reason=video" else "")
+            " hasVideo=$hasVideo typeFlag=$typeFlag" + if (images.isEmpty() && hasVideo) " reason=video" else "")
         val post = MomentsContext(snsId, author, body, comments, time, hasPhoto, authorId,
             images.size, commentImageCount, commentContent.entries)
         if (authorId.isBlank()) MoodLog.w("MOMENTS_PROFILE_BOUND snsId=$snsId author=empty talker=${post.talker} hasProfile=false hasVoiceStyle=false")
@@ -119,7 +120,8 @@ internal object MomentsMenuTargetResolver {
         var found = false
         visitCommentViews(row) { view ->
             if (view.javaClass.name.contains("ImproveVideoFrameLayout") ||
-                view.javaClass.name.contains("SnsTimelineVideoView")) found = true
+                view.javaClass.name.contains("SnsTimelineVideoView") ||
+                view.javaClass.name.contains("ThumbPlayerVideoView")) found = true
         }
         return found
     }
@@ -136,15 +138,19 @@ internal object MomentsMenuTargetResolver {
                 if (isCandidate) {
                     val id = viewIdName(view)
                     val description = view.contentDescription?.toString().orEmpty()
-                    val videoView = className.contains("ImproveVideoFrameLayout") || className.contains("SnsTimelineVideoView")
+                    val videoView = className.contains("ImproveVideoFrameLayout") || className.contains("SnsTimelineVideoView") ||
+                        className.contains("ThumbPlayerVideoView")
                     val reason = when {
+                        accepted.any { it === view } && MediaImage.isVideoCoverCandidate(view) -> "accept:video_cover"
                         !view.isShown -> "not_shown"
                         view.alpha <= 0f -> "transparent"
                         accepted.any { it === view } -> "accepted"
                         MomentsImageCandidatePolicy.acceptsLivePhotoWrapper(className, id, description,
                             view.width / density, view.height / density) -> "wrapper_bounds"
                         else -> MomentsImageCandidatePolicy.rejectionReason(className, id, description,
-                            view.width / density, view.height / density) ?: "overlap_deduplicated"
+                            view.width / density, view.height / density, visible = view.isShown,
+                            insideVideo = MediaImage.isInsideVideoLayout(view), gone = view.visibility == View.GONE,
+                            alpha = view.alpha) ?: "overlap_deduplicated"
                     }
                     val visibility = when (view.visibility) {
                         View.VISIBLE -> "VISIBLE"

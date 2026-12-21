@@ -28,7 +28,7 @@ internal object MediaImage {
         open val view: View? = null
 
         data class ViewRef(override val view: View) : MomentsImageRef() {
-            override suspend fun capture(): String = MediaImage.capture(view)
+            override suspend fun capture(): String = MediaImage.captureMomentsImage(view)
             override fun thumbnail(edge: Int): Bitmap? = MediaImage.thumbnail(view, edge)
         }
 
@@ -111,8 +111,10 @@ internal object MediaImage {
             val className = view.javaClass.name
             val widthDp = view.width / density
             val heightDp = view.height / density
-            if (imageLike(view) && view.isShown && view.alpha > 0f &&
-                MomentsImageCandidatePolicy.accepts(className, resource, description, widthDp, heightDp)) found += view
+            val insideVideo = isInsideVideoLayout(view)
+            if (imageLike(view) && MomentsImageCandidatePolicy.accepts(className, resource, description, widthDp,
+                    heightDp, visible = view.isShown, insideVideo = insideVideo,
+                    gone = view.visibility == View.GONE, alpha = view.alpha)) found += view
             if (view.isShown && view.alpha > 0f && MomentsImageCandidatePolicy.acceptsLivePhotoWrapper(
                     className, resource, description, widthDp, heightDp)) wrappers += view
             if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
@@ -158,6 +160,45 @@ internal object MediaImage {
             .thenBy { IntArray(2).also(it::getLocationOnScreen)[0] }).take(MAX_MOMENTS_IMAGES)
     }
 
+    fun isInsideVideoLayout(view: View): Boolean {
+        val directParent = view.parent as? ViewGroup
+        if (directParent != null && directParent.isShown && directParent.visibility != View.GONE &&
+            (0 until directParent.childCount).any { index ->
+                val sibling = directParent.getChildAt(index)
+                sibling !== view && isVideoContainer(sibling) && sibling.isShown && sibling.visibility != View.GONE
+            }) return true
+        var current = view.parent
+        while (current is View) {
+            if (isVideoContainer(current) && current.isShown && current.visibility != View.GONE) return true
+            current = current.parent
+        }
+        return false
+    }
+
+    fun isVideoCoverCandidate(view: View): Boolean = MomentsImageCandidatePolicy.isVideoCover(
+        view.javaClass.name, view.contentDescription?.toString().orEmpty(), isInsideVideoLayout(view),
+        gone = view.visibility == View.GONE,
+    )
+
+    private fun isVideoContainer(view: View): Boolean = listOf(
+        "ImproveVideoFrameLayout", "SnsTimelineVideoView", "ThumbPlayerVideoView",
+    ).any(view.javaClass.name::contains)
+
+    private fun videoFallbackViews(source: View): List<View> = buildList {
+        (source.parent as? ViewGroup)?.let { parent ->
+            for (index in 0 until parent.childCount) {
+                val sibling = parent.getChildAt(index)
+                if (sibling !== source && isVideoContainer(sibling)) add(sibling)
+            }
+        }
+        var parent = source.parent
+        while (parent is View) {
+            if (isVideoContainer(parent)) add(parent)
+            parent = parent.parent
+        }
+        add(source)
+    }.distinctBy { System.identityHashCode(it) }
+
     /** Small owned preview snapshot for the nine-cell range picker. */
     fun thumbnail(source: View, edge: Int): Bitmap? = runCatching {
         if (source.width <= 0 || source.height <= 0 || edge <= 0) return null
@@ -185,6 +226,26 @@ internal object MediaImage {
     private val mediaLabels = listOf("emoji", "sticker", "thumb", "表情", "图片")
 
     suspend fun capture(bubble: View): String {
+        return captureSnapshot(bubble)
+    }
+
+    suspend fun captureMomentsImage(view: View): String {
+        val direct = drawableOf(view)?.let { bitmap ->
+            runCatching { capture(BitmapDrawable(view.resources, bitmap)) }.getOrNull()
+        }
+        if (direct != null) return direct
+        for (candidate in videoFallbackViews(view)) {
+            val bitmapCapture = drawableOf(candidate)?.let { bitmap ->
+                runCatching { capture(BitmapDrawable(candidate.resources, bitmap)) }.getOrNull()
+            }
+            if (bitmapCapture != null) return bitmapCapture
+            val snapshotCapture = runCatching { captureSnapshot(candidate) }.getOrNull()
+            if (snapshotCapture != null) return snapshotCapture
+        }
+        throw IllegalStateException("Unable to capture Moments image")
+    }
+
+    private suspend fun captureSnapshot(bubble: View): String {
         val frame = snapshot(bubble)
         return try { withContext(Dispatchers.Default) { encode(frame) } }
         finally { frame.recycle() }

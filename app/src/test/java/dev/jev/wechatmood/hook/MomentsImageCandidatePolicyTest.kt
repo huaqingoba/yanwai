@@ -24,6 +24,19 @@ class MomentsImageCandidatePolicyTest {
         assertFalse(MomentsImageCandidatePolicy.accepts("ImageButton", "comment_icon", "点赞", 96f, 96f))
     }
 
+    @Test fun acceptsInvisibleDescribedVideoCoverAsPostPhoto() {
+        assertTrue(MomentsImageCandidatePolicy.accepts("MaskImageView", "hc1", "\u56fe\u7247", 578f, 769f,
+            visible = false, insideVideo = true))
+        assertFalse(MomentsImageCandidatePolicy.accepts("MaskImageView", "hc1", "\u56fe\u7247", 578f, 769f,
+            visible = false))
+    }
+
+    @Test fun rejectsTransparentAndGoneVideoPosterViews() {
+        assertFalse(MomentsImageCandidatePolicy.accepts("ImageView", "p13", "", 136f, 136f, alpha = 0f))
+        assertFalse(MomentsImageCandidatePolicy.accepts("ImageView", "p0l", "", 578f, 769f,
+            visible = false, insideVideo = true, gone = true))
+    }
+
     @Test fun commentImagePolicyRejectsAvatarsIconsAndSmallArrows() {
         assertFalse(MomentsCommentImagePolicy.accepts("SnsAvatarImageView", "avatar", "", 40f, 40f))
         assertFalse(MomentsCommentImagePolicy.accepts("ImageButton", "like_icon", "点赞", 32f, 32f))

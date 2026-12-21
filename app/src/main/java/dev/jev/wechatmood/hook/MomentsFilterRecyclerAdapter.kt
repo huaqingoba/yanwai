@@ -152,6 +152,11 @@ internal class FilterBinding(
         for (position in 0 until count) {
             val sourceItem = adapter?.let { readSourceItem(it, position) }
             val sourcePost = sourceItem?.let(feedItemCache::get)
+            if (position < 3) {
+                MoodLog.i("MOMENTS_FILTER_ITEM_SAMPLE position=$position item=${sourceItem?.javaClass?.name ?: "null"} " +
+                    "hasSnsId=${sourcePost?.snsId?.isNotBlank() == true} " +
+                    "hasAuthor=${sourcePost?.author?.id?.isNotBlank() == true}")
+            }
             val post = sourcePost ?: boundPosts[position]
             nextRows += Row(post)
             if (!post?.author?.id.isNullOrBlank()) {
@@ -212,10 +217,31 @@ internal class FilterBinding(
         val method = generateSequence(adapter.javaClass as Class<*>?) { it.superclass }
             .flatMap { it.declaredMethods.asSequence() }
             .firstOrNull { it.name == "getItem" && it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType }
-            ?: return null
+        val item = method?.let { runCatching {
+            it.isAccessible = true
+            it.invoke(adapter, position)
+        }.getOrNull() }
+        if (item != null) return item
+        val data = invokeNoArg(adapter, "getData") ?: readAdapterDataField(adapter) ?: return null
+        return when (data) {
+            is List<*> -> data.getOrNull(position)
+            is Array<*> -> data.getOrNull(position)
+            is Iterable<*> -> data.elementAtOrNull(position)
+            else -> null
+        }
+    }
+
+    private fun readAdapterDataField(adapter: Any): Any? {
+        val fields = generateSequence(adapter.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredFields.asSequence() }.toList()
+        val dataField = fields.firstOrNull { it.name == "data" }
+            ?: fields.firstOrNull { field ->
+                !java.lang.reflect.Modifier.isStatic(field.modifiers) &&
+                    (Iterable::class.java.isAssignableFrom(field.type) || field.type.isArray)
+            } ?: return null
         return runCatching {
-            method.isAccessible = true
-            method.invoke(adapter, position)
+            dataField.isAccessible = true
+            dataField.get(adapter)
         }.getOrNull()
     }
 

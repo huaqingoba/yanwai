@@ -20,4 +20,24 @@ class MomentsSnsReflectionTest {
         assertEquals("sns-12", post?.snsId)
         assertEquals("wxid-bob", post?.author?.id)
     }
+
+    @Test fun resolvesImproveAdapterPrivateDataThroughInfoMethodAndLazySnsInfo() {
+        val snsInfo = SnsInfo("sns-13", "wxid-carol")
+        val adapter = ImproveAdapterFixture(
+            listOf(lk4.b(jk4.p(lazyOf(snsInfo))))
+        )
+        val binding = FilterBinding(adapter, { MomentsFilterCriteria() }, {})
+
+        binding.filteredCount(adapter.getItemCount())
+        val snapshot = binding.snapshot()
+
+        assertEquals(1, snapshot.authors.size)
+        assertEquals("wxid-carol", snapshot.authors.single().id)
+        assertEquals("sns-13", snapshot.loadedPosts.single().snsId)
+        assertEquals(0, snapshot.unresolvedCount)
+    }
+
+    private class ImproveAdapterFixture(private val data: List<Any>) {
+        fun getItemCount(): Int = data.size
+    }
 }
