@@ -37,7 +37,63 @@ class MomentsSnsReflectionTest {
         assertEquals(0, snapshot.unresolvedCount)
     }
 
+    @Test fun segmentedAdapterKeepsHeadersAndFootersOutsideDataSnapshots() {
+        val alice = MomentsAuthor("wxid-alice", "Alice")
+        val adapter = SegmentedAdapterFixture(
+            data = listOf(
+                MomentsSnsReflectionFixtures.nested(SnsInfo("sns-bob", "wxid-bob")),
+                MomentsSnsReflectionFixtures.nested(SnsInfo("sns-alice", alice.id)),
+            ),
+        )
+        val binding = FilterBinding(adapter, { MomentsFilterCriteria(authors = setOf(alice.id)) }, {})
+
+        assertEquals(3, binding.filteredCount(adapter.getItemCount()))
+        val snapshot = binding.snapshot()
+
+        assertEquals(4, snapshot.sourceCount)
+        assertEquals(listOf("wxid-bob", "wxid-alice"), snapshot.authors.map(MomentsAuthor::id))
+        assertEquals(0, snapshot.unresolvedCount)
+        assertEquals(listOf("sns-bob", "sns-alice"), snapshot.loadedPosts.map(MomentsFeedItem::snsId))
+        assertEquals(listOf("sns-alice"), snapshot.filteredPosts.map(MomentsFeedItem::snsId))
+        assertEquals(0, binding.sourcePosition(0))
+        assertEquals(2, binding.sourcePosition(1))
+        assertEquals(3, binding.sourcePosition(2))
+    }
+
+    @Test fun segmentedAdapterCountsFallBackToHeaderFooterFieldsAndGetData() {
+        val adapter = SegmentedFieldFallbackAdapterFixture(
+            data = listOf(SnsInfo("sns-one", "wxid-one"), SnsInfo("sns-two", "wxid-two")),
+        )
+        val binding = FilterBinding(adapter, { MomentsFilterCriteria() }, {})
+
+        assertEquals(4, binding.filteredCount(adapter.getItemCount()))
+        assertEquals(2, binding.snapshot().loadedPosts.size)
+        assertEquals(0, binding.sourcePosition(0))
+        assertEquals(1, binding.sourcePosition(1))
+        assertEquals(2, binding.sourcePosition(2))
+        assertEquals(3, binding.sourcePosition(3))
+    }
+
     private class ImproveAdapterFixture(private val data: List<Any>) {
         fun getItemCount(): Int = data.size
+    }
+
+    private class SegmentedAdapterFixture(private val data: List<Any>) {
+        private val f493601i = arrayListOf(Any())
+        private val f493602m = arrayListOf(Any())
+
+        fun m0(): Int = f493601i.size
+        fun j0(): Int = f493602m.size
+        fun F(): Int = data.size
+        fun getData(): List<Any> = data
+        fun getItemCount(): Int = m0() + F() + j0()
+    }
+
+    private class SegmentedFieldFallbackAdapterFixture(private val data: List<Any>) {
+        private val f493601i = arrayListOf(Any())
+        private val f493602m = arrayListOf(Any())
+
+        fun getData(): List<Any> = data
+        fun getItemCount(): Int = f493601i.size + data.size + f493602m.size
     }
 }

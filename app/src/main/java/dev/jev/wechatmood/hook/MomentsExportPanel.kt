@@ -30,16 +30,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 internal class MomentsExportPanel private constructor(
     private val activity: Activity,
-    private val moments: List<SavedMoment>,
+    moments: List<SavedMoment>,
+    private val initialNote: String,
 ) : Dialog(activity) {
     private val theme = ReplyTheme(activity)
     private val main = Handler(Looper.getMainLooper())
     private val history = MomentsExportHistory.from(activity.applicationContext)
     private val selected = LinkedHashSet<String>()
     private val lastFailures = HashMap<String, String>()
-    private val cachedRows = moments.map { ExportRowCache(it, key(it), mediaCounts(it), history.get(it.snsId)) }
+    @Volatile private var moments: List<SavedMoment> = moments.toList()
+    @Volatile private var cachedRows: List<ExportRowCache> = rowsFor(this.moments)
     private var query = ""
     private var list: RecyclerView? = null
+    private var subtitleLabel: TextView? = null
     private var emptyLabel: TextView? = null
     private var countLabel: TextView? = null
     private var progressLabel: TextView? = null
@@ -90,7 +93,8 @@ internal class MomentsExportPanel private constructor(
         closeButton = theme.action("关闭", quiet = true) { dismiss() }
         header.addView(closeButton, LinearLayout.LayoutParams(theme.dp(62), theme.dp(42)))
         root.addView(header)
-        root.addView(theme.label("选择当前列表中的朋友圈；仅导出已加载内容。", 12f, theme.muted))
+        subtitleLabel = theme.label(initialNote, 12f, theme.muted)
+        root.addView(subtitleLabel)
 
         val search = EditText(activity).apply {
             hint = "搜索作者、正文或 snsId"
@@ -165,11 +169,30 @@ internal class MomentsExportPanel private constructor(
 
     private fun renderRows() {
         if (list == null) return
-        val visible = cachedRows.filter { MomentsFilterLogic.matchesSearch(it.moment, query) }
+        val rows = cachedRows
+        val visible = rows.filter { MomentsFilterLogic.matchesSearch(it.moment, query) }
         countLabel?.text = "已选 ${selected.size} / 共 ${moments.size}"
         emptyLabel?.visibility = if (visible.isEmpty()) View.VISIBLE else View.GONE
         rowsAdapter.submit(visible)
     }
+
+    fun updateMoments(next: List<SavedMoment>, note: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { updateMoments(next, note) }
+            return
+        }
+        if (!isShowing) return
+        val replacement = next.toList()
+        val replacementRows = rowsFor(replacement)
+        selected.retainAll(replacementRows.map(ExportRowCache::key).toSet())
+        moments = replacement
+        cachedRows = replacementRows
+        subtitleLabel?.text = note
+        renderRows()
+    }
+
+    private fun rowsFor(source: List<SavedMoment>): List<ExportRowCache> =
+        source.map { ExportRowCache(it, key(it), mediaCounts(it), history.get(it.snsId)) }
 
     private fun visibleMoments(): List<SavedMoment> = cachedRows
         .filter { MomentsFilterLogic.matchesSearch(it.moment, query) }
@@ -391,7 +414,10 @@ internal class MomentsExportPanel private constructor(
             Thread(runnable, "yanwai-moments-export").apply { isDaemon = true }
         }
 
-        fun show(activity: Activity, moments: List<SavedMoment>): MomentsExportPanel =
-            MomentsExportPanel(activity, moments).also { it.show() }
+        fun show(
+            activity: Activity,
+            moments: List<SavedMoment>,
+            note: String = "选择朋友圈并搜索作者、正文或 snsId。",
+        ): MomentsExportPanel = MomentsExportPanel(activity, moments, note).also { it.show() }
     }
 }

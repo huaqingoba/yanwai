@@ -27,6 +27,8 @@ class MomentsDbIndexTest {
         assertEquals(1, index.typeCounts[MomentsPostType.LINK])
         assertEquals(2, index.tagCounts["travel"])
         assertEquals("travel #travel# https://example.com/a.jpg", index.posts.first().text)
+        assertEquals("Alice remark", index.toSavedMoments().first().author.name)
+        assertEquals(listOf("https://example.com/a.jpg"), index.toSavedMoments().first().mediaUrls)
         assertEquals(setOf("sns-2"), index.matchingSnsIds(MomentsFilterCriteria(query = "weekend")))
         assertEquals(setOf("sns-3"), index.matchingSnsIds(MomentsFilterCriteria(interceptedOnly = true)))
     }

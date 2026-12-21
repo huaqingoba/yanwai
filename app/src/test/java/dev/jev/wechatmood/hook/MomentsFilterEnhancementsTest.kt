@@ -215,15 +215,15 @@ class MomentsFilterEnhancementsTest {
         assertEquals(null, MomentsContactLabelResolver.idAndNameColumns(listOf("username", "contactLabelIds")))
     }
 
-    @Test fun recyclerPositionMapAppliesCriteriaAndKeepsNonPostRows() {
+    @Test fun recyclerPositionMapFiltersDataRowsByCriteria() {
         val rows = listOf(
             null,
             MomentsFeedItem("bob", bob, "Dinner #travel#", 150L, type = 3, intercepted = true),
             MomentsFeedItem("alice", alice, "Dinner #travel#", 150L, type = 3, intercepted = true),
             null,
         )
-        val all = MomentsFilterPositionMap.create(rows, MomentsFilterCriteria())
-        assertArrayEquals(intArrayOf(0, 1, 2, 3), all)
+        val all = MomentsFilterRecyclerMapping.create(0, rows.size, 0, rows, MomentsFilterCriteria())
+        assertArrayEquals(intArrayOf(0, 1, 2, 3), all.filteredDataIndices)
 
         val criteria = MomentsFilterCriteria(
             authors = setOf(alice.id),
@@ -234,8 +234,9 @@ class MomentsFilterEnhancementsTest {
             tags = setOf("travel"),
             query = "dinner",
         )
-        val mapped = MomentsFilterPositionMap.create(rows, criteria)
-        assertArrayEquals(intArrayOf(0, 2, 3), mapped)
-        assertEquals(2, MomentsFilterPositionMap.sourcePosition(mapped, 1))
+        val mapped = MomentsFilterRecyclerMapping.create(0, rows.size, 0, rows, criteria)
+        assertArrayEquals(intArrayOf(2), mapped.filteredDataIndices)
+        assertEquals(1, mapped.filteredTotal)
+        assertEquals(2, mapped.sourcePosition(0))
     }
 }

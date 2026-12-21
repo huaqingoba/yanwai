@@ -164,6 +164,24 @@ internal object MomentsFilterLogic {
         if (selectAll) authors.map { it.id }.filter(String::isNotBlank).toSet() else emptySet()
 }
 
+/** Combines the database index with richer currently loaded timeline rows, preferring loaded rows per SNS ID. */
+internal object MomentsExportMomentCollection {
+    fun mergeAndFilter(
+        indexed: Collection<SavedMoment>,
+        loaded: Collection<SavedMoment>,
+        criteria: MomentsFilterCriteria,
+        contactLabels: MomentsContactLabelSnapshot = MomentsContactLabelSnapshot.EMPTY,
+    ): List<SavedMoment> {
+        val merged = LinkedHashMap<String, SavedMoment>()
+        loaded.forEach { moment -> merged[MomentsExportNaming.exportIdentity(moment)] = moment }
+        indexed.forEach { moment ->
+            val identity = MomentsExportNaming.exportIdentity(moment)
+            if (identity !in merged) merged[identity] = moment
+        }
+        return MomentsFilterLogic.filterMoments(merged.values, criteria, contactLabels)
+    }
+}
+
 internal object MomentsContentDecoder {
     const val INTERCEPTED_MARKER = "[拦截删除]"
     internal const val FALLBACK = "（正文暂无法从 SnsObject protobuf 提取）"

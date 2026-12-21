@@ -51,7 +51,10 @@ internal object MomentsFilterHook {
     private val ensureStates = Collections.synchronizedMap(WeakHashMap<Activity, EnsureState>())
     private val installStates = Collections.synchronizedMap(WeakHashMap<View, String>())
     private val hookedMethods = Collections.synchronizedSet(mutableSetOf<Method>())
-    private val twoArgumentBindContexts = ThreadLocal<IdentityHashMap<Any, MutableSet<Any>>>()
+    private val bindPositionContexts = ThreadLocal<IdentityHashMap<Any, MutableSet<Any>>>()
+    private val activeBindDepth = ThreadLocal<Int>()
+    private val notificationRefresh = ThreadLocal<MutableSet<Any>>()
+    private const val BIND_TRANSLATED_EXTRA = "dev.jev.wechatmood.moments.bind-position-translated"
     @Volatile private var applicationContext: Context? = null
     @Volatile private var appAdapterClass: Class<*>? = null
     @Volatile private var appViewHolderClass: Class<*>? = null
@@ -347,6 +350,7 @@ internal object MomentsFilterHook {
             findAdapterMethod(type, name, 1)?.let { method ->
                 hookOnce(method, object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
+                        if ((activeBindDepth.get() ?: 0) > 0) return
                         val binding = bindingFor(param.thisObject) ?: return
                         val position = param.args.firstOrNull() as? Int ?: return
                         param.args[0] = binding.sourcePosition(position)
@@ -387,17 +391,11 @@ internal object MomentsFilterHook {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val binding = bindingFor(param.thisObject) ?: return
                     val holder = param.args.firstOrNull() ?: return
-                    val position = param.args.getOrNull(1) as? Int ?: return
-                    nestedBindContexts(param.thisObject, holder, add = true)
-                    param.args[1] = binding.sourcePosition(position)
+                    beginBindPositionTranslation(param, binding, holder)
                 }
 
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    val holder = param.args.firstOrNull() ?: return
-                    nestedBindContexts(param.thisObject, holder, add = false)
-                    val binding = bindingFor(param.thisObject) ?: return
-                    val sourcePosition = param.args.getOrNull(1) as? Int ?: return
-                    if (binding.captureBoundHolder(sourcePosition, holder)) refreshBinding(binding, scrollToTop = false)
+                    finishBindPositionTranslation(param)
                 }
             })
         }
@@ -407,19 +405,40 @@ internal object MomentsFilterHook {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val binding = bindingFor(param.thisObject) ?: return
                     val holder = param.args.firstOrNull() ?: return
-                    if (nestedBindContexts(param.thisObject, holder, add = null)) return
-                    val position = param.args.getOrNull(1) as? Int ?: return
-                    param.args[1] = binding.sourcePosition(position)
+                    beginBindPositionTranslation(param, binding, holder)
                 }
 
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    val binding = bindingFor(param.thisObject) ?: return
-                    val holder = param.args.firstOrNull() ?: return
-                    val sourcePosition = param.args.getOrNull(1) as? Int ?: return
-                    if (binding.captureBoundHolder(sourcePosition, holder)) refreshBinding(binding, scrollToTop = false)
+                    finishBindPositionTranslation(param)
                 }
             })
         }
+    }
+
+    private fun beginBindPositionTranslation(
+        param: XC_MethodHook.MethodHookParam,
+        binding: FilterBinding,
+        holder: Any,
+    ) {
+        val adapter = param.thisObject ?: return
+        if (nestedBindContexts(adapter, holder, add = null)) return
+        val position = param.args.getOrNull(1) as? Int ?: return
+        nestedBindContexts(adapter, holder, add = true)
+        param.args[1] = binding.sourcePosition(position)
+        param.setObjectExtra(BIND_TRANSLATED_EXTRA, true)
+        activeBindDepth.set((activeBindDepth.get() ?: 0) + 1)
+    }
+
+    private fun finishBindPositionTranslation(param: XC_MethodHook.MethodHookParam) {
+        if (param.getObjectExtra(BIND_TRANSLATED_EXTRA) != true) return
+        val depth = (activeBindDepth.get() ?: 0) - 1
+        if (depth <= 0) activeBindDepth.remove() else activeBindDepth.set(depth)
+        val adapter = param.thisObject ?: return
+        val holder = param.args.firstOrNull() ?: return
+        nestedBindContexts(adapter, holder, add = false)
+        val binding = bindingFor(adapter) ?: return
+        val sourcePosition = param.args.getOrNull(1) as? Int ?: return
+        if (binding.captureBoundHolder(sourcePosition, holder)) refreshBinding(binding, scrollToTop = false)
     }
 
     private fun findBindMethod(type: Class<*>, parameterCount: Int): Method? =
@@ -433,10 +452,10 @@ internal object MomentsFilterHook {
             ?.also { runCatching { it.isAccessible = true } }
 
     private fun nestedBindContexts(adapter: Any, holder: Any, add: Boolean?): Boolean {
-        var contexts = twoArgumentBindContexts.get()
+        var contexts = bindPositionContexts.get()
         if (add == true && contexts == null) {
             contexts = IdentityHashMap()
-            twoArgumentBindContexts.set(contexts)
+            bindPositionContexts.set(contexts)
         }
         val active = contexts ?: return false
         if (add == true) {
@@ -447,7 +466,7 @@ internal object MomentsFilterHook {
         if (add == false) {
             holders.remove(holder)
             if (holders.isEmpty()) active.remove(adapter)
-            if (active.isEmpty()) twoArgumentBindContexts.remove()
+            if (active.isEmpty()) bindPositionContexts.remove()
         }
         return holders.contains(holder)
     }
@@ -462,15 +481,46 @@ internal object MomentsFilterHook {
             hookOnce(method, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     val binding = bindingFor(param.thisObject) ?: return
-                    if (!binding.isInternalRefresh()) binding.markSourceChanged()
-                }
-
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val binding = bindingFor(param.thisObject) ?: return
-                    if (!binding.isInternalRefresh()) binding.markSourceChanged()
+                    if (binding.isInternalRefresh()) return
+                    if (param.method.name == "notifyDataSetChanged") {
+                        binding.markSourceChanged()
+                        return
+                    }
+                    val adapter = param.thisObject ?: return
+                    val activeRefreshes = notificationRefresh.get()
+                    if (activeRefreshes?.contains(adapter) == true) {
+                        binding.markSourceChanged()
+                        param.result = null
+                        return
+                    }
+                    binding.markSourceChanged()
+                    val refreshSet = activeRefreshes
+                        ?: Collections.newSetFromMap(IdentityHashMap<Any, Boolean>()).also { notificationRefresh.set(it) }
+                    refreshSet.add(adapter)
+                    val refreshed = try {
+                        invokeAdapterDataSetChanged(adapter)
+                    } finally {
+                        refreshSet.remove(adapter)
+                        if (refreshSet.isEmpty()) notificationRefresh.remove()
+                    }
+                    if (refreshed) {
+                        param.result = null
+                    } else {
+                        MoodLog.w("MOMENTS_FILTER_NOTIFY_REFRESH_FAILED method=${param.method.name}")
+                    }
                 }
             })
         }
+    }
+
+    private fun invokeAdapterDataSetChanged(adapter: Any?): Boolean {
+        adapter ?: return false
+        val method = findAdapterMethod(adapter.javaClass, "notifyDataSetChanged", 0) ?: return false
+        return runCatching {
+            method.invoke(adapter)
+            true
+        }.onFailure { MoodLog.e("MOMENTS_FILTER_NOTIFY_REFRESH_FAILED", it) }
+            .getOrDefault(false)
     }
 
     private fun detachRecyclerBindings(recycler: View, keepAdapter: Any? = null) {
@@ -825,19 +875,58 @@ internal object MomentsFilterHook {
     private fun openExport(activity: Activity) {
         if (activity.isFinishing || activity.isDestroyed) return
         val criteria = MomentsFilterState.criteria(activity)
+        val contactLabels = MomentsContactLabelCache.snapshot()
         val timeline = findTimelineList(activity.window?.decorView)
         if (timeline != null && isRecyclerLike(timeline)) installRecyclerAdapter(activity, timeline)
         val feedItems = when (timeline) {
-            is ListView -> adapters[timeline]?.filteredPosts.orEmpty()
-            else -> timeline?.takeIf(::isRecyclerLike)?.let(::bindingForRecycler)?.snapshot()?.filteredPosts.orEmpty()
+            is ListView -> adapters[timeline]?.loadedPosts.orEmpty()
+            else -> timeline?.takeIf(::isRecyclerLike)?.let(::bindingForRecycler)?.snapshot()?.loadedPosts.orEmpty()
         }
-        val current = MomentsFilterLogic.filterMoments(
-            feedItems.map(MomentsFeedItem::toSavedMoment), criteria, MomentsContactLabelCache.snapshot(),
+        val loaded = feedItems.map(MomentsFeedItem::toSavedMoment)
+        val currentIndex = MomentsDbIndexCache.current().takeIf { MomentsDbIndexCache.isFresh() }
+        if (currentIndex != null && loaded.isNotEmpty()) {
+            val all = MomentsExportMomentCollection.mergeAndFilter(
+                currentIndex.toSavedMoments(), loaded, criteria, contactLabels,
+            )
+            MomentsExportPanel.show(activity, all, exportIndexNote(currentIndex))
+            MoodLog.i(
+                "MOMENTS_EXPORT_OPEN source=index count=${all.size} indexCount=${currentIndex.posts.size} " +
+                    "selectedAuthors=${criteria.authors.size} interceptedOnly=${criteria.interceptedOnly} " +
+                    "dateFrom=${criteria.dateFrom} dateTo=${criteria.dateTo} " +
+                    "types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()}",
+            )
+            return
+        }
+
+        val initial = MomentsExportMomentCollection.mergeAndFilter(emptyList(), loaded, criteria, contactLabels)
+        val panel = MomentsExportPanel.show(activity, initial, "正在载入全库…")
+        MoodLog.i(
+            "MOMENTS_EXPORT_OPEN source=loaded count=${initial.size} selectedAuthors=${criteria.authors.size} " +
+                "interceptedOnly=${criteria.interceptedOnly} dateFrom=${criteria.dateFrom} dateTo=${criteria.dateTo} " +
+                "types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()}",
         )
-            .distinctBy { it.snsId.ifBlank { "${it.author.id}:${it.createdAt}:${it.body}" } }
-        MomentsExportPanel.show(activity, current)
-        MoodLog.i("MOMENTS_EXPORT_OPEN source=current count=${current.size} selectedAuthors=${criteria.authors.size} interceptedOnly=${criteria.interceptedOnly} dateFrom=${criteria.dateFrom} dateTo=${criteria.dateTo} types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()}")
+        MomentsDbIndexCache.loadAsync { loadedIndex ->
+            main.post {
+                if (activity.isFinishing || activity.isDestroyed || !panel.isShowing) return@post
+                if (loadedIndex == null) {
+                    panel.updateMoments(initial, "全库索引读取失败，当前仅显示已加载内容")
+                    MoodLog.w("MOMENTS_EXPORT_INDEX_FAILED keepLoaded=${initial.size}")
+                    return@post
+                }
+                val all = MomentsExportMomentCollection.mergeAndFilter(
+                    loadedIndex.toSavedMoments(), loaded, criteria, contactLabels,
+                )
+                panel.updateMoments(all, exportIndexNote(loadedIndex))
+                MoodLog.i(
+                    "MOMENTS_EXPORT_INDEX_LOADED count=${loadedIndex.posts.size} truncated=${loadedIndex.truncated} " +
+                        "shown=${all.size}",
+                )
+            }
+        }
     }
+
+    private fun exportIndexNote(index: MomentsDbIndex): String =
+        "搜索全库朋友圈（索引 ${index.posts.size} 条，${if (index.truncated) "已达索引上限" else "完整"}）"
 
     private fun updateButtonState(activity: Activity, state: TopButtons?) {
         state ?: return
