@@ -36,7 +36,7 @@ internal object MomentsFilterHook {
     private const val ACTIVITY_NAME = "com.tencent.mm.plugin.sns.ui.improve.ImproveSnsTimelineUI"
     private const val RECYCLER_VIEW_NAME = "androidx.recyclerview.widget.RecyclerView"
     private const val OVERLAY_TAG = "dev.jev.wechatmood.moments.filter.buttons"
-    private const val BUTTON_COUNT = 3
+    private const val BUTTON_COUNT = 2
     private val main = Handler(Looper.getMainLooper())
     private val contactLabelLoader = Executors.newSingleThreadExecutor { task ->
         Thread(task, "yanwai-moments-labels").apply { isDaemon = true }
@@ -61,7 +61,7 @@ internal object MomentsFilterHook {
     @Volatile private var appViewHolderClass: Class<*>? = null
     private var installed = false
 
-    private data class TopButtons(val filter: TopButton, val cached: TopButton, val archive: TopButton)
+    private data class TopButtons(val filter: TopButton, val archive: TopButton)
     private data class ButtonHost(val parent: ViewGroup, val slotGroup: ViewGroup?, val reservedWidth: Int)
 
     private class EnsureState(activity: Activity) : Runnable {
@@ -78,7 +78,7 @@ internal object MomentsFilterHook {
     }
 
     private class TopButton(val root: ImageView, private val baseDescription: String) {
-        fun setActive(active: Boolean, count: Int = 0, description: String = baseDescription) {
+        fun setActive(active: Boolean, description: String = baseDescription) {
             val dark = root.resources.configuration.uiMode and
                 android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
             val color = if (active) MomentsGlassPalette.accent(dark) else MomentsGlassPalette.ink(dark)
@@ -91,6 +91,7 @@ internal object MomentsFilterHook {
     fun install(context: Context) {
         applicationContext = context.applicationContext
         installContactLabelQueryHooks(context)
+        MomentsUserAlbumHook.install(context)
         if (installed) return
         val activityClass = runCatching { Class.forName(ACTIVITY_NAME, false, context.classLoader) }.getOrNull()
         if (activityClass == null) {
@@ -608,14 +609,10 @@ internal object MomentsFilterHook {
         val filter = makeButton(activity, R.drawable.ic_moments_filter, "朋友圈筛选", onLongClick = { clearFilter(activity) }) {
             openFilter(activity)
         }
-        val cached = makeButton(activity, R.drawable.ic_moments_cached, "显示已缓存和已删除朋友圈") {
-            toggleCached(activity)
-        }
         val archive = makeButton(activity, R.drawable.ic_moments_save, "保存朋友圈") {
             openExport(activity)
         }
         overlay.addView(filter.root, LinearLayout.LayoutParams(slotWidth, slotHeight))
-        overlay.addView(cached.root, LinearLayout.LayoutParams(slotWidth, slotHeight))
         overlay.addView(archive.root, LinearLayout.LayoutParams(slotWidth, slotHeight))
         val params = buttonLayoutParams(parent, host, slotWidth, slotHeight)
         var attached = false
@@ -623,7 +620,7 @@ internal object MomentsFilterHook {
             parent.addView(overlay, params)
             attached = parent.findViewWithTag<View>(OVERLAY_TAG) != null
             if (attached) {
-                val state = TopButtons(filter, cached, archive)
+                val state = TopButtons(filter, archive)
                 buttons[activity] = state
                 updateButtonState(activity, state)
                 watchButtonLayout(activity, host, overlay)
@@ -696,7 +693,7 @@ internal object MomentsFilterHook {
         }?.maxOrNull()
         val groupWidth = group?.width?.takeIf { it > 0 }?.div(BUTTON_COUNT)
             ?: group?.layoutParams?.width?.takeIf { it > 0 }?.div(BUTTON_COUNT)
-        return MomentsFilterInstallPolicy.slotSize(groupWidth ?: 0, childWidth, fallback)
+        return MomentsFilterInstallPolicy.slotSize(childWidth ?: 0, groupWidth, fallback)
     }
 
     private fun buttonSlotHeight(group: ViewGroup?, fallback: Int): Int {
@@ -992,28 +989,8 @@ internal object MomentsFilterHook {
             if (criteria.tags.isNotEmpty()) append("，标签 ${criteria.tags.size} 项")
             if (criteria.query.isNotBlank()) append("，已搜索")
         }
-        state.filter.setActive(criteria.isActive, count, filterDescription)
-        val showCached = MomentsFilterState.showCached(activity)
-        state.cached.setActive(
-            showCached,
-            description = if (showCached) "已显示本地缓存和已删除（点击隐藏）" else "显示已缓存和已删除朋友圈",
-        )
+        state.filter.setActive(criteria.isActive, filterDescription)
         state.archive.setActive(false, description = "保存朋友圈")
-    }
-
-    private fun toggleCached(activity: Activity) {
-        val enabled = !MomentsFilterState.showCached(activity)
-        MomentsFilterState.saveShowCached(activity, enabled)
-        updateButtonState(activity, buttons[activity])
-        val queryRefreshRequested = refreshTimelineQuery(activity)
-        synchronized(adapters) { adapters.values.toList() }.forEach(MomentsFilterAdapter::refresh)
-        refreshRecyclerBindings()
-        Toast.makeText(
-            activity,
-            if (enabled) "已显示本地缓存和已删除朋友圈" else "已隐藏本地缓存和已删除朋友圈",
-            Toast.LENGTH_SHORT,
-        ).show()
-        MoodLog.i("MOMENTS_CACHED_TOGGLE enabled=$enabled refresh=$queryRefreshRequested")
     }
 
     private fun clearFilter(activity: Activity): Boolean {
