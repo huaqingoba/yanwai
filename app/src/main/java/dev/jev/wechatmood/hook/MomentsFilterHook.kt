@@ -92,6 +92,7 @@ internal object MomentsFilterHook {
         applicationContext = context.applicationContext
         installContactLabelQueryHooks(context)
         MomentsUserAlbumHook.install(context)
+        MomentsAntiDeleteHook.install(context)
         if (installed) return
         val activityClass = runCatching { Class.forName(ACTIVITY_NAME, false, context.classLoader) }.getOrNull()
         if (activityClass == null) {

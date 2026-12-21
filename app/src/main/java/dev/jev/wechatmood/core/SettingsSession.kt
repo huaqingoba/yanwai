@@ -21,6 +21,7 @@ class RuntimeSettings(val revision: Long,
     val analysisContextEnabled: Boolean = AnalysisSettings.DEFAULT_CONTEXT_ENABLED,
     val analysisContextBefore: Int = AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
     val analysisContextAfter: Int = AnalysisSettings.DEFAULT_CONTEXT_AFTER,
+    val momentsAntiDelete: Boolean = false,
     val memoryEffort: dev.jev.wechatmood.reply.ThinkingEffort = dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL,
     /** Learned voice-style destinations; legacy snapshots migrate to chat/Moments reply switches. */
     val styleUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_STYLE,
@@ -44,6 +45,7 @@ class RuntimeSettings(val revision: Long,
             analysisMediaEnabled = analysisMediaEnabled, analysisImageEnabled = analysisImageEnabled,
             analysisEmojiEnabled = analysisEmojiEnabled, analysisContextEnabled = analysisContextEnabled,
             analysisContextBefore = analysisContextBefore, analysisContextAfter = analysisContextAfter,
+            momentsAntiDelete = momentsAntiDelete,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage)
     }
     val canAnalyze get() = intent.llm.isConfigured

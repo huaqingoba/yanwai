@@ -150,6 +150,7 @@ class SettingsBridge<T>(
                         previous.reply.apiKey != snapshot.reply.apiKey ||
                         previous.intent.llm.apiKey != snapshot.intent.llm.apiKey ||
                         previous.exploreMode != snapshot.exploreMode ||
+                        previous.momentsAntiDelete != snapshot.momentsAntiDelete ||
                         previous.conversationLearning != snapshot.conversationLearning)) writer?.clear(order())
                 writer?.save(order(), candidate.raw)
                 onAdopted(snapshot, fromProvider)

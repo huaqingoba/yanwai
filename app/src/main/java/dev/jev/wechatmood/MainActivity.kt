@@ -240,6 +240,10 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "重新启动微信后生效", Toast.LENGTH_SHORT).show()
             }
         }
+        binding.switchMomentsAntiDelete.isChecked = prefs.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false)
+        binding.switchMomentsAntiDelete.setOnCheckedChangeListener { _, value ->
+            if (!syncingSwitches) save(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, value)
+        }
         val storedLogLevel = LogLevelPolicy.Level.parse(getSharedPreferences(
             MoodLog.LEVEL_PREFERENCES, MODE_PRIVATE).getString(MoodLog.LEVEL_KEY, null))
         binding.logLevelGroup.check(when (storedLogLevel) {
@@ -460,6 +464,7 @@ class MainActivity : AppCompatActivity() {
         if (binding.knowledgeMode.text.toString() != knowledgeOption) binding.knowledgeMode.setText(knowledgeOption, false)
         syncingSwitches = true
         binding.switchExplore.isChecked = prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false)
+        binding.switchMomentsAntiDelete.isChecked = prefs.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false)
         renderAnalysisSettings(prefs)
         syncingSwitches = false
         val wechat = runCatching {

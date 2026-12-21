@@ -96,6 +96,7 @@ object SettingsSync {
             analysisMediaEnabled = analysis.imageEnabled, analysisImageEnabled = analysis.imageEnabled,
             analysisEmojiEnabled = analysis.emojiEnabled, analysisContextEnabled = analysis.contextEnabled,
             analysisContextBefore = analysis.contextBefore, analysisContextAfter = analysis.contextAfter,
+            momentsAntiDelete = bundle.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false),
             memoryEffort = memoryEffort, styleUsage = usages.style, profileUsage = usages.profile)
     }.getOrNull()
 }

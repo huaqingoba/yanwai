@@ -11,6 +11,7 @@ import java.util.concurrent.Executors
 object ModulePrefs {
     const val FILE_NAME = "wechatmood_config"
     const val KEY_EXPLORE = "explore_mode"
+    const val KEY_MOMENTS_ANTI_DELETE = "moments_anti_delete"
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     @Volatile private var context: Context? = null
     @Volatile private var analysisAmbient = ReplyAmbient()
@@ -271,6 +272,7 @@ object ModulePrefs {
     val styleUsage get() = session.current?.styleUsage ?: ReplyContextSwitches.DEFAULT_STYLE
     val profileUsage get() = session.current?.profileUsage ?: ReplyContextSwitches.DEFAULT_PROFILE
     val exploreMode get() = session.current?.exploreMode == true
+    val momentsAntiDelete get() = session.current?.momentsAntiDelete == true
     fun isChatEnabled(talker: String?) = conversations?.isEnabled(
         accounts?.analysisAccount(talker), talker) == true
     fun chatNeedsMigration(talker: String?) = conversations?.needsMigration(

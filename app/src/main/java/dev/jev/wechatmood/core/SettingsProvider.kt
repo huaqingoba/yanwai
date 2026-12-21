@@ -197,6 +197,8 @@ class SettingsProvider : ContentProvider() {
                 putLong(KEY_REVISION, prefs.getLong(KEY_REVISION, 0L))
                 putLong(ReplyIdentityProvider.KEY_ROLE_REVISION, ReplyIdentityProvider.rolesRevision(context))
                 putBoolean(ModulePrefs.KEY_EXPLORE, prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false))
+                putBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE,
+                    prefs.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false))
                 putBoolean(AnalysisMedia.KEY, AnalysisMedia.enabled { prefs.all[it] })
                 // Preserve key absence so the old all-media false migration remains observable.
                 listOf(AnalysisSettings.IMAGE_KEY, AnalysisSettings.EMOJI_KEY, AnalysisSettings.CONTEXT_KEY).forEach { key ->
