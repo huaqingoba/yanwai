@@ -76,6 +76,8 @@ internal object MomentsFilterSqlHook {
             }
         }
         val labels = MomentsContactLabelCache.snapshot()
+        val contactWxids = criteria.query.takeIf(String::isNotBlank)
+            ?.let(ReplyDatabaseHistory::momentsContactWxidsMatching).orEmpty()
         val result = MomentsFilterSql.rewrite(
             sql = sql,
             criteria = criteria,
@@ -83,13 +85,14 @@ internal object MomentsFilterSqlHook {
             index = index,
             contactLabelsReady = labels.loaded,
             args = originalArgs,
+            contactWxids = contactWxids,
         )
         if (!result.matched) return
         param.args[sqlIndex] = result.sql
         bindIndex?.let { param.args[it] = result.args }
         MoodLog.i(
             "MOMENTS_FILTER_SQL_REWRITE matched=true conditions=${result.conditions.joinToString(",")} " +
-                "indexFallback=${result.indexFallback}",
+                "indexFallback=${result.indexFallback} contactWxids=${contactWxids.size}",
         )
     }
 }

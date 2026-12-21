@@ -121,7 +121,8 @@ class MomentsFilterSqlTest {
 
         assertTrue(completeResult.sql.contains("SnsInfo.snsId NOT IN ("))
         assertTrue(truncatedResult.indexFallback)
-        assertFalse(truncatedResult.sql.contains("SnsInfo.snsId", ignoreCase = true))
+        assertFalse(Regex("SnsInfo\\.snsId\\s+(?:NOT\\s+)?IN\\s*\\(", RegexOption.IGNORE_CASE)
+            .containsMatchIn(truncatedResult.sql))
         assertFalse(truncatedResult.sql.contains("NOT IN", ignoreCase = true))
         assertTrue(truncatedResult.conditions.contains("labels"))
         assertFalse(truncatedResult.conditions.contains("postIds"))
@@ -129,6 +130,100 @@ class MomentsFilterSqlTest {
         assertTrue(truncatedResult.sql.contains("SnsInfo.createTime >= 1700000000"))
         assertTrue(truncatedResult.sql.contains("SnsInfo.createTime <= 1700000100"))
         assertTrue(truncatedResult.sql.contains("(1=1)"))
+    }
+
+    @Test
+    fun keywordPushesBroadPredicatesToSqlWithoutTruncatedIndexIds() {
+        val truncated = MomentsDbIndex.build(
+            listOf(MomentsDbIndex.Row("sns-index-only", "wx", 10, 1, 1, "unrelated")), truncated = true,
+        )
+        val baseSql = "SELECT * FROM SnsInfo ORDER BY createTime DESC LIMIT 10"
+        val withoutIndex = MomentsFilterSql.rewrite(baseSql, MomentsFilterCriteria(query = "春游"))
+        val withTruncatedIndex = MomentsFilterSql.rewrite(
+            baseSql, MomentsFilterCriteria(query = "春游"), index = truncated,
+        )
+
+        listOf(withoutIndex, withTruncatedIndex).forEach { result ->
+            assertTrue(result.sql.contains("CAST(SnsInfo.content AS TEXT)"))
+            assertTrue(result.sql.contains("lower("))
+            assertTrue(result.sql.contains("instr("))
+            assertTrue(result.sql.contains("SnsInfo.userName"))
+            assertTrue(result.sql.contains("SnsInfo.snsId"))
+            assertTrue(result.conditions.contains("query"))
+            assertFalse(Regex("SnsInfo\\.snsId\\s+(?:NOT\\s+)?IN\\s*\\(", RegexOption.IGNORE_CASE)
+                .containsMatchIn(result.sql))
+        }
+        assertFalse(withoutIndex.indexFallback)
+        assertFalse(withTruncatedIndex.indexFallback)
+    }
+
+    @Test
+    fun keywordSqlEscapesQuotesAndKeepsAuthorsAndDatesOutsideKeywordOrGroup() {
+        val result = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo WHERE type = 2 ORDER BY createTime DESC LIMIT 10",
+            MomentsFilterCriteria(
+                authors = setOf("wx_author"),
+                dateFrom = 1_700_000_000_000L,
+                dateTo = 1_700_000_100_000L,
+                query = "O'Brien",
+            ),
+        )
+
+        assertTrue(result.sql.contains("lower('O''Brien')"))
+        assertTrue(result.sql.contains("WHERE (type = 2) AND (SnsInfo.userName IN ('wx_author') AND " +
+            "SnsInfo.createTime >= 1700000000 AND SnsInfo.createTime <= 1700000100 AND ("))
+        assertTrue(result.sql.contains("OR instr(lower(SnsInfo.userName), lower('O''Brien')) > 0 OR " +
+            "instr(CAST(SnsInfo.snsId AS TEXT), 'O''Brien') > 0)"))
+        assertTrue(result.conditions.containsAll(listOf("authors", "dateFrom", "dateTo", "query")))
+    }
+
+    @Test
+    fun keywordUsesLiteralContainsAndEscapesMatchedContactWxids() {
+        val result = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo ORDER BY createTime DESC LIMIT 10",
+            MomentsFilterCriteria(query = "50%_off"),
+            contactWxids = setOf("wx'o_friend"),
+        )
+
+        assertTrue(result.sql.contains("lower('50%_off')"))
+        assertTrue(result.sql.contains("SnsInfo.userName IN ('wx''o_friend')"))
+    }
+
+    @Test
+    fun truncatedIndexUsesAnyTagAndInterceptedContentCoarsePredicates() {
+        val truncated = MomentsDbIndex.build(
+            listOf(MomentsDbIndex.Row("sns-index-only", "wx", 10, 1, 1, "ordinary")), truncated = true,
+        )
+        val result = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo ORDER BY createTime DESC LIMIT 10",
+            MomentsFilterCriteria(tags = setOf("旅行", "美食"), interceptedOnly = true),
+            index = truncated,
+        )
+
+        assertTrue(result.sql.contains("instr(lower(CAST(SnsInfo.content AS TEXT)), lower('旅行')) > 0 OR " +
+            "instr(lower(CAST(SnsInfo.content AS TEXT)), lower('美食')) > 0"))
+        assertTrue(result.sql.contains("SnsInfo.sourceType = 0"))
+        assertTrue(result.sql.contains("instr(CAST(SnsInfo.content AS TEXT), '[拦截删除]') > 0"))
+        assertTrue(result.conditions.containsAll(listOf("tags", "intercepted")))
+        assertFalse(Regex("SnsInfo\\.snsId\\s+(?:NOT\\s+)?IN\\s*\\(", RegexOption.IGNORE_CASE)
+            .containsMatchIn(result.sql))
+    }
+
+    @Test
+    fun completeIndexDoesNotIntersectKeywordWithIndexSearchIds() {
+        val complete = MomentsDbIndex.build(
+            listOf(MomentsDbIndex.Row("sns-only-index-row", "wx", 10, 1, 1, "index text")),
+        )
+        val result = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo ORDER BY createTime DESC LIMIT 10",
+            MomentsFilterCriteria(query = "needle in an older post"),
+            index = complete,
+        )
+
+        assertTrue(result.sql.contains("instr(lower(CAST(SnsInfo.content AS TEXT)), lower('needle in an older post')) > 0"))
+        assertFalse(Regex("SnsInfo\\.snsId\\s+(?:NOT\\s+)?IN\\s*\\(", RegexOption.IGNORE_CASE)
+            .containsMatchIn(result.sql))
+        assertFalse(result.indexFallback)
     }
 
     @Test

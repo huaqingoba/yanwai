@@ -104,6 +104,12 @@ object MomentsDatabaseHistory {
             MoodLog.w("MOMENTS_FILTER_DB_INDEX noOpenHandles=true")
             error("No open SnsMicroMsg database handle")
         }
+        val totalRowCount = runCatching {
+            query(databases.first(), "SELECT COUNT(*) FROM $TABLE", emptyArray()).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt() else 0
+            }
+        }.onFailure { MoodLog.w("MOMENTS_FILTER_DB_COUNT_FAILED ${it.javaClass.simpleName}") }
+            .getOrDefault(0)
         val builder = MomentsDbIndex.Builder()
         val seenSnsIds = HashSet<String>()
         val deadline = SystemClock.elapsedRealtime() + INDEX_TIMEOUT_MS
@@ -164,14 +170,77 @@ object MomentsDatabaseHistory {
         }
         if (readableHandles == 0) error("No readable SnsInfo database handle")
         val contactNames = ReplyDatabaseHistory.contactNames(builder.authorIds())
-        val index = builder.build(contactNames, readableHandles, truncated)
+        val index = builder.build(contactNames, readableHandles, truncated, totalRowCount)
         MoodLog.i(
-            "MOMENTS_FILTER_DB_INDEX total=${index.posts.size} authors=${index.authors.size} " +
+            "MOMENTS_FILTER_DB_INDEX indexed=${index.posts.size} totalRows=${index.totalRowCount} " +
+                "authors=${index.authors.size} " +
                 "minDate=${index.minCreateTimeSeconds ?: 0} maxDate=${index.maxCreateTimeSeconds ?: 0} " +
                 "types=${index.typeCounts.entries.joinToString(",") { "${it.key.name}:${it.value}" }} " +
-                "tags=${index.tagCounts.entries.joinToString(",") { "${it.key}:${it.value}" }} truncated=${index.truncated}",
+                "tags=${index.tagCounts.entries.joinToString(",") { "${it.key}:${it.value}" }} " +
+                "truncated=${index.truncated}",
         )
         return index
+    }
+
+    /** Runs an active keyword filter directly over SnsInfo for a complete export candidate set. */
+    internal fun loadFullDbFilterMatches(
+        criteria: MomentsFilterCriteria,
+        contactLabels: MomentsContactLabelSnapshot,
+        contactWxids: Set<String>,
+    ): List<SavedMoment> {
+        val filter = criteria.normalized()
+        require(filter.query.isNotBlank()) { "A keyword is required for full-database search" }
+        val databases = synchronized(this) {
+            handles.mapNotNull { it.get() }.distinct().filter { database -> runCatching {
+                database.javaClass.getMethod("isOpen").invoke(database) == true
+            }.getOrDefault(false) }
+        }
+        if (databases.isEmpty()) error("No open SnsMicroMsg database handle")
+
+        val builder = MomentsDbIndex.Builder()
+        val seenSnsIds = HashSet<String>()
+        var readableHandles = 0
+        for (database in databases) {
+            val baseSql = "SELECT snsId, userName, createTime, type, sourceType, content FROM $TABLE " +
+                "ORDER BY createTime DESC, snsId DESC"
+            val rewritten = MomentsFilterSql.rewrite(
+                sql = baseSql,
+                criteria = filter,
+                contactLabels = contactLabels,
+                index = null,
+                contactLabelsReady = contactLabels.loaded,
+                contactWxids = contactWxids,
+            )
+            runCatching {
+                query(database, rewritten.sql, rewritten.args).use { cursor ->
+                    readableHandles++
+                    val snsIdColumn = cursor.getColumnIndex("snsId")
+                    val userNameColumn = cursor.getColumnIndex("userName")
+                    val createTimeColumn = cursor.getColumnIndex("createTime")
+                    val typeColumn = cursor.getColumnIndex("type")
+                    val sourceTypeColumn = cursor.getColumnIndex("sourceType")
+                    val contentColumn = cursor.getColumnIndex("content")
+                    while (cursor.moveToNext()) {
+                        val row = MomentsDbIndex.Row(
+                            snsId = cursor.stringOrNull(snsIdColumn),
+                            userName = cursor.stringOrNull(userNameColumn),
+                            createTimeSeconds = cursor.longOrNull(createTimeColumn),
+                            type = cursor.intOrNull(typeColumn),
+                            sourceType = cursor.intOrNull(sourceTypeColumn),
+                            content = cursor.valueOrNull(contentColumn),
+                        )
+                        val snsId = row.snsId.orEmpty()
+                        if (snsId.isBlank() || seenSnsIds.add(snsId)) {
+                            builder.add(row.snsId, row.userName, row.createTimeSeconds, row.type, row.sourceType, row.content)
+                        }
+                    }
+                }
+            }.onFailure { error -> MoodLog.e("MOMENTS_FILTER_FULL_SEARCH_FAILED", error) }
+        }
+        if (readableHandles == 0) error("No readable SnsInfo database handle")
+        val index = builder.build(ReplyDatabaseHistory.contactNames(builder.authorIds()), readableHandles, truncated = false)
+        MoodLog.i("MOMENTS_FILTER_FULL_SEARCH indexed=${index.posts.size} handles=$readableHandles")
+        return index.toSavedMoments()
     }
 
     internal fun load(limit: Int = MAX_ROWS, force: Boolean = false): Page {

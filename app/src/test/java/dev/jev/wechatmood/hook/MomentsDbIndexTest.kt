@@ -26,10 +26,13 @@ class MomentsDbIndexTest {
         assertEquals(1, index.typeCounts[MomentsPostType.VIDEO])
         assertEquals(1, index.typeCounts[MomentsPostType.LINK])
         assertEquals(2, index.tagCounts["travel"])
+        assertEquals(3, index.totalRowCount)
         assertEquals("travel #travel# https://example.com/a.jpg", index.posts.first().text)
         assertEquals("Alice remark", index.toSavedMoments().first().author.name)
         assertEquals(listOf("https://example.com/a.jpg"), index.toSavedMoments().first().mediaUrls)
-        assertEquals(setOf("sns-2"), index.matchingSnsIds(MomentsFilterCriteria(query = "weekend")))
+        assertEquals(setOf("sns-1", "sns-2", "sns-3"),
+            index.matchingSnsIds(MomentsFilterCriteria(query = "weekend")))
+        assertEquals(setOf("sns-2"), index.matchingSnsIds(MomentsFilterCriteria(types = setOf(MomentsPostType.VIDEO))))
         assertEquals(setOf("sns-3"), index.matchingSnsIds(MomentsFilterCriteria(interceptedOnly = true)))
     }
 
@@ -41,10 +44,15 @@ class MomentsDbIndexTest {
         assertNull(empty.minCreateTimeSeconds)
         assertNull(empty.maxCreateTimeSeconds)
         assertFalse(empty.truncated)
+        assertEquals(0, empty.totalRowCount)
         val truncated = MomentsDbIndex.build(
-            listOf(MomentsDbIndex.Row("sns", "wx", 1, 1, 1, "body")), truncated = true,
+            listOf(MomentsDbIndex.Row("sns", "wx", 1, 1, 1, "body")),
+            truncated = true,
+            totalRowCount = 36_141,
         )
         assertTrue(truncated.truncated)
+        assertEquals(1, truncated.posts.size)
+        assertEquals(36_141, truncated.totalRowCount)
     }
 
     @Test

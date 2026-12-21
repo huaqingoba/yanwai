@@ -129,6 +129,10 @@ internal class MomentsFilterPanel private constructor(
         if (isShowing) render()
     }
 
+    fun refresh() {
+        if (isShowing) render()
+    }
+
     private fun buildContent(): View {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -233,7 +237,13 @@ internal class MomentsFilterPanel private constructor(
                     } else {
                         "${formatDate(index.minCreateTimeSeconds * 1_000L)} 至 ${formatDate(index.maxCreateTimeSeconds * 1_000L)}"
                     }
-                    "全库 ${index.posts.size} 条 · ${authors.size} 位作者 · $dateRange${if (index.truncated) " · 已达索引上限" else ""}"
+                    val coverage = if (index.truncated) {
+                        "已索引 ${index.posts.size} / 全库 ${index.totalRowCount} 条 · 关键词直查全库（结果精确）"
+                    } else {
+                        "全库 ${index.totalRowCount} 条"
+                    }
+                    "$coverage · ${authors.size} 位作者 · $dateRange" +
+                        if (index.truncated && selectedTypes.isNotEmpty()) " · 类型由已加载帖子复核" else ""
                 }
                 databaseIndexFailed -> "数据库索引暂不可用，当前先显示已加载朋友圈"
                 else -> {

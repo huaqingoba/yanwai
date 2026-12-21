@@ -25,6 +25,7 @@ internal object MomentsFilterSql {
         index: MomentsDbIndex? = null,
         contactLabelsReady: Boolean = contactLabels.loaded,
         args: Array<String> = emptyArray(),
+        contactWxids: Set<String> = emptySet(),
     ): RewriteResult {
         if (!isSnsInfoSelect(sql)) return RewriteResult(sql, args, false, emptyList(), false)
         val filter = criteria.normalized()
@@ -56,16 +57,26 @@ internal object MomentsFilterSql {
             conditionNames += "dateTo"
         }
 
-        val needsPostIds = filter.interceptedOnly || filter.types.isNotEmpty() || filter.tags.isNotEmpty() || filter.query.isNotBlank()
-        if (needsPostIds) {
+        if (filter.query.isNotBlank()) {
+            predicates += keywordPredicate(filter.query, contactWxids)
+            conditionNames += "query"
+        }
+
+        val needsIndexedPostConstraints = filter.interceptedOnly || filter.types.isNotEmpty() || filter.tags.isNotEmpty()
+        if (needsIndexedPostConstraints) {
             if (index == null) {
                 indexFallback = true
+                appendUnindexedPostPredicates(filter, predicates, conditionNames)
             } else if (index.truncated) {
                 indexFallback = true
+                appendUnindexedPostPredicates(filter, predicates, conditionNames)
             } else {
                 val allIds = index.posts.asSequence().map(MomentsDbPost::snsId)
                     .filter(String::isNotBlank).toCollection(LinkedHashSet())
-                val matchingIds = index.matchingSnsIds(filter)
+                // Keywords have their own full-database predicate below. Keep index IDs limited
+                // to other constraints so a complete index can still intersect those filters.
+                val indexedCriteria = if (filter.query.isBlank()) filter else filter.copy(query = "")
+                val matchingIds = index.matchingSnsIds(indexedCriteria)
                 val idPredicate = when {
                     matchingIds.isEmpty() -> "0"
                     allIds.isEmpty() -> "0"
@@ -85,6 +96,11 @@ internal object MomentsFilterSql {
                     conditionNames += "postIds"
                 }
             }
+            if (index != null && !index.truncated) {
+                if (filter.interceptedOnly && "intercepted" !in conditionNames) conditionNames += "intercepted"
+                if (filter.types.isNotEmpty() && "types" !in conditionNames) conditionNames += "types"
+                if (filter.tags.isNotEmpty() && "tags" !in conditionNames) conditionNames += "tags"
+            }
         }
         if (predicates.isEmpty()) {
             val expanded = expandLimit(baseSql, args)
@@ -97,6 +113,36 @@ internal object MomentsFilterSql {
         val expanded = expandLimit(filteredSql, args)
         val changed = expanded.first != sql || !expanded.second.contentEquals(args)
         return RewriteResult(expanded.first, expanded.second, changed, conditionNames, indexFallback)
+    }
+
+    private fun appendUnindexedPostPredicates(
+        filter: MomentsFilterCriteria,
+        predicates: MutableList<String>,
+        conditionNames: MutableList<String>,
+    ) {
+        if (filter.tags.isNotEmpty()) {
+            val anyTag = filter.tags.joinToString(" OR ") { tag ->
+                "instr(lower(CAST(SnsInfo.content AS TEXT)), lower(${sqlLiteral(tag)})) > 0"
+            }
+            predicates += "($anyTag)"
+            conditionNames += "tags"
+        }
+        if (filter.interceptedOnly) {
+            predicates += "(SnsInfo.sourceType = 0 OR " +
+                "instr(CAST(SnsInfo.content AS TEXT), ${sqlLiteral(MomentsContentDecoder.INTERCEPTED_MARKER)}) > 0)"
+            conditionNames += "intercepted"
+        }
+        if (filter.types.isNotEmpty()) conditionNames += "typesAdapter"
+    }
+
+    private fun keywordPredicate(query: String, contactWxids: Set<String>): String {
+        val predicates = arrayListOf(
+            "instr(lower(CAST(SnsInfo.content AS TEXT)), lower(${sqlLiteral(query)})) > 0",
+            "instr(lower(SnsInfo.userName), lower(${sqlLiteral(query)})) > 0",
+            "instr(CAST(SnsInfo.snsId AS TEXT), ${sqlLiteral(query)}) > 0",
+        )
+        if (contactWxids.isNotEmpty()) predicates += textSetPredicate("SnsInfo.userName", contactWxids)
+        return predicates.joinToString(" OR ", prefix = "(", postfix = ")")
     }
 
     fun isSnsInfoSelect(sql: String): Boolean =
@@ -163,7 +209,9 @@ internal object MomentsFilterSql {
     }
 
     private fun quotedValues(values: Collection<String>): String = values.distinct()
-        .joinToString(",") { "'${it.replace("'", "''")}'" }
+        .joinToString(",", transform = ::sqlLiteral)
+
+    private fun sqlLiteral(value: String): String = "'${value.replace("'", "''")}'"
 
     private fun appendConditions(sql: String, predicate: String): String? {
         val semicolonIndex = sql.lastIndexOf(';').takeIf { index -> sql.substring(index + 1).isBlank() }

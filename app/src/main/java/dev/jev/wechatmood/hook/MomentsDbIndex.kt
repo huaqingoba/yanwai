@@ -42,6 +42,7 @@ internal data class MomentsDbIndex(
     val unresolvedCount: Int,
     val handles: Int,
     val truncated: Boolean,
+    val totalRowCount: Int = posts.size,
 ) {
     fun toSavedMoments(): List<SavedMoment> = posts.map(MomentsDbPost::toSavedMoment)
 
@@ -51,10 +52,7 @@ internal data class MomentsDbIndex(
             .filter { post ->
                 (!filter.interceptedOnly || post.intercepted) &&
                     (filter.types.isEmpty() || post.postType in filter.types) &&
-                    (filter.tags.isEmpty() || MomentsFilterTags.extract(post.text).any(filter.tags::contains)) &&
-                    (filter.query.isBlank() ||
-                        "${post.authorName} ${post.userName} ${post.text} ${post.snsId}"
-                            .contains(filter.query, ignoreCase = true))
+                    (filter.tags.isEmpty() || MomentsFilterTags.extract(post.text).any(filter.tags::contains))
             }
             .map(MomentsDbPost::snsId)
             .filter(String::isNotBlank)
@@ -96,6 +94,7 @@ internal data class MomentsDbIndex(
             contactNames: Map<String, String>,
             handles: Int,
             truncated: Boolean,
+            totalRowCount: Int = posts.size,
         ): MomentsDbIndex {
             val namedPosts = posts.map { post ->
                 post.copy(authorName = contactNames[post.userName]?.trim()?.takeIf(String::isNotBlank) ?: post.userName)
@@ -127,6 +126,7 @@ internal data class MomentsDbIndex(
                 unresolvedCount = namedPosts.count { it.userName.isBlank() },
                 handles = handles,
                 truncated = truncated,
+                totalRowCount = totalRowCount.coerceAtLeast(namedPosts.size),
             )
         }
     }
@@ -137,12 +137,20 @@ internal data class MomentsDbIndex(
             contactNames: Map<String, String> = emptyMap(),
             handles: Int = 1,
             truncated: Boolean = false,
+            totalRowCount: Int = -1,
         ): MomentsDbIndex {
             val builder = Builder()
+            var rowCount = 0
             rows.forEach { row ->
                 builder.add(row.snsId, row.userName, row.createTimeSeconds, row.type, row.sourceType, row.content)
+                rowCount++
             }
-            return builder.build(contactNames, handles, truncated)
+            return builder.build(
+                contactNames = contactNames,
+                handles = handles,
+                truncated = truncated,
+                totalRowCount = totalRowCount.takeIf { it >= 0 } ?: rowCount,
+            )
         }
     }
 

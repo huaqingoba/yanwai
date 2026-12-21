@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
+import java.util.Locale
 import java.util.WeakHashMap
 import dev.jev.wechatmood.voice.VoiceSource
 import dev.jev.wechatmood.core.AnalysisCacheKey
@@ -39,6 +40,13 @@ object ReplyDatabaseHistory {
     private val handles = ArrayList<WeakReference<Any>>()
     private val moduleQuery = ThreadLocal<Boolean>()
     private val accountWorker = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "yanwai-account") }
+    private val momentsContactSearchWorker = java.util.concurrent.Executors.newSingleThreadExecutor {
+        Thread(it, "yanwai-moments-contact-search").apply { isDaemon = true }
+    }
+    private val momentsContactSearchLock = Any()
+    private val momentsContactSearchCache = LinkedHashMap<String, Set<String>>()
+    private val momentsContactSearchPending = HashSet<String>()
+    private var momentsContactSearchGeneration = 0L
     private val accountScopes = AnalysisAccountScopes({ accountWorker.execute(it) }, ::findAnalysisAccount)
     fun accountScope(input: AnalysisInput): String = accountScopes.scope(input)
     fun pendingAccountScope(): String = accountScopes.pendingScope()
@@ -76,7 +84,14 @@ object ReplyDatabaseHistory {
         handles.removeAll { it.get() == null || it.get() === db }
         handles.add(0, WeakReference(db))
         while (handles.size > 4) handles.removeAt(handles.lastIndex)
-        if (firstObservation) accountScopes.retryUnverified()
+        if (firstObservation) {
+            synchronized(momentsContactSearchLock) {
+                momentsContactSearchGeneration++
+                momentsContactSearchCache.clear()
+                momentsContactSearchPending.clear()
+            }
+            accountScopes.retryUnverified()
+        }
     }
 
     private fun query(db: Any, sql: String, args: Array<String>): Cursor {
@@ -157,6 +172,69 @@ object ReplyDatabaseHistory {
             if (names.keys.containsAll(requested)) break
         }
         return names
+    }
+
+    /** Returns cached wxids immediately; the first lookup runs on a worker and refreshes active filters. */
+    internal fun momentsContactWxidsMatching(queryText: String): Set<String>? {
+        val keyword = queryText.trim().takeIf(String::isNotBlank) ?: return emptySet()
+        val key = keyword.lowercase(Locale.ROOT)
+        val generation: Long
+        synchronized(momentsContactSearchLock) {
+            momentsContactSearchCache[key]?.let { return it }
+            generation = momentsContactSearchGeneration
+            if (momentsContactSearchPending.add(key)) {
+                momentsContactSearchWorker.execute {
+                    val wxids = findMomentsContactWxids(keyword)
+                    val shouldRefresh = synchronized(momentsContactSearchLock) {
+                        momentsContactSearchPending.remove(key)
+                        if (generation != momentsContactSearchGeneration || wxids == null) false else {
+                            momentsContactSearchCache[key] = wxids
+                            while (momentsContactSearchCache.size > 64) {
+                                momentsContactSearchCache.remove(momentsContactSearchCache.keys.first())
+                            }
+                            true
+                        }
+                    }
+                    if (shouldRefresh) {
+                        MoodLog.i("MOMENTS_SEARCH_CONTACTS_LOADED queryLength=${keyword.length} wxids=${wxids?.size ?: 0}")
+                        runCatching { MomentsFilterHook.refreshActiveCriteriaQueries() }
+                    } else if (wxids == null && generation == synchronized(momentsContactSearchLock) {
+                            momentsContactSearchGeneration
+                        }) {
+                        MoodLog.w("MOMENTS_SEARCH_CONTACTS_FAILED queryLength=${keyword.length}")
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /** Worker-thread lookup used by the export panel's full-database keyword search. */
+    internal fun loadMomentsContactWxidsMatching(queryText: String): Set<String> =
+        findMomentsContactWxids(queryText.trim()).orEmpty()
+
+    private fun findMomentsContactWxids(keyword: String): Set<String>? {
+        val databases = synchronized(this) { handles.mapNotNull { it.get() }.distinct() }
+        if (databases.isEmpty()) return null
+        val wxids = LinkedHashSet<String>()
+        var readableHandles = 0
+        for (database in databases) {
+            val found = runCatching {
+                query(database,
+                    "SELECT username FROM rcontact WHERE username IS NOT NULL AND username != '' AND (" +
+                        "instr(lower(COALESCE(conRemark, '')), lower(?)) > 0 OR " +
+                        "instr(lower(COALESCE(nickname, '')), lower(?)) > 0) LIMIT 5000",
+                    arrayOf(keyword, keyword)).use { cursor ->
+                    readableHandles++
+                    while (cursor.moveToNext() && wxids.size < 5_000) {
+                        cursor.getString(0)?.trim()?.takeIf(String::isNotBlank)?.let(wxids::add)
+                    }
+                }
+            }
+            if (found.isFailure) MoodLog.w("MOMENTS_SEARCH_CONTACTS_HANDLE_FAILED ${found.exceptionOrNull()?.javaClass?.simpleName}")
+            if (wxids.size >= 5_000) break
+        }
+        return wxids.takeIf { readableHandles > 0 }
     }
 
     /** Keep the verified account handle and ID upper bound together for one in-chat search session. */

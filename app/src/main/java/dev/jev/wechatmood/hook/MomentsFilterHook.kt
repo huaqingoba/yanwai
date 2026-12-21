@@ -185,6 +185,7 @@ internal object MomentsFilterHook {
                 val refreshed = refreshTimelineQuery(activity)
                 MoodLog.i("MOMENTS_FILTER_REFRESH method=activeCriteria ok=$refreshed")
             }
+            panels.values.mapNotNull { it.get() }.forEach(MomentsFilterPanel::refresh)
         }
     }
 
@@ -884,6 +885,41 @@ internal object MomentsFilterHook {
         }
         val loaded = feedItems.map(MomentsFeedItem::toSavedMoment)
         val currentIndex = MomentsDbIndexCache.current().takeIf { MomentsDbIndexCache.isFresh() }
+        if (criteria.query.isNotBlank()) {
+            val initial = MomentsExportMomentCollection.mergeAndFilter(
+                currentIndex?.toSavedMoments().orEmpty(), loaded, criteria, contactLabels,
+            )
+            val panel = MomentsExportPanel.show(activity, initial, "正在对朋友圈数据库执行关键词直查…")
+            Thread {
+                runCatching {
+                    val labels = if (criteria.labels.isNotEmpty() && !contactLabels.loaded) {
+                        ReplyDatabaseHistory.momentsContactLabels()?.also(MomentsContactLabelCache::update)
+                            ?: contactLabels
+                    } else contactLabels
+                    val contactWxids = ReplyDatabaseHistory.loadMomentsContactWxidsMatching(criteria.query)
+                    val fullDbMatches = MomentsDatabaseHistory.loadFullDbFilterMatches(criteria, labels, contactWxids)
+                    MomentsExportMomentCollection.mergeAndFilter(fullDbMatches, loaded, criteria, labels)
+                }.onSuccess { all ->
+                    main.post {
+                        if (activity.isFinishing || activity.isDestroyed || !panel.isShowing) return@post
+                        panel.updateMoments(all, "关键词直查全库并精确复核：${all.size} 条匹配")
+                        MoodLog.i("MOMENTS_EXPORT_FULL_SEARCH_LOADED queryLength=${criteria.query.length} shown=${all.size}")
+                    }
+                }.onFailure { error ->
+                    MoodLog.e("MOMENTS_EXPORT_FULL_SEARCH_FAILED", error)
+                    main.post {
+                        if (!activity.isFinishing && !activity.isDestroyed && panel.isShowing) {
+                            panel.updateMoments(initial, "全库关键词搜索失败，当前仅显示已载入候选")
+                        }
+                    }
+                }
+            }.apply {
+                name = "yanwai-moments-export-search"
+                isDaemon = true
+                start()
+            }
+            return
+        }
         if (currentIndex != null && loaded.isNotEmpty()) {
             val all = MomentsExportMomentCollection.mergeAndFilter(
                 currentIndex.toSavedMoments(), loaded, criteria, contactLabels,
@@ -925,8 +961,11 @@ internal object MomentsFilterHook {
         }
     }
 
-    private fun exportIndexNote(index: MomentsDbIndex): String =
-        "搜索全库朋友圈（索引 ${index.posts.size} 条，${if (index.truncated) "已达索引上限" else "完整"}）"
+    private fun exportIndexNote(index: MomentsDbIndex): String = if (index.truncated) {
+        "导出候选：索引 ${index.posts.size} / 全库 ${index.totalRowCount} 条，加当前时间线已载入项（索引已截断）"
+    } else {
+        "导出候选：全库 ${index.totalRowCount} 条，加当前时间线已载入项"
+    }
 
     private fun updateButtonState(activity: Activity, state: TopButtons?) {
         state ?: return
