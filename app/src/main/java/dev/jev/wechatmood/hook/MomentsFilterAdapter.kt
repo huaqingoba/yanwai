@@ -127,6 +127,7 @@ internal class MomentsFilterAdapter(
     private fun ensureMapping() {
         val criteria = selectedCriteria().normalized()
         if (!dirty && criteria == lastCriteria) return
+        val contactLabels = MomentsContactLabelCache.snapshot()
         val sourceCount = runCatching { source.count }.getOrDefault(0).coerceAtLeast(0)
         val items = ArrayList<SourceItem>(sourceCount)
         var snsInfoCount = 0
@@ -177,7 +178,7 @@ internal class MomentsFilterAdapter(
         val positions = ArrayList<Int>()
         for (item in items) {
             val authorId = authorsByPosition[item.position]?.id
-            val matches = item.post?.let { MomentsFilterLogic.matchesLivePost(it, criteria) }
+            val matches = item.post?.let { MomentsFilterLogic.matchesLivePost(it, criteria, contactLabels) }
                 ?: MomentsFilterLogic.matchesUnresolvedLive(authorId, false, criteria)
             if (matches) {
                 positions += item.position
@@ -193,7 +194,7 @@ internal class MomentsFilterAdapter(
         val diagnostic = "sourceCount=$sourceCount authors=${nextAuthors.size} selected=${criteria.authors.size} " +
             "selectionKey=$selectionKey interceptedOnly=${criteria.interceptedOnly} dateFrom=${criteria.dateFrom} " +
             "dateTo=${criteria.dateTo} types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()} " +
-            "queryActive=${criteria.query.isNotBlank()} included=${positions.size} " +
+            "labels=${criteria.labels.sorted()} queryActive=${criteria.query.isNotBlank()} included=${positions.size} " +
             "snsInfo=$snsInfoCount rowAuthor=$rowAuthorCount unresolved=$nextUnresolvedCount"
         if (diagnostic != lastMappingDiagnostic) {
             lastMappingDiagnostic = diagnostic

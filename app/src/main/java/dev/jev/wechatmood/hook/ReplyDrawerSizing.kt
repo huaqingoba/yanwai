@@ -106,6 +106,7 @@ internal enum class ReplyDrawerHeightReason(val diagnostic: String) {
 
 internal object ReplyDrawerHeightTransition {
     const val DURATION_MS = 180L
+    const val MIN_ANIMATION_DELTA_PX = 4
 
     fun fromHeight(layoutHeight: Int, measuredHeight: Int): Int =
         if (layoutHeight > 0) layoutHeight else measuredHeight.coerceAtLeast(1)
@@ -114,9 +115,9 @@ internal object ReplyDrawerHeightTransition {
         if (layoutHeight == -2) -2 else if (layoutHeight > 0) layoutHeight else pixelHeight.coerceAtLeast(1)
 
     fun shouldAnimate(from: Int, to: Int, reason: ReplyDrawerHeightReason, imeVisible: Boolean,
-        detailFullscreen: Boolean): Boolean = from > 0 && to > 0 && from != to &&
+        detailFullscreen: Boolean, openingFitPending: Boolean = false): Boolean = from > 0 && to > 0 && from != to &&
         reason != ReplyDrawerHeightReason.OPEN && reason != ReplyDrawerHeightReason.IME &&
-        !imeVisible && !detailFullscreen
+        kotlin.math.abs(to - from) >= MIN_ANIMATION_DELTA_PX && !imeVisible && !detailFullscreen && !openingFitPending
 }
 
 internal object ReplyDrawerFitPolicy {

@@ -32,6 +32,7 @@ internal class MomentsFilterPanel private constructor(
     initialAuthors: Collection<MomentsAuthor>,
     initialCriteria: MomentsFilterCriteria,
     initialMoments: Collection<SavedMoment>,
+    initialContactLabels: MomentsContactLabelSnapshot,
     private val archive: MomentsDatabaseHistory.Page?,
     initialUnresolvedCount: Int,
     private val onApply: (MomentsFilterCriteria) -> Unit,
@@ -46,15 +47,21 @@ internal class MomentsFilterPanel private constructor(
     private var dateTo = initialCriteria.dateTo
     private val selectedTypes = initialCriteria.types.toMutableSet()
     private val selectedTags = initialCriteria.tags.toMutableSet()
+    private val selectedLabels = initialCriteria.labels.toMutableSet()
+    private var contactLabels = initialContactLabels
     private var query = initialCriteria.query
     private var list: LinearLayout? = null
     private var countLabel: TextView? = null
     private var infoLabel: TextView? = null
+    private var summaryLabel: TextView? = null
     private var search: EditText? = null
     private lateinit var rootView: View
 
     init {
         initialAuthors.forEach { if (it.id.isNotBlank()) authors[it.id] = it }
+        val legacyLabels = initialContactLabels.labels.filter { it.name in selectedLabels }
+        selectedLabels.removeAll(legacyLabels.map { it.name }.toSet())
+        selectedLabels += legacyLabels.map { it.id }
         initialMoments.forEach { moments[momentKey(it)] = it }
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         setCanceledOnTouchOutside(true)
@@ -86,12 +93,23 @@ internal class MomentsFilterPanel private constructor(
         render()
     }
 
-    fun updateData(next: Collection<MomentsAuthor>, unresolved: Int, nextMoments: Collection<SavedMoment>) {
+    fun updateData(
+        next: Collection<MomentsAuthor>,
+        unresolved: Int,
+        nextMoments: Collection<SavedMoment>,
+        nextContactLabels: MomentsContactLabelSnapshot,
+    ) {
         authors.clear()
         next.forEach { if (it.id.isNotBlank()) authors[it.id] = it }
         moments.clear()
         nextMoments.forEach { moments[momentKey(it)] = it }
         unresolvedCount = unresolved
+        contactLabels = nextContactLabels
+        if (isShowing) render()
+    }
+
+    fun updateContactLabels(next: MomentsContactLabelSnapshot) {
+        contactLabels = next
         if (isShowing) render()
     }
 
@@ -111,6 +129,11 @@ internal class MomentsFilterPanel private constructor(
         root.addView(theme.label(subtitleText, 12f, theme.muted).apply {
             setPadding(0, 0, 0, theme.dp(10))
         }, LinearLayout.LayoutParams(-1, -2))
+        summaryLabel = theme.label("", 12f, theme.muted).also { summary ->
+            summary.setPadding(theme.dp(2), 0, theme.dp(2), theme.dp(8))
+            summary.maxLines = 3
+            root.addView(summary, LinearLayout.LayoutParams(-1, -2))
+        }
 
         search = EditText(context).also { input ->
             input.hint = "搜索作者、正文或标签"
@@ -158,7 +181,7 @@ internal class MomentsFilterPanel private constructor(
 
         val footer = LinearLayout(context).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
         footer.addView(theme.action("取消", quiet = true) { dismiss() }, LinearLayout.LayoutParams(theme.dp(72), theme.dp(48)))
-        footer.addView(theme.action("确认", primary = true) {
+        footer.addView(theme.action(if (archive == null) "应用" else "确认", primary = true) {
             onApply(currentCriteria())
             dismiss()
         }, LinearLayout.LayoutParams(theme.dp(82), theme.dp(48)))
@@ -170,7 +193,20 @@ internal class MomentsFilterPanel private constructor(
         val target = list ?: return
         target.removeAllViews()
         val visibleAuthors = MomentsFilterLogic.filterAuthors(authors.values, query)
-        countLabel?.text = if (selected.isEmpty()) "当前：全部作者" else "已选 ${selected.size} 位作者"
+        val criteria = currentCriteria()
+        val matchedCount = MomentsFilterLogic.filterMoments(moments.values, criteria, contactLabels).size
+        countLabel?.text = "筛选后 $matchedCount 条 / 共 ${moments.size} 条"
+        val summary = mutableListOf<String>()
+        if (criteria.authors.isNotEmpty()) summary += "作者 ${criteria.authors.size} 位"
+        if (criteria.interceptedOnly) summary += "仅拦截删除"
+        if (criteria.dateFrom != null || criteria.dateTo != null) {
+            summary += "日期 ${criteria.dateFrom?.let(::formatDate) ?: "不限"}–${criteria.dateTo?.let(::formatDate) ?: "不限"}"
+        }
+        if (criteria.types.isNotEmpty()) summary += "类型 ${criteria.types.map { it.label }.sorted().joinToString("、")}"
+        if (criteria.tags.isNotEmpty()) summary += "话题 ${criteria.tags.sorted().joinToString("、") { "#$it" }}"
+        if (criteria.labels.isNotEmpty()) summary += "联系人标签 ${criteria.labels.sorted().joinToString("、")}"
+        if (criteria.query.isNotBlank()) summary += "搜索 ${criteria.query}"
+        summaryLabel?.text = "已生效条件摘要：${summary.takeIf { it.isNotEmpty() }?.joinToString(" · ") ?: "无（全部内容）"}"
         addCheckRow(target, "只看拦截删除", interceptedOnly) {
             interceptedOnly = !interceptedOnly
             render()
@@ -178,6 +214,7 @@ internal class MomentsFilterPanel private constructor(
         addDateControls(target)
         addTypeControls(target)
         addTagControls(target)
+        if (archive == null) addContactLabelControls(target)
         if (archive == null) {
             updateLiveInfo()
             addSection(target, "按作者筛选")
@@ -280,6 +317,45 @@ internal class MomentsFilterPanel private constructor(
         }
     }
 
+    private fun addContactLabelControls(parent: LinearLayout) {
+        addSection(parent, "联系人标签（任一标签命中）")
+        val labelsById = contactLabels.labels.associateBy { it.id }
+        val available = (contactLabels.labels + selectedLabels.filterNot(labelsById::containsKey)
+            .map { MomentsContactLabel(it, 0, it) }).distinctBy { it.id }
+            .sortedWith(compareBy<MomentsContactLabel, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.id })
+        val actions = LinearLayout(context).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+        actions.addView(theme.action("全选标签", quiet = true) {
+            selectedLabels += MomentsContactLabelResolver.allLabelIds(contactLabels)
+            render()
+        }, LinearLayout.LayoutParams(theme.dp(82), theme.dp(38)))
+        actions.addView(theme.action("不筛选", quiet = true) {
+            selectedLabels.clear()
+            render()
+        }, LinearLayout.LayoutParams(theme.dp(72), theme.dp(38)))
+        parent.addView(actions, LinearLayout.LayoutParams(-1, theme.dp(40)))
+        addCheckRow(parent, "全部联系人（不筛选）", selectedLabels.isEmpty()) {
+            selectedLabels.clear()
+            render()
+        }
+        when {
+            !contactLabels.loaded -> addEmpty(parent, "联系人标签暂不可用；已选项会保留，稍后可重试")
+            contactLabels.usedIdFallback -> addEmpty(parent, "标签名未能完整读取，未识别项以标签 ID 显示")
+            available.isEmpty() -> addEmpty(parent, "当前账号没有可用的联系人标签")
+        }
+        available.forEach { label ->
+            val isSelected = label.id in selectedLabels || label.name in selectedLabels
+            addCheckRow(parent, "${label.name} [${label.contactCount}]", isSelected) {
+                if (label.id in selectedLabels) {
+                    selectedLabels -= label.id
+                } else {
+                    selectedLabels -= label.name
+                    selectedLabels += label.id
+                }
+                render()
+            }
+        }
+    }
+
     private fun addChipRow(parent: LinearLayout, options: List<Pair<String, Boolean>>, onClick: (String) -> Unit) {
         val scroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
         val chips = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -314,6 +390,7 @@ internal class MomentsFilterPanel private constructor(
         types = selectedTypes,
         tags = selectedTags,
         query = query,
+        labels = selectedLabels,
     ).normalized()
 
     private fun momentKey(moment: SavedMoment): String = moment.snsId.ifBlank {
@@ -440,9 +517,10 @@ internal class MomentsFilterPanel private constructor(
             unresolvedCount: Int,
             moments: Collection<SavedMoment>,
             criteria: MomentsFilterCriteria,
+            contactLabels: MomentsContactLabelSnapshot,
             onApply: (MomentsFilterCriteria) -> Unit,
         ): MomentsFilterPanel = MomentsFilterPanel(activity, "朋友圈筛选", "作者、日期、类型、标签和搜索条件同时生效", authors,
-            criteria, moments, null, unresolvedCount, onApply).also { it.show() }
+            criteria, moments, contactLabels, null, unresolvedCount, onApply).also { it.show() }
 
         fun showArchive(
             activity: android.app.Activity,
@@ -450,7 +528,7 @@ internal class MomentsFilterPanel private constructor(
             criteria: MomentsFilterCriteria,
             onApply: (MomentsFilterCriteria) -> Unit,
         ): MomentsFilterPanel = MomentsFilterPanel(activity, "WeKit 保存的朋友圈", "作者、日期、类型、标签和搜索条件同时生效；点击记录可展开全文", page.records.map { it.author },
-            criteria, page.records, page, 0, onApply).also { it.show() }
+            criteria, page.records, MomentsContactLabelSnapshot.EMPTY, page, 0, onApply).also { it.show() }
 
         private fun hostDecor(context: Context): View? = when (context) {
             is android.app.Activity -> context.window.decorView

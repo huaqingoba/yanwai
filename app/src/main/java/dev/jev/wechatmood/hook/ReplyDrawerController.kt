@@ -165,6 +165,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var contentFitReason = ReplyDrawerHeightReason.CONTENT
     private var lastContentResult = composition.result
     private var lastImeVisible: Boolean? = null
+    private var openingFitPending = false
     private data class WindowFitResult(val surfaceHeight: Int, val windowHeight: Int)
     private data class PendingOpenFitDiagnostic(val attrsBefore: Int, val fit: WindowFitResult)
     private var pendingOpenFitDiagnostic: PendingOpenFitDiagnostic? = null
@@ -462,7 +463,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
 
         val fromHeight = ReplyDrawerHeightTransition.fromHeight(currentAttributes.height, drawer.body.height)
         val animate = homeTransitionPages == null && ValueAnimator.areAnimatorsEnabled() &&
-            ReplyDrawerHeightTransition.shouldAnimate(fromHeight, windowHeight, reason, imeVisible, detailFullscreen)
+            ReplyDrawerHeightTransition.shouldAnimate(fromHeight, windowHeight, reason, imeVisible, detailFullscreen,
+                openingFitPending = openingFitPending)
         if (windowHeight != 0 && ReplyDrawerFitPolicy.shouldSetLayout(
                 currentAttributes.width, currentAttributes.height,
                 ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)) {
@@ -1664,16 +1666,19 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 WindowInsetsCompat.CONSUMED
             }
             activity.window.decorView.addOnLayoutChangeListener(hostLayoutListener)
+            loadKnowledge()
+            body.requestFocus()
+            updateNotice()
+            if (reference.context == null && canGenerate()) prepareHistory(composition.historyLimit)
             val attrsBeforeOpen = window.window?.attributes?.height ?: 0
             val openFit = fitWindow(reason = ReplyDrawerHeightReason.OPEN)
             if (openFit != null) pendingOpenFitDiagnostic = PendingOpenFitDiagnostic(attrsBeforeOpen, openFit)
+            openingFitPending = true
             window.show()
+            androidx.core.view.OneShotPreDrawListener.add(drawer.body) { openingFitPending = false }
             ViewCompat.requestApplyInsets(body)
             reports.watch(reportHeading)
             logOpenFitAfterInsets(fitWindow(reason = ReplyDrawerHeightReason.OTHER))
-            loadKnowledge()
-            body.requestFocus(); updateNotice()
-            if (reference.context == null && canGenerate()) prepareHistory(composition.historyLimit)
             learning.bind()
         }
         return true
@@ -1822,6 +1827,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
     private fun close() = with(drawer) {
         if (tasks.closed) return
+        openingFitPending = false
         cancelHomeTransitionPreparation()
         reportFullscreen.close()
         fullscreenWindow?.restore()

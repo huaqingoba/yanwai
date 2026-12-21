@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -135,12 +136,14 @@ object MessageSniffer {
                 val menuPoints = mutableListOf<MessageMenu.HookPoints>()
                 val momentsPoints = mutableListOf<MomentsMenu.HookPoint>()
                 val settingsPoints = mutableListOf<HostSettingsEntry.Points>()
+                val refreshMethods = mutableListOf<Method>()
                 val methods = paths.flatMap { path ->
                     DexKitBridge.create(path).use { bridge ->
                         NativeVoiceBridge.install(bridge, loader)
                         HostSettingsEntry.locate(bridge, loader)?.let(settingsPoints::add)
                         menuPoints += MessageMenu.locate(bridge, loader)
                         momentsPoints += MomentsMenu.locate(bridge, loader)
+                        MomentsMvvmListRefresh.locate(bridge, loader)?.let(refreshMethods::add)
                         runCatching {
                             bridge.findMethod {
                                 matcher { usingStrings("MicroMsg.MvvmChattingItem", "[onBindView]") }
@@ -155,6 +158,8 @@ object MessageSniffer {
                 MessageMenu.install(menuPoints)
                 MomentsMenu.install(momentsPoints)
                 HostSettingsEntry.install(settingsPoints)
+                MomentsMvvmListRefresh.install(refreshMethods)
+                MomentsFilterHook.refreshActiveLabelQueries()
                 check(methods.isNotEmpty()) { "未找到新版聊天绑定点" }
                 for (method in methods) {
                     val adapterFields = fields(method.declaringClass).filter { field ->

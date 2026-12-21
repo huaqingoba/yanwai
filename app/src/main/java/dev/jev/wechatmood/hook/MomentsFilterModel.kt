@@ -115,13 +115,22 @@ internal object MomentsFilterLogic {
         MomentsFilterCriteria(authors = selected, query = query, interceptedOnly = interceptedOnly),
     )
 
-    fun filterMoments(moments: Collection<SavedMoment>, criteria: MomentsFilterCriteria): List<SavedMoment> = moments
-        .filter { matches(it, criteria) }
+    fun filterMoments(
+        moments: Collection<SavedMoment>,
+        criteria: MomentsFilterCriteria,
+        contactLabels: MomentsContactLabelSnapshot = MomentsContactLabelSnapshot.EMPTY,
+    ): List<SavedMoment> = moments
+        .filter { matches(it, criteria, contactLabels) }
         .sortedByDescending { it.createdAt }
 
-    fun matches(moment: SavedMoment, criteria: MomentsFilterCriteria): Boolean {
+    fun matches(
+        moment: SavedMoment,
+        criteria: MomentsFilterCriteria,
+        contactLabels: MomentsContactLabelSnapshot = MomentsContactLabelSnapshot.EMPTY,
+    ): Boolean {
         val filter = criteria.normalized()
         return matchesAuthor(moment.author.id, filter.authors) &&
+            matchesContactLabels(moment.author.id, filter.labels, contactLabels) &&
             (!filter.interceptedOnly || moment.intercepted || moment.sourceType == 0) &&
             (filter.dateFrom == null || moment.createdAt >= filter.dateFrom) &&
             (filter.dateTo == null || moment.createdAt <= filter.dateTo) &&
@@ -130,7 +139,20 @@ internal object MomentsFilterLogic {
             matchesSearch(moment, filter.query)
     }
 
-    fun matchesLivePost(post: MomentsFeedItem, criteria: MomentsFilterCriteria): Boolean = matches(post.toSavedMoment(), criteria)
+    fun matchesLivePost(
+        post: MomentsFeedItem,
+        criteria: MomentsFilterCriteria,
+        contactLabels: MomentsContactLabelSnapshot = MomentsContactLabelSnapshot.EMPTY,
+    ): Boolean = matches(post.toSavedMoment(), criteria, contactLabels)
+
+    private fun matchesContactLabels(
+        authorId: String,
+        selected: Set<String>,
+        contactLabels: MomentsContactLabelSnapshot,
+    ): Boolean = selected.isEmpty() || selected.any { label ->
+        label in contactLabels.labelsByAuthor[authorId].orEmpty() ||
+            label in contactLabels.labelIdsByAuthor[authorId].orEmpty()
+    }
 
     fun matchesUnresolvedLive(authorId: String?, intercepted: Boolean, criteria: MomentsFilterCriteria): Boolean =
         !criteria.hasPostConstraints &&

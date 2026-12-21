@@ -35,9 +35,11 @@ internal data class MomentsFilterCriteria(
     val types: Set<MomentsPostType> = emptySet(),
     val tags: Set<String> = emptySet(),
     val query: String = "",
+    val labels: Set<String> = emptySet(),
 ) {
     val hasPostConstraints: Boolean
-        get() = dateFrom != null || dateTo != null || types.isNotEmpty() || tags.isNotEmpty() || query.isNotBlank()
+        get() = dateFrom != null || dateTo != null || types.isNotEmpty() || tags.isNotEmpty() ||
+            query.isNotBlank() || labels.isNotEmpty()
 
     val isActive: Boolean
         get() = authors.isNotEmpty() || interceptedOnly || hasPostConstraints
@@ -47,6 +49,7 @@ internal data class MomentsFilterCriteria(
         types = types.toSet(),
         tags = tags.map(String::trim).filter(String::isNotBlank).toSet(),
         query = query.trim(),
+        labels = labels.map(String::trim).filter(String::isNotBlank).toSet(),
     )
 }
 
@@ -98,7 +101,12 @@ internal object MomentsFilterTags {
 }
 
 internal object MomentsFilterCriteriaCodec {
-    fun encode(criteria: MomentsFilterCriteria, authorKey: String, interceptedKey: String): Map<String, Any> {
+    fun encode(
+        criteria: MomentsFilterCriteria,
+        authorKey: String,
+        interceptedKey: String,
+        labelsKey: String = MomentsFilterState.KEY_CONTACT_LABELS,
+    ): Map<String, Any> {
         val value = criteria.normalized()
         return buildMap {
             put(authorKey, value.authors)
@@ -106,12 +114,18 @@ internal object MomentsFilterCriteriaCodec {
             put(MomentsFilterState.KEY_TYPES, value.types.map { it.name }.toSet())
             put(MomentsFilterState.KEY_TAGS, value.tags)
             put(MomentsFilterState.KEY_QUERY, value.query)
+            put(labelsKey, value.labels)
             value.dateFrom?.let { put(MomentsFilterState.KEY_DATE_FROM, it) }
             value.dateTo?.let { put(MomentsFilterState.KEY_DATE_TO, it) }
         }
     }
 
-    fun decode(values: Map<String, *>, authorKey: String, interceptedKey: String): MomentsFilterCriteria {
+    fun decode(
+        values: Map<String, *>,
+        authorKey: String,
+        interceptedKey: String,
+        labelsKey: String = MomentsFilterState.KEY_CONTACT_LABELS,
+    ): MomentsFilterCriteria {
         val types = (values[MomentsFilterState.KEY_TYPES] as? Set<*>)
             .orEmpty().filterIsInstance<String>().mapNotNull { runCatching { MomentsPostType.valueOf(it) }.getOrNull() }.toSet()
         val tags = (values[MomentsFilterState.KEY_TAGS] as? Set<*>)
@@ -124,6 +138,7 @@ internal object MomentsFilterCriteriaCodec {
             types = types,
             tags = tags,
             query = values[MomentsFilterState.KEY_QUERY] as? String ?: "",
+            labels = (values[labelsKey] as? Set<*>)?.filterIsInstance<String>()?.toSet().orEmpty(),
         ).normalized()
     }
 }

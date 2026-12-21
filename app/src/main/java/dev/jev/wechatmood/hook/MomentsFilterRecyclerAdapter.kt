@@ -15,11 +15,15 @@ internal data class MomentsFilterSnapshot(
 )
 
 internal object MomentsFilterPositionMap {
-    fun create(items: List<MomentsFeedItem?>, criteria: MomentsFilterCriteria): IntArray {
+    fun create(
+        items: List<MomentsFeedItem?>,
+        criteria: MomentsFilterCriteria,
+        contactLabels: MomentsContactLabelSnapshot = MomentsContactLabelSnapshot.EMPTY,
+    ): IntArray {
         val normalized = criteria.normalized()
         return items.indices.filter { position ->
             val post = items[position]
-            post == null || !normalized.isActive || MomentsFilterLogic.matchesLivePost(post, normalized)
+            post == null || !normalized.isActive || MomentsFilterLogic.matchesLivePost(post, normalized, contactLabels)
         }.toIntArray()
     }
 
@@ -167,7 +171,9 @@ internal class FilterBinding(
                 }
             }
         }
-        val positions = MomentsFilterPositionMap.create(nextRows.map(Row::post), normalized)
+        val positions = MomentsFilterPositionMap.create(
+            nextRows.map(Row::post), normalized, MomentsContactLabelCache.snapshot(),
+        )
         val nextSnapshot = MomentsFilterSnapshot(
             sourceCount = count,
             authors = authors.values.toList(),
@@ -181,7 +187,8 @@ internal class FilterBinding(
         lastCriteria = normalized
         lastSnapshot = nextSnapshot
         dirty = false
-        val diagnostic = "source=$count authors=${nextSnapshot.authors.size} included=${positions.size} sel=${normalized.authors.size}"
+        val diagnostic = "source=$count authors=${nextSnapshot.authors.size} included=${positions.size} " +
+            "sel=${normalized.authors.size} labels=${normalized.labels.sorted()}"
         if (diagnostic != mappingDiagnostic) {
             mappingDiagnostic = diagnostic
             MoodLog.i("MOMENTS_FILTER_MAPPING $diagnostic")

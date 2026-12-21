@@ -13,6 +13,8 @@ internal object MomentsFilterState {
     internal const val KEY_DATE_TO = "moments_filter_date_to"
     internal const val KEY_TYPES = "moments_filter_types"
     internal const val KEY_TAGS = "moments_filter_tags"
+    internal const val KEY_CONTACT_LABELS = "moments_filter_contact_labels"
+    private const val KEY_ARCHIVE_CONTACT_LABELS = "moments_archive_filter_contact_labels"
     internal const val KEY_QUERY = "moments_filter_query"
 
     fun selectedAuthors(context: Context, archive: Boolean = false): Set<String> = context.applicationContext
@@ -45,6 +47,7 @@ internal object MomentsFilterState {
             preferences.all,
             if (archive) KEY_ARCHIVE_AUTHORS else KEY_LIVE_AUTHORS,
             if (archive) KEY_ARCHIVE_INTERCEPTED_ONLY else KEY_LIVE_INTERCEPTED_ONLY,
+            if (archive) KEY_ARCHIVE_CONTACT_LABELS else KEY_CONTACT_LABELS,
         )
     }
 
@@ -57,6 +60,7 @@ internal object MomentsFilterState {
             criteria,
             if (archive) KEY_ARCHIVE_AUTHORS else KEY_LIVE_AUTHORS,
             if (archive) KEY_ARCHIVE_INTERCEPTED_ONLY else KEY_LIVE_INTERCEPTED_ONLY,
+            if (archive) KEY_ARCHIVE_CONTACT_LABELS else KEY_CONTACT_LABELS,
         )
         val editor = preferences.edit()
         encoded.forEach { (key, value) ->

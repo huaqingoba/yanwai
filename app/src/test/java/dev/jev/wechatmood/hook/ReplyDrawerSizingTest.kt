@@ -25,11 +25,40 @@ class ReplyDrawerSizingTest {
         assertFalse(ReplyDrawerHeightTransition.shouldAnimate(520, 2857, ReplyDrawerHeightReason.CONTENT, true, false))
         assertFalse(ReplyDrawerHeightTransition.shouldAnimate(520, 2857, ReplyDrawerHeightReason.PAGE, false, true))
         assertFalse(ReplyDrawerHeightTransition.shouldAnimate(520, 520, ReplyDrawerHeightReason.CONTENT, false, false))
+        assertFalse(ReplyDrawerHeightTransition.shouldAnimate(1490, 1489, ReplyDrawerHeightReason.PAGE, false, false))
         assertEquals(520, ReplyDrawerHeightTransition.fromHeight(-2, 520))
         assertEquals(1, ReplyDrawerHeightTransition.fromHeight(-2, 0))
         assertEquals(-2, ReplyDrawerHeightTransition.diagnosticHeight(-2, 520))
         assertEquals(2857, ReplyDrawerHeightTransition.diagnosticHeight(-1, 2857))
         assertEquals(180L, ReplyDrawerHeightTransition.DURATION_MS)
+    }
+
+    @Test fun `shown drawer prepares its measured state before the opening fit`() {
+        val controller = source("ReplyDrawerController")
+        val opening = controller.substringAfter("fun open(): Boolean").substringBefore("fun dismiss()")
+        assertTrue(opening.indexOf("updateNotice()") in 0 until opening.indexOf("window.show()"))
+        assertTrue(opening.indexOf("prepareHistory(composition.historyLimit)") in 0 until opening.indexOf("window.show()"))
+        assertTrue(opening.indexOf("openFit = fitWindow(reason = ReplyDrawerHeightReason.OPEN)") in
+            0 until opening.indexOf("window.show()"))
+        assertTrue(opening.contains("openingFitPending = true"))
+        assertTrue(opening.contains("OneShotPreDrawListener.add(drawer.body)"))
+        assertTrue(opening.contains("openingFitPending = false"))
+    }
+
+    @Test fun `first attached fit and sub four pixel page changes snap without animation`() {
+        val sizing = source("ReplyDrawerSizing")
+        val transition = sizing.substringAfter("internal object ReplyDrawerHeightTransition")
+            .substringBefore("internal object ReplyDrawerFitPolicy")
+        assertTrue(transition.contains("openingFitPending"))
+        assertTrue(transition.contains("MIN_ANIMATION_DELTA_PX"))
+        assertFalse(ReplyDrawerHeightTransition.shouldAnimate(1396, 1490, ReplyDrawerHeightReason.OTHER,
+            imeVisible = false, detailFullscreen = false, openingFitPending = true))
+        assertFalse(ReplyDrawerHeightTransition.shouldAnimate(1490, 1489, ReplyDrawerHeightReason.PAGE,
+            imeVisible = false, detailFullscreen = false))
+        assertFalse(ReplyDrawerHeightTransition.shouldAnimate(1490, 1493, ReplyDrawerHeightReason.PAGE,
+            imeVisible = false, detailFullscreen = false))
+        assertTrue(ReplyDrawerHeightTransition.shouldAnimate(1490, 1494, ReplyDrawerHeightReason.PAGE,
+            imeVisible = false, detailFullscreen = false))
     }
 
     @Test fun `three compact home selectors fit a row on phone widths and degrade on narrow panels`() {

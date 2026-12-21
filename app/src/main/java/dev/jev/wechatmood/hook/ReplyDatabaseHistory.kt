@@ -256,6 +256,71 @@ object ReplyDatabaseHistory {
         return null
     }
 
+    /** Worker-thread only; reuses the current observed EnMicroMsg.db handle and never opens or writes it. */
+    internal fun momentsContactLabels(): MomentsContactLabelSnapshot? {
+        val databases = synchronized(this) { handles.mapNotNull { it.get() }.distinct() }
+        val scoped = databases.mapNotNull { database -> runCatching { scope(database)?.let { it to database } }.getOrNull() }
+        val activeScope = scoped.map { it.first }.distinct().singleOrNull()
+        val database = scoped.firstOrNull { it.first == activeScope }?.second
+        if (database == null) {
+            MoodLog.i("MOMENTS_LABEL_FILTER_LABELS tables=[] count=0 wxids=0 sample=[] status=no_handle")
+            return null
+        }
+        return runCatching {
+            val tableCandidates = listOf("labelinfo", "contact_label", "label", "contactlabel")
+            val candidatePlaceholders = tableCandidates.joinToString(",") { "?" }
+            val tables = query(database,
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND (lower(name) IN ($candidatePlaceholders) OR " +
+                    "lower(name) LIKE '%label%' OR lower(COALESCE(sql, '')) LIKE '%label%') ORDER BY name",
+                tableCandidates.toTypedArray()).use { cursor -> buildList {
+                while (cursor.moveToNext()) cursor.getString(0)?.takeIf(String::isNotBlank)?.let(::add)
+            } }
+            val namesById = LinkedHashMap<String, String>()
+            tables.forEach { table ->
+                val columns = query(database, "PRAGMA table_info(${quoteIdentifier(table)})", emptyArray()).use { cursor ->
+                    buildList { while (cursor.moveToNext()) cursor.getString(1)?.let(::add) }
+                }
+                val (idColumn, nameColumn) = MomentsContactLabelResolver.idAndNameColumns(columns) ?: return@forEach
+                runCatching {
+                    query(database,
+                        "SELECT ${quoteIdentifier(idColumn)}, ${quoteIdentifier(nameColumn)} FROM ${quoteIdentifier(table)}",
+                        emptyArray()).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val (id, name) = MomentsContactLabelResolver.parseLabel(
+                                cursor.getString(0), cursor.getString(1),
+                            ) ?: continue
+                            namesById.putIfAbsent(id, name)
+                        }
+                    }
+                }
+            }
+            val contacts = query(database,
+                "SELECT username, contactLabelIds FROM rcontact WHERE username IS NOT NULL AND username != ''",
+                emptyArray()).use { cursor -> LinkedHashMap<String, String?>().apply {
+                while (cursor.moveToNext()) {
+                    val username = cursor.getString(0)?.trim()?.takeIf(String::isNotBlank) ?: continue
+                    put(username, cursor.getString(1))
+                }
+            } }
+            val snapshot = MomentsContactLabelResolver.resolve(contacts, namesById)
+            val safeTables = tables.map { it.replace('\n', ' ').replace('\r', ' ').take(64) }
+            val sample = snapshot.labels.take(3).joinToString(",") {
+                it.name.replace('\n', ' ').replace('\r', ' ').take(32)
+            }
+            MoodLog.i("MOMENTS_LABEL_FILTER_LABELS tables=$safeTables count=${snapshot.labels.size} " +
+                "wxids=${snapshot.labelIdsByAuthor.size} sample=[$sample] fallback=${snapshot.usedIdFallback}")
+            snapshot
+        }.onFailure {
+            MoodLog.e("MOMENTS_LABEL_FILTER_LABELS_FAILED", it)
+            MoodLog.i("MOMENTS_LABEL_FILTER_LABELS tables=[] count=0 wxids=0 sample=[] status=read_failed")
+        }.getOrNull()
+    }
+
+    private fun quoteIdentifier(value: String): String {
+        val quote = 34.toChar().toString()
+        return quote + value.replace(quote, quote + quote) + quote
+    }
+
     private fun metadata(cursor: Cursor): MessageMetadata {
         fun string(name: String) = cursor.getString(cursor.getColumnIndexOrThrow(name)).orEmpty()
         fun number(name: String) = cursor.getLong(cursor.getColumnIndexOrThrow(name))

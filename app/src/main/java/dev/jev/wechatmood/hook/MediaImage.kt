@@ -230,31 +230,41 @@ internal object MediaImage {
     }
 
     suspend fun captureMomentsImage(view: View): String {
-        val direct = drawableOf(view)?.let { bitmap ->
-            runCatching { capture(BitmapDrawable(view.resources, bitmap)) }.getOrNull()
-        }
-        if (direct != null) return direct
+        captureRenderedOrDrawable(view)?.let { return it }
         for (candidate in videoFallbackViews(view)) {
-            val bitmapCapture = drawableOf(candidate)?.let { bitmap ->
-                runCatching { capture(BitmapDrawable(candidate.resources, bitmap)) }.getOrNull()
-            }
-            if (bitmapCapture != null) return bitmapCapture
-            val snapshotCapture = runCatching { captureSnapshot(candidate) }.getOrNull()
-            if (snapshotCapture != null) return snapshotCapture
+            if (candidate === view) continue
+            captureRenderedOrDrawable(candidate)?.let { return it }
         }
         throw IllegalStateException("Unable to capture Moments image")
     }
 
-    private suspend fun captureSnapshot(bubble: View): String {
-        val frame = snapshot(bubble)
+    private suspend fun captureRenderedOrDrawable(source: View): String? {
+        val rendered = runCatching { snapshot(source) }.getOrNull()
+        if (rendered != null) {
+            val renderedQuality = visualQuality(rendered)
+            val drawable = if (renderedQuality?.needsDrawableFallback == true) drawableFrame(source) else null
+            val useDrawable = drawable != null && renderedQuality != null &&
+                !MediaImageCapturePolicy.prefersRenderedView(renderedQuality, visualQuality(drawable))
+            if (useDrawable) {
+                rendered.recycle()
+                return encodeAndRecycle(drawable!!)
+            }
+            drawable?.recycle()
+            return encodeAndRecycle(rendered)
+        }
+        return drawableFrame(source)?.let { encodeAndRecycle(it) }
+    }
+
+    private suspend fun captureSnapshot(bubble: View): String = encodeAndRecycle(snapshot(bubble))
+
+    private suspend fun encodeAndRecycle(frame: Bitmap): String {
         return try { withContext(Dispatchers.Default) { encode(frame) } }
         finally { frame.recycle() }
     }
 
     private suspend fun capture(source: Drawable): String? {
         val frame = drawDrawable(source, MAX_EDGE) ?: return null
-        return try { withContext(Dispatchers.Default) { encode(frame) } }
-        finally { frame.recycle() }
+        return encodeAndRecycle(frame)
     }
 
     fun dataUriBytes(dataUri: String): Int = runCatching {
@@ -272,9 +282,8 @@ internal object MediaImage {
         require(bubble.width > 0 && bubble.height > 0) { "图片尚未显示" }
         val source = if (bubble.javaClass.name.contains("MaskImageWithLivePhotoTagView")) bubble
             else imageViewIn(bubble) ?: bubble
-        val original = drawableOf(source)
-        val width = original?.width ?: source.width
-        val height = original?.height ?: source.height
+        val width = source.width
+        val height = source.height
         val scale = minOf(1f, MAX_EDGE.toFloat() / maxOf(width, height))
         val w = (width * scale).roundToInt().coerceAtLeast(1)
         val h = (height * scale).roundToInt().coerceAtLeast(1)
@@ -282,22 +291,41 @@ internal object MediaImage {
         try {
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
-            if (original == null) {
-                canvas.scale(w.toFloat() / width, h.toFloat() / height)
-                source.draw(canvas)
-            } else {
-                // A software canvas cannot draw a hardware bitmap. Scale before copying it to CPU memory.
-                val scaled = Bitmap.createScaledBitmap(original, w, h, true)
-                try {
-                    val pixels = if (scaled.config == Bitmap.Config.HARDWARE) scaled.copy(Bitmap.Config.ARGB_8888, false) else scaled
-                    try { canvas.drawBitmap(pixels, null, android.graphics.Rect(0, 0, w, h), null) }
-                    finally { if (pixels !== scaled) pixels.recycle() }
-                } finally { if (scaled !== original) scaled.recycle() }
+            canvas.scale(w.toFloat() / width, h.toFloat() / height)
+            source.draw(canvas)
+            return bitmap
+        } catch (error: Throwable) {
+            bitmap.recycle()
+            return drawableOf(source)?.let { bitmapSnapshot(it) } ?: throw error
+        }
+    }
+
+    private fun bitmapSnapshot(original: Bitmap): Bitmap {
+        require(!original.isRecycled && original.width > 0 && original.height > 0)
+        val scale = minOf(1f, MAX_EDGE.toFloat() / maxOf(original.width, original.height))
+        val width = (original.width * scale).roundToInt().coerceAtLeast(1)
+        val height = (original.height * scale).roundToInt().coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        var scaled: Bitmap? = null
+        try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            val scaledBitmap = Bitmap.createScaledBitmap(original, width, height, true)
+            scaled = scaledBitmap
+            val pixels = if (scaledBitmap.config == Bitmap.Config.HARDWARE)
+                scaledBitmap.copy(Bitmap.Config.ARGB_8888, false) ?: throw IllegalStateException("图片无法读取")
+            else scaledBitmap
+            try {
+                canvas.drawBitmap(pixels, null, android.graphics.Rect(0, 0, width, height), null)
+            } finally {
+                if (pixels !== scaledBitmap) pixels.recycle()
             }
             return bitmap
         } catch (error: Throwable) {
             bitmap.recycle()
             throw error
+        } finally {
+            if (scaled != null && scaled !== original) scaled.recycle()
         }
     }
 
@@ -325,6 +353,24 @@ internal object MediaImage {
         }
     }
 
+    private fun drawableFrame(source: View): Bitmap? = drawableOf(source)?.let { bitmap ->
+        runCatching { drawDrawable(BitmapDrawable(source.resources, bitmap), MAX_EDGE) }.getOrNull()
+    }
+
+    private fun visualQuality(frame: Bitmap): MediaImageCapturePolicy.VisualQuality? = runCatching {
+        val width = minOf(frame.width, 32)
+        val height = minOf(frame.height, 32)
+        val sample = if (width == frame.width && height == frame.height) frame
+            else Bitmap.createScaledBitmap(frame, width, height, true)
+        try {
+            MediaImageCapturePolicy.visualQuality(IntArray(width * height).also {
+                sample.getPixels(it, 0, width, 0, 0, width, height)
+            })
+        } finally {
+            if (sample !== frame) sample.recycle()
+        }
+    }.getOrNull()
+
     private fun encode(frame: Bitmap): String {
         var image = frame
         try {
@@ -341,4 +387,54 @@ internal object MediaImage {
             }
         } finally { if (image !== frame) image.recycle() }
     }
+}
+
+internal object MediaImageCapturePolicy {
+    data class VisualQuality(
+        val meanLuminance: Double,
+        val colorVariance: Double,
+        val opaquePixelRatio: Double,
+        val needsDrawableFallback: Boolean,
+    )
+
+    fun visualQuality(pixels: IntArray): VisualQuality {
+        if (pixels.isEmpty()) return VisualQuality(0.0, 0.0, 0.0, needsDrawableFallback = true)
+        var visiblePixels = 0
+        var redSum = 0.0
+        var greenSum = 0.0
+        var blueSum = 0.0
+        var redSquareSum = 0.0
+        var greenSquareSum = 0.0
+        var blueSquareSum = 0.0
+        var luminanceSum = 0.0
+        for (pixel in pixels) {
+            if (pixel ushr 24 < 0x20) continue
+            val red = (pixel ushr 16 and 0xff).toDouble()
+            val green = (pixel ushr 8 and 0xff).toDouble()
+            val blue = (pixel and 0xff).toDouble()
+            visiblePixels++
+            redSum += red
+            greenSum += green
+            blueSum += blue
+            redSquareSum += red * red
+            greenSquareSum += green * green
+            blueSquareSum += blue * blue
+            luminanceSum += red * 0.2126 + green * 0.7152 + blue * 0.0722
+        }
+        if (visiblePixels == 0) return VisualQuality(0.0, 0.0, 0.0, needsDrawableFallback = true)
+        val count = visiblePixels.toDouble()
+        val meanLuminance = luminanceSum / count
+        val colorVariance = listOf(
+            redSquareSum - redSum * redSum / count,
+            greenSquareSum - greenSum * greenSum / count,
+            blueSquareSum - blueSum * blueSum / count,
+        ).sum() / (count * 3.0)
+        val opaquePixelRatio = count / pixels.size
+        val needsDrawableFallback = opaquePixelRatio < 0.75 || colorVariance < 16.0 ||
+            meanLuminance < 24.0 && colorVariance < 128.0
+        return VisualQuality(meanLuminance, colorVariance, opaquePixelRatio, needsDrawableFallback)
+    }
+
+    fun prefersRenderedView(rendered: VisualQuality, drawable: VisualQuality?): Boolean =
+        !rendered.needsDrawableFallback || drawable?.needsDrawableFallback != false
 }

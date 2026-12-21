@@ -101,19 +101,118 @@ class MomentsFilterEnhancementsTest {
 
     @Test fun criteriaCodecRestoresTypedValuesAndAllDimensionsUseAnd() {
         val criteria = MomentsFilterCriteria(setOf(alice.id), true, 100L, 200L,
-            setOf(MomentsPostType.VIDEO), setOf("美食"), "晚餐")
+            setOf(MomentsPostType.VIDEO), setOf("美食"), "晚餐", setOf("1"))
         val stored = MomentsFilterCriteriaCodec.encode(criteria, MomentsFilterState.KEY_LIVE_AUTHORS,
             MomentsFilterState.KEY_LIVE_INTERCEPTED_ONLY)
         assertTrue(stored[MomentsFilterState.KEY_DATE_FROM] is Long)
         assertEquals(setOf("VIDEO"), stored[MomentsFilterState.KEY_TYPES])
+        assertEquals(setOf("1"), stored[MomentsFilterState.KEY_CONTACT_LABELS])
         assertEquals(criteria, MomentsFilterCriteriaCodec.decode(stored, MomentsFilterState.KEY_LIVE_AUTHORS,
             MomentsFilterState.KEY_LIVE_INTERCEPTED_ONLY))
 
         val post = SavedMoment("match", alice, 150L, "晚餐 #美食#", true, type = 3)
-        assertTrue(MomentsFilterLogic.matches(post, criteria))
-        assertFalse(MomentsFilterLogic.matches(post.copy(author = bob), criteria))
-        assertFalse(MomentsFilterLogic.matches(post.copy(createdAt = 201L), criteria))
-        assertFalse(MomentsFilterLogic.matches(post.copy(body = "午餐 #电影#"), criteria))
+        val contactLabels = MomentsContactLabelResolver.resolve(mapOf(alice.id to "1"), mapOf("1" to "朋友"))
+        assertTrue(MomentsFilterLogic.matches(post, criteria, contactLabels))
+        assertFalse(MomentsFilterLogic.matches(post.copy(author = bob), criteria, contactLabels))
+        assertFalse(MomentsFilterLogic.matches(post.copy(createdAt = 201L), criteria, contactLabels))
+        assertFalse(MomentsFilterLogic.matches(post.copy(body = "午餐 #电影#"), criteria, contactLabels))
+    }
+
+    @Test fun liveContactLabelsUseAuthorMembershipAndAnySelectedLabel() {
+        val contactLabels = MomentsContactLabelResolver.resolve(
+            mapOf(alice.id to "1,2", bob.id to "2", "wx_carol" to "3"),
+            mapOf("1" to "家人", "2" to "同事", "3" to "朋友"),
+        )
+        val alicePost = MomentsFeedItem("alice-post", alice, "正文", 100L)
+        val bobPost = MomentsFeedItem("bob-post", bob, "正文", 100L)
+        val carolPost = MomentsFeedItem("carol-post", MomentsAuthor("wx_carol", "Carol"), "正文", 100L)
+        val coworkers = MomentsFilterCriteria(labels = setOf("2"))
+        val familyOrFriends = MomentsFilterCriteria(labels = setOf("1", "3"))
+
+        assertTrue(MomentsFilterLogic.matchesLivePost(alicePost, coworkers, contactLabels))
+        assertTrue(MomentsFilterLogic.matchesLivePost(bobPost, coworkers, contactLabels))
+        assertTrue(MomentsFilterLogic.matchesLivePost(alicePost, familyOrFriends, contactLabels))
+        assertTrue(MomentsFilterLogic.matchesLivePost(carolPost, familyOrFriends, contactLabels))
+        assertFalse(MomentsFilterLogic.matchesLivePost(bobPost, familyOrFriends, contactLabels))
+        assertFalse(MomentsFilterLogic.matchesLivePost(alicePost, familyOrFriends))
+        assertFalse(MomentsFilterLogic.matchesLivePost(
+            MomentsFeedItem("unknown", MomentsAuthor("wx_unknown", "Unknown"), "正文", 100L), familyOrFriends, contactLabels,
+        ))
+        assertFalse(MomentsFilterLogic.matchesLivePost(
+            alicePost, coworkers.copy(authors = setOf(bob.id)), contactLabels,
+        ))
+        assertEquals(setOf(alice.id, bob.id), MomentsContactLabelResolver.wxidsForLabels(contactLabels, setOf("2")))
+        assertEquals(setOf(alice.id, bob.id), MomentsContactLabelResolver.wxidsForLabels(contactLabels, setOf("同事")))
+    }
+
+    @Test fun contactLabelIdsResolveNamesAndFallBackToIdsWhenTheLabelTableIsMissing() {
+        assertEquals(setOf("1", "2"), MomentsContactLabelResolver.parseIds("1, 2,,1"))
+        data class ContactLabelStub(val fieldLabelId: Int, val fieldLabelName: String)
+        val contactLabelRows = listOf(
+            ContactLabelStub(1, " 家人 "), ContactLabelStub(2, "同事"), ContactLabelStub(3, "空标签"),
+        )
+        val parsedNames = contactLabelRows.mapNotNull { row ->
+            MomentsContactLabelResolver.parseLabel(row.fieldLabelId, row.fieldLabelName)
+        }.toMap()
+        assertEquals(mapOf("1" to "家人", "2" to "同事", "3" to "空标签"), parsedNames)
+        assertEquals(null, MomentsContactLabelResolver.parseLabel(null, "空 ID"))
+        assertEquals(setOf("1"), MomentsFilterCriteria(labels = setOf(" 1 ", "  ")).normalized().labels)
+        val named = MomentsContactLabelResolver.resolve(
+            mapOf(alice.id to "1,2", bob.id to "2"), parsedNames,
+        )
+        assertEquals(setOf("家人", "同事"), named.labelsByAuthor[alice.id])
+        assertEquals(2, named.labels.single { it.id == "2" }.contactCount)
+        assertEquals(0, named.labels.single { it.id == "3" }.contactCount)
+        assertFalse(named.usedIdFallback)
+        assertTrue(MomentsFilterLogic.matchesLivePost(
+            MomentsFeedItem("alice", alice, "正文", 100L), MomentsFilterCriteria(labels = setOf("1")), named,
+        ))
+
+        val fallback = MomentsContactLabelResolver.resolve(mapOf(alice.id to "9,10"), emptyMap())
+        assertEquals(setOf("9", "10"), fallback.labelsByAuthor[alice.id])
+        assertTrue(fallback.usedIdFallback)
+    }
+
+    @Test fun allLabelSelectionUsesIdsAndEmptySelectionMeansNoFilter() {
+        val contactLabels = MomentsContactLabelResolver.resolve(
+            mapOf(alice.id to "1,2", bob.id to "2"), mapOf("1" to "家人", "2" to "同事"),
+        )
+        val allLabels = MomentsContactLabelResolver.allLabelIds(contactLabels)
+        assertEquals(setOf("1", "2"), allLabels)
+        assertEquals(setOf(alice.id, bob.id), MomentsContactLabelResolver.wxidsForLabels(contactLabels, allLabels))
+        assertFalse(MomentsFilterCriteria().copy(labels = emptySet()).isActive)
+        assertTrue(MomentsFilterLogic.matchesLivePost(
+            MomentsFeedItem("bob", bob, "正文", 100L), MomentsFilterCriteria(), contactLabels,
+        ))
+        assertFalse(MomentsFilterLogic.matchesLivePost(
+            MomentsFeedItem("bob", bob, "正文", 100L), MomentsFilterCriteria(labels = setOf("1")), contactLabels,
+        ))
+    }
+
+    @Test fun labelSqlRewriteAddsUsernamePredicateOnlyToTheTargetQuery() {
+        val expected = "SELECT rowid, * FROM SnsInfo WHERE ((SnsInfo.sourceType & 2) <> 0) AND " +
+            "(SnsInfo.userName IN ('wx_alice','wx_o''hare')) ORDER BY SnsInfo.createTime DESC LIMIT 1000"
+        assertEquals(expected, MomentsContactLabelSql.rewrite(
+            MomentsContactLabelSql.TARGET_QUERY,
+            setOf("1"),
+            setOf("wx_o'hare", "wx_alice", "wx_alice"),
+        ))
+        assertEquals(
+            MomentsContactLabelSql.TARGET_QUERY,
+            MomentsContactLabelSql.rewrite(MomentsContactLabelSql.TARGET_QUERY, emptySet(), setOf("wx_alice")),
+        )
+        val otherQuery = MomentsContactLabelSql.TARGET_QUERY.replace("LIMIT 10 OFFSET 0", "LIMIT 20 OFFSET 0")
+        assertEquals(otherQuery, MomentsContactLabelSql.rewrite(otherQuery, setOf("1"), setOf("wx_alice")))
+        assertTrue(MomentsContactLabelSql.rewrite(
+            MomentsContactLabelSql.TARGET_QUERY, setOf("1"), emptySet(),
+        ).contains("AND (0)"))
+    }
+
+    @Test fun labelTableColumnProbeSupportsCommonWeChatNames() {
+        assertEquals("labelID" to "labelName", MomentsContactLabelResolver.idAndNameColumns(
+            listOf("labelID", "labelName", "userName"),
+        ))
+        assertEquals(null, MomentsContactLabelResolver.idAndNameColumns(listOf("username", "contactLabelIds")))
     }
 
     @Test fun recyclerPositionMapAppliesCriteriaAndKeepsNonPostRows() {
