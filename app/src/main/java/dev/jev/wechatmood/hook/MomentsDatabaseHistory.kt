@@ -115,14 +115,14 @@ object MomentsDatabaseHistory {
                 truncated = true
                 break
             }
-            var offset = 0
-            var databaseReadable = false
-            while (scanned < MAX_INDEX_ROWS && SystemClock.elapsedRealtime() < deadline) {
-                val limit = minOf(INDEX_PAGE_SIZE, MAX_INDEX_ROWS - scanned)
-                val sql = "SELECT snsId, userName, createTime, type, sourceType, content FROM $TABLE " +
-                    "ORDER BY createTime DESC LIMIT $limit OFFSET $offset"
-                var pageRows = 0
-                try {
+            val pageResult = MomentsDbIndexPaging.readHandle(
+                scannedBefore = scanned,
+                maxRows = MAX_INDEX_ROWS,
+                pageSize = INDEX_PAGE_SIZE,
+                deadlineReached = { SystemClock.elapsedRealtime() >= deadline },
+                readPage = { offset, limit ->
+                    val sql = "SELECT snsId, userName, createTime, type, sourceType, content FROM $TABLE " +
+                        "ORDER BY createTime DESC LIMIT $limit OFFSET $offset"
                     query(database, sql, emptyArray()).use { cursor ->
                         val snsIdColumn = cursor.getColumnIndex("snsId")
                         val userNameColumn = cursor.getColumnIndex("userName")
@@ -130,13 +130,10 @@ object MomentsDatabaseHistory {
                         val typeColumn = cursor.getColumnIndex("type")
                         val sourceTypeColumn = cursor.getColumnIndex("sourceType")
                         val contentColumn = cursor.getColumnIndex("content")
+                        val rows = ArrayList<MomentsDbIndex.Row>(limit)
                         while (cursor.moveToNext()) {
-                            pageRows++
-                            scanned++
-                            val snsId = cursor.stringOrNull(snsIdColumn).orEmpty()
-                            if (snsId.isNotBlank() && !seenSnsIds.add(snsId)) continue
-                            builder.add(
-                                snsId = snsId,
+                            rows += MomentsDbIndex.Row(
+                                snsId = cursor.stringOrNull(snsIdColumn),
                                 userName = cursor.stringOrNull(userNameColumn),
                                 createTimeSeconds = cursor.longOrNull(createTimeColumn),
                                 type = cursor.intOrNull(typeColumn),
@@ -144,17 +141,22 @@ object MomentsDatabaseHistory {
                                 content = cursor.valueOrNull(contentColumn),
                             )
                         }
+                        rows
                     }
-                    databaseReadable = true
-                    if (pageRows < limit) break
-                    offset += pageRows
-                } catch (error: Exception) {
+                },
+                onPageFailure = { offset, error ->
                     MoodLog.e("MOMENTS_FILTER_DB_INDEX_PAGE_FAILED offset=$offset", error)
-                    break
+                },
+            )
+            pageResult.rows.forEach { row ->
+                val snsId = row.snsId.orEmpty()
+                if (snsId.isBlank() || seenSnsIds.add(snsId)) {
+                    builder.add(row.snsId, row.userName, row.createTimeSeconds, row.type, row.sourceType, row.content)
                 }
             }
-            if (SystemClock.elapsedRealtime() >= deadline) truncated = true
-            if (databaseReadable) readableHandles++
+            scanned = pageResult.scanned
+            if (pageResult.truncated) truncated = true
+            if (pageResult.readable) readableHandles++
             if (SystemClock.elapsedRealtime() >= deadline || scanned >= MAX_INDEX_ROWS) {
                 truncated = true
                 break

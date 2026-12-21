@@ -91,6 +91,66 @@ class MomentsFilterSqlTest {
     }
 
     @Test
+    fun truncatedIndexNeverProducesSnsIdInOrNotInAndKeepsSqlPredicates() {
+        val rows = (0 until 802).map { row ->
+            MomentsDbIndex.Row(
+                "sns-$row", "wx", 1_700_000_000L + row, 2,
+                if (row == 0) 1 else 0,
+                if (row == 0) "other" else "target #travel#",
+            )
+        }
+        val completeIndex = MomentsDbIndex.build(rows)
+        val truncatedIndex = MomentsDbIndex.build(rows, truncated = true)
+        val labels = MomentsContactLabelResolver.resolve(
+            contactLabelIdsByAuthor = mapOf("wx" to "friends-id"),
+            namesById = mapOf("friends-id" to "Friends"),
+        )
+        val criteria = MomentsFilterCriteria(
+            authors = setOf("wx"),
+            interceptedOnly = true,
+            dateFrom = 1_700_000_000_000L,
+            dateTo = 1_700_000_100_000L,
+            types = setOf(MomentsPostType.IMAGE),
+            tags = setOf("travel"),
+            query = "target",
+            labels = setOf("Friends"),
+        )
+        val sql = "SELECT * FROM SnsInfo WHERE (SnsInfo.sourceType & 2) <> 0 ORDER BY createTime DESC LIMIT 10"
+        val completeResult = MomentsFilterSql.rewrite(sql, criteria, contactLabels = labels, index = completeIndex)
+        val truncatedResult = MomentsFilterSql.rewrite(sql, criteria, contactLabels = labels, index = truncatedIndex)
+
+        assertTrue(completeResult.sql.contains("SnsInfo.snsId NOT IN ("))
+        assertTrue(truncatedResult.indexFallback)
+        assertFalse(truncatedResult.sql.contains("SnsInfo.snsId", ignoreCase = true))
+        assertFalse(truncatedResult.sql.contains("NOT IN", ignoreCase = true))
+        assertTrue(truncatedResult.conditions.contains("labels"))
+        assertFalse(truncatedResult.conditions.contains("postIds"))
+        assertTrue(truncatedResult.sql.contains("SnsInfo.userName IN ('wx')"))
+        assertTrue(truncatedResult.sql.contains("SnsInfo.createTime >= 1700000000"))
+        assertTrue(truncatedResult.sql.contains("SnsInfo.createTime <= 1700000100"))
+        assertTrue(truncatedResult.sql.contains("(1=1)"))
+    }
+
+    @Test
+    fun interceptedGateRemovalPreservesLiteralsCommentsAndOuterParentheses() {
+        val index = MomentsDbIndex.build(
+            listOf(
+                MomentsDbIndex.Row("sns-hidden", "wx", 10, 1, 0, "withdrawn"),
+                MomentsDbIndex.Row("sns-visible", "wx", 9, 1, 1, "ordinary"),
+            ),
+        )
+        val sql = "SELECT 'sourceType & 2 <> 0' AS note, other_sourceType & 2 <> 0 AS unrelated, " +
+            "/* sourceType & 2 <> 0 */ * FROM SnsInfo " +
+            "WHERE ((SnsInfo.sourceType & 2) <> 0) ORDER BY createTime DESC LIMIT 10"
+        val result = MomentsFilterSql.rewrite(sql, MomentsFilterCriteria(interceptedOnly = true), index = index)
+
+        assertTrue(result.sql.contains("'sourceType & 2 <> 0'"))
+        assertTrue(result.sql.contains("other_sourceType & 2 <> 0"))
+        assertTrue(result.sql.contains("/* sourceType & 2 <> 0 */"))
+        assertTrue(result.sql.contains("WHERE (((1=1))) AND (SnsInfo.snsId IN ('sns-hidden'))"))
+    }
+
+    @Test
     fun allMatchingIndexStillExpandsInitialLimit() {
         val index = MomentsDbIndex.build(
             listOf(MomentsDbIndex.Row("sns-match", "wx", 10, 1, 1, "#travel#")),
@@ -112,5 +172,44 @@ class MomentsFilterSqlTest {
         )
         assertArrayEquals(arrayOf("wx", "1000"), result.args)
         assertArrayEquals(arrayOf("wx", "10"), originalArgs)
+    }
+
+    @Test
+    fun expandsCommaLimitCountWithoutChangingOffset() {
+        val numeric = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo LIMIT 25, 10",
+            MomentsFilterCriteria(authors = setOf("wx")),
+        )
+        val bound = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo LIMIT ?, ?",
+            MomentsFilterCriteria(authors = setOf("wx")),
+            args = arrayOf("25", "10"),
+        )
+
+        assertTrue(numeric.sql.contains("LIMIT 25, 1000"))
+        assertArrayEquals(arrayOf("25", "1000"), bound.args)
+    }
+
+    @Test
+    fun expandsLimitBeforeBoundOffsetAndTrailingSemicolon() {
+        val result = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo WHERE userName = ? ORDER BY createTime DESC LIMIT 10 OFFSET ?;",
+            MomentsFilterCriteria(authors = setOf("wx_alice")),
+            args = arrayOf("wx", "25"),
+        )
+
+        assertTrue(result.sql.endsWith("LIMIT 1000 OFFSET ?;"))
+        assertArrayEquals(arrayOf("wx", "25"), result.args)
+    }
+
+    @Test
+    fun ignoresQuestionMarksInCommentsWhenExpandingBoundLimit() {
+        val result = MomentsFilterSql.rewrite(
+            "SELECT * FROM SnsInfo WHERE userName = ? /* ignored ? */ LIMIT ? OFFSET ?",
+            MomentsFilterCriteria(authors = setOf("wx_alice")),
+            args = arrayOf("wx", "10", "25"),
+        )
+
+        assertArrayEquals(arrayOf("wx", "1000", "25"), result.args)
     }
 }

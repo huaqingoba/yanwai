@@ -44,5 +44,24 @@ class MomentsDbIndexTest {
         )
         assertTrue(truncated.truncated)
     }
+
+    @Test
+    fun pageFailureAfterPartialReadMarksIndexTruncated() {
+        val result = MomentsDbIndexPaging.readHandle(
+            scannedBefore = 0,
+            maxRows = 10,
+            pageSize = 2,
+            deadlineReached = { false },
+            readPage = { offset, limit ->
+                if (offset == 2) throw IllegalStateException("page read failed")
+                (offset until offset + limit).toList()
+            },
+        )
+
+        assertEquals(listOf(0, 1), result.rows)
+        assertEquals(2, result.scanned)
+        assertTrue(result.readable)
+        assertTrue(result.truncated)
+    }
 }
 

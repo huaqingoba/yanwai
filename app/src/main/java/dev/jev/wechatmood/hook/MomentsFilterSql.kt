@@ -4,6 +4,11 @@ internal object MomentsFilterSql {
     private const val MAX_INLINE_IDS = 800
     private const val EXPANDED_LIMIT = 1_000
     private val tablePattern = Regex("\\bSnsInfo\\b", RegexOption.IGNORE_CASE)
+    private val normalPostGatePattern = Regex(
+        "(?<![\\w.])(?:\\(\\s*(?:SnsInfo\\.)?sourceType\\s*&\\s*2\\s*\\)|(?:SnsInfo\\.)?sourceType\\s*&\\s*2)" +
+            "\\s*(?:<>|!=)\\s*0(?![\\w.])",
+        RegexOption.IGNORE_CASE,
+    )
 
     internal data class RewriteResult(
         val sql: String,
@@ -100,10 +105,62 @@ internal object MomentsFilterSql {
     private fun textSetPredicate(column: String, values: Collection<String>): String =
         if (values.isEmpty()) "0" else "$column IN (${quotedValues(values)})"
 
-    private fun removeNormalPostGate(sql: String): String = Regex(
-        "\\(?\\s*(?:SnsInfo\\.)?sourceType\\s*&\\s*2\\s*\\)?\\s*(?:<>|!=)\\s*0\\s*\\)?",
-        RegexOption.IGNORE_CASE,
-    ).replace(sql, "(1=1)")
+    private fun removeNormalPostGate(sql: String): String {
+        val output = StringBuilder(sql.length)
+        var index = 0
+        while (index < sql.length) {
+            when {
+                sql.startsWith("--", index) -> {
+                    val end = sql.indexOf('\n', index + 2).let { if (it < 0) sql.length else it + 1 }
+                    output.append(sql, index, end)
+                    index = end
+                }
+                sql.startsWith("/*", index) -> {
+                    val end = sql.indexOf("*/", index + 2).let { if (it < 0) sql.length else it + 2 }
+                    output.append(sql, index, end)
+                    index = end
+                }
+                sql[index] == '\'' || sql[index] == '"' || sql[index] == '`' -> {
+                    val end = quotedEnd(sql, index, sql[index])
+                    output.append(sql, index, end)
+                    index = end
+                }
+                sql[index] == '[' -> {
+                    val closing = sql.indexOf(']', index + 1)
+                    val end = if (closing < 0) sql.length else closing + 1
+                    output.append(sql, index, end)
+                    index = end
+                }
+                else -> {
+                    val match = normalPostGatePattern.matchAt(sql, index)
+                    if (match == null) {
+                        output.append(sql[index])
+                        index++
+                    } else {
+                        output.append("(1=1)")
+                        index = match.range.last + 1
+                    }
+                }
+            }
+        }
+        return output.toString()
+    }
+
+    private fun quotedEnd(sql: String, start: Int, quote: Char): Int {
+        var index = start + 1
+        while (index < sql.length) {
+            if (sql[index] == quote) {
+                if (index + 1 < sql.length && sql[index + 1] == quote) {
+                    index += 2
+                    continue
+                }
+                return index + 1
+            }
+            if (sql[index] == '\\' && quote == '\'' && index + 1 < sql.length) index++
+            index++
+        }
+        return sql.length
+    }
 
     private fun quotedValues(values: Collection<String>): String = values.distinct()
         .joinToString(",") { "'${it.replace("'", "''")}'" }
@@ -202,17 +259,23 @@ internal object MomentsFilterSql {
         if (limitIndex < 0) return sql to args
         val expressionStart = limitIndex + "limit".length
         val expression = sql.substring(expressionStart)
-        val numeric = Regex("^(\\s*)(\\d+)(?=(?:\\s+offset\\b|\\s*,|\\s*$))", RegexOption.IGNORE_CASE)
-            .find(expression)
-        if (numeric != null) {
-            val oldLimit = numeric.groupValues[2].toLongOrNull() ?: return sql to args
+        val limitClause = Regex(
+            "^\\s*(\\?|\\d+)(?:\\s*,\\s*(\\?|\\d+)|\\s+offset\\s+(\\?|\\d+))?" +
+                "(?=\\s*(?:;|--|/\\*|$))",
+            RegexOption.IGNORE_CASE,
+        ).find(expression) ?: return sql to args
+        val limitGroup = if (limitClause.groups[2] != null) 2 else 1
+        val limitToken = limitClause.groups[limitGroup] ?: return sql to args
+        val token = limitToken.value
+        if (token.all(Char::isDigit)) {
+            val oldLimit = token.toLongOrNull() ?: return sql to args
             if (oldLimit >= EXPANDED_LIMIT) return sql to args
-            val start = expressionStart + numeric.groups[2]!!.range.first
-            val end = expressionStart + numeric.groups[2]!!.range.last + 1
+            val start = expressionStart + limitToken.range.first
+            val end = expressionStart + limitToken.range.last + 1
             return sql.substring(0, start) + EXPANDED_LIMIT + sql.substring(end) to args
         }
-        val placeholder = Regex("^\\s*\\?", RegexOption.IGNORE_CASE).find(expression) ?: return sql to args
-        val questionIndex = expressionStart + placeholder.range.last
+        if (token != "?") return sql to args
+        val questionIndex = expressionStart + limitToken.range.last
         val argIndex = countBindArguments(sql, questionIndex) - 1
         if (argIndex !in args.indices) return sql to args
         val updatedArgs = args.copyOf()
@@ -235,6 +298,15 @@ internal object MomentsFilterSql {
                 }
             } else if (char == '\'' || char == '"' || char == '`') {
                 quote = char
+            } else if (char == '[') {
+                val closing = sql.indexOf(']', index + 1)
+                index = if (closing >= 0) closing else through
+            } else if (char == '-' && index + 1 < sql.length && sql[index + 1] == '-') {
+                val lineEnd = sql.indexOf('\n', index + 2)
+                index = if (lineEnd >= 0) lineEnd else through
+            } else if (char == '/' && index + 1 < sql.length && sql[index + 1] == '*') {
+                val commentEnd = sql.indexOf("*/", index + 2)
+                index = if (commentEnd >= 0) commentEnd + 1 else through
             } else if (char == '?') {
                 count++
             }
