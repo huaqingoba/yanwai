@@ -1,7 +1,6 @@
 package dev.jev.wechatmood.hook
 
 internal object MomentsFilterSql {
-    private const val MAX_INLINE_IDS = 800
     internal const val EXPANDED_LIMIT = 1_000
     private const val WXID_LITERAL = "(?:'(wxid_[a-z0-9_-]+)'|\"(wxid_[a-z0-9_-]+)\")"
     private val tablePattern = Regex("\\bSnsInfo\\b", RegexOption.IGNORE_CASE)
@@ -43,6 +42,54 @@ internal object MomentsFilterSql {
         args: Array<String> = emptyArray(),
         contactWxids: Set<String> = emptySet(),
         showCached: Boolean = false,
+        allowIndexScan: Boolean = true,
+    ): RewriteResult {
+        if (index != null && !index.truncated && needsIndexedPosts(criteria)) {
+            val request = MomentsDbIndexSqlRequest(sql, criteria.normalized(), contactLabels, contactLabelsReady,
+                args.toList(), contactWxids, showCached)
+            index.sqlCache.get(request)?.let { return it }
+            if (allowIndexScan) return prepare(request, index)
+        }
+        // A cold query keeps p77's full-database coarse predicates while its exact SQL is prepared.
+        // Never walk posts or concatenate a full-library ID list on WeChat's query thread.
+        return buildRewrite(sql, criteria, contactLabels, contactLabelsReady, args, contactWxids, showCached)
+    }
+
+    internal fun needsIndexedPosts(criteria: MomentsFilterCriteria): Boolean =
+        criteria.interceptedOnly || criteria.types.isNotEmpty() || criteria.tags.isNotEmpty()
+
+    /** Worker-thread compiler; the hot path returns the cached result, including its SQL string. */
+    internal fun prepare(request: MomentsDbIndexSqlRequest, index: MomentsDbIndex): RewriteResult {
+        index.sqlCache.get(request)?.let { return it }
+        val predicate = if (!index.truncated && needsIndexedPosts(request.criteria)) {
+            val key = MomentsDbPostConstraints.from(request.criteria)
+            index.sqlCache.predicate(key) ?: run {
+                val matchingIds = index.matchingSnsIds(key.criteria)
+                val allIds = index.posts.asSequence().map(MomentsDbPost::snsId)
+                    .filter(String::isNotBlank).toCollection(LinkedHashSet())
+                val excluded = if (matchingIds.size > allIds.size / 2) allIds - matchingIds else emptySet()
+                MomentsDbPostPredicate(when {
+                    matchingIds.isEmpty() || allIds.isEmpty() -> "0"
+                    matchingIds.size == allIds.size -> null
+                    matchingIds.size <= allIds.size / 2 -> textSetPredicate("SnsInfo.snsId", matchingIds)
+                    else -> "SnsInfo.snsId NOT IN (${quotedValues(excluded)})"
+                }).also { index.sqlCache.putPredicate(key, it) }
+            }
+        } else null
+        return buildRewrite(request.sql, request.criteria, request.contactLabels, request.contactLabelsReady,
+            request.args.toTypedArray(), request.contactWxids, request.showCached, predicate)
+            .also { index.sqlCache.put(request, it) }
+    }
+
+    private fun buildRewrite(
+        sql: String,
+        criteria: MomentsFilterCriteria,
+        contactLabels: MomentsContactLabelSnapshot,
+        contactLabelsReady: Boolean,
+        args: Array<String>,
+        contactWxids: Set<String>,
+        showCached: Boolean,
+        preparedPostPredicate: MomentsDbPostPredicate? = null,
     ): RewriteResult {
         if (!isSnsInfoSelect(sql)) return RewriteResult(sql, args, false, emptyList(), false)
         val filter = criteria.normalized()
@@ -85,39 +132,17 @@ internal object MomentsFilterSql {
 
         val needsIndexedPostConstraints = filter.interceptedOnly || filter.types.isNotEmpty() || filter.tags.isNotEmpty()
         if (needsIndexedPostConstraints) {
-            if (index == null) {
-                indexFallback = true
-                appendUnindexedPostPredicates(filter, predicates, conditionNames)
-            } else if (index.truncated) {
+            if (preparedPostPredicate == null) {
                 indexFallback = true
                 appendUnindexedPostPredicates(filter, predicates, conditionNames)
             } else {
-                val allIds = index.posts.asSequence().map(MomentsDbPost::snsId)
-                    .filter(String::isNotBlank).toCollection(LinkedHashSet())
-                // Keywords have their own full-database predicate below. Keep index IDs limited
-                // to other constraints so a complete index can still intersect those filters.
-                val indexedCriteria = if (filter.query.isBlank()) filter else filter.copy(query = "")
-                val matchingIds = index.matchingSnsIds(indexedCriteria)
-                val idPredicate = when {
-                    matchingIds.isEmpty() -> "0"
-                    allIds.isEmpty() -> "0"
-                    matchingIds.size == allIds.size -> null
-                    matchingIds.size <= MAX_INLINE_IDS -> textSetPredicate("SnsInfo.snsId", matchingIds)
-                    (allIds - matchingIds).size <= MAX_INLINE_IDS -> {
-                        val excluded = allIds - matchingIds
-                        if (excluded.isEmpty()) null else "SnsInfo.snsId NOT IN (${quotedValues(excluded)})"
-                    }
-                    else -> {
-                        indexFallback = true
-                        null
-                    }
-                }
+                val idPredicate = preparedPostPredicate.sql
                 if (idPredicate != null) {
                     predicates += idPredicate
                     conditionNames += "postIds"
                 }
             }
-            if (index != null && !index.truncated) {
+            if (preparedPostPredicate != null) {
                 if (filter.interceptedOnly && "intercepted" !in conditionNames) conditionNames += "intercepted"
                 if (filter.types.isNotEmpty() && "types" !in conditionNames) conditionNames += "types"
                 if (filter.tags.isNotEmpty() && "tags" !in conditionNames) conditionNames += "tags"

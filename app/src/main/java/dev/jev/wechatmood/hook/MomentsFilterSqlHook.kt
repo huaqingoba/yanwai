@@ -89,17 +89,16 @@ internal object MomentsFilterSqlHook {
             }
         }
         if (!criteria.isActive && !showCached) return
-        val index = MomentsDbIndexCache.current().takeIf { MomentsDbIndexCache.isFresh() }
+        val index = MomentsDbIndexCache.current()
         val hasPostConstraints = criteria.interceptedOnly || criteria.types.isNotEmpty() ||
             criteria.tags.isNotEmpty() || criteria.query.isNotBlank()
-        if (hasPostConstraints && (!MomentsDbIndexCache.isFresh() || index == null)) {
-            MomentsDbIndexCache.loadAsync { loaded ->
-                if (loaded != null) MomentsFilterHook.refreshActiveCriteriaQueries()
-            }
-        }
         val labels = MomentsContactLabelCache.snapshot()
         val contactWxids = criteria.query.takeIf(String::isNotBlank)
             ?.let(ReplyDatabaseHistory::momentsContactWxidsMatching).orEmpty()
+        MomentsDbIndexCache.prepareSqlAsync(MomentsDbIndexSqlRequest(
+            sql, criteria.normalized(), labels, labels.loaded, originalArgs.toList(), contactWxids, showCached,
+        ))
+        if (hasPostConstraints && index == null) MomentsDbIndexCache.loadAsync()
         val result = MomentsFilterSql.rewrite(
             sql = sql,
             criteria = criteria,
@@ -109,12 +108,13 @@ internal object MomentsFilterSqlHook {
             args = originalArgs,
             contactWxids = contactWxids,
             showCached = showCached,
+            allowIndexScan = false,
         )
         if (!result.matched) return
         param.args[sqlIndex] = result.sql
         bindIndex?.let { param.args[it] = result.args }
-        val shouldLog = result.cachedUserName == null || synchronized(rewriteLogStates) {
-            val key = result.cachedUserName
+        val shouldLog = synchronized(rewriteLogStates) {
+            val key = result.cachedUserName ?: sql
             val state = RewriteLogState(criteria, result.conditions, result.indexFallback, contactWxids.size)
             if (rewriteLogStates[key] == state) false else {
                 rewriteLogStates[key] = state

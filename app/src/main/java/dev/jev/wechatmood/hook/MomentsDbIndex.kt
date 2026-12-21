@@ -1,9 +1,5 @@
 package dev.jev.wechatmood.hook
 
-import android.os.SystemClock
-import dev.jev.wechatmood.core.MoodLog
-import java.util.concurrent.Executors
-
 internal data class MomentsDbPost(
     val snsId: String,
     val userName: String,
@@ -14,11 +10,9 @@ internal data class MomentsDbPost(
     val text: String,
     val mediaUrls: List<String>,
 ) {
-    val postType: MomentsPostType
-        get() = MomentsPostType.classify(text, mediaUrls, type)
+    val postType: MomentsPostType = MomentsPostType.classify(text, mediaUrls, type)
 
-    val intercepted: Boolean
-        get() = sourceType == 0 || text.contains(MomentsContentDecoder.INTERCEPTED_MARKER)
+    val intercepted: Boolean = sourceType == 0 || text.contains(MomentsContentDecoder.INTERCEPTED_MARKER)
 
     fun toSavedMoment(): SavedMoment = SavedMoment(
         snsId = snsId,
@@ -43,7 +37,10 @@ internal data class MomentsDbIndex(
     val handles: Int,
     val truncated: Boolean,
     val totalRowCount: Int = posts.size,
+    val truncatedTextCount: Int = 0,
 ) {
+    internal val sqlCache = MomentsDbIndexSqlCache()
+
     fun toSavedMoments(): List<SavedMoment> = posts.map(MomentsDbPost::toSavedMoment)
 
     fun matchingSnsIds(criteria: MomentsFilterCriteria): Set<String> {
@@ -59,8 +56,38 @@ internal data class MomentsDbIndex(
             .toCollection(LinkedHashSet())
     }
 
+    /** Worker-thread only: count without allocating a second collection of full-library posts. */
+    fun countMatches(criteria: MomentsFilterCriteria, labels: MomentsContactLabelSnapshot): Int {
+        val filter = criteria.normalized()
+        if (!filter.isActive) return posts.size
+        return posts.count { post ->
+            val time = post.createTimeSeconds.coerceAtLeast(0L) * 1_000L
+            (filter.authors.isEmpty() || post.userName in filter.authors) &&
+                (filter.labels.isEmpty() || filter.labels.any { label ->
+                    label in labels.labelsByAuthor[post.userName].orEmpty() ||
+                        label in labels.labelIdsByAuthor[post.userName].orEmpty()
+                }) &&
+                (!filter.interceptedOnly || post.intercepted) &&
+                (filter.dateFrom == null || time >= filter.dateFrom) &&
+                (filter.dateTo == null || time <= filter.dateTo) &&
+                (filter.types.isEmpty() || post.postType in filter.types) &&
+                (filter.tags.isEmpty() || MomentsFilterTags.extract(post.text).any(filter.tags::contains)) &&
+                (filter.query.isBlank() || post.text.contains(filter.query, true) ||
+                    post.userName.contains(filter.query, true) || post.authorName.contains(filter.query, true) ||
+                    post.snsId.contains(filter.query, true))
+        }
+    }
+
     internal class Builder {
-        private val posts = ArrayList<MomentsDbPost>()
+        private var posts = ArrayList<MomentsDbPost>()
+        private val seenSnsIds = HashSet<String>()
+        private val users = HashMap<String, String>()
+        private var built = false
+        var truncatedTextCount = 0
+            private set
+        var longestText = 0
+            private set
+        val size: Int get() = posts.size
 
         fun add(
             snsId: String?,
@@ -69,12 +96,19 @@ internal data class MomentsDbIndex(
             type: Int?,
             sourceType: Int?,
             content: Any?,
-        ) {
+        ): Boolean {
+            check(!built) { "Index builder already published" }
+            val id = snsId.orEmpty().trim()
+            if (id.isNotBlank() && !seenSnsIds.add(id)) return false
             val decodedText = MomentsContentDecoder.decode(content)
-            val text = decodedText.takeUnless { it == MomentsContentDecoder.FALLBACK }.orEmpty()
-            val normalizedUser = userName.orEmpty().trim()
+            val body = decodedText.takeUnless { it == MomentsContentDecoder.FALLBACK }.orEmpty()
+            longestText = maxOf(longestText, body.length)
+            if (body.length > MAX_TEXT_LENGTH) truncatedTextCount++
+            val text = body.take(MAX_TEXT_LENGTH)
+            val rawUser = userName.orEmpty().trim()
+            val normalizedUser = users.getOrPut(rawUser) { rawUser }
             posts += MomentsDbPost(
-                snsId = snsId.orEmpty().trim(),
+                snsId = id,
                 userName = normalizedUser,
                 authorName = normalizedUser,
                 createTimeSeconds = createTimeSeconds ?: 0L,
@@ -83,12 +117,10 @@ internal data class MomentsDbIndex(
                 text = text,
                 mediaUrls = MomentsExportNaming.extractUrls(text).distinct(),
             )
+            return true
         }
 
-        fun authorIds(): Set<String> = posts.asSequence()
-            .map(MomentsDbPost::userName)
-            .filter(String::isNotBlank)
-            .toCollection(LinkedHashSet())
+        fun authorIds(): Set<String> = users.keys.filterTo(HashSet(), String::isNotBlank)
 
         fun build(
             contactNames: Map<String, String>,
@@ -96,38 +128,54 @@ internal data class MomentsDbIndex(
             truncated: Boolean,
             totalRowCount: Int = posts.size,
         ): MomentsDbIndex {
-            val namedPosts = posts.map { post ->
-                post.copy(authorName = contactNames[post.userName]?.trim()?.takeIf(String::isNotBlank) ?: post.userName)
+            check(!built) { "Index builder already published" }
+            built = true
+            val names = contactNames.mapValues { (id, name) -> name.trim().ifBlank { id } }
+            val authorCounts = HashMap<String, Int>()
+            val typeCounts = HashMap<MomentsPostType, Int>()
+            val tagCounts = HashMap<String, Int>()
+            var minDate: Long? = null
+            var maxDate: Long? = null
+            var unresolved = 0
+            // Replace each post in the owned list, then transfer that list to the immutable index.
+            // Strings/media lists are shared; there is no second full list or searchable-text copy.
+            posts.indices.forEach { position ->
+                val post = posts[position]
+                val name = names[post.userName] ?: post.userName
+                if (name != post.authorName) posts[position] = post.copy(authorName = name)
+                if (post.userName.isBlank()) unresolved++
+                else authorCounts[post.userName] = (authorCounts[post.userName] ?: 0) + 1
+                if (post.createTimeSeconds > 0L) {
+                    minDate = minDate?.let { minOf(it, post.createTimeSeconds) } ?: post.createTimeSeconds
+                    maxDate = maxDate?.let { maxOf(it, post.createTimeSeconds) } ?: post.createTimeSeconds
+                }
+                typeCounts[post.postType] = (typeCounts[post.postType] ?: 0) + 1
+                MomentsFilterTags.extract(post.text).forEach { tag -> tagCounts[tag] = (tagCounts[tag] ?: 0) + 1 }
             }
-            val authorCounts = namedPosts.asSequence()
-                .map(MomentsDbPost::userName)
-                .filter(String::isNotBlank)
-                .groupingBy { it }
-                .eachCount()
-            val authorsById = namedPosts.asSequence()
-                .filter { it.userName.isNotBlank() }
-                .associate { it.userName to it.authorName }
             val authors = authorCounts.map { (userName, count) ->
-                MomentsAuthor(userName, authorsById[userName] ?: userName, count)
+                MomentsAuthor(userName, names[userName] ?: userName, count)
             }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name.ifBlank { it.id } })
-            val validDates = namedPosts.asSequence().map(MomentsDbPost::createTimeSeconds).filter { it > 0L }.toList()
-            val typeCounts = namedPosts.groupingBy(MomentsDbPost::postType).eachCount()
-            val tagCounts = namedPosts.asSequence()
-                .flatMap { MomentsFilterTags.extract(it.text).asSequence() }
-                .groupingBy { it }
-                .eachCount()
+            val namedPosts = posts
+            posts = ArrayList(0)
+            seenSnsIds.clear()
+            users.clear()
             return MomentsDbIndex(
                 posts = namedPosts,
                 authors = authors,
-                minCreateTimeSeconds = validDates.minOrNull(),
-                maxCreateTimeSeconds = validDates.maxOrNull(),
+                minCreateTimeSeconds = minDate,
+                maxCreateTimeSeconds = maxDate,
                 typeCounts = typeCounts,
                 tagCounts = tagCounts,
-                unresolvedCount = namedPosts.count { it.userName.isBlank() },
+                unresolvedCount = unresolved,
                 handles = handles,
                 truncated = truncated,
                 totalRowCount = totalRowCount.coerceAtLeast(namedPosts.size),
+                truncatedTextCount = truncatedTextCount,
             )
+        }
+
+        companion object {
+            const val MAX_TEXT_LENGTH = 8_000
         }
     }
 
@@ -162,79 +210,4 @@ internal data class MomentsDbIndex(
         val sourceType: Int?,
         val content: Any?,
     )
-}
-
-internal object MomentsDbIndexCache {
-    private const val CACHE_TTL_MS = 60_000L
-    private val executor = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "yanwai-moments-db-index").apply { isDaemon = true }
-    }
-    private val callbacks = ArrayList<(MomentsDbIndex?) -> Unit>()
-    @Volatile private var cached: MomentsDbIndex? = null
-    @Volatile private var cachedAt = 0L
-    private var generation = 0
-    private var loadingGeneration: Int? = null
-
-    fun current(): MomentsDbIndex? = cached
-
-    fun isFresh(): Boolean = cached != null && SystemClock.elapsedRealtime() - cachedAt < CACHE_TTL_MS
-
-    fun invalidate() {
-        synchronized(this) {
-            generation++
-            cached = null
-            cachedAt = 0L
-        }
-    }
-
-    fun loadAsync(callback: (MomentsDbIndex?) -> Unit) {
-        var ready: MomentsDbIndex? = null
-        var readyNow = false
-        var startGeneration: Int? = null
-        synchronized(this) {
-            val value = cached
-            if (value != null && SystemClock.elapsedRealtime() - cachedAt < CACHE_TTL_MS) {
-                ready = value
-                readyNow = true
-            } else {
-                callbacks += callback
-                if (loadingGeneration != generation) {
-                    loadingGeneration = generation
-                    startGeneration = generation
-                }
-            }
-        }
-        if (readyNow) {
-            callback(ready)
-            return
-        }
-        startGeneration?.let(::scheduleLoad)
-    }
-
-    private fun scheduleLoad(token: Int) {
-        executor.execute {
-            val loaded = runCatching { MomentsDatabaseHistory.loadFilterIndex() }
-                .onFailure { MoodLog.e("MOMENTS_FILTER_DB_INDEX_FAILED", it) }
-                .getOrNull()
-            val outcome = synchronized(this) {
-                if (generation != token) {
-                    if (loadingGeneration == token) {
-                        loadingGeneration = generation
-                        emptyList<(MomentsDbIndex?) -> Unit>() to generation
-                    } else {
-                        emptyList<(MomentsDbIndex?) -> Unit>() to null
-                    }
-                } else {
-                    if (loaded != null) {
-                        cached = loaded
-                        cachedAt = SystemClock.elapsedRealtime()
-                    }
-                    loadingGeneration = null
-                    callbacks.toList().also { callbacks.clear() } to null
-                }
-            }
-            outcome.first.forEach { it(loaded) }
-            outcome.second?.let(::scheduleLoad)
-        }
-    }
 }

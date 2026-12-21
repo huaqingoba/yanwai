@@ -38,7 +38,7 @@ internal object MomentsMvvmListRefresh {
         }
     }
 
-    fun refresh(adapter: Any?, recycler: Any? = null): Boolean {
+    fun refresh(adapter: Any?, recycler: Any? = null, scrollToTop: Boolean = true): Boolean {
         val mvvmList = findMvvmList(adapter)
         val located = refreshMethod
         if (mvvmList != null && located != null) {
@@ -71,7 +71,7 @@ internal object MomentsMvvmListRefresh {
             }
         }
         val notified = invokeNoArgSuccessfully(adapter, "notifyDataSetChanged")
-        val scrolled = invokeIntSuccessfully(recycler, "scrollToPosition", 0)
+        val scrolled = scrollToTop && invokeIntSuccessfully(recycler, "scrollToPosition", 0)
         val ok = notified || scrolled
         MoodLog.i("MOMENTS_FILTER_REFRESH method=adapter-notify+scroll ok=$ok")
         return ok

@@ -7,6 +7,8 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -54,6 +56,10 @@ internal class MomentsFilterPanel private constructor(
     private var databaseIndex = initialDbIndex
     private var databaseIndexLoading = initialIndexLoading
     private var databaseIndexFailed = false
+    private var databaseMatchCount: Int? = null
+    private var databaseCountCriteria: MomentsFilterCriteria? = null
+    private var databaseCountGeneration = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var query = initialCriteria.query
     private var list: LinearLayout? = null
     private var countLabel: TextView? = null
@@ -107,13 +113,15 @@ internal class MomentsFilterPanel private constructor(
     }
 
     fun updateDbIndex(next: MomentsDbIndex) {
+        if (databaseIndex === next) return
         databaseIndex = next
         databaseIndexLoading = false
         databaseIndexFailed = false
+        databaseCountCriteria = null
+        databaseMatchCount = null
         authors.clear()
         next.authors.forEach { if (it.id.isNotBlank()) authors[it.id] = it }
         moments.clear()
-        next.toSavedMoments().forEach { moments[momentKey(it)] = it }
         unresolvedCount = next.unresolvedCount
         if (isShowing) render()
     }
@@ -126,6 +134,8 @@ internal class MomentsFilterPanel private constructor(
 
     fun updateContactLabels(next: MomentsContactLabelSnapshot) {
         contactLabels = next
+        databaseCountCriteria = null
+        databaseMatchCount = null
         if (isShowing) render()
     }
 
@@ -196,8 +206,19 @@ internal class MomentsFilterPanel private constructor(
         val target = list ?: return
         target.removeAllViews()
         val criteria = currentCriteria()
-        val matchedCount = MomentsFilterLogic.filterMoments(moments.values, criteria, contactLabels).size
-        countLabel?.text = "当前条件匹配 $matchedCount 条 · 当前列表 ${moments.size} 条"
+        val index = databaseIndex
+        if (index != null) {
+            val count = databaseMatchCount
+            countLabel?.text = if (databaseCountCriteria == criteria && count != null) {
+                "当前条件匹配 $count 条 · 全库 ${index.totalRowCount} 条"
+            } else {
+                "正在统计全库匹配数 · 全库 ${index.totalRowCount} 条"
+            }
+            requestDatabaseMatchCount(criteria)
+        } else {
+            val matchedCount = MomentsFilterLogic.filterMoments(moments.values, criteria, contactLabels).size
+            countLabel?.text = "当前条件匹配 $matchedCount 条 · 当前列表 ${moments.size} 条"
+        }
         val summary = mutableListOf<String>()
         if (criteria.authors.isNotEmpty()) summary += "作者 ${criteria.authors.size} 位"
         if (criteria.interceptedOnly) summary += "仅拦截删除"
@@ -262,6 +283,23 @@ internal class MomentsFilterPanel private constructor(
             val filteredCount = MomentsFilterLogic.filterMoments(archive.records, currentCriteria()).size
             addConditionEntry(target, "WeKit 保存的朋友圈", "$filteredCount 条匹配 · ${archive.records.size} 条已载入") {
                 showArchiveRecordsDialog()
+            }
+        }
+    }
+
+    private fun requestDatabaseMatchCount(criteria: MomentsFilterCriteria) {
+        val index = databaseIndex ?: return
+        if (databaseCountCriteria == criteria) return
+        val generation = ++databaseCountGeneration
+        databaseCountCriteria = criteria
+        databaseMatchCount = null
+        val labels = contactLabels
+        MomentsDbIndexCache.execute {
+            val count = index.countMatches(criteria, labels)
+            mainHandler.post {
+                if (databaseIndex !== index || databaseCountGeneration != generation || !isShowing) return@post
+                databaseMatchCount = count
+                countLabel?.text = "当前条件匹配 $count 条 · 全库 ${index.totalRowCount} 条"
             }
         }
     }

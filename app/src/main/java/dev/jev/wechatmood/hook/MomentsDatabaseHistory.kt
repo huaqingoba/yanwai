@@ -13,9 +13,9 @@ object MomentsDatabaseHistory {
     private const val DATABASE_SUFFIX = "SnsMicroMsg.db"
     private const val TABLE = "SnsInfo"
     private const val MAX_ROWS = 500
-    private const val MAX_INDEX_ROWS = 5_000
-    private const val INDEX_PAGE_SIZE = 200
-    private const val INDEX_TIMEOUT_MS = 15_000L
+    private const val MAX_INDEX_ROWS = MomentsDbIndexPaging.MAX_ROWS_PER_RUN
+    private const val INDEX_PAGE_SIZE = MomentsDbIndexPaging.PAGE_SIZE
+    private const val INDEX_TIMEOUT_MS = MomentsDbIndexPaging.TIMEOUT_MS
     private const val CACHE_TTL_MS = 60_000L
     private val known = WeakHashMap<Any, Boolean>()
     private val handles = ArrayList<WeakReference<Any>>()
@@ -88,7 +88,11 @@ object MomentsDatabaseHistory {
 
     internal fun isModuleQuery(): Boolean = moduleQuery.get() == true
 
-    internal fun loadFilterIndex(): MomentsDbIndex {
+    internal fun loadFilterIndex(cancelled: () -> Boolean = { false }): MomentsDbIndex {
+        check(Thread.currentThread().name == "yanwai-moments-db-index") { "Index loading requires its worker" }
+        val startedAt = SystemClock.elapsedRealtime()
+        val runtime = Runtime.getRuntime()
+        val heapBefore = runtime.totalMemory() - runtime.freeMemory()
         val databases = synchronized(this) {
             val candidates = handles.mapNotNull { it.get() }.distinct()
             val open = candidates.filter { database -> runCatching {
@@ -111,34 +115,45 @@ object MomentsDatabaseHistory {
         }.onFailure { MoodLog.w("MOMENTS_FILTER_DB_COUNT_FAILED ${it.javaClass.simpleName}") }
             .getOrDefault(0)
         val builder = MomentsDbIndex.Builder()
-        val seenSnsIds = HashSet<String>()
-        val deadline = SystemClock.elapsedRealtime() + INDEX_TIMEOUT_MS
+        val readableHandles = HashSet<Any>()
+        var after: MomentsDbIndexPaging.Key? = null
         var scanned = 0
-        var truncated = false
-        var readableHandles = 0
-        for (database in databases) {
-            if (scanned >= MAX_INDEX_ROWS || SystemClock.elapsedRealtime() >= deadline) {
-                truncated = true
-                break
-            }
-            val pageResult = MomentsDbIndexPaging.readHandle(
-                scannedBefore = scanned,
+        var chunkNumber = 0
+        var databaseIndex = 0
+        var noProgressTimeouts = 0
+        var exhausted = false
+        while (databaseIndex < databases.size && !cancelled()) {
+            val database = databases[databaseIndex]
+            val deadline = SystemClock.elapsedRealtime() + INDEX_TIMEOUT_MS
+            val chunk = MomentsDbIndexPaging.readKeysetChunk(
+                after = after,
                 maxRows = MAX_INDEX_ROWS,
                 pageSize = INDEX_PAGE_SIZE,
                 deadlineReached = { SystemClock.elapsedRealtime() >= deadline },
-                readPage = { offset, limit ->
+                cancelled = cancelled,
+                keyOf = { row: MomentsDbIndex.Row ->
+                    MomentsDbIndexPaging.Key(row.createTimeSeconds ?: 0L, row.snsId.orEmpty())
+                },
+                onRow = { row ->
+                    builder.add(row.snsId, row.userName, row.createTimeSeconds, row.type, row.sourceType, row.content)
+                },
+                readPage = { key, limit, consume ->
+                    val where = if (key == null) "" else
+                        "WHERE (createTime < ? OR (createTime = ? AND snsId < ?)) "
+                    val args = if (key == null) emptyArray() else arrayOf(
+                        key.createTimeSeconds.toString(), key.createTimeSeconds.toString(), key.snsId,
+                    )
                     val sql = "SELECT snsId, userName, createTime, type, sourceType, content FROM $TABLE " +
-                        "ORDER BY createTime DESC LIMIT $limit OFFSET $offset"
-                    query(database, sql, emptyArray()).use { cursor ->
+                        where + "ORDER BY createTime DESC, snsId DESC LIMIT $limit"
+                    query(database, sql, args).use { cursor ->
                         val snsIdColumn = cursor.getColumnIndex("snsId")
                         val userNameColumn = cursor.getColumnIndex("userName")
                         val createTimeColumn = cursor.getColumnIndex("createTime")
                         val typeColumn = cursor.getColumnIndex("type")
                         val sourceTypeColumn = cursor.getColumnIndex("sourceType")
                         val contentColumn = cursor.getColumnIndex("content")
-                        val rows = ArrayList<MomentsDbIndex.Row>(limit)
                         while (cursor.moveToNext()) {
-                            rows += MomentsDbIndex.Row(
+                            val row = MomentsDbIndex.Row(
                                 snsId = cursor.stringOrNull(snsIdColumn),
                                 userName = cursor.stringOrNull(userNameColumn),
                                 createTimeSeconds = cursor.longOrNull(createTimeColumn),
@@ -146,39 +161,70 @@ object MomentsDatabaseHistory {
                                 sourceType = cursor.intOrNull(sourceTypeColumn),
                                 content = cursor.valueOrNull(contentColumn),
                             )
+                            // Decode now. The original ByteArray becomes unreachable before the next row/page.
+                            if (!consume(row)) break
                         }
-                        rows
                     }
                 },
-                onPageFailure = { offset, error ->
-                    MoodLog.e("MOMENTS_FILTER_DB_INDEX_PAGE_FAILED offset=$offset", error)
+                onPageFailure = { key, error ->
+                    MoodLog.e("MOMENTS_FILTER_DB_INDEX_PAGE_FAILED after=${key?.createTimeSeconds ?: 0}", error)
                 },
             )
-            pageResult.rows.forEach { row ->
-                val snsId = row.snsId.orEmpty()
-                if (snsId.isBlank() || seenSnsIds.add(snsId)) {
-                    builder.add(row.snsId, row.userName, row.createTimeSeconds, row.type, row.sourceType, row.content)
+            chunkNumber++
+            scanned += chunk.scanned
+            after = chunk.after
+            if (chunk.readable) readableHandles += database
+            if (chunk.stop == MomentsDbIndexPaging.Stop.TIMEOUT && chunk.scanned == 0 && noProgressTimeouts < 1) {
+                noProgressTimeouts++
+                continue
+            }
+            if (chunk.scanned > 0) noProgressTimeouts = 0
+            if (chunkNumber > 1) {
+                MoodLog.i("MOMENTS_DB_INDEX_EXTEND scanned=$scanned total=$totalRowCount " +
+                    "posts=${builder.size} chunk=$chunkNumber")
+            }
+            if (chunk.stop == MomentsDbIndexPaging.Stop.EXHAUSTED) {
+                if (totalRowCount == 0 || builder.size >= totalRowCount || databaseIndex == databases.lastIndex) {
+                    exhausted = true
+                    break
                 }
+                databaseIndex++
+                noProgressTimeouts = 0
+                after = null
+                continue
             }
-            scanned = pageResult.scanned
-            if (pageResult.truncated) truncated = true
-            if (pageResult.readable) readableHandles++
-            if (SystemClock.elapsedRealtime() >= deadline || scanned >= MAX_INDEX_ROWS) {
-                truncated = true
-                break
+            if (chunk.stop == MomentsDbIndexPaging.Stop.CANCELLED) break
+            if (!chunk.canContinue) {
+                databaseIndex++
+                noProgressTimeouts = 0
+                after = null
             }
+            // A failed page with successful earlier rows gets one retry at its last successful key.
+            // A repeated failure makes no progress, advances to a fallback handle, and eventually stops.
         }
-        if (readableHandles == 0) error("No readable SnsInfo database handle")
+        check(!cancelled()) { "Index generation invalidated" }
+        if (readableHandles.isEmpty()) error("No readable SnsInfo database handle")
+        val truncated = !exhausted || totalRowCount > builder.size
         val contactNames = ReplyDatabaseHistory.contactNames(builder.authorIds())
-        val index = builder.build(contactNames, readableHandles, truncated, totalRowCount)
+        check(!cancelled()) { "Index generation invalidated" }
+        val index = builder.build(contactNames, readableHandles.size, truncated, totalRowCount)
+        if (builder.truncatedTextCount > 0) {
+            MoodLog.w("MOMENTS_DB_INDEX_TEXT_TRUNCATED count=${builder.truncatedTextCount} " +
+                "longest=${builder.longestText} limit=${MomentsDbIndex.Builder.MAX_TEXT_LENGTH}")
+        }
         MoodLog.i(
-            "MOMENTS_FILTER_DB_INDEX indexed=${index.posts.size} totalRows=${index.totalRowCount} " +
+            "MOMENTS_FILTER_DB_INDEX total=${index.posts.size} indexed=${index.posts.size} totalRows=${index.totalRowCount} " +
                 "authors=${index.authors.size} " +
                 "minDate=${index.minCreateTimeSeconds ?: 0} maxDate=${index.maxCreateTimeSeconds ?: 0} " +
                 "types=${index.typeCounts.entries.joinToString(",") { "${it.key.name}:${it.value}" }} " +
-                "tags=${index.tagCounts.entries.joinToString(",") { "${it.key}:${it.value}" }} " +
-                "truncated=${index.truncated}",
+                "tags=${index.tagCounts.size} truncated=${index.truncated} fullRows=${index.totalRowCount}",
         )
+        if (!index.truncated) {
+            MoodLog.i("MOMENTS_DB_INDEX_COMPLETE total=${index.totalRowCount} posts=${index.posts.size} " +
+                "ms=${SystemClock.elapsedRealtime() - startedAt}")
+        }
+        val heapUsed = runtime.totalMemory() - runtime.freeMemory()
+        MoodLog.i("MOMENTS_DB_INDEX_MEM used=$heapUsed heapDeltaMB=${(heapUsed - heapBefore) / (1024.0 * 1024.0)}")
         return index
     }
 

@@ -177,16 +177,18 @@ internal object MomentsFilterHook {
         }
     }
 
-    fun refreshActiveCriteriaQueries() {
+    fun refreshActiveCriteriaQueries(index: MomentsDbIndex? = MomentsDbIndexCache.current()) {
         main.post {
             val context = applicationContext ?: return@post
+            if (index != null && MomentsDbIndexCache.current() === index) {
+                panels.values.mapNotNull { it.get() }.forEach { it.updateDbIndex(index) }
+            }
             if (!MomentsFilterState.criteria(context).isActive) return@post
             val activities = synchronized(buttons) { buttons.keys.toList() }
             activities.filterNot { it.isFinishing || it.isDestroyed }.forEach { activity ->
                 val refreshed = refreshTimelineQuery(activity)
                 MoodLog.i("MOMENTS_FILTER_REFRESH method=activeCriteria ok=$refreshed")
             }
-            panels.values.mapNotNull { it.get() }.forEach(MomentsFilterPanel::refresh)
         }
     }
 
@@ -813,7 +815,8 @@ internal object MomentsFilterHook {
         val databaseIndex = MomentsDbIndexCache.current().takeIf { indexFresh }
         val authors = databaseIndex?.authors ?: loadedAuthors
         val unresolved = databaseIndex?.unresolvedCount ?: loadedUnresolved
-        val panelPosts = databaseIndex?.toSavedMoments() ?: loadedPosts
+        // The panel needs authors and aggregate counts; never materialize 36k SavedMoment objects here.
+        val panelPosts = if (databaseIndex == null) loadedPosts else emptyList()
         val panel = MomentsFilterPanel.showAuthorFilter(
             activity, authors, unresolved, panelPosts, criteria, contactLabels, databaseIndex, !indexFresh,
         ) { next ->
@@ -837,12 +840,6 @@ internal object MomentsFilterHook {
                     if (activity.isFinishing || activity.isDestroyed) return@post
                     if (loadedIndex == null) {
                         panel.markDbIndexFailed()
-                    } else {
-                        panel.updateDbIndex(loadedIndex)
-                        if (MomentsFilterState.criteria(activity).isActive) {
-                            val refreshed = refreshTimelineQuery(activity)
-                            MoodLog.i("MOMENTS_FILTER_REFRESH method=dbIndexLoaded ok=$refreshed")
-                        }
                     }
                 }
             }
@@ -852,7 +849,7 @@ internal object MomentsFilterHook {
     private fun refreshTimelineQuery(activity: Activity): Boolean {
         val timeline = findTimelineList(activity.window?.decorView) ?: return false
         val adapter = timeline.takeIf(::isRecyclerLike)?.let(::recyclerAdapter) ?: return false
-        return MomentsMvvmListRefresh.refresh(adapter, timeline)
+        return MomentsMvvmListRefresh.refresh(adapter, timeline, scrollToTop = false)
     }
 
     private fun openArchive(activity: Activity) {
@@ -892,7 +889,7 @@ internal object MomentsFilterHook {
         val currentIndex = MomentsDbIndexCache.current().takeIf { MomentsDbIndexCache.isFresh() }
         if (criteria.query.isNotBlank()) {
             val initial = MomentsExportMomentCollection.mergeAndFilter(
-                currentIndex?.toSavedMoments().orEmpty(), loaded, criteria, contactLabels,
+                emptyList(), loaded, criteria, contactLabels,
             )
             val panel = MomentsExportPanel.show(activity, initial, "正在对朋友圈数据库执行关键词直查…")
             Thread {
@@ -926,16 +923,22 @@ internal object MomentsFilterHook {
             return
         }
         if (currentIndex != null && loaded.isNotEmpty()) {
-            val all = MomentsExportMomentCollection.mergeAndFilter(
-                currentIndex.toSavedMoments(), loaded, criteria, contactLabels,
-            )
-            MomentsExportPanel.show(activity, all, exportIndexNote(currentIndex))
-            MoodLog.i(
-                "MOMENTS_EXPORT_OPEN source=index count=${all.size} indexCount=${currentIndex.posts.size} " +
-                    "selectedAuthors=${criteria.authors.size} interceptedOnly=${criteria.interceptedOnly} " +
-                    "dateFrom=${criteria.dateFrom} dateTo=${criteria.dateTo} " +
-                    "types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()}",
-            )
+            val panel = MomentsExportPanel.show(activity, loaded, "正在准备全库候选…")
+            MomentsDbIndexCache.execute {
+                val all = MomentsExportMomentCollection.mergeAndFilter(
+                    currentIndex.toSavedMoments(), loaded, criteria, contactLabels,
+                )
+                main.post {
+                    if (activity.isFinishing || activity.isDestroyed || !panel.isShowing) return@post
+                    panel.updateMoments(all, exportIndexNote(currentIndex))
+                    MoodLog.i(
+                        "MOMENTS_EXPORT_OPEN source=index count=${all.size} indexCount=${currentIndex.posts.size} " +
+                            "selectedAuthors=${criteria.authors.size} interceptedOnly=${criteria.interceptedOnly} " +
+                            "dateFrom=${criteria.dateFrom} dateTo=${criteria.dateTo} " +
+                            "types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()}",
+                    )
+                }
+            }
             return
         }
 
@@ -947,16 +950,20 @@ internal object MomentsFilterHook {
                 "types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()}",
         )
         MomentsDbIndexCache.loadAsync { loadedIndex ->
+            if (loadedIndex == null) {
+                main.post {
+                    if (!activity.isFinishing && !activity.isDestroyed && panel.isShowing) {
+                        panel.updateMoments(initial, "全库索引读取失败，当前仅显示已加载内容")
+                        MoodLog.w("MOMENTS_EXPORT_INDEX_FAILED keepLoaded=${initial.size}")
+                    }
+                }
+                return@loadAsync
+            }
+            val all = MomentsExportMomentCollection.mergeAndFilter(
+                loadedIndex.toSavedMoments(), loaded, criteria, contactLabels,
+            )
             main.post {
                 if (activity.isFinishing || activity.isDestroyed || !panel.isShowing) return@post
-                if (loadedIndex == null) {
-                    panel.updateMoments(initial, "全库索引读取失败，当前仅显示已加载内容")
-                    MoodLog.w("MOMENTS_EXPORT_INDEX_FAILED keepLoaded=${initial.size}")
-                    return@post
-                }
-                val all = MomentsExportMomentCollection.mergeAndFilter(
-                    loadedIndex.toSavedMoments(), loaded, criteria, contactLabels,
-                )
                 panel.updateMoments(all, exportIndexNote(loadedIndex))
                 MoodLog.i(
                     "MOMENTS_EXPORT_INDEX_LOADED count=${loadedIndex.posts.size} truncated=${loadedIndex.truncated} " +

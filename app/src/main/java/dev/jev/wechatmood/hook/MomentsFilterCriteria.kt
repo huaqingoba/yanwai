@@ -94,7 +94,7 @@ internal object MomentsFilterDates {
 internal object MomentsFilterTags {
     private val pattern = Regex("#[^#\\s]{1,30}#?")
 
-    fun extract(body: String): Set<String> = pattern.findAll(body)
+    fun extract(body: String): Set<String> = if ('#' !in body) emptySet() else pattern.findAll(body)
         .map { it.value.removePrefix("#").removeSuffix("#").trim() }
         .filter(String::isNotBlank)
         .toCollection(LinkedHashSet())
