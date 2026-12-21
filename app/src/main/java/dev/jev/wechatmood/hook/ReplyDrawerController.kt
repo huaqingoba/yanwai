@@ -15,6 +15,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
@@ -160,22 +161,50 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var lastAppliedFit: ReplyDrawerAppliedFit? = null
     private var heightAnimator: ValueAnimator? = null
     private var heightAnimationFit: ReplyDrawerAppliedFit? = null
-    private data class PendingHeightFit(val insets: WindowInsetsCompat?, val reason: ReplyDrawerHeightReason)
-    private var pendingHeightFit: PendingHeightFit? = null
-    private var contentFitReason = ReplyDrawerHeightReason.CONTENT
+    private var heightAnimationDeadline = 0L
+    private val fitRequests = ReplyDrawerFitQueue()
+    private var pendingFitInsets: WindowInsetsCompat? = null
     private var lastContentResult = composition.result
+    private var contentFitReason = ReplyDrawerHeightReason.CONTENT
     private var lastImeVisible: Boolean? = null
-    private var openingFitPending = false
+    private val openingFit = ReplyDrawerOpeningFit()
+    private val openingFitPending get() = openingFit.pending
     private data class WindowFitResult(val surfaceHeight: Int, val windowHeight: Int)
     private data class PendingOpenFitDiagnostic(val attrsBefore: Int, val fit: WindowFitResult)
     private var pendingOpenFitDiagnostic: PendingOpenFitDiagnostic? = null
     private var preparingPageFit = false
     private var homeTransitionPreparation: androidx.core.view.OneShotPreDrawListener? = null
+    private var openingPreDraw: androidx.core.view.OneShotPreDrawListener? = null
+    private var homeTransitionFit: ReplyDrawerAppliedFit? = null
+    private var homeTransitionSettling = false
+    private val finishOpeningFit: Runnable = object : Runnable {
+        override fun run() {
+            if (!window.isShowing || !openingFitPending) return
+            val now = SystemClock.uptimeMillis()
+            if (!openingFit.finishIfStable(now, reference.loading, fitRequests.pending != null || contentFitPosted) &&
+                !reference.loading) {
+                drawer.body.postDelayed(this, maxOf(16L, openingFit.remainingDelay(now)))
+            }
+        }
+    }
     private val fitAfterContentLayout = Runnable {
         contentFitPosted = false
-        val reason = contentFitReason
-        contentFitReason = ReplyDrawerHeightReason.CONTENT
-        if (window.isShowing && !drawer.homePager.isTransitionActive) fitWindow(reason = reason)
+        if (window.isShowing && !drawer.homePager.isTransitionActive) {
+            val request = fitRequests.take()
+            if (request != null) {
+                val insets = pendingFitInsets ?: ViewCompat.getRootWindowInsets(drawer.body)
+                pendingFitInsets = null
+                val fromPager = homeTransitionSettling
+                if (fromPager) {
+                    homeTransitionSettling = false
+                    homeTransitionFit = null
+                    drawer.releaseHomeViewportReservation()
+                }
+                logOpenFitAfterInsets(fitWindow(insets, reason = request.reason,
+                    allowAnimation = request.animate, homeTransitionSettling = fromPager))
+                scheduleOpeningFitCheck()
+            }
+        }
     }
     private val reportHeading = with(drawer) { ReplyReportHeading(activity, theme,
         onStyle = { learning.open(LearningTrack.STYLE) }, onProfile = { learning.open(LearningTrack.PROFILE) },
@@ -197,7 +226,21 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var syncingAnalysisSettings = false
     private val analysisSettingsMutex = Mutex()
     private val hostLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-        if (window.isShowing && !drawer.homePager.isTransitionActive) fitWindow()
+        if (window.isShowing) {
+            drawer.homePager.cancelPageTransition()
+            requestWindowFit()
+        }
+    }
+    private val bodyLayoutListener = View.OnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+        if (window.isShowing && bottom - top != oldBottom - oldTop && !drawer.isWindowHeightAnimating &&
+            !drawer.homePager.isTransitionActive && homeTransitionFit == null && !preparingPageFit &&
+            fitRequests.pending == null) {
+            val attrs = window.window?.attributes
+            if (attrs != null && attrs.width == lastAppliedFit?.windowWidth && attrs.height == lastAppliedFit?.windowHeight) {
+                return@OnLayoutChangeListener
+            }
+            requestWindowFit(reason = ReplyDrawerHeightReason.CONTENT)
+        }
     }
 
     init {
@@ -208,16 +251,46 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             refreshUsageEstimate()
         }
         drawer.homePager.onTransitionSettled = {
-            val pending = pendingHeightFit
-            pendingHeightFit = null
-            if (window.isShowing) fitWindow(pending?.insets, reason = pending?.reason ?: ReplyDrawerHeightReason.PAGE)
+            homeTransitionSettling = true
+            requestWindowFit(reason = ReplyDrawerHeightReason.PAGE, animate = false)
         }
         drawer.homePager.onTransitionPreparing = ::prepareHomeTransition
         drawer.homePager.onTransitionPreparationCancelled = ::cancelHomeTransitionPreparation
+        drawer.homePager.onTransitionCancelled = ::cancelHomeTransition
+        drawer.onUserInteraction = {
+            openingFit.end()
+            drawer.body.removeCallbacks(finishOpeningFit)
+        }
+    }
+
+    private fun requestWindowFit(insets: WindowInsetsCompat? = null,
+        reason: ReplyDrawerHeightReason = ReplyDrawerHeightReason.OTHER, animate: Boolean = true) {
+        if (!window.isShowing) return
+        fitRequests.request(reason, animate)
+        if (insets != null) pendingFitInsets = insets
+        if (!contentFitPosted) {
+            contentFitPosted = true
+            drawer.body.postOnAnimation(fitAfterContentLayout)
+        }
+    }
+
+    private fun clearQueuedWindowFits() {
+        drawer.body.removeCallbacks(fitAfterContentLayout)
+        contentFitPosted = false
+        fitRequests.clear()
+        pendingFitInsets = null
+    }
+
+    private fun scheduleOpeningFitCheck() {
+        drawer.body.removeCallbacks(finishOpeningFit)
+        if (window.isShowing && openingFitPending) {
+            drawer.body.postDelayed(finishOpeningFit, maxOf(16L, openingFit.remainingDelay(SystemClock.uptimeMillis())))
+        }
     }
 
     private fun prepareHomeTransition(fromPage: ReplyHomePage, toPage: ReplyHomePage, fromHeight: Int,
         reservedHeight: Int, ready: () -> Unit) {
+        clearQueuedWindowFits()
         cancelHomeTransitionPreparation()
         cancelWindowHeightAnimation()
         drawer.prepareHomeViewportTransition(fromHeight, reservedHeight)
@@ -232,6 +305,14 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun cancelHomeTransitionPreparation() {
         homeTransitionPreparation?.removeListener()
         homeTransitionPreparation = null
+    }
+
+    private fun cancelHomeTransition() {
+        cancelHomeTransitionPreparation()
+        // Keep the reservation/clip through the next layout. fitAfterContentLayout releases it
+        // immediately before snapping the window to the measured destination page.
+        homeTransitionSettling = true
+        requestWindowFit(animate = false)
     }
     private fun refreshUsageEstimate() {
         if (momentsOnly) return
@@ -294,7 +375,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             policy.enter(dark = drawer.reportUsesDarkBackground)
             policy.bindBack { drawer.reportFullscreen.onBackPressed() }
         } else policy.restore()
-        if (!preparingPageFit) fitWindow(reason = ReplyDrawerHeightReason.OTHER)
+        if (!preparingPageFit) requestWindowFit(reason = ReplyDrawerHeightReason.OTHER)
         ViewCompat.requestApplyInsets(drawer.body)
     }
     private fun fitInsets(source: WindowInsetsCompat?, types: Int, ignoreVisibility: Boolean = false): ReplyDrawerFitInsets {
@@ -304,34 +385,46 @@ internal class ReplyDrawerController(private val activity: Activity, private val
 
     private fun cancelWindowHeightAnimation() {
         val animator = heightAnimator ?: return
+        val fit = heightAnimationFit ?: lastAppliedFit
         heightAnimator = null
         heightAnimationFit = null
-        pendingHeightFit = null
+        heightAnimationDeadline = 0L
         animator.removeAllUpdateListeners()
         animator.removeAllListeners()
         animator.cancel()
         drawer.isWindowHeightAnimating = false
-        val currentHeight = window.window?.attributes?.height?.takeIf { it > 0 }
-            ?: lastAppliedFit?.surfaceHeight ?: 1
+        val panelWindow = window.window
+        val currentHeight = ReplyDrawerHeightTransition.fromHeight(panelWindow?.attributes?.height ?: 0,
+            lastAppliedFit?.windowHeight?.takeIf { it > 0 } ?: drawer.body.height)
+        if (panelWindow != null && ReplyDrawerFitPolicy.shouldSetLayout(panelWindow.attributes.width,
+                panelWindow.attributes.height, ViewGroup.LayoutParams.MATCH_PARENT, currentHeight)) {
+            panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, currentHeight)
+        }
         drawer.setWindowHeightLimit(currentHeight)
+        lastAppliedFit = fit?.let { ReplyDrawerHeightTransition.alignedFit(it, currentHeight, currentHeight) }
     }
 
     private fun animateWindowHeight(panelWindow: Window, fromAttributeHeight: Int, fromHeight: Int,
-        target: ReplyDrawerAppliedFit, reason: ReplyDrawerHeightReason) {
+        target: ReplyDrawerAppliedFit, reason: ReplyDrawerHeightReason,
+        durationMillis: Long = ReplyDrawerHeightTransition.DURATION_MS) {
         val from = fromHeight.coerceAtLeast(1)
         val to = target.windowHeight
         if (fromAttributeHeight != from) panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, from)
         drawer.isWindowHeightAnimating = true
         drawer.setWindowHeightLimit(from)
         heightAnimationFit = target
-        lastAppliedFit = target
+        lastAppliedFit = ReplyDrawerHeightTransition.alignedFit(target, from, from)
+        heightAnimationDeadline = SystemClock.uptimeMillis() + durationMillis
         val animator = ValueAnimator.ofInt(from, to).apply {
-            duration = ReplyDrawerHeightTransition.DURATION_MS
+            duration = durationMillis
             interpolator = DecelerateInterpolator()
             addUpdateListener {
                 val frameHeight = it.animatedValue as Int
                 drawer.setWindowHeightLimit(frameHeight)
-                panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, frameHeight)
+                if (panelWindow.attributes.height != frameHeight) {
+                    panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, frameHeight)
+                }
+                lastAppliedFit = ReplyDrawerHeightTransition.alignedFit(heightAnimationFit ?: target, frameHeight, frameHeight)
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
@@ -339,13 +432,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     heightAnimator = null
                     val applied = heightAnimationFit ?: target
                     heightAnimationFit = null
+                    heightAnimationDeadline = 0L
                     drawer.isWindowHeightAnimating = false
                     drawer.setWindowHeightLimit(applied.surfaceHeight)
                     lastAppliedFit = applied
                     drawer.body.requestLayout()
-                    val pending = pendingHeightFit
-                    pendingHeightFit = null
-                    if (window.isShowing && pending != null) fitWindow(pending.insets, reason = pending.reason)
+                    if (fitRequests.pending != null) requestWindowFit()
                 }
             })
         }
@@ -357,9 +449,11 @@ internal class ReplyDrawerController(private val activity: Activity, private val
 
     private fun fitWindow(insets: WindowInsetsCompat? = ViewCompat.getRootWindowInsets(drawer.body),
         homeTransitionPages: Pair<ReplyHomePage, ReplyHomePage>? = null,
-        reason: ReplyDrawerHeightReason = if (window.isShowing) ReplyDrawerHeightReason.OTHER else ReplyDrawerHeightReason.OPEN): WindowFitResult? {
+        reason: ReplyDrawerHeightReason = if (window.isShowing) ReplyDrawerHeightReason.OTHER else ReplyDrawerHeightReason.OPEN,
+        allowAnimation: Boolean = true, homeTransitionSettling: Boolean = false): WindowFitResult? {
         if (preparingPageFit) return null
         if (drawer.homePager.isTransitionActive && homeTransitionPages == null) {
+            requestWindowFit(insets, reason, allowAnimation)
             return null
         }
         val panelWindow = window.window ?: return null
@@ -369,9 +463,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val hostInsets = metrics?.let { WindowInsetsCompat.toWindowInsetsCompat(it.windowInsets) } ?: hostRootInsets
         val resolvedInsets = insets ?: hostInsets
         val page = drawer.pageHost.navigation.current
-        val transitionIncludesMain = homeTransitionPages?.let { it.first == ReplyHomePage.MAIN || it.second == ReplyHomePage.MAIN }
-        val mode = ReplyDrawerSizing.fitMode(
-            isMainHomePage = transitionIncludesMain ?: (drawer.homePager.navigation.current == ReplyHomePage.MAIN),
+        val targetHomePage = homeTransitionPages?.second ?: drawer.homePager.navigation.current
+        val mode = if (homeTransitionPages != null && page == ReplyPage.HOME) {
+            ReplyDrawerSizing.homeTransitionFitMode(homeTransitionPages.second, composition.result != null,
+                composition.result?.topics != null)
+        } else ReplyDrawerSizing.fitMode(
+            isMainHomePage = targetHomePage == ReplyHomePage.MAIN,
             hasResult = composition.result != null,
             hasTopicBatch = composition.result?.topics != null,
             page = page,
@@ -396,7 +493,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             drawerIme = fitInsets(resolvedInsets, WindowInsetsCompat.Type.ime()),
             mandatoryGestures = fitInsets(resolvedInsets, WindowInsetsCompat.Type.mandatorySystemGestures()),
         )
-        val currentAttributes = panelWindow.attributes
+        // Window.setLayout mutates LayoutParams. Keep actual pixels for diagnostics and cancellation.
+        val attributeWidth = panelWindow.attributes.width
+        val attributeHeight = panelWindow.attributes.height
         // Current Activity bounds also cover rotation and split-screen; maximum display metrics do not.
         val bars = hostInsets?.getInsetsIgnoringVisibility(
             barsTypes) ?: Insets.NONE
@@ -419,7 +518,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             hostInsets?.isVisible(imeType) == true
         if (homeTransitionPages == null && reason == ReplyDrawerHeightReason.OTHER && !imeVisible &&
             ReplyDrawerFitPolicy.isNoOp(lastAppliedFit, mode, environment,
-                currentAttributes.width, currentAttributes.height)) {
+                attributeWidth, attributeHeight)) {
             val applied = lastAppliedFit ?: return null
             return WindowFitResult(applied.surfaceHeight, applied.windowHeight)
         }
@@ -437,51 +536,77 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             cancelWindowHeightAnimation()
         }
         drawer.setExpandedResults(expandedResults)
-        if (heightAnimator == null) drawer.setWindowHeightLimit(surfaceHeight)
+        if (heightAnimator == null && homeTransitionPages == null) drawer.setWindowHeightLimit(surfaceHeight)
         val width = host.width.takeIf { it > 0 } ?: metrics?.bounds?.width()?.takeIf { it > 0 }
             ?: activity.resources.displayMetrics.widthPixels
         val windowHeight = when (ReplyDrawerFitPolicy.windowHeightMode(mode)) {
             ReplyDrawerWindowHeightMode.MATCH_PARENT -> ViewGroup.LayoutParams.MATCH_PARENT
             ReplyDrawerWindowHeightMode.FIXED -> if (expandedResults || mode.detail) surfaceHeight
-                else drawer.measureWindowHeight(width, surfaceHeight)
+                else drawer.measureWindowHeight(width, surfaceHeight, targetHomePage)
         }
         val safeInsets = ReplyDrawerFitInsets(safe.left, safe.top, safe.right, safe.bottom)
         val applied = ReplyDrawerAppliedFit(mode, environment, surfaceHeight,
             ViewGroup.LayoutParams.MATCH_PARENT, windowHeight, safeInsets)
         val result = WindowFitResult(surfaceHeight, windowHeight)
-        if (heightAnimator != null) {
-            if (heightAnimationFit?.windowHeight == windowHeight) {
-                heightAnimationFit = applied
-                lastAppliedFit = applied
-                pendingHeightFit = null
-            } else pendingHeightFit = PendingHeightFit(insets, reason)
+        val fromHeight = ReplyDrawerHeightTransition.fromHeight(attributeHeight,
+            lastAppliedFit?.windowHeight?.takeIf { it > 0 } ?: drawer.body.height)
+        if (homeTransitionPages != null) {
+            val plan = ReplyDrawerHomeHeightPlan(fromHeight, windowHeight)
+            // Both pages measure against a single fixed reservation for the entire 240 ms slide.
+            // Only the outline/translation changes per frame. Final window alignment must snap.
+            homeTransitionFit = applied
+            this.homeTransitionSettling = false
+            drawer.reserveHomeViewport(plan.reservedHeight)
+            if (ReplyDrawerFitPolicy.shouldSetLayout(attributeWidth, attributeHeight,
+                    ViewGroup.LayoutParams.MATCH_PARENT, plan.reservedHeight)) {
+                panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, plan.reservedHeight)
+            }
+            lastAppliedFit = ReplyDrawerHeightTransition.alignedFit(applied, plan.reservedHeight, plan.reservedHeight)
+            if (plan.from != plan.reservedHeight) {
+                MoodLog.i("REPLY_DRAWER_HEIGHT from=${plan.from} to=${plan.reservedHeight} animated=false " +
+                    "reason=${reason.diagnostic} fromPager=true phase=reserve target=${plan.target}")
+            }
             return result
         }
-        if (homeTransitionPages == null && ReplyDrawerFitPolicy.isNoOp(lastAppliedFit, mode, environment,
-                currentAttributes.width, currentAttributes.height,
+        var animationDuration = ReplyDrawerHeightTransition.DURATION_MS
+        if (heightAnimator != null) {
+            if (heightAnimationFit?.windowHeight == windowHeight && allowAnimation && !homeTransitionSettling) {
+                heightAnimationFit = applied
+                lastAppliedFit = ReplyDrawerHeightTransition.alignedFit(applied, attributeHeight, fromHeight)
+                return result
+            }
+            // A genuine new content target replaces the old endpoint from the actual frame,
+            // within the original 180 ms deadline; it never queues a second animation at end.
+            animationDuration = (heightAnimationDeadline - SystemClock.uptimeMillis())
+                .coerceIn(1L, ReplyDrawerHeightTransition.DURATION_MS)
+            cancelWindowHeightAnimation()
+        }
+        if (ReplyDrawerFitPolicy.isNoOp(lastAppliedFit, mode, environment,
+                attributeWidth, attributeHeight,
                 ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)) return result
 
-        val fromHeight = ReplyDrawerHeightTransition.fromHeight(currentAttributes.height, drawer.body.height)
-        val animate = homeTransitionPages == null && ValueAnimator.areAnimatorsEnabled() &&
+        val animate = allowAnimation && ValueAnimator.areAnimatorsEnabled() &&
             ReplyDrawerHeightTransition.shouldAnimate(fromHeight, windowHeight, reason, imeVisible, detailFullscreen,
-                openingFitPending = openingFitPending)
+                openingFitPending = openingFitPending, homeTransitionSettling = homeTransitionSettling)
         if (windowHeight != 0 && ReplyDrawerFitPolicy.shouldSetLayout(
-                currentAttributes.width, currentAttributes.height,
+                attributeWidth, attributeHeight,
                 ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)) {
             if (animate) {
-                animateWindowHeight(panelWindow, currentAttributes.height, fromHeight, applied, reason)
+                animateWindowHeight(panelWindow, attributeHeight, fromHeight, applied, reason, animationDuration)
             } else {
                 panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowHeight)
-                val fromLog = ReplyDrawerHeightTransition.diagnosticHeight(currentAttributes.height, fromHeight)
+                drawer.setWindowHeightLimit(surfaceHeight)
+                val fromLog = ReplyDrawerHeightTransition.diagnosticHeight(attributeHeight, fromHeight)
                 val toLog = ReplyDrawerHeightTransition.diagnosticHeight(windowHeight, surfaceHeight)
-                MoodLog.i("REPLY_DRAWER_HEIGHT from=$fromLog to=$toLog animated=false reason=${reason.diagnostic}")
+                MoodLog.i("REPLY_DRAWER_HEIGHT from=$fromLog to=$toLog animated=false reason=${reason.diagnostic}" +
+                    if (homeTransitionSettling) " fromPager=true phase=settle" else "")
             }
         }
-        if (homeTransitionPages == null && windowHeight != 0) lastAppliedFit = applied
+        if (heightAnimator == null && windowHeight != 0) lastAppliedFit = applied
         val resultCount = composition.result?.suggestion?.parts?.size ?: 0
         val homePage = drawer.homePager.navigation.current
         val diagnosticKey = "$mode/$resultCount/$windowHeight/${safe.left},${safe.top},${safe.right},${safe.bottom}"
-        if (homeTransitionPages == null && diagnosticKey != lastFitDiagnostic) {
+        if (diagnosticKey != lastFitDiagnostic) {
             lastFitDiagnostic = diagnosticKey
             MoodLog.d(
                 "REPLY_DRAWER_WINDOW_FIT page=$page home=$homePage resultCount=$resultCount " +
@@ -782,10 +907,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         refreshUsageEstimate()
         body.requestLayout()
         if (window.isShowing) {
-            if (!contentFitPosted) {
-                contentFitPosted = true
-                body.postOnAnimation(fitAfterContentLayout)
-            }
+            val reason = contentFitReason
+            contentFitReason = ReplyDrawerHeightReason.CONTENT
+            openingFit.contentChanged(SystemClock.uptimeMillis())
+            requestWindowFit(reason = reason)
         }
     }
     private fun ReplyDrawerView.revealReply() {
@@ -1662,10 +1787,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 val reason = if (lastImeVisible != null && lastImeVisible != imeVisible) ReplyDrawerHeightReason.IME
                     else if (window.isShowing) ReplyDrawerHeightReason.OTHER else ReplyDrawerHeightReason.OPEN
                 lastImeVisible = imeVisible
-                logOpenFitAfterInsets(fitWindow(insets, reason = reason))
+                if (window.isShowing) requestWindowFit(insets, reason, animate = reason != ReplyDrawerHeightReason.IME)
+                else logOpenFitAfterInsets(fitWindow(insets, reason = reason, allowAnimation = false))
                 WindowInsetsCompat.CONSUMED
             }
             activity.window.decorView.addOnLayoutChangeListener(hostLayoutListener)
+            body.addOnLayoutChangeListener(bodyLayoutListener)
             loadKnowledge()
             body.requestFocus()
             updateNotice()
@@ -1673,12 +1800,16 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             val attrsBeforeOpen = window.window?.attributes?.height ?: 0
             val openFit = fitWindow(reason = ReplyDrawerHeightReason.OPEN)
             if (openFit != null) pendingOpenFitDiagnostic = PendingOpenFitDiagnostic(attrsBeforeOpen, openFit)
-            openingFitPending = true
+            openingFit.begin(SystemClock.uptimeMillis())
             window.show()
-            androidx.core.view.OneShotPreDrawListener.add(drawer.body) { openingFitPending = false }
+            openingPreDraw = androidx.core.view.OneShotPreDrawListener.add(drawer.body) {
+                openingPreDraw = null
+                openingFit.firstLayout()
+                scheduleOpeningFitCheck()
+            }
             ViewCompat.requestApplyInsets(body)
             reports.watch(reportHeading)
-            logOpenFitAfterInsets(fitWindow(reason = ReplyDrawerHeightReason.OTHER))
+            requestWindowFit(reason = ReplyDrawerHeightReason.OPEN, animate = false)
             learning.bind()
         }
         return true
@@ -1827,17 +1958,25 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
     private fun close() = with(drawer) {
         if (tasks.closed) return
-        openingFitPending = false
+        openingFit.end()
+        openingPreDraw?.removeListener()
+        openingPreDraw = null
+        drawer.body.removeCallbacks(finishOpeningFit)
         cancelHomeTransitionPreparation()
         reportFullscreen.close()
         fullscreenWindow?.restore()
         cancelWindowHeightAnimation()
         activity.window.decorView.removeOnLayoutChangeListener(hostLayoutListener)
+        drawer.body.removeOnLayoutChangeListener(bodyLayoutListener)
         drawer.body.removeCallbacks(fitAfterContentLayout)
         drawer.homePager.onTransitionSettled = null
         drawer.homePager.onTransitionPreparing = null
         drawer.homePager.onTransitionPreparationCancelled = null
+        drawer.homePager.onTransitionCancelled = null
+        drawer.onUserInteraction = null
         contentFitPosted = false
+        fitRequests.clear()
+        pendingFitInsets = null
         ViewCompat.setOnApplyWindowInsetsListener(body, null)
         remember()
         tasks.close()

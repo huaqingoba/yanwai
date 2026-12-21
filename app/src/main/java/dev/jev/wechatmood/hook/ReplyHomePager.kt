@@ -25,6 +25,22 @@ internal object ReplyHomePageTransitionFrame {
 
     fun viewportHeight(naturalHeight: Int, heightLimit: Int, expanded: Boolean) =
         if (expanded && heightLimit > 0) heightLimit else naturalHeight
+
+    fun heightAt(start: Int, end: Int, fraction: Float) =
+        if (abs(end - start) < ReplyDrawerHeightTransition.MIN_ANIMATION_DELTA_PX) end else at(start, end, fraction)
+}
+
+internal enum class ReplyHomeMeasureAction { SYNC_CONTENT, START_PAGE_TRANSITION, KEEP_VIEWPORT }
+
+/** A new height spec is never a request to navigate to another page. */
+internal object ReplyHomeMeasurePolicy {
+    fun action(initializing: Boolean, settling: Boolean, preparing: Boolean, touching: Boolean,
+        hasAnimator: Boolean, windowHeightAnimating: Boolean): ReplyHomeMeasureAction = when {
+        initializing || windowHeightAnimating -> ReplyHomeMeasureAction.SYNC_CONTENT
+        touching || preparing || hasAnimator -> ReplyHomeMeasureAction.KEEP_VIEWPORT
+        settling -> ReplyHomeMeasureAction.START_PAGE_TRANSITION
+        else -> ReplyHomeMeasureAction.SYNC_CONTENT
+    }
 }
 
 /** Body geometry for one frame while the pager viewport follows the visible page height. */
@@ -108,9 +124,13 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     var onTransitionPreparing: ((fromPage: ReplyHomePage, toPage: ReplyHomePage, fromHeight: Int,
         reservedHeight: Int, ready: () -> Unit) -> Unit)? = null
     var onTransitionPreparationCancelled: (() -> Unit)? = null
+    var onTransitionCancelled: (() -> Unit)? = null
     var onTransitionDiagnostic: ((phase: String, fromHeight: Int, targetHeight: Int, viewportHeight: Int) -> Unit)? = null
     var onViewportFrame: ((visiblePageHeight: Int, reservedPageHeight: Int) -> Unit)? = null
     var onViewportWillSettle: (() -> Unit)? = null
+    var isWindowHeightAnimating: (() -> Boolean)? = null
+    var measuringWindowHeight = false
+    var windowMeasurementPage: ReplyHomePage? = null
     val isTransitionActive get() = settling || preparingTransition || animator != null || transitionPosted
     private val transition = Runnable {
         transitionPosted = false
@@ -139,7 +159,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
             downX = event.x
             touching = true
             horizontalGesture = false
-            stopTransition()
+            if (isTransitionActive) cancelPageTransition() else stopTransition()
         }
         // Observe the whole gesture, including DOWN/UP delivered to a page's vertical ScrollView.
         // HorizontalScrollView still owns interception and follows the finger normally.
@@ -177,8 +197,9 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     fun showPage(page: ReplyHomePage, smooth: Boolean = true) {
         if (singlePageMode && page != ReplyHomePage.MAIN) return
         val previousPage = navigation.current
-        stopTransition()
-        val shouldSettle = smooth && animationsAvailable()
+        if (isTransitionActive) cancelPageTransition() else stopTransition()
+        val shouldSettle = smooth && animationsAvailable() &&
+            (page != previousPage || scrollX != pageWidth * page.index || settling)
         if (shouldSettle && page != previousPage) {
             settling = true
             cancelTransitionLayerRelease()
@@ -222,29 +243,29 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         requestLayout()
     }
 
-    private fun measuredPageHeight(page: ReplyHomePage): Int {
+    private fun measuredPageHeight(page: ReplyHomePage, heightLimit: Int = pageHeightLimit): Int {
         val naturalHeight = (pages.getOrNull(page.index)?.measuredHeight ?: 0) +
             rail.paddingTop + rail.paddingBottom + paddingTop + paddingBottom
-        return ReplyHomePageTransitionFrame.viewportHeight(naturalHeight, pageHeightLimit,
+        return ReplyHomePageTransitionFrame.viewportHeight(naturalHeight, heightLimit,
             isPageExpanded?.invoke(page) == true)
     }
 
     private var transitionSource = ReplyHomePage.MAIN
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        pageHeightLimit = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) 0
+        val heightLimit = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) 0
             else MeasureSpec.getSize(heightMeasureSpec)
         val nextWidth = (MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
-        if (pageWidth != nextWidth) {
-            stopTransition()
+        if (!measuringWindowHeight && pageWidth != nextWidth) {
+            cancelPageTransition()
             pageWidth = nextWidth
             alignOnLayout = true
         }
-        if (pageWidth > 0) {
-            val railWidth = pageWidth * pages.size + rail.paddingLeft + rail.paddingRight
+        if (nextWidth > 0) {
+            val railWidth = nextWidth * pages.size + rail.paddingLeft + rail.paddingRight
             rail.layoutParams.width = railWidth
             pages.forEach { page ->
-                page.layoutParams.width = pageWidth
+                page.layoutParams.width = nextWidth
             }
         }
 
@@ -252,19 +273,41 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         // rail keeps their natural sizes so incoming rows/scroll regions are not squeezed by the
         // shorter page. Only the pager viewport follows the selected page's animated height.
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (measuringWindowHeight) {
+            // A fit may measure an offscreen destination. Do not change any live animation state,
+            // enqueue callbacks, or borrow the old reserved viewport for this natural measurement.
+            val height = measuredPageHeight(windowMeasurementPage ?: navigation.current, heightLimit)
+            setMeasuredDimension(measuredWidth, resolveSize(height, heightMeasureSpec))
+            return
+        }
+        pageHeightLimit = heightLimit
         contentHeight = measuredPageHeight(navigation.current)
-        if (viewportHeight < 0 || alignOnLayout || !animationsAvailable()) {
-            stopTransition()
-            viewportHeight = contentHeight
-            transitionFrameHeight = contentHeight
-            settling = false
-        } else if (!touching && !preparingTransition && animator == null && (settling || viewportHeight != contentHeight)) {
-            // LinearLayout may measure twice for overflow. Coalesce and read the FINAL dimensions
-            // on the next animation frame, rather than starting an animator inside measurement.
-            if (!transitionPosted) {
-                transitionPosted = true
-                postOnAnimation(transition)
+        when (ReplyHomeMeasurePolicy.action(
+            initializing = viewportHeight < 0 || alignOnLayout || !animationsAvailable(),
+            settling = settling, preparing = preparingTransition, touching = touching,
+            hasAnimator = animator != null, windowHeightAnimating = isWindowHeightAnimating?.invoke() == true,
+        )) {
+            ReplyHomeMeasureAction.SYNC_CONTENT -> {
+                val cancelled = isTransitionActive
+                stopTransition()
+                viewportHeight = contentHeight
+                transitionFrameHeight = contentHeight
+                settling = false
+                if (cancelled) {
+                    val reserved = transitionReservedHeight.coerceAtLeast(contentHeight)
+                    onViewportFrame?.invoke(contentHeight, reserved)
+                    onViewportWillSettle?.invoke()
+                    onTransitionCancelled?.invoke()
+                }
             }
+            ReplyHomeMeasureAction.START_PAGE_TRANSITION -> {
+                // LinearLayout may measure twice. Read only the final dimensions next frame.
+                if (!transitionPosted) {
+                    transitionPosted = true
+                    postOnAnimation(transition)
+                }
+            }
+            ReplyHomeMeasureAction.KEEP_VIEWPORT -> Unit
         }
         setMeasuredDimension(measuredWidth, resolveSize(viewportHeight, heightMeasureSpec))
     }
@@ -286,7 +329,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     private fun animationsAvailable() = isLaidOut && isShown && ValueAnimator.areAnimatorsEnabled()
 
     private fun startTransition() {
-        if (touching || alignOnLayout || animator != null || !animationsAvailable()) return
+        if (!settling || touching || preparingTransition || alignOnLayout || animator != null || !animationsAvailable()) return
         val targetX = pageWidth * navigation.current.index
         val otherHeight = measuredPageHeight(transitionSource)
         val fromHeight = transitionFrameHeight.takeIf { it > 0 } ?: viewportHeight
@@ -319,7 +362,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
             addUpdateListener {
                 val fraction = it.animatedValue as Float
                 val frameX = ReplyHomePageTransitionFrame.at(fromX, endX, fraction)
-                val frameHeight = ReplyHomePageTransitionFrame.at(fromHeight, targetHeight, fraction)
+                val frameHeight = ReplyHomePageTransitionFrame.heightAt(fromHeight, targetHeight, fraction)
                 transitionFrameHeight = frameHeight
                 scrollTo(frameX, 0)
                 onViewportFrame?.invoke(frameHeight, reservedHeight)
@@ -340,6 +383,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     }
 
     private fun finishTransition() {
+        if (!settling) return
         val reservedHeight = transitionReservedHeight.coerceAtLeast(contentHeight)
         val heightChanged = viewportHeight != contentHeight
         transitionFrameHeight = contentHeight
@@ -347,14 +391,11 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         onViewportFrame?.invoke(contentHeight, reservedHeight)
         onTransitionDiagnostic?.invoke("settle", transitionStartHeight, contentHeight, viewportHeight)
         settling = false
-        // Let the owner register its body layout listener before compact content settles so the
-        // translated/clipped viewport clears before the drawer applies its next height fit.
+        // Register cleanup before the owner's coalesced, non-animated final window alignment.
         onViewportWillSettle?.invoke()
         if (heightChanged) requestLayout()
         releaseTransitionLayersAfterFrame()
-        post {
-            onTransitionSettled?.invoke()
-        }
+        onTransitionSettled?.invoke()
     }
 
     private fun stopTransition() {
@@ -372,6 +413,21 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         }
         animator = null
         releaseTransitionLayersAfterFrame()
+    }
+
+    fun cancelPageTransition() {
+        val cancelled = isTransitionActive
+        stopTransition()
+        settling = false
+        viewportHeight = -1
+        alignOnLayout = true
+        if (cancelled) {
+            val reserved = transitionReservedHeight.coerceAtLeast(contentHeight)
+            transitionFrameHeight = contentHeight
+            onViewportFrame?.invoke(contentHeight, reserved)
+            onViewportWillSettle?.invoke()
+            onTransitionCancelled?.invoke()
+        }
     }
 
     /** Cache each static page while the rail moves; do not retain GPU textures after settlement. */
@@ -406,16 +462,9 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     }
 
     private fun resetTransition() {
-        stopTransition()
+        cancelPageTransition()
         clearTransitionLayers()
         touching = false
-        settling = false
-        val reserved = transitionReservedHeight.coerceAtLeast(contentHeight)
-        transitionFrameHeight = contentHeight
-        onViewportFrame?.invoke(contentHeight, reserved)
-        viewportHeight = -1
-        alignOnLayout = true
-        onViewportWillSettle?.invoke()
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {

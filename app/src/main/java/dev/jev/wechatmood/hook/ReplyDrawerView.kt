@@ -71,6 +71,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private var expandedResults = false
     private var measuringWindowHeight = false
     var isWindowHeightAnimating = false
+    private var homeTransitionReservedHeight = 0
+    var onUserInteraction: (() -> Unit)? = null
     private var homeViewportClipHeight: Int? = null
     private var homeViewportCleanupPending = false
     private var homeViewportSettlementPending = false
@@ -88,13 +90,15 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
             val clipHeight = homeViewportClipHeight
             if (clipHeight != null && (event.y < 0f || event.y >= clipHeight)) return false
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) onUserInteraction?.invoke()
             return super.dispatchTouchEvent(event)
         }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED)
                 windowHeightLimit else minOf(windowHeightLimit, View.MeasureSpec.getSize(heightMeasureSpec))
             val mode = if (!measuringWindowHeight &&
-                (pageHost.navigation.current == ReplyPage.DETAIL || expandedResults || isWindowHeightAnimating)) View.MeasureSpec.EXACTLY
+                (pageHost.navigation.current == ReplyPage.DETAIL || expandedResults || isWindowHeightAnimating ||
+                    homeTransitionReservedHeight > 0)) View.MeasureSpec.EXACTLY
                 else View.MeasureSpec.AT_MOST
             // Compact pages shrink naturally; weighted scroll regions absorb only overflow.
             super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, mode))
@@ -130,6 +134,17 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         homeViewportSettlementPending = false
         homeViewportSettlementDiagnostic = null
         updateHomeViewport(visiblePageHeight, reservedPageHeight)
+    }
+
+    fun reserveHomeViewport(height: Int) {
+        homeTransitionReservedHeight = height.coerceAtLeast(1)
+        setWindowHeightLimit(homeTransitionReservedHeight)
+        body.requestLayout()
+    }
+
+    fun releaseHomeViewportReservation() {
+        homeTransitionReservedHeight = 0
+        body.requestLayout()
     }
 
     private fun updateHomeViewport(visiblePageHeight: Int, reservedPageHeight: Int,
@@ -203,17 +218,24 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         windowHeightLimit = height
         body.requestLayout()
     }
-    fun measureWindowHeight(width: Int, limit: Int): Int {
+    fun measureWindowHeight(width: Int, limit: Int, homePage: ReplyHomePage? = null): Int {
         val previousLimit = windowHeightLimit
         measuringWindowHeight = true
+        homePager.measuringWindowHeight = true
+        homePager.windowMeasurementPage = homePage
         windowHeightLimit = limit.coerceAtLeast(1)
         return try {
+            homePager.forceLayout()
+            home.forceLayout()
+            pageHost.forceLayout()
             body.forceLayout()
             body.measure(View.MeasureSpec.makeMeasureSpec(width.coerceAtLeast(1), View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             body.measuredHeight.coerceAtLeast(1)
         } finally {
             measuringWindowHeight = false
+            homePager.measuringWindowHeight = false
+            homePager.windowMeasurementPage = null
             windowHeightLimit = previousLimit
             body.requestLayout()
         }
@@ -860,7 +882,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
     }
     val homePager = ReplyHomePager(activity, ::updateHomePageDots, singlePageMode = momentsOnly).apply {
-        isPageExpanded = { page -> expandedResults && page == ReplyHomePage.MAIN }
+        isPageExpanded = { page -> page == ReplyHomePage.MAIN &&
+            ReplyDrawerSizing.expandsResults(composition.result != null, composition.result?.topics != null) }
+        isWindowHeightAnimating = { this@ReplyDrawerView.isWindowHeightAnimating }
         onViewportFrame = ::updateHomeViewport
         onViewportWillSettle = ::prepareHomeViewportSettlement
         onTransitionDiagnostic = ::logHomeViewportTransition

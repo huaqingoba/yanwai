@@ -44,6 +44,10 @@ internal object ReplyDrawerSizing {
         fullscreen = page == ReplyPage.DETAIL && fullscreen,
     )
 
+    fun homeTransitionFitMode(toPage: ReplyHomePage, hasResult: Boolean,
+        hasTopicBatch: Boolean) = fitMode(ReplyPage.HOME, isMainHomePage = toPage == ReplyHomePage.MAIN,
+        hasResult = hasResult, hasTopicBatch = hasTopicBatch, fullscreen = false)
+
     /** Only the report reader fills the bounds; other pages keep their natural height up to 95%. */
     fun height(page: ReplyPage, available: Int, contentHeight: Int, expandResults: Boolean = false): Int =
         if (page == ReplyPage.DETAIL) available.coerceAtLeast(0)
@@ -115,9 +119,74 @@ internal object ReplyDrawerHeightTransition {
         if (layoutHeight == -2) -2 else if (layoutHeight > 0) layoutHeight else pixelHeight.coerceAtLeast(1)
 
     fun shouldAnimate(from: Int, to: Int, reason: ReplyDrawerHeightReason, imeVisible: Boolean,
-        detailFullscreen: Boolean, openingFitPending: Boolean = false): Boolean = from > 0 && to > 0 && from != to &&
+        detailFullscreen: Boolean, openingFitPending: Boolean = false,
+        homeTransitionSettling: Boolean = false): Boolean = from > 0 && to > 0 && from != to &&
         reason != ReplyDrawerHeightReason.OPEN && reason != ReplyDrawerHeightReason.IME &&
-        kotlin.math.abs(to - from) >= MIN_ANIMATION_DELTA_PX && !imeVisible && !detailFullscreen && !openingFitPending
+        kotlin.math.abs(to - from) >= MIN_ANIMATION_DELTA_PX && !imeVisible && !detailFullscreen &&
+        !openingFitPending && !homeTransitionSettling
+
+    /** A cancelled animation leaves all owners at the last applied frame, never at its old target. */
+    fun alignedFit(fit: ReplyDrawerAppliedFit, layoutHeight: Int, measuredHeight: Int): ReplyDrawerAppliedFit =
+        fit.copy(windowHeight = fromHeight(layoutHeight, measuredHeight))
+}
+
+/** Reserve the larger window once; the pager animates its visible outline inside that reservation. */
+internal data class ReplyDrawerHomeHeightPlan(val from: Int, val target: Int) {
+    val reservedHeight = maxOf(from, target).coerceAtLeast(1)
+    val animateAtSettle = false
+}
+
+/** Both the attach/insets pass and the initial asynchronous history render belong to opening. */
+internal class ReplyDrawerOpeningFit {
+    companion object {
+        const val MIN_OPENING_MS = 300L
+        const val QUIET_FRAME_MS = 32L
+    }
+    var pending = false
+        private set
+    private var shownAt = 0L
+    private var contentChangedAt = 0L
+    private var firstLayoutComplete = false
+
+    fun begin(now: Long) {
+        pending = true
+        shownAt = now
+        contentChangedAt = now
+        firstLayoutComplete = false
+    }
+    fun contentChanged(now: Long) { if (pending) contentChangedAt = now }
+    fun firstLayout() { firstLayoutComplete = true }
+    fun end() { pending = false }
+    fun remainingDelay(now: Long): Long =
+        maxOf(shownAt + MIN_OPENING_MS, contentChangedAt + QUIET_FRAME_MS).minus(now).coerceAtLeast(0L)
+
+    fun finishIfStable(now: Long, initialContentLoading: Boolean, fitQueued: Boolean): Boolean {
+        if (pending && firstLayoutComplete && !initialContentLoading && !fitQueued && remainingDelay(now) == 0L) end()
+        return !pending
+    }
+}
+
+internal data class ReplyDrawerFitRequest(val reason: ReplyDrawerHeightReason, val animate: Boolean)
+
+/** One traversal consumes all layout/insets/content requests, retaining the strongest reason. */
+internal class ReplyDrawerFitQueue {
+    var pending: ReplyDrawerFitRequest? = null
+        private set
+    fun request(reason: ReplyDrawerHeightReason, animate: Boolean = true) {
+        val previous = pending
+        val selected = if (previous != null && priority(previous.reason) > priority(reason)) previous.reason else reason
+        pending = ReplyDrawerFitRequest(selected, animate && previous?.animate != false)
+    }
+    fun take(): ReplyDrawerFitRequest? = pending.also { pending = null }
+    fun clear() { pending = null }
+    private fun priority(reason: ReplyDrawerHeightReason): Int = when (reason) {
+        ReplyDrawerHeightReason.IME -> 5
+        ReplyDrawerHeightReason.OPEN -> 4
+        ReplyDrawerHeightReason.RESULT -> 3
+        ReplyDrawerHeightReason.PAGE -> 2
+        ReplyDrawerHeightReason.CONTENT -> 1
+        ReplyDrawerHeightReason.OTHER -> 0
+    }
 }
 
 internal object ReplyDrawerFitPolicy {
