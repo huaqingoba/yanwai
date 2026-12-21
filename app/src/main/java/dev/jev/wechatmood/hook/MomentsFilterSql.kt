@@ -2,11 +2,26 @@ package dev.jev.wechatmood.hook
 
 internal object MomentsFilterSql {
     private const val MAX_INLINE_IDS = 800
-    private const val EXPANDED_LIMIT = 1_000
+    internal const val EXPANDED_LIMIT = 1_000
+    private const val WXID_LITERAL = "(?:'(wxid_[a-z0-9_-]+)'|\"(wxid_[a-z0-9_-]+)\")"
     private val tablePattern = Regex("\\bSnsInfo\\b", RegexOption.IGNORE_CASE)
+    private val singleUserPattern = Regex(
+        "(?:SnsInfo\\s*\\.\\s*)?userName\\b\\s*(?:=\\s*$WXID_LITERAL|IN\\s*\\(\\s*$WXID_LITERAL\\s*\\))",
+        RegexOption.IGNORE_CASE,
+    )
     private val normalPostGatePattern = Regex(
-        "(?<![\\w.])(?:\\(\\s*(?:SnsInfo\\.)?sourceType\\s*&\\s*2\\s*\\)|(?:SnsInfo\\.)?sourceType\\s*&\\s*2)" +
+        "(?<![\\w.])(?:\\(\\s*(?:SnsInfo\\s*\\.\\s*)?sourceType\\s*&\\s*2\\s*\\)|(?:SnsInfo\\s*\\.\\s*)?sourceType\\s*&\\s*2)" +
             "\\s*(?:<>|!=)\\s*0(?![\\w.])",
+        RegexOption.IGNORE_CASE,
+    )
+    private val cachedVisibilityGatePattern = Regex(
+        "(?<![\\w.])(?:SnsInfo\\s*\\.\\s*)?(?:sourceType|localFlag)\\s+IN\\s*" +
+            "\\(\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*\\)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val limitClausePattern = Regex(
+        "^\\s*(\\?|\\d+)(?:\\s*,\\s*(\\?|\\d+)|\\s+offset\\s+(\\?|\\d+))?" +
+            "(?=\\s*(?:;|--|/\\*|$))",
         RegexOption.IGNORE_CASE,
     )
 
@@ -16,6 +31,7 @@ internal object MomentsFilterSql {
         val matched: Boolean,
         val conditions: List<String>,
         val indexFallback: Boolean,
+        val cachedUserName: String? = null,
     )
 
     fun rewrite(
@@ -26,14 +42,19 @@ internal object MomentsFilterSql {
         contactLabelsReady: Boolean = contactLabels.loaded,
         args: Array<String> = emptyArray(),
         contactWxids: Set<String> = emptySet(),
+        showCached: Boolean = false,
     ): RewriteResult {
         if (!isSnsInfoSelect(sql)) return RewriteResult(sql, args, false, emptyList(), false)
         val filter = criteria.normalized()
-        if (!filter.isActive) return RewriteResult(sql, args, false, emptyList(), false)
-        val baseSql = if (filter.interceptedOnly) removeNormalPostGate(sql) else sql
+        // Inspect the original WHERE, before authors/keyword predicates are appended.
+        val cachedUserName = if (showCached) singleUserName(sql) else null
+        val relaxCached = cachedUserName != null
+        if (!filter.isActive && !relaxCached) return RewriteResult(sql, args, false, emptyList(), false)
+        val baseSql = if (filter.interceptedOnly || relaxCached) removeNormalPostGate(sql, relaxCached) else sql
 
         val predicates = ArrayList<String>()
         val conditionNames = ArrayList<String>()
+        if (relaxCached) conditionNames += "cached"
         var indexFallback = false
         if (filter.authors.isNotEmpty()) {
             predicates += textSetPredicate("SnsInfo.userName", filter.authors)
@@ -103,16 +124,16 @@ internal object MomentsFilterSql {
             }
         }
         if (predicates.isEmpty()) {
-            val expanded = expandLimit(baseSql, args)
+            val expanded = expandLimit(baseSql, args, cap = relaxCached)
             val changed = expanded.first != sql || !expanded.second.contentEquals(args)
-            return RewriteResult(expanded.first, expanded.second, changed, conditionNames, indexFallback)
+            return RewriteResult(expanded.first, expanded.second, changed, conditionNames, indexFallback, cachedUserName)
         }
 
         val filteredSql = appendConditions(baseSql, predicates.joinToString(" AND ")) ?:
             return RewriteResult(sql, args, false, conditionNames, indexFallback)
-        val expanded = expandLimit(filteredSql, args)
+        val expanded = expandLimit(filteredSql, args, cap = relaxCached)
         val changed = expanded.first != sql || !expanded.second.contentEquals(args)
-        return RewriteResult(expanded.first, expanded.second, changed, conditionNames, indexFallback)
+        return RewriteResult(expanded.first, expanded.second, changed, conditionNames, indexFallback, cachedUserName)
     }
 
     private fun appendUnindexedPostPredicates(
@@ -151,45 +172,90 @@ internal object MomentsFilterSql {
     private fun textSetPredicate(column: String, values: Collection<String>): String =
         if (values.isEmpty()) "0" else "$column IN (${quotedValues(values)})"
 
-    private fun removeNormalPostGate(sql: String): String {
+    private fun singleUserName(sql: String): String? {
+        // A constraint in only one arm of a compound SELECT cannot scope the whole query.
+        if (findTopLevelKeyword(sql, "union") >= 0 || findTopLevelKeyword(sql, "intersect") >= 0 ||
+            findTopLevelKeyword(sql, "except") >= 0) return null
+        val where = findTopLevelKeyword(sql, "where")
+        if (where < 0) return null
+        val start = where + "where".length
+        val end = findFirstTopLevelClause(sql, start) ?: sql.length
+        return conjunctiveUserName(sql.substring(start, end).trim().removeSuffix(";").trim())
+    }
+
+    private fun conjunctiveUserName(expression: String, depth: Int = 0): String? {
+        if (depth > 16) return null
+        val body = expression.trim()
+        singleUserPattern.matchEntire(body)?.let { match ->
+            return match.groupValues.drop(1).firstOrNull(String::isNotEmpty)
+        }
+        if (hasOuterParentheses(body)) return conjunctiveUserName(body.substring(1, body.lastIndex), depth + 1)
+        if (findTopLevelKeyword(body, "or") >= 0 || findTopLevelKeyword(body, "select") >= 0) return null
+        var separator = findTopLevelKeyword(body, "and")
+        if (separator < 0) return null
+        var start = 0
+        var userName: String? = null
+        while (true) {
+            val end = if (separator >= 0) separator else body.length
+            val user = conjunctiveUserName(body.substring(start, end), depth + 1)
+            if (user != null) {
+                if (userName != null && userName != user) return null
+                userName = user
+            }
+            if (separator < 0) return userName
+            start = separator + "and".length
+            separator = findTopLevelKeyword(body, "and", start)
+        }
+    }
+
+    private fun hasOuterParentheses(sql: String): Boolean {
+        if (!sql.startsWith('(') || !sql.endsWith(')')) return false
+        var depth = 0
+        var index = 0
+        while (index < sql.length) {
+            val end = nonCodeEnd(sql, index)
+            if (end > index) {
+                index = end
+                continue
+            }
+            when (sql[index]) {
+                '(' -> depth++
+                ')' -> if (--depth == 0) return index == sql.lastIndex
+            }
+            index++
+        }
+        return false
+    }
+
+    private fun removeNormalPostGate(sql: String, removeCachedGates: Boolean = false): String {
         val output = StringBuilder(sql.length)
         var index = 0
         while (index < sql.length) {
-            when {
-                sql.startsWith("--", index) -> {
-                    val end = sql.indexOf('\n', index + 2).let { if (it < 0) sql.length else it + 1 }
-                    output.append(sql, index, end)
-                    index = end
-                }
-                sql.startsWith("/*", index) -> {
-                    val end = sql.indexOf("*/", index + 2).let { if (it < 0) sql.length else it + 2 }
-                    output.append(sql, index, end)
-                    index = end
-                }
-                sql[index] == '\'' || sql[index] == '"' || sql[index] == '`' -> {
-                    val end = quotedEnd(sql, index, sql[index])
-                    output.append(sql, index, end)
-                    index = end
-                }
-                sql[index] == '[' -> {
-                    val closing = sql.indexOf(']', index + 1)
-                    val end = if (closing < 0) sql.length else closing + 1
-                    output.append(sql, index, end)
-                    index = end
-                }
-                else -> {
-                    val match = normalPostGatePattern.matchAt(sql, index)
-                    if (match == null) {
-                        output.append(sql[index])
-                        index++
-                    } else {
-                        output.append("(1=1)")
-                        index = match.range.last + 1
-                    }
-                }
+            val end = nonCodeEnd(sql, index)
+            if (end > index) {
+                output.append(sql, index, end)
+                index = end
+                continue
+            }
+            val match = normalPostGatePattern.matchAt(sql, index)
+                ?: if (removeCachedGates) cachedVisibilityGatePattern.matchAt(sql, index) else null
+            if (match == null) {
+                output.append(sql[index])
+                index++
+            } else {
+                output.append("(1=1)")
+                index = match.range.last + 1
             }
         }
         return output.toString()
+    }
+
+    private fun nonCodeEnd(sql: String, index: Int): Int = when {
+        sql.startsWith("--", index) -> sql.indexOf('\n', index + 2).let { if (it < 0) sql.length else it + 1 }
+        sql.startsWith("/*", index) -> sql.indexOf("*/", index + 2).let { if (it < 0) sql.length else it + 2 }
+        sql[index] == '\'' || sql[index] == '"' || sql[index] == '`' -> quotedEnd(sql, index, sql[index])
+        sql[index] == '[' -> sql.indexOf(']', index + 1).let { if (it < 0) sql.length else it + 1 }
+        else -> index
     }
 
     private fun quotedEnd(sql: String, start: Int, quote: Char): Int {
@@ -302,22 +368,18 @@ internal object MomentsFilterSql {
 
     private fun isIdentifier(char: Char): Boolean = char.isLetterOrDigit() || char == '_'
 
-    private fun expandLimit(sql: String, args: Array<String>): Pair<String, Array<String>> {
+    private fun expandLimit(sql: String, args: Array<String>, cap: Boolean = false): Pair<String, Array<String>> {
         val limitIndex = findTopLevelKeyword(sql, "limit")
         if (limitIndex < 0) return sql to args
         val expressionStart = limitIndex + "limit".length
         val expression = sql.substring(expressionStart)
-        val limitClause = Regex(
-            "^\\s*(\\?|\\d+)(?:\\s*,\\s*(\\?|\\d+)|\\s+offset\\s+(\\?|\\d+))?" +
-                "(?=\\s*(?:;|--|/\\*|$))",
-            RegexOption.IGNORE_CASE,
-        ).find(expression) ?: return sql to args
+        val limitClause = limitClausePattern.find(expression) ?: return sql to args
         val limitGroup = if (limitClause.groups[2] != null) 2 else 1
         val limitToken = limitClause.groups[limitGroup] ?: return sql to args
         val token = limitToken.value
         if (token.all(Char::isDigit)) {
             val oldLimit = token.toLongOrNull() ?: return sql to args
-            if (oldLimit >= EXPANDED_LIMIT) return sql to args
+            if (oldLimit == EXPANDED_LIMIT.toLong() || !cap && oldLimit > EXPANDED_LIMIT) return sql to args
             val start = expressionStart + limitToken.range.first
             val end = expressionStart + limitToken.range.last + 1
             return sql.substring(0, start) + EXPANDED_LIMIT + sql.substring(end) to args
@@ -326,9 +388,11 @@ internal object MomentsFilterSql {
         val questionIndex = expressionStart + limitToken.range.last
         val argIndex = countBindArguments(sql, questionIndex) - 1
         if (argIndex !in args.indices) return sql to args
+        val oldLimit = args[argIndex].toLongOrNull() ?: 0L
+        val newLimit = if (cap) EXPANDED_LIMIT.toLong() else maxOf(oldLimit, EXPANDED_LIMIT.toLong())
+        if (args[argIndex] == newLimit.toString()) return sql to args
         val updatedArgs = args.copyOf()
-        val oldLimit = updatedArgs[argIndex].toLongOrNull() ?: 0L
-        updatedArgs[argIndex] = maxOf(oldLimit, EXPANDED_LIMIT.toLong()).toString()
+        updatedArgs[argIndex] = newLimit.toString()
         return sql to updatedArgs
     }
 

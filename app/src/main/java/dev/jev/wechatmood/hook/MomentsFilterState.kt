@@ -16,6 +16,24 @@ internal object MomentsFilterState {
     internal const val KEY_CONTACT_LABELS = "moments_filter_contact_labels"
     private const val KEY_ARCHIVE_CONTACT_LABELS = "moments_archive_filter_contact_labels"
     internal const val KEY_QUERY = "moments_filter_query"
+    internal const val KEY_SHOW_CACHED = "moments_filter_show_cached"
+
+    fun showCached(context: Context): Boolean = showCached(
+        context.applicationContext.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE),
+    )
+
+    internal fun showCached(preferences: SharedPreferences): Boolean =
+        preferences.getBoolean(KEY_SHOW_CACHED, false)
+
+    fun saveShowCached(context: Context, enabled: Boolean) {
+        saveShowCached(
+            context.applicationContext.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE), enabled,
+        )
+    }
+
+    internal fun saveShowCached(preferences: SharedPreferences, enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_SHOW_CACHED, enabled).apply()
+    }
 
     fun selectedAuthors(context: Context, archive: Boolean = false): Set<String> = context.applicationContext
         .getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)

@@ -307,4 +307,89 @@ class MomentsFilterSqlTest {
 
         assertArrayEquals(arrayOf("wx", "1000", "25"), result.args)
     }
+
+    @Test
+    fun cachedModeRelaxesSingleUserSourceAndLocalVisibilityAndKeepsPostGates() {
+        val sql = "select *,rowid from SnsInfo  WHERE SnsInfo.userName=\"wxid_x3pui67ehhlw22\" " +
+            "AND (sourceType in (8,264,10,266)) AND localFlag in (4098, 5122) " +
+            "AND localFlag NOT IN (999) AND type in ( 1,15,54) " +
+            "order by SnsInfo.createTime desc ,snsId desc limit 10"
+        val result = MomentsFilterSql.rewrite(sql, MomentsFilterCriteria(), showCached = true)
+
+        assertTrue(result.matched)
+        assertTrue(result.conditions.contains("cached"))
+        assertTrue(result.sql.contains("(1=1)"))
+        assertFalse(result.sql.contains("sourceType in (", ignoreCase = true))
+        assertFalse(result.sql.contains("localFlag in (", ignoreCase = true))
+        assertTrue(result.sql.contains("localFlag NOT IN (999)"))
+        assertTrue(result.sql.contains("SnsInfo.userName=\"wxid_x3pui67ehhlw22\""))
+        assertTrue(result.sql.contains("type in ( 1,15,54)"))
+        assertTrue(result.sql.contains("snsId desc", ignoreCase = true))
+        assertTrue(result.sql.contains("limit 1000", ignoreCase = true))
+    }
+
+    @Test
+    fun cachedModeRewritesBitGateAndBoundLimitWithoutTouchingSnsIdIn() {
+        val sql = "SELECT *,rowid FROM SnsInfo WHERE SnsInfo.userName = 'wxid_author' " +
+            "AND (SnsInfo.sourceType & 2 != 0) AND SnsInfo.localFlag IN (2, 1026) " +
+            "AND SnsInfo.localFlag NOT IN (4) AND snsId IN (1, 2) ORDER BY createTime DESC LIMIT ?"
+        val result = MomentsFilterSql.rewrite(
+            sql,
+            MomentsFilterCriteria(),
+            args = arrayOf("10"),
+            showCached = true,
+        )
+
+        assertTrue(result.matched)
+        assertEquals(arrayOf("1000").toList(), result.args.toList())
+        assertEquals(2, Regex("\\(1=1\\)").findAll(result.sql).count())
+        assertTrue(result.sql.contains("localFlag NOT IN (4)"))
+        assertTrue(result.sql.contains("snsId IN (1, 2)"))
+        assertFalse(result.sql.contains("sourceType & 2", ignoreCase = true))
+        assertFalse(result.sql.contains("localFlag IN (2, 1026)", ignoreCase = true))
+    }
+
+    @Test
+    fun cachedModeLeavesAggregateTimelineUnchanged() {
+        val sql = "SELECT *,rowid FROM SnsInfo WHERE (sourceType & 2 != 0) AND " +
+            "localFlag in (2, 1026) ORDER BY createTime DESC LIMIT 10"
+        val result = MomentsFilterSql.rewrite(sql, MomentsFilterCriteria(), showCached = true)
+
+        assertFalse(result.matched)
+        assertEquals(sql, result.sql)
+        assertTrue(result.conditions.isEmpty())
+    }
+
+    @Test
+    fun cachedModeCanCombineWithAuthorCriteriaAndAcceptsQuotedSpacingVariants() {
+        val sql = "SELECT * FROM SnsInfo WHERE SnsInfo . userName IN ( \"wxid_variant\" ) " +
+            "AND ( SOURCEtype IN (8, 264) ) ORDER BY createTime DESC LIMIT 10"
+        val result = MomentsFilterSql.rewrite(
+            sql,
+            MomentsFilterCriteria(authors = setOf("wxid_variant")),
+            showCached = true,
+        )
+
+        assertTrue(result.matched)
+        assertTrue(result.conditions.containsAll(listOf("cached", "authors")))
+        assertTrue(result.sql.contains("SnsInfo . userName IN ( \"wxid_variant\" )"))
+        assertTrue(result.sql.contains("SnsInfo.userName IN ('wxid_variant')"))
+        assertFalse(result.sql.contains("SOURCEtype IN (8, 264)", ignoreCase = true))
+        assertTrue(result.sql.contains("LIMIT 1000", ignoreCase = true))
+    }
+
+    @Test
+    fun cachedModeIsIdempotentAndDisabledModePreservesOriginalSql() {
+        val sql = "SELECT * FROM SnsInfo WHERE SnsInfo.userName='wxid_idempotent' AND " +
+            "sourceType IN (8, 10) ORDER BY createTime DESC LIMIT 10"
+        val first = MomentsFilterSql.rewrite(sql, MomentsFilterCriteria(), showCached = true)
+        val second = MomentsFilterSql.rewrite(first.sql, MomentsFilterCriteria(), showCached = true)
+        val disabled = MomentsFilterSql.rewrite(sql, MomentsFilterCriteria(), showCached = false)
+
+        assertTrue(first.matched)
+        assertFalse(second.matched)
+        assertEquals(first.sql, second.sql)
+        assertFalse(disabled.matched)
+        assertEquals(sql, disabled.sql)
+    }
 }

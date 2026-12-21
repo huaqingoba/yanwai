@@ -6,9 +6,20 @@ import de.robv.android.xposed.XposedBridge
 import dev.jev.wechatmood.core.MoodLog
 
 internal object MomentsFilterSqlHook {
+    private const val MAX_LOG_STATES = 256
+    private val logWhitespacePattern = Regex("[\\r\\n\\t]+")
     private val seenSql = LinkedHashSet<String>()
+    private val rewriteLogStates = LinkedHashMap<String, RewriteLogState>()
+    private var lastCachedState: Boolean? = null
     @Volatile private var applicationContext: Context? = null
     @Volatile private var installed = false
+
+    private data class RewriteLogState(
+        val criteria: MomentsFilterCriteria,
+        val conditions: List<String>,
+        val indexFallback: Boolean,
+        val contactWxids: Int,
+    )
 
     @Synchronized
     fun install(context: Context) {
@@ -55,18 +66,29 @@ internal object MomentsFilterSqlHook {
         val bindIndex = (sqlIndex + 1 until param.args.size).firstOrNull { param.args[it] is Array<*> }
         val originalArgs = (param.args.getOrNull(bindIndex ?: -1) as? Array<*>)
             ?.map { it?.toString().orEmpty() }?.toTypedArray() ?: emptyArray()
-        val logSql = sql.replace(Regex("[\\r\\n\\t]+"), " ").take(500)
         val firstSeen = synchronized(seenSql) {
             if (sql in seenSql) false else {
                 seenSql += sql
+                if (seenSql.size > MAX_LOG_STATES) seenSql.remove(seenSql.first())
                 true
             }
         }
-        if (firstSeen) MoodLog.i("MOMENTS_FILTER_SQL_SEEN sql=$logSql args=${originalArgs.size}")
+        if (firstSeen) {
+            val logSql = sql.replace(logWhitespacePattern, " ").take(500)
+            MoodLog.i("MOMENTS_FILTER_SQL_SEEN sql=$logSql args=${originalArgs.size}")
+        }
         if (!MomentsFilterSql.isSnsInfoSelect(sql)) return
         val context = applicationContext ?: return
-        val criteria = runCatching { MomentsFilterState.criteria(context) }.getOrNull() ?: return
-        if (!criteria.isActive) return
+        val (criteria, showCached) = runCatching {
+            MomentsFilterState.criteria(context) to MomentsFilterState.showCached(context)
+        }.onFailure { MoodLog.e("MOMENTS_FILTER_SQL_STATE_FAILED", it) }.getOrNull() ?: return
+        synchronized(rewriteLogStates) {
+            if (lastCachedState != showCached) {
+                lastCachedState = showCached
+                rewriteLogStates.clear()
+            }
+        }
+        if (!criteria.isActive && !showCached) return
         val index = MomentsDbIndexCache.current().takeIf { MomentsDbIndexCache.isFresh() }
         val hasPostConstraints = criteria.interceptedOnly || criteria.types.isNotEmpty() ||
             criteria.tags.isNotEmpty() || criteria.query.isNotBlank()
@@ -86,13 +108,29 @@ internal object MomentsFilterSqlHook {
             contactLabelsReady = labels.loaded,
             args = originalArgs,
             contactWxids = contactWxids,
+            showCached = showCached,
         )
         if (!result.matched) return
         param.args[sqlIndex] = result.sql
         bindIndex?.let { param.args[it] = result.args }
-        MoodLog.i(
-            "MOMENTS_FILTER_SQL_REWRITE matched=true conditions=${result.conditions.joinToString(",")} " +
-                "indexFallback=${result.indexFallback} contactWxids=${contactWxids.size}",
-        )
+        val shouldLog = result.cachedUserName == null || synchronized(rewriteLogStates) {
+            val key = result.cachedUserName
+            val state = RewriteLogState(criteria, result.conditions, result.indexFallback, contactWxids.size)
+            if (rewriteLogStates[key] == state) false else {
+                rewriteLogStates[key] = state
+                if (rewriteLogStates.size > MAX_LOG_STATES) rewriteLogStates.remove(rewriteLogStates.keys.first())
+                true
+            }
+        }
+        if (shouldLog) {
+            MoodLog.i(
+                "MOMENTS_FILTER_SQL_REWRITE matched=true conditions=${result.conditions.joinToString(",")} " +
+                    "indexFallback=${result.indexFallback} contactWxids=${contactWxids.size}",
+            )
+            result.cachedUserName?.let { userName ->
+                MoodLog.i("MOMENTS_CACHED_SQL_REWRITE user=$userName changed=true " +
+                    "limit=${MomentsFilterSql.EXPANDED_LIMIT} truncation=possible")
+            }
+        }
     }
 }
