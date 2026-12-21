@@ -1,0 +1,245 @@
+package dev.jev.wechatmood.hook
+
+internal object MomentsFilterSql {
+    private const val MAX_INLINE_IDS = 800
+    private const val EXPANDED_LIMIT = 1_000
+    private val tablePattern = Regex("\\bSnsInfo\\b", RegexOption.IGNORE_CASE)
+
+    internal data class RewriteResult(
+        val sql: String,
+        val args: Array<String>,
+        val matched: Boolean,
+        val conditions: List<String>,
+        val indexFallback: Boolean,
+    )
+
+    fun rewrite(
+        sql: String,
+        criteria: MomentsFilterCriteria,
+        contactLabels: MomentsContactLabelSnapshot = MomentsContactLabelSnapshot.EMPTY,
+        index: MomentsDbIndex? = null,
+        contactLabelsReady: Boolean = contactLabels.loaded,
+        args: Array<String> = emptyArray(),
+    ): RewriteResult {
+        if (!isSnsInfoSelect(sql)) return RewriteResult(sql, args, false, emptyList(), false)
+        val filter = criteria.normalized()
+        if (!filter.isActive) return RewriteResult(sql, args, false, emptyList(), false)
+        val baseSql = if (filter.interceptedOnly) removeNormalPostGate(sql) else sql
+
+        val predicates = ArrayList<String>()
+        val conditionNames = ArrayList<String>()
+        var indexFallback = false
+        if (filter.authors.isNotEmpty()) {
+            predicates += textSetPredicate("SnsInfo.userName", filter.authors)
+            conditionNames += "authors"
+        }
+        if (filter.labels.isNotEmpty()) {
+            if (contactLabelsReady) {
+                val wxids = MomentsContactLabelResolver.wxidsForLabels(contactLabels, filter.labels)
+                predicates += textSetPredicate("SnsInfo.userName", wxids)
+                conditionNames += "labels"
+            } else {
+                indexFallback = true
+            }
+        }
+        filter.dateFrom?.let {
+            predicates += "SnsInfo.createTime >= ${it / 1_000L}"
+            conditionNames += "dateFrom"
+        }
+        filter.dateTo?.let {
+            predicates += "SnsInfo.createTime <= ${it / 1_000L}"
+            conditionNames += "dateTo"
+        }
+
+        val needsPostIds = filter.interceptedOnly || filter.types.isNotEmpty() || filter.tags.isNotEmpty() || filter.query.isNotBlank()
+        if (needsPostIds) {
+            if (index == null) {
+                indexFallback = true
+            } else if (index.truncated) {
+                indexFallback = true
+            } else {
+                val allIds = index.posts.asSequence().map(MomentsDbPost::snsId)
+                    .filter(String::isNotBlank).toCollection(LinkedHashSet())
+                val matchingIds = index.matchingSnsIds(filter)
+                val idPredicate = when {
+                    matchingIds.isEmpty() -> "0"
+                    allIds.isEmpty() -> "0"
+                    matchingIds.size == allIds.size -> null
+                    matchingIds.size <= MAX_INLINE_IDS -> textSetPredicate("SnsInfo.snsId", matchingIds)
+                    (allIds - matchingIds).size <= MAX_INLINE_IDS -> {
+                        val excluded = allIds - matchingIds
+                        if (excluded.isEmpty()) null else "SnsInfo.snsId NOT IN (${quotedValues(excluded)})"
+                    }
+                    else -> {
+                        indexFallback = true
+                        null
+                    }
+                }
+                if (idPredicate != null) {
+                    predicates += idPredicate
+                    conditionNames += "postIds"
+                }
+            }
+        }
+        if (predicates.isEmpty()) {
+            val expanded = expandLimit(baseSql, args)
+            val changed = expanded.first != sql || !expanded.second.contentEquals(args)
+            return RewriteResult(expanded.first, expanded.second, changed, conditionNames, indexFallback)
+        }
+
+        val filteredSql = appendConditions(baseSql, predicates.joinToString(" AND ")) ?:
+            return RewriteResult(sql, args, false, conditionNames, indexFallback)
+        val expanded = expandLimit(filteredSql, args)
+        val changed = expanded.first != sql || !expanded.second.contentEquals(args)
+        return RewriteResult(expanded.first, expanded.second, changed, conditionNames, indexFallback)
+    }
+
+    fun isSnsInfoSelect(sql: String): Boolean =
+        sql.trimStart().startsWith("select", ignoreCase = true) && tablePattern.containsMatchIn(sql)
+
+    private fun textSetPredicate(column: String, values: Collection<String>): String =
+        if (values.isEmpty()) "0" else "$column IN (${quotedValues(values)})"
+
+    private fun removeNormalPostGate(sql: String): String = Regex(
+        "\\(?\\s*(?:SnsInfo\\.)?sourceType\\s*&\\s*2\\s*\\)?\\s*(?:<>|!=)\\s*0\\s*\\)?",
+        RegexOption.IGNORE_CASE,
+    ).replace(sql, "(1=1)")
+
+    private fun quotedValues(values: Collection<String>): String = values.distinct()
+        .joinToString(",") { "'${it.replace("'", "''")}'" }
+
+    private fun appendConditions(sql: String, predicate: String): String? {
+        val semicolonIndex = sql.lastIndexOf(';').takeIf { index -> sql.substring(index + 1).isBlank() }
+        val statement = if (semicolonIndex == null) sql else sql.substring(0, semicolonIndex)
+        val semicolon = if (semicolonIndex == null) "" else ";"
+        val whereIndex = findTopLevelKeyword(statement, "where")
+        val suffixIndex = if (whereIndex >= 0) {
+            findFirstTopLevelClause(statement, whereIndex + "where".length)
+        } else {
+            findFirstTopLevelClause(statement, 0)
+        }
+        val splitIndex = suffixIndex ?: statement.length
+        val prefix = statement.substring(0, if (whereIndex >= 0) whereIndex else splitIndex).trimEnd()
+        val suffix = statement.substring(splitIndex).trimStart()
+        val rewritten = if (whereIndex >= 0) {
+            val whereBody = statement.substring(whereIndex + "where".length, splitIndex).trim()
+            if (whereBody.isBlank()) "$prefix WHERE ($predicate)" else "$prefix WHERE ($whereBody) AND ($predicate)"
+        } else {
+            "$prefix WHERE ($predicate)"
+        }
+        return (rewritten + if (suffix.isBlank()) "" else " $suffix") + semicolon
+    }
+
+    private fun findFirstTopLevelClause(sql: String, start: Int): Int? = listOf(
+        "group by", "having", "order by", "limit", "offset", "union", "intersect", "except",
+    ).mapNotNull { keyword -> findTopLevelKeyword(sql, keyword, start).takeIf { it >= 0 } }.minOrNull()
+
+    private fun findTopLevelKeyword(sql: String, keyword: String, start: Int = 0): Int {
+        var depth = 0
+        var quote: Char? = null
+        var index = start.coerceAtLeast(0)
+        while (index < sql.length) {
+            val char = sql[index]
+            if (quote != null) {
+                if (char == quote) {
+                    if (index + 1 < sql.length && sql[index + 1] == quote) index++ else quote = null
+                } else if (char == '\\' && quote == '\'' && index + 1 < sql.length) {
+                    index++
+                }
+                index++
+                continue
+            }
+            if (char == '\'' || char == '"' || char == '`') {
+                quote = char
+                index++
+                continue
+            }
+            if (char == '[') {
+                val closing = sql.indexOf(']', index + 1)
+                index = if (closing >= 0) closing + 1 else sql.length
+                continue
+            }
+            if (char == '-' && index + 1 < sql.length && sql[index + 1] == '-') {
+                val lineEnd = sql.indexOf('\n', index + 2)
+                index = if (lineEnd >= 0) lineEnd + 1 else sql.length
+                continue
+            }
+            if (char == '/' && index + 1 < sql.length && sql[index + 1] == '*') {
+                val commentEnd = sql.indexOf("*/", index + 2)
+                index = if (commentEnd >= 0) commentEnd + 2 else sql.length
+                continue
+            }
+            if (char == '(') depth++
+            if (char == ')') depth = (depth - 1).coerceAtLeast(0)
+            if (depth == 0 && keywordAt(sql, index, keyword)) return index
+            index++
+        }
+        return -1
+    }
+
+    private fun keywordAt(sql: String, start: Int, keyword: String): Boolean {
+        if (start > 0 && isIdentifier(sql[start - 1])) return false
+        var sourceIndex = start
+        var keywordIndex = 0
+        while (keywordIndex < keyword.length) {
+            if (keyword[keywordIndex].isWhitespace()) {
+                if (sourceIndex >= sql.length || !sql[sourceIndex].isWhitespace()) return false
+                while (sourceIndex < sql.length && sql[sourceIndex].isWhitespace()) sourceIndex++
+                while (keywordIndex < keyword.length && keyword[keywordIndex].isWhitespace()) keywordIndex++
+                continue
+            }
+            if (sourceIndex >= sql.length || !sql[sourceIndex].equals(keyword[keywordIndex], ignoreCase = true)) return false
+            sourceIndex++
+            keywordIndex++
+        }
+        return sourceIndex >= sql.length || !isIdentifier(sql[sourceIndex])
+    }
+
+    private fun isIdentifier(char: Char): Boolean = char.isLetterOrDigit() || char == '_'
+
+    private fun expandLimit(sql: String, args: Array<String>): Pair<String, Array<String>> {
+        val limitIndex = findTopLevelKeyword(sql, "limit")
+        if (limitIndex < 0) return sql to args
+        val expressionStart = limitIndex + "limit".length
+        val expression = sql.substring(expressionStart)
+        val numeric = Regex("^(\\s*)(\\d+)(?=(?:\\s+offset\\b|\\s*,|\\s*$))", RegexOption.IGNORE_CASE)
+            .find(expression)
+        if (numeric != null) {
+            val oldLimit = numeric.groupValues[2].toLongOrNull() ?: return sql to args
+            if (oldLimit >= EXPANDED_LIMIT) return sql to args
+            val start = expressionStart + numeric.groups[2]!!.range.first
+            val end = expressionStart + numeric.groups[2]!!.range.last + 1
+            return sql.substring(0, start) + EXPANDED_LIMIT + sql.substring(end) to args
+        }
+        val placeholder = Regex("^\\s*\\?", RegexOption.IGNORE_CASE).find(expression) ?: return sql to args
+        val questionIndex = expressionStart + placeholder.range.last
+        val argIndex = countBindArguments(sql, questionIndex) - 1
+        if (argIndex !in args.indices) return sql to args
+        val updatedArgs = args.copyOf()
+        val oldLimit = updatedArgs[argIndex].toLongOrNull() ?: 0L
+        updatedArgs[argIndex] = maxOf(oldLimit, EXPANDED_LIMIT.toLong()).toString()
+        return sql to updatedArgs
+    }
+
+    private fun countBindArguments(sql: String, through: Int): Int {
+        var count = 0
+        var quote: Char? = null
+        var index = 0
+        while (index <= through && index < sql.length) {
+            val char = sql[index]
+            if (quote != null) {
+                if (char == quote) {
+                    if (index + 1 < sql.length && sql[index + 1] == quote) index++ else quote = null
+                } else if (char == '\\' && quote == '\'' && index + 1 < sql.length) {
+                    index++
+                }
+            } else if (char == '\'' || char == '"' || char == '`') {
+                quote = char
+            } else if (char == '?') {
+                count++
+            }
+            index++
+        }
+        return count
+    }
+}

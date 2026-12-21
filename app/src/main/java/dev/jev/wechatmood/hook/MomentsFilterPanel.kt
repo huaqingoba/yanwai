@@ -34,6 +34,8 @@ internal class MomentsFilterPanel private constructor(
     initialMoments: Collection<SavedMoment>,
     initialContactLabels: MomentsContactLabelSnapshot,
     private val archive: MomentsDatabaseHistory.Page?,
+    initialDbIndex: MomentsDbIndex?,
+    initialIndexLoading: Boolean,
     initialUnresolvedCount: Int,
     private val onApply: (MomentsFilterCriteria) -> Unit,
 ) : Dialog(context) {
@@ -49,6 +51,9 @@ internal class MomentsFilterPanel private constructor(
     private val selectedTags = initialCriteria.tags.toMutableSet()
     private val selectedLabels = initialCriteria.labels.toMutableSet()
     private var contactLabels = initialContactLabels
+    private var databaseIndex = initialDbIndex
+    private var databaseIndexLoading = initialIndexLoading
+    private var databaseIndexFailed = false
     private var query = initialCriteria.query
     private var list: LinearLayout? = null
     private var countLabel: TextView? = null
@@ -90,12 +95,32 @@ internal class MomentsFilterPanel private constructor(
         nextMoments: Collection<SavedMoment>,
         nextContactLabels: MomentsContactLabelSnapshot,
     ) {
-        authors.clear()
-        next.forEach { if (it.id.isNotBlank()) authors[it.id] = it }
-        moments.clear()
-        nextMoments.forEach { moments[momentKey(it)] = it }
-        unresolvedCount = unresolved
+        if (databaseIndex == null) {
+            authors.clear()
+            next.forEach { if (it.id.isNotBlank()) authors[it.id] = it }
+            moments.clear()
+            nextMoments.forEach { moments[momentKey(it)] = it }
+            unresolvedCount = unresolved
+        }
         contactLabels = nextContactLabels
+        if (isShowing) render()
+    }
+
+    fun updateDbIndex(next: MomentsDbIndex) {
+        databaseIndex = next
+        databaseIndexLoading = false
+        databaseIndexFailed = false
+        authors.clear()
+        next.authors.forEach { if (it.id.isNotBlank()) authors[it.id] = it }
+        moments.clear()
+        next.toSavedMoments().forEach { moments[momentKey(it)] = it }
+        unresolvedCount = next.unresolvedCount
+        if (isShowing) render()
+    }
+
+    fun markDbIndexFailed() {
+        databaseIndexLoading = false
+        databaseIndexFailed = true
         if (isShowing) render()
     }
 
@@ -199,10 +224,25 @@ internal class MomentsFilterPanel private constructor(
             render()
         }
         if (archive == null) {
-            val unresolvedHint = if (MomentsFilterLogic.shouldShowUnresolvedAuthorHint(unresolvedCount, selected)) {
-                " · $unresolvedCount 条当前无法识别作者"
-            } else ""
-            infoLabel?.text = "当前列表识别 ${authors.size} 位作者、${moments.size} 条朋友圈$unresolvedHint"
+            infoLabel?.text = when {
+                databaseIndexLoading -> "正在读取朋友圈数据库…"
+                databaseIndex != null -> {
+                    val index = databaseIndex!!
+                    val dateRange = if (index.minCreateTimeSeconds == null || index.maxCreateTimeSeconds == null) {
+                        "日期未知"
+                    } else {
+                        "${formatDate(index.minCreateTimeSeconds * 1_000L)} 至 ${formatDate(index.maxCreateTimeSeconds * 1_000L)}"
+                    }
+                    "全库 ${index.posts.size} 条 · ${authors.size} 位作者 · $dateRange${if (index.truncated) " · 已达索引上限" else ""}"
+                }
+                databaseIndexFailed -> "数据库索引暂不可用，当前先显示已加载朋友圈"
+                else -> {
+                    val unresolvedHint = if (MomentsFilterLogic.shouldShowUnresolvedAuthorHint(unresolvedCount, selected)) {
+                        " · $unresolvedCount 条当前无法识别作者"
+                    } else ""
+                    "当前列表识别 ${authors.size} 位作者、${moments.size} 条朋友圈$unresolvedHint"
+                }
+            }
         } else {
             infoLabel?.text = if (archive.handles == 0) {
                 "尚未观察到微信 SnsMicroMsg.db 句柄；请先进入朋友圈并稍等片刻后重试"
@@ -251,7 +291,7 @@ internal class MomentsFilterPanel private constructor(
         val available = MomentsFilterLogic.filterAuthors(authors.values, "")
         val knownIds = available.mapTo(HashSet(), MomentsAuthor::id)
         val entries = (available + selected.filterNot(knownIds::contains).map { MomentsAuthor(it) }).map { author ->
-            "${author.label} [${counts[author.id] ?: 0}]" to author.id
+            "${author.label} [${author.postCount.takeIf { it > 0 } ?: counts[author.id] ?: 0}]" to author.id
         }
         showSelectionDialog("作者", "选择一个或多个作者；不选表示全部", entries, selected, "全部作者（不筛选）") {
             selected.clear()
@@ -280,7 +320,11 @@ internal class MomentsFilterPanel private constructor(
     }
 
     private fun showTypesDialog() {
-        val entries = MomentsPostType.values().map { it.label to it.name }
+        val available = databaseIndex?.typeCounts?.keys ?: MomentsPostType.values().toSet()
+        val entries = (available + selectedTypes).sortedBy { it.ordinal }.map { type ->
+            val count = databaseIndex?.typeCounts?.get(type)
+            "${type.label}${count?.let { " [$it]" }.orEmpty()}" to type.name
+        }
         showSelectionDialog("朋友圈类型", "可多选；不选表示全部类型", entries,
             selectedTypes.mapTo(LinkedHashSet()) { it.name }, "全部类型（不筛选）") { next ->
             selectedTypes.clear()
@@ -290,7 +334,8 @@ internal class MomentsFilterPanel private constructor(
     }
 
     private fun showTagsDialog() {
-        val counts = moments.values.flatMap { MomentsFilterTags.extract(it.body) }.groupingBy { it }.eachCount()
+        val counts = databaseIndex?.tagCounts
+            ?: moments.values.flatMap { MomentsFilterTags.extract(it.body) }.groupingBy { it }.eachCount()
         val entries = (counts.keys + selectedTags).distinct()
             .sortedBy { it.lowercase(java.util.Locale.ROOT) }
             .map { "#$it [${counts[it] ?: 0}]" to it }
@@ -654,9 +699,11 @@ internal class MomentsFilterPanel private constructor(
             moments: Collection<SavedMoment>,
             criteria: MomentsFilterCriteria,
             contactLabels: MomentsContactLabelSnapshot,
+            databaseIndex: MomentsDbIndex?,
+            indexLoading: Boolean,
             onApply: (MomentsFilterCriteria) -> Unit,
         ): MomentsFilterPanel = MomentsFilterPanel(activity, "朋友圈筛选", "作者、日期、类型、标签和搜索条件同时生效", authors,
-            criteria, moments, contactLabels, null, unresolvedCount, onApply).also { it.show() }
+            criteria, moments, contactLabels, null, databaseIndex, indexLoading, unresolvedCount, onApply).also { it.show() }
 
         fun showArchive(
             activity: android.app.Activity,
@@ -664,7 +711,7 @@ internal class MomentsFilterPanel private constructor(
             criteria: MomentsFilterCriteria,
             onApply: (MomentsFilterCriteria) -> Unit,
         ): MomentsFilterPanel = MomentsFilterPanel(activity, "WeKit 保存的朋友圈", "作者、日期、类型、标签和搜索条件同时生效；点击记录可展开全文", page.records.map { it.author },
-            criteria, page.records, MomentsContactLabelSnapshot.EMPTY, page, 0, onApply).also { it.show() }
+            criteria, page.records, MomentsContactLabelSnapshot.EMPTY, page, null, false, 0, onApply).also { it.show() }
 
         private fun hostDecor(context: Context): View? = when (context) {
             is android.app.Activity -> context.window.decorView

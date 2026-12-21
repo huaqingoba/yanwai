@@ -10,6 +10,7 @@ import java.util.IdentityHashMap
 internal object MomentsMvvmListRefresh {
     private const val MVVM_LIST = "com.tencent.mm.plugin.mvvmlist.MvvmList"
     private const val CONCAT_ADAPTER = "androidx.recyclerview.widget.ConcatAdapter"
+    private val refreshNames = setOf("submitRefreshAll", "refreshAll", "reloadAll", "refresh", "reload")
 
     @Volatile private var refreshMethod: Method? = null
 
@@ -37,18 +38,95 @@ internal object MomentsMvvmListRefresh {
         }
     }
 
-    fun refresh(adapter: Any?): Boolean {
-        val mvvmList = findMvvmList(adapter) ?: return false
-        val method = refreshMethod ?: return false
-        return runCatching {
-            method.isAccessible = true
-            if (method.parameterCount == 4) {
-                method.invoke(null, mvvmList, null, 1, null)
-            } else {
-                method.invoke(mvvmList, null)
+    fun refresh(adapter: Any?, recycler: Any? = null): Boolean {
+        val mvvmList = findMvvmList(adapter)
+        val located = refreshMethod
+        if (mvvmList != null && located != null) {
+            val refreshed = runCatching {
+                located.isAccessible = true
+                if (located.parameterCount == 4) {
+                    located.invoke(null, mvvmList, null, 1, null)
+                } else {
+                    located.invoke(mvvmList, null)
+                }
+                true
+            }.onFailure { MoodLog.e("MOMENTS_FILTER_REFRESH_FAILED", it) }.getOrDefault(false)
+            if (refreshed) {
+                MoodLog.i("MOMENTS_FILTER_REFRESH method=${located.name} ok=true")
+                return true
             }
-            true
-        }.onFailure { MoodLog.e("MOMENTS_LABEL_FILTER_REFRESH_FAILED", it) }.getOrDefault(false)
+        }
+        if (mvvmList != null) {
+            val structured = findStructuredRefresh(mvvmList)
+            if (structured != null && invokeStructuredRefresh(structured, mvvmList)) {
+                MoodLog.i("MOMENTS_FILTER_REFRESH method=${structured.name}/${structured.parameterCount} ok=true")
+                return true
+            }
+        }
+        if (mvvmList != null) {
+            val reflected = findNamedRefresh(mvvmList)
+            if (reflected != null && runCatching { reflected.isAccessible = true; reflected.invoke(mvvmList); true }.getOrDefault(false)) {
+                MoodLog.i("MOMENTS_FILTER_REFRESH method=${reflected.name} ok=true")
+                return true
+            }
+        }
+        val notified = invokeNoArgSuccessfully(adapter, "notifyDataSetChanged")
+        val scrolled = invokeIntSuccessfully(recycler, "scrollToPosition", 0)
+        val ok = notified || scrolled
+        MoodLog.i("MOMENTS_FILTER_REFRESH method=adapter-notify+scroll ok=$ok")
+        return ok
+    }
+
+    private fun findStructuredRefresh(mvvmList: Any): Method? {
+        val type = mvvmList.javaClass
+        return type.declaredMethods.firstOrNull { method ->
+            val parameters = method.parameterTypes
+            Modifier.isStatic(method.modifiers) && parameters.size == 6 &&
+                parameters[0] == type && parameters[1].isEnum && parameters[2].isInstanceOfField(type) &&
+                parameters[3] == Int::class.javaPrimitiveType && parameters[4] == Int::class.javaPrimitiveType &&
+                parameters[5] == Any::class.java && method.returnType != Void.TYPE
+        }
+    }
+
+    private fun Class<*>.isInstanceOfField(owner: Class<*>): Boolean = owner.declaredFields.any { field ->
+        field.type == this && !Modifier.isStatic(field.modifiers)
+    }
+
+    private fun invokeStructuredRefresh(method: Method, mvvmList: Any): Boolean = runCatching {
+        val parameters = method.parameterTypes
+        val refreshMode = parameters[1].getDeclaredField("h").let { field ->
+            field.isAccessible = true
+            field.get(null)
+        }
+        val initConfigField = generateSequence(mvvmList.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredFields.asSequence() }
+            .first { it.type == parameters[2] && !Modifier.isStatic(it.modifiers) }
+        initConfigField.isAccessible = true
+        method.isAccessible = true
+        method.invoke(null, mvvmList, refreshMode, initConfigField.get(mvvmList), 0, 4, null)
+        true
+    }.onFailure { MoodLog.e("MOMENTS_FILTER_REFRESH_REFLECTION_FAILED", it) }.getOrDefault(false)
+
+    private fun findNamedRefresh(mvvmList: Any): Method? = generateSequence(mvvmList.javaClass as Class<*>?) { it.superclass }
+        .flatMap { it.declaredMethods.asSequence() }
+        .firstOrNull { method -> method.name in refreshNames && method.parameterCount == 0 && !Modifier.isStatic(method.modifiers) }
+
+    private fun invokeNoArgSuccessfully(receiver: Any?, name: String): Boolean {
+        receiver ?: return false
+        val method = generateSequence(receiver.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull { it.name == name && it.parameterCount == 0 } ?: return false
+        return runCatching { method.isAccessible = true; method.invoke(receiver); true }.getOrDefault(false)
+    }
+
+    private fun invokeIntSuccessfully(receiver: Any?, name: String, value: Int): Boolean {
+        receiver ?: return false
+        val method = generateSequence(receiver.javaClass as Class<*>?) { it.superclass }
+            .flatMap { it.declaredMethods.asSequence() }
+            .firstOrNull {
+                it.name == name && it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType
+            } ?: return false
+        return runCatching { method.isAccessible = true; method.invoke(receiver, value); true }.getOrDefault(false)
     }
 
     private fun findMvvmList(adapter: Any?): Any? {

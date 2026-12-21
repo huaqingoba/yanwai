@@ -13,6 +13,9 @@ object MomentsDatabaseHistory {
     private const val DATABASE_SUFFIX = "SnsMicroMsg.db"
     private const val TABLE = "SnsInfo"
     private const val MAX_ROWS = 500
+    private const val MAX_INDEX_ROWS = 5_000
+    private const val INDEX_PAGE_SIZE = 200
+    private const val INDEX_TIMEOUT_MS = 15_000L
     private const val CACHE_TTL_MS = 60_000L
     private val known = WeakHashMap<Any, Boolean>()
     private val handles = ArrayList<WeakReference<Any>>()
@@ -69,6 +72,7 @@ object MomentsDatabaseHistory {
                 while (handles.size > 4) handles.removeAt(handles.lastIndex)
                 if (firstObservation) {
                     invalidateLocked()
+                    MomentsDbIndexCache.invalidate()
                     MoodLog.i("WEKIT_MOMENTS_HANDLE_OBSERVED count=${handles.size}")
                 }
             }
@@ -79,6 +83,93 @@ object MomentsDatabaseHistory {
 
     fun invalidate() {
         synchronized(this) { invalidateLocked() }
+        MomentsDbIndexCache.invalidate()
+    }
+
+    internal fun isModuleQuery(): Boolean = moduleQuery.get() == true
+
+    internal fun loadFilterIndex(): MomentsDbIndex {
+        val databases = synchronized(this) {
+            val candidates = handles.mapNotNull { it.get() }.distinct()
+            val open = candidates.filter { database -> runCatching {
+                database.javaClass.getMethod("isOpen").invoke(database) == true
+            }.getOrDefault(false) }
+            if (open.size != candidates.size) {
+                handles.removeAll { reference -> reference.get() == null || reference.get() !in open }
+                invalidateLocked()
+            }
+            open
+        }
+        if (databases.isEmpty()) {
+            MoodLog.w("MOMENTS_FILTER_DB_INDEX noOpenHandles=true")
+            error("No open SnsMicroMsg database handle")
+        }
+        val builder = MomentsDbIndex.Builder()
+        val seenSnsIds = HashSet<String>()
+        val deadline = SystemClock.elapsedRealtime() + INDEX_TIMEOUT_MS
+        var scanned = 0
+        var truncated = false
+        var readableHandles = 0
+        for (database in databases) {
+            if (scanned >= MAX_INDEX_ROWS || SystemClock.elapsedRealtime() >= deadline) {
+                truncated = true
+                break
+            }
+            var offset = 0
+            var databaseReadable = false
+            while (scanned < MAX_INDEX_ROWS && SystemClock.elapsedRealtime() < deadline) {
+                val limit = minOf(INDEX_PAGE_SIZE, MAX_INDEX_ROWS - scanned)
+                val sql = "SELECT snsId, userName, createTime, type, sourceType, content FROM $TABLE " +
+                    "ORDER BY createTime DESC LIMIT $limit OFFSET $offset"
+                var pageRows = 0
+                try {
+                    query(database, sql, emptyArray()).use { cursor ->
+                        val snsIdColumn = cursor.getColumnIndex("snsId")
+                        val userNameColumn = cursor.getColumnIndex("userName")
+                        val createTimeColumn = cursor.getColumnIndex("createTime")
+                        val typeColumn = cursor.getColumnIndex("type")
+                        val sourceTypeColumn = cursor.getColumnIndex("sourceType")
+                        val contentColumn = cursor.getColumnIndex("content")
+                        while (cursor.moveToNext()) {
+                            pageRows++
+                            scanned++
+                            val snsId = cursor.stringOrNull(snsIdColumn).orEmpty()
+                            if (snsId.isNotBlank() && !seenSnsIds.add(snsId)) continue
+                            builder.add(
+                                snsId = snsId,
+                                userName = cursor.stringOrNull(userNameColumn),
+                                createTimeSeconds = cursor.longOrNull(createTimeColumn),
+                                type = cursor.intOrNull(typeColumn),
+                                sourceType = cursor.intOrNull(sourceTypeColumn),
+                                content = cursor.valueOrNull(contentColumn),
+                            )
+                        }
+                    }
+                    databaseReadable = true
+                    if (pageRows < limit) break
+                    offset += pageRows
+                } catch (error: Exception) {
+                    MoodLog.e("MOMENTS_FILTER_DB_INDEX_PAGE_FAILED offset=$offset", error)
+                    break
+                }
+            }
+            if (SystemClock.elapsedRealtime() >= deadline) truncated = true
+            if (databaseReadable) readableHandles++
+            if (SystemClock.elapsedRealtime() >= deadline || scanned >= MAX_INDEX_ROWS) {
+                truncated = true
+                break
+            }
+        }
+        if (readableHandles == 0) error("No readable SnsInfo database handle")
+        val contactNames = ReplyDatabaseHistory.contactNames(builder.authorIds())
+        val index = builder.build(contactNames, readableHandles, truncated)
+        MoodLog.i(
+            "MOMENTS_FILTER_DB_INDEX total=${index.posts.size} authors=${index.authors.size} " +
+                "minDate=${index.minCreateTimeSeconds ?: 0} maxDate=${index.maxCreateTimeSeconds ?: 0} " +
+                "types=${index.typeCounts.entries.joinToString(",") { "${it.key.name}:${it.value}" }} " +
+                "tags=${index.tagCounts.entries.joinToString(",") { "${it.key}:${it.value}" }} truncated=${index.truncated}",
+        )
+        return index
     }
 
     internal fun load(limit: Int = MAX_ROWS, force: Boolean = false): Page {
@@ -266,6 +357,28 @@ object MomentsDatabaseHistory {
                 Cursor.FIELD_TYPE_BLOB -> cursor.getBlob(index)
                 Cursor.FIELD_TYPE_NULL -> null
                 else -> cursor.getString(index)
+            }
+        }.getOrNull()
+    }
+
+    private fun Cursor.stringOrNull(index: Int): String? = index.takeIf { it >= 0 }?.let {
+        runCatching { getString(it) }.getOrNull()
+    }
+
+    private fun Cursor.longOrNull(index: Int): Long? = index.takeIf { it >= 0 }?.let {
+        runCatching { getLong(it) }.getOrNull()
+    }
+
+    private fun Cursor.intOrNull(index: Int): Int? = longOrNull(index)?.coerceIn(
+        Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong(),
+    )?.toInt()
+
+    private fun Cursor.valueOrNull(index: Int): Any? = index.takeIf { it >= 0 }?.let {
+        runCatching {
+            when (getType(it)) {
+                Cursor.FIELD_TYPE_BLOB -> getBlob(it)
+                Cursor.FIELD_TYPE_NULL -> null
+                else -> getString(it)
             }
         }.getOrNull()
     }

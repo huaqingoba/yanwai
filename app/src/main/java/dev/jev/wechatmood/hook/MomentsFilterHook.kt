@@ -53,7 +53,6 @@ internal object MomentsFilterHook {
     private val hookedMethods = Collections.synchronizedSet(mutableSetOf<Method>())
     private val twoArgumentBindContexts = ThreadLocal<IdentityHashMap<Any, MutableSet<Any>>>()
     @Volatile private var applicationContext: Context? = null
-    @Volatile private var contactLabelSqlHookInstalled = false
     @Volatile private var appAdapterClass: Class<*>? = null
     @Volatile private var appViewHolderClass: Class<*>? = null
     private var installed = false
@@ -145,36 +144,7 @@ internal object MomentsFilterHook {
     }
 
     private fun installContactLabelQueryHooks(context: Context) {
-        if (contactLabelSqlHookInstalled) return
-        runCatching {
-            val databaseClass = Class.forName("android.database.sqlite.SQLiteDatabase", false, context.classLoader)
-            val rawQueryCount = XposedBridge.hookAllMethods(databaseClass, "rawQuery", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    rewriteContactLabelQuery(param, 0)
-                }
-            }).size
-            val factoryQueryCount = XposedBridge.hookAllMethods(databaseClass, "rawQueryWithFactory", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    rewriteContactLabelQuery(param, 1)
-                }
-            }).size
-            contactLabelSqlHookInstalled = rawQueryCount + factoryQueryCount > 0
-            MoodLog.i("MOMENTS_LABEL_FILTER_SQL_HOOK rawQuery=$rawQueryCount rawQueryWithFactory=$factoryQueryCount")
-        }.onFailure { MoodLog.e("MOMENTS_LABEL_FILTER_SQL_HOOK_FAILED", it) }
-    }
-
-    private fun rewriteContactLabelQuery(param: XC_MethodHook.MethodHookParam, sqlIndex: Int) {
-        val context = applicationContext ?: return
-        val sql = param.args.getOrNull(sqlIndex) as? String ?: return
-        val selectedLabels = runCatching { MomentsFilterState.criteria(context).labels }.getOrNull().orEmpty()
-        if (selectedLabels.isEmpty()) return
-        val contactLabels = MomentsContactLabelCache.snapshot()
-        if (!contactLabels.loaded) return
-        val wxids = MomentsContactLabelResolver.wxidsForLabels(contactLabels, selectedLabels)
-        val rewritten = MomentsContactLabelSql.rewrite(sql, selectedLabels, wxids)
-        if (rewritten == sql) return
-        param.args[sqlIndex] = rewritten
-        MoodLog.i("MOMENTS_LABEL_FILTER_SQL matched=true selected=${selectedLabels.size} wxids=${wxids.size}")
+        MomentsFilterSqlHook.install(context)
     }
 
     fun attach(activity: Activity) {
@@ -199,6 +169,18 @@ internal object MomentsFilterHook {
                 val refreshed = refreshTimelineQuery(activity)
                 MoodLog.i("MOMENTS_LABEL_FILTER_WARM selected=${selectedLabels.size} " +
                     "wxids=${MomentsContactLabelResolver.wxidsForLabels(snapshot, selectedLabels).size} refresh=$refreshed")
+            }
+        }
+    }
+
+    fun refreshActiveCriteriaQueries() {
+        main.post {
+            val context = applicationContext ?: return@post
+            if (!MomentsFilterState.criteria(context).isActive) return@post
+            val activities = synchronized(buttons) { buttons.keys.toList() }
+            activities.filterNot { it.isFinishing || it.isDestroyed }.forEach { activity ->
+                val refreshed = refreshTimelineQuery(activity)
+                MoodLog.i("MOMENTS_FILTER_REFRESH method=activeCriteria ok=$refreshed")
             }
         }
     }
@@ -765,18 +747,25 @@ internal object MomentsFilterHook {
         if (list != null && isRecyclerLike(list)) installRecyclerAdapter(activity, list)
         val recyclerBinding = list?.takeIf(::isRecyclerLike)?.let(::bindingForRecycler)
         val recyclerSnapshot = recyclerBinding?.snapshot()
-        val authors = filterAuthors(list)
-        val unresolved = if (list is ListView) adapters[list]?.unresolvedCount ?: 0
+        val loadedAuthors = filterAuthors(list)
+        val loadedUnresolved = if (list is ListView) adapters[list]?.unresolvedCount ?: 0
             else recyclerSnapshot?.unresolvedCount ?: 0
         val criteria = MomentsFilterState.criteria(activity)
         val loadedPosts = (if (list is ListView) adapters[list]?.loadedPosts.orEmpty()
             else recyclerSnapshot?.loadedPosts.orEmpty()).map(MomentsFeedItem::toSavedMoment)
-        val panel = MomentsFilterPanel.showAuthorFilter(activity, authors, unresolved, loadedPosts, criteria, contactLabels) { next ->
+        val indexFresh = MomentsDbIndexCache.isFresh()
+        val databaseIndex = MomentsDbIndexCache.current().takeIf { indexFresh }
+        val authors = databaseIndex?.authors ?: loadedAuthors
+        val unresolved = databaseIndex?.unresolvedCount ?: loadedUnresolved
+        val panelPosts = databaseIndex?.toSavedMoments() ?: loadedPosts
+        val panel = MomentsFilterPanel.showAuthorFilter(
+            activity, authors, unresolved, panelPosts, criteria, contactLabels, databaseIndex, !indexFresh,
+        ) { next ->
             val labelsChanged = criteria.labels != next.labels
             MomentsFilterState.saveCriteria(activity, next)
+            val queryRefreshRequested = refreshTimelineQuery(activity)
             adapters.values.toList().forEach(MomentsFilterAdapter::refresh)
             refreshRecyclerBindings()
-            val queryRefreshRequested = labelsChanged && refreshTimelineQuery(activity)
             updateButtonState(activity, buttons[activity])
             MoodLog.i("MOMENTS_FILTER_APPLY selected=${next.authors.size} interceptedOnly=${next.interceptedOnly} dateFrom=${next.dateFrom} dateTo=${next.dateTo} types=${next.types.map { it.name }.sorted()} tags=${next.tags.sorted()} labels=${next.labels.sorted()} search=${next.query.isNotBlank()}")
             if (labelsChanged) {
@@ -786,12 +775,28 @@ internal object MomentsFilterHook {
         }
         panels[activity] = WeakReference(panel)
         MoodLog.i("MOMENTS_FILTER_OPEN authors=${authors.size} unresolved=$unresolved selected=${criteria.authors.size} interceptedOnly=${criteria.interceptedOnly} dateFrom=${criteria.dateFrom} dateTo=${criteria.dateTo} types=${criteria.types.map { it.name }.sorted()} tags=${criteria.tags.sorted()} labels=${criteria.labels.sorted()}")
+        if (!indexFresh) {
+            MomentsDbIndexCache.loadAsync { loadedIndex ->
+                main.post {
+                    if (activity.isFinishing || activity.isDestroyed) return@post
+                    if (loadedIndex == null) {
+                        panel.markDbIndexFailed()
+                    } else {
+                        panel.updateDbIndex(loadedIndex)
+                        if (MomentsFilterState.criteria(activity).isActive) {
+                            val refreshed = refreshTimelineQuery(activity)
+                            MoodLog.i("MOMENTS_FILTER_REFRESH method=dbIndexLoaded ok=$refreshed")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun refreshTimelineQuery(activity: Activity): Boolean {
         val timeline = findTimelineList(activity.window?.decorView) ?: return false
         val adapter = timeline.takeIf(::isRecyclerLike)?.let(::recyclerAdapter) ?: return false
-        return MomentsMvvmListRefresh.refresh(adapter)
+        return MomentsMvvmListRefresh.refresh(adapter, timeline)
     }
 
     private fun openArchive(activity: Activity) {
@@ -853,9 +858,11 @@ internal object MomentsFilterHook {
 
     private fun clearFilter(activity: Activity): Boolean {
         MomentsFilterState.saveCriteria(activity, MomentsFilterCriteria())
+        val queryRefreshRequested = refreshTimelineQuery(activity)
         adapters.values.toList().forEach(MomentsFilterAdapter::refresh)
         refreshRecyclerBindings()
         updateButtonState(activity, buttons[activity])
+        MoodLog.i("MOMENTS_FILTER_APPLY cleared=true refresh=$queryRefreshRequested")
         Toast.makeText(activity, "已清空筛选", Toast.LENGTH_SHORT).show()
         return true
     }

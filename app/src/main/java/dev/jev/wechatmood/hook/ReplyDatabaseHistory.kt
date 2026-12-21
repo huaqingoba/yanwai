@@ -134,6 +134,31 @@ object ReplyDatabaseHistory {
         return null
     }
 
+    internal fun contactNames(usernames: Set<String>): Map<String, String> {
+        val requested = usernames.map(String::trim).filter(String::isNotBlank).toSet()
+        if (requested.isEmpty()) return emptyMap()
+        val databases = synchronized(this) { handles.mapNotNull { it.get() }.distinct() }
+        val names = LinkedHashMap<String, String>()
+        for (database in databases) {
+            for (chunk in requested.chunked(400)) {
+                val placeholders = chunk.joinToString(",") { "?" }
+                runCatching {
+                    query(database,
+                        "SELECT username, COALESCE(NULLIF(conRemark, ''), NULLIF(nickname, ''), username) " +
+                            "FROM rcontact WHERE username IN ($placeholders)", chunk.toTypedArray()).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val username = cursor.getString(0)?.trim().orEmpty()
+                            val name = cursor.getString(1)?.trim().orEmpty()
+                            if (username.isNotBlank() && name.isNotBlank()) names[username] = name
+                        }
+                    }
+                }.onFailure { MoodLog.w("REPLY_CONTACT_NAMES_FAILED ${it.javaClass.simpleName}") }
+            }
+            if (names.keys.containsAll(requested)) break
+        }
+        return names
+    }
+
     /** Keep the verified account handle and ID upper bound together for one in-chat search session. */
     internal fun conversationSearchReader(page: ReplyContext): ConversationSearchReader? {
         val anchor = page.historyAnchor?.takeIf { it.id > 0 && it.time > 0 } ?: return null

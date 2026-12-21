@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets
 internal data class MomentsAuthor(
     val id: String,
     val name: String = id,
+    val postCount: Int = 0,
 ) {
     val label: String
         get() = name.takeIf(String::isNotBlank)?.let { value ->
