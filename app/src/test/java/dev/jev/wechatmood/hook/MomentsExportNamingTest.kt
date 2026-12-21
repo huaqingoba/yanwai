@@ -77,6 +77,6 @@ class MomentsExportNamingTest {
         assertFalse(MomentsTimelineSelection.adapterChanged(original, original))
         assertTrue(MomentsTimelineSelection.adapterChanged(original, Any()))
         assertFalse(MomentsTimelineSelection.adapterChanged(original, null))
-        assertTrue(MomentsTimelineSelection.attachmentLog("Adapter", 3, false).contains("observer=0"))
+        assertTrue(MomentsTimelineSelection.attachmentLog("Adapter", 3).contains("mode=hooked"))
     }
 }

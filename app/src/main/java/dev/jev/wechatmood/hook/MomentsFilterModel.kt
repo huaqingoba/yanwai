@@ -27,8 +27,8 @@ internal object MomentsTimelineSelection {
     fun adapterChanged(wrappedSource: Any?, currentAdapter: Any?): Boolean =
         currentAdapter != null && wrappedSource !== currentAdapter
 
-    fun attachmentLog(adapterName: String, count: Int, observerRegistered: Boolean): String =
-        "MOMENTS_FILTER_RECYCLER_ATTACHED adapter=$adapterName count=$count observer=${if (observerRegistered) 1 else 0}"
+    fun attachmentLog(adapterName: String, count: Int): String =
+        "MOMENTS_FILTER_RECYCLER_ATTACHED adapter=$adapterName count=$count mode=hooked"
 }
 
 internal data class SavedMoment(

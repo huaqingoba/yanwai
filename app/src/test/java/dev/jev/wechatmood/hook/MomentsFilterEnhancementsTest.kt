@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.hook
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -113,5 +114,29 @@ class MomentsFilterEnhancementsTest {
         assertFalse(MomentsFilterLogic.matches(post.copy(author = bob), criteria))
         assertFalse(MomentsFilterLogic.matches(post.copy(createdAt = 201L), criteria))
         assertFalse(MomentsFilterLogic.matches(post.copy(body = "午餐 #电影#"), criteria))
+    }
+
+    @Test fun recyclerPositionMapAppliesCriteriaAndKeepsNonPostRows() {
+        val rows = listOf(
+            null,
+            MomentsFeedItem("bob", bob, "Dinner #travel#", 150L, type = 3, intercepted = true),
+            MomentsFeedItem("alice", alice, "Dinner #travel#", 150L, type = 3, intercepted = true),
+            null,
+        )
+        val all = MomentsFilterPositionMap.create(rows, MomentsFilterCriteria())
+        assertArrayEquals(intArrayOf(0, 1, 2, 3), all)
+
+        val criteria = MomentsFilterCriteria(
+            authors = setOf(alice.id),
+            interceptedOnly = true,
+            dateFrom = 100L,
+            dateTo = 200L,
+            types = setOf(MomentsPostType.VIDEO),
+            tags = setOf("travel"),
+            query = "dinner",
+        )
+        val mapped = MomentsFilterPositionMap.create(rows, criteria)
+        assertArrayEquals(intArrayOf(0, 2, 3), mapped)
+        assertEquals(2, MomentsFilterPositionMap.sourcePosition(mapped, 1))
     }
 }
