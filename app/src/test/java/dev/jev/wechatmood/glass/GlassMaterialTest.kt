@@ -21,6 +21,35 @@ class GlassMaterialTest {
         assertTrue(GlassMaterial.supportsRefraction(33))
     }
 
+    @Test fun captureResolutionAndBlurRadiusStayBoundedAndScaleWithTheSurface() {
+        assertEquals(384, GlassMaterial.SCENE_EDGE)
+        assertEquals(480, GlassMaterial.CAPTURE_EDGE)
+        assertEquals(480 to 240, GlassMaterial.captureSize(960f, 480f)?.let { it.width to it.height })
+        assertEquals(320 to 180, GlassMaterial.captureSize(320f, 180f)?.let { it.width to it.height })
+        assertEquals(2 to 1, GlassMaterial.captureSize(2f, 1f)?.let { it.width to it.height })
+        assertEquals(null, GlassMaterial.captureSize(0f, 200f))
+        assertEquals(22, GlassBlur.radius(320, 320))
+        assertTrue(GlassBlur.radius(480, 480) <= 32)
+        assertEquals(2, GlassBlur.radius(5, 5))
+    }
+
+    @Test fun threeRunningSumBoxRoundsRemoveTextureScaleGrainWhileKeepingWideColorFields() {
+        val width = 96; val height = 72
+        val checker = IntArray(width * height) { index ->
+            val x = index % width; val y = index / width
+            if ((x + y) % 2 == 0) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+        }
+        val blurred = GlassBlur.pyramid(checker, width, height).first().pixels
+        val center = blurred[36 * width + 48]
+        assertTrue("checkerboard noise becomes a smooth neutral field", center in 0xFF7C7C7C.toInt()..0xFF838383.toInt())
+        assertTrue(blurred.all { it ushr 24 == 255 })
+        val split = IntArray(width * height) { if (it % width < width / 2) 0xFFC06040.toInt() else 0xFF4060C0.toInt() }
+        val fields = GlassBlur.pyramid(split, width, height).first().pixels
+        assertEquals(0xFFC06040.toInt(), fields[36 * width + 10])
+        assertEquals(0xFF4060C0.toInt(), fields[36 * width + 85])
+        assertTrue((fields[36 * width + 47] and 255) in 65..191)
+    }
+
     @Test fun cornerRadiusIsClampedToTheMeasuredShapeAndColorMixKeepsAlpha() {
         assertEquals(12f, GlassMaterial.radius(80f, 24f, 18f))
         assertEquals(0f, GlassMaterial.radius(0f, 24f, 18f))
@@ -77,6 +106,35 @@ class GlassMaterialTest {
         val edges = File("src/main/java/dev/jev/wechatmood/glass/GlassShape.kt").readText()
             .substringAfter("class GlassEdges")
         assertTrue(edges.contains("if (width != lastWidth || height != lastHeight || radius != lastRadius"))
+        assertTrue(draw.contains("edgeAlpha * opacity / 255f"))
+        assertTrue(draw.contains("if (!decorationOnly && tintAlpha == 0f) return"))
+        assertTrue(draw.contains("if (dark) .22f else .55f"))
+        assertTrue(draw.contains("if (dark) .08f else .30f"))
+        assertTrue(draw.contains("edgeAlpha"))
+    }
+
+    @Test fun captureRasterIsFilteredBeforeTheWorkerBlurAndLiveBindingIsBounded() {
+        val backdrop = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
+        assertTrue(backdrop.contains("Bitmap.createScaledBitmap(bitmap, width, height, true)"))
+        assertTrue(backdrop.contains("Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)"))
+        assertTrue(backdrop.contains("fun prepare(): GlassBackdrop"))
+        assertTrue(backdrop.contains("target.alpha = 0f"))
+        val binding = File("src/main/java/dev/jev/wechatmood/glass/LiveGlassBackdropBinding.kt").readText()
+        assertTrue(binding.contains("ArrayBlockingQueue<Runnable>(1)"))
+        assertTrue(binding.contains("ThreadPoolExecutor(0, 1"))
+        assertTrue(binding.contains("GlassBackdrop.snapshot(source, target, excludeTarget = true)"))
+        assertTrue(binding.contains("handler.removeCallbacks(capture)"))
+        assertTrue(binding.contains("removeOnGlobalLayoutListener(layoutListener)"))
+        assertTrue(binding.contains("image.use { it.prepare() }"))
+        assertFalse(binding.contains("private val target: View"))
+        assertFalse(binding.contains("private val source: View"))
+        val views = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassViews.kt").readText()
+        assertTrue(views.contains("fun liveBackdrop(target: View, source: View, drawable: LiquidGlassDrawable"))
+        assertFalse(views.contains("private val liveBinding"))
+        assertFalse(views.contains("private val liveTarget"))
+        val drawer = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
+        assertTrue(drawer.contains("LiquidGlass.liveBackdrop(this, activity.window.decorView, glass)"))
+        assertTrue(drawer.contains("override fun onWindowVisibilityChanged(visibility: Int)"))
     }
 
     private fun sourceLastIndex(width: Int, height: Int) = width * height - 1

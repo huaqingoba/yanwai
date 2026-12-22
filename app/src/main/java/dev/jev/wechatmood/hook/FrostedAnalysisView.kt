@@ -384,7 +384,8 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             paint.shader = drawing.gradient(bounds.height(), false, surface.opacity, dark, momentsSurface)
             canvas.drawRect(bounds, paint)
             paint.shader = null
-            paint.color = if (dark) 0x6634403B else 0x66EEF3F0
+            paint.color = if (surface.opacity == 0) Color.TRANSPARENT
+                else if (dark) 0x6634403B else 0x66EEF3F0
             canvas.drawRoundRect(bounds, radius, radius, paint)
         } else if (AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = crop != null, opacity = surface.opacity)) {
             val transform = requireNotNull(crop)
@@ -407,11 +408,13 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         }
         paint.color = if (momentsSurface) AnalysisCardBackdrop.momentsStrokeColor(dark)
             else if (dark) 0x32E3E8F0 else 0x322B2D34
+        paint.alpha = ((paint.color ushr 24) * surface.opacity / 100f + .5f).toInt()
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = resources.displayMetrics.density
         canvas.drawRoundRect(strokeBounds, radius, radius, paint)
         paint.style = Paint.Style.FILL
-        glassEdges.draw(canvas, bounds.width(), bounds.height(), radius, resources.displayMetrics.density, dark)
+        glassEdges.draw(canvas, bounds.width(), bounds.height(), radius, resources.displayMetrics.density, dark,
+            surface.opacity / 100f)
         canvas.restoreToCount(checkpoint)
         super.draw(canvas)
     }

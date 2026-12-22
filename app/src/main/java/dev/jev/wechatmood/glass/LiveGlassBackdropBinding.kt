@@ -1,0 +1,118 @@
+package dev.jev.wechatmood.glass
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewTreeObserver
+import java.lang.ref.WeakReference
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+/** Owned by the target's attach listener, never a global View/Activity registry. */
+internal class LiveGlassBackdropBinding(target: View, source: View, drawable: LiquidGlassDrawable,
+    intervalMs: Long) : View.OnAttachStateChangeListener {
+    private val targetReference = WeakReference(target)
+    private val sourceReference = WeakReference(source)
+    private val drawableReference = WeakReference(drawable)
+    private val handler = Handler(Looper.getMainLooper())
+    private val poller = LiveBackdropPoller(intervalMs)
+    private var observer: ViewTreeObserver? = null
+    private var worker: ThreadPoolExecutor? = null
+    private val capture = Runnable { captureFrame() }
+    private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { updateVisibility() }
+
+    init {
+        target.addOnAttachStateChangeListener(this)
+        if (target.isAttachedToWindow) onViewAttachedToWindow(target)
+    }
+
+    override fun onViewAttachedToWindow(v: View) {
+        unlisten()
+        observer = v.viewTreeObserver.also { it.addOnGlobalLayoutListener(layoutListener) }
+        updateVisibility()
+    }
+
+    override fun onViewDetachedFromWindow(v: View) {
+        stop()
+        unlisten()
+        drawableReference.get()?.setBackdrop(null)
+    }
+
+    /** The drawer forwards visibility callbacks too, including Android 31-33 window hiding. */
+    fun updateVisibility() {
+        val target = targetReference.get()
+        val source = sourceReference.get()
+        val ready = target != null && source != null && target.width > 0 && target.height > 0 &&
+            source.width > 0 && source.height > 0 && source.isAttachedToWindow && source.isShown &&
+            source.windowVisibility == View.VISIBLE
+        poller.updateVisibility(ready && target?.isAttachedToWindow == true,
+            target?.isShown == true, target?.windowVisibility == View.VISIBLE)
+        if (poller.running) schedule() else stop()
+    }
+
+    private fun schedule() {
+        handler.removeCallbacks(capture)
+        poller.delay(SystemClock.uptimeMillis())?.let { handler.postDelayed(capture, it) }
+    }
+
+    private fun stop() {
+        poller.stop()
+        handler.removeCallbacks(capture)
+        worker?.shutdown() // A running bitmap-only task releases its input in use/finally.
+        worker = null
+    }
+
+    private fun unlisten() {
+        observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        observer = null
+    }
+
+    private fun captureFrame() {
+        updateVisibility()
+        val ticket = poller.begin(SystemClock.uptimeMillis()) ?: return
+        handler.removeCallbacks(capture)
+        val source = sourceReference.get()
+        val target = targetReference.get()
+        // The target is a child of decorView. Omit the complete drawer subtree while rendering
+        // this one UI-thread frame, then restore its alpha before the window continues drawing.
+        val image = if (source != null && target != null)
+            GlassBackdrop.snapshot(source, target, excludeTarget = true) else null
+        if (image == null) {
+            accept(ticket, null)
+            return
+        }
+        val reference = WeakReference(this)
+        val main = handler
+        try {
+            val executor = worker ?: ThreadPoolExecutor(0, 1, 1L, TimeUnit.SECONDS,
+                ArrayBlockingQueue<Runnable>(1), { task ->
+                    Thread(task, "YanwaiGlassBlur").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 }
+                }).also { worker = it }
+            executor.execute {
+                // No View is touched or strongly retained here. The old drawable frame stays installed.
+                val frame = try { image.use { it.prepare() } }
+                    catch (_: Exception) { null }
+                    catch (_: OutOfMemoryError) { null }
+                main.post { reference.get()?.accept(ticket, frame) }
+            }
+        } catch (_: Exception) {
+            image.close()
+            accept(ticket, null)
+        } catch (_: OutOfMemoryError) {
+            image.close()
+            accept(ticket, null)
+        }
+    }
+
+    private fun accept(ticket: Long, frame: GlassBackdrop?) {
+        val current = poller.complete(ticket)
+        updateVisibility()
+        val drawable = drawableReference.get()
+        if (current && poller.running && frame != null && drawable != null) {
+            drawable.setBackdrop(frame)
+        } else frame?.recycle()
+        // updateVisibility schedules at the next cadence, or sleeps with no callbacks while hidden.
+    }
+}

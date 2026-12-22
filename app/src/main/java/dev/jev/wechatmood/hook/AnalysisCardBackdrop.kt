@@ -19,12 +19,16 @@ internal object AnalysisCardBackdrop {
     }
 
     fun topColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
-        (CardOpacity.alpha(if (hasSnapshot) opacity else CardOpacity.MAX) shl 24) or
+        (CardOpacity.alpha(tintOpacity(hasSnapshot, opacity)) shl 24) or
             (if (dark) 0x2B2D34 else 0xEEF1F5)
 
     fun bottomColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
-        (CardOpacity.alpha(if (hasSnapshot) opacity else CardOpacity.MAX) shl 24) or
+        (CardOpacity.alpha(tintOpacity(hasSnapshot, opacity)) shl 24) or
             (if (dark) 0x202229 else 0xE3E7ED)
+
+    /** Explicit 0% stays transparent even before capture; other missing frames keep the readable fallback. */
+    private fun tintOpacity(hasSnapshot: Boolean, opacity: Int): Int =
+        if (hasSnapshot || CardOpacity.normalize(opacity) == 0) opacity else CardOpacity.MAX
 
     /** Higher separation is scoped to Moments cards; chat keeps the established card palette. */
     fun momentsTopColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =

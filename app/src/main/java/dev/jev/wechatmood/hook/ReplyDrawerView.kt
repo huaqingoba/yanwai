@@ -24,6 +24,7 @@ import dev.jev.wechatmood.core.PanelOpacity
 import dev.jev.wechatmood.core.ReplyContextScope
 import dev.jev.wechatmood.glass.GlassMaterial
 import dev.jev.wechatmood.glass.LiquidGlass
+import dev.jev.wechatmood.glass.LiveGlassBackdropBinding
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.report.ReportSkin
@@ -89,7 +90,16 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             outline.setRoundRect(0, 0, view.width, clipHeight, dp(24).toFloat())
         }
     }
+    private var bodyBackdrop: LiveGlassBackdropBinding? = null
     val body = object : LinearLayout(activity) {
+        override fun onVisibilityChanged(changedView: View, visibility: Int) {
+            super.onVisibilityChanged(changedView, visibility)
+            bodyBackdrop?.updateVisibility()
+        }
+        override fun onWindowVisibilityChanged(visibility: Int) {
+            super.onWindowVisibilityChanged(visibility)
+            bodyBackdrop?.updateVisibility()
+        }
         override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
             val clipHeight = homeViewportClipHeight
             if (clipHeight != null && (event.y < 0f || event.y >= clipHeight)) return false
@@ -112,7 +122,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         val glass = LiquidGlass.surface(this, radiusDp = 24f, fill = theme.dialogSurface,
             tintAlpha = PanelOpacity.fraction(ModulePrefs.panelOpacity), border = theme.border)
         background = glass
-        LiquidGlass.frozenBackdrop(this, activity.window.decorView, glass)
+        bodyBackdrop = LiquidGlass.liveBackdrop(this, activity.window.decorView, glass)
         outlineProvider = homeViewportOutlineProvider
         clipToOutline = true
         elevation = dp(12).toFloat()

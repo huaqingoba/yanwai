@@ -13,6 +13,7 @@ import android.graphics.Path
 import android.util.AttributeSet
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
@@ -224,6 +225,13 @@ internal object LiquidGlass {
         if (target.isAttachedToWindow) target.post {
             if (target.isAttachedToWindow) drawable.setBackdrop(GlassBackdrop.capture(source, target))
         }
+    }
+
+    /** A separate-window surface tracks the host while attached and visible, with one frame in flight. */
+    fun liveBackdrop(target: View, source: View, drawable: LiquidGlassDrawable,
+        intervalMs: Long = 120L): LiveGlassBackdropBinding? {
+        if (!GlassMaterial.supportsBlur(Build.VERSION.SDK_INT)) return null
+        return LiveGlassBackdropBinding(target, source, drawable, intervalMs)
     }
 
     /** Use the Activity image for injected windows; a scene owner already supplies its own sample. */

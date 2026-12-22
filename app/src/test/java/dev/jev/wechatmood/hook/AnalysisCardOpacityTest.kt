@@ -7,7 +7,7 @@ import java.io.File
 class AnalysisCardOpacityTest {
     @Test fun `100 percent skips the backdrop and fills an opaque gradient in either theme`() {
         for (dark in listOf(false, true)) {
-            for (opacity in 60..99) assertTrue(AnalysisCardBackdrop.drawsBackdrop(true, opacity))
+            for (opacity in 0..99) assertTrue(AnalysisCardBackdrop.drawsBackdrop(true, opacity))
             assertFalse(AnalysisCardBackdrop.drawsBackdrop(true, 100))
             assertFalse(AnalysisCardBackdrop.drawsBackdrop(false, 96))
             val colors = AnalysisCardBackdrop.colors(true, 100, dark)
@@ -30,7 +30,7 @@ class AnalysisCardOpacityTest {
         val snapshot = surface.snapshotState
         snapshot.attach()
         assertTrue(snapshot.consume())
-        for (opacity in (60..100) + (100 downTo 60)) {
+        for (opacity in (0..100) + (100 downTo 0)) {
             val changed = surface.opacity != opacity
             assertEquals(changed, surface.updateOpacity(opacity))
             assertEquals(opacity, surface.opacity)

@@ -13,6 +13,7 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.View
+import java.io.Closeable
 import kotlin.math.ceil
 
 internal fun Context.glassDark() = resources.configuration.uiMode and
@@ -20,20 +21,75 @@ internal fun Context.glassDark() = resources.configuration.uiMode and
 
 /** Published bitmaps are immutable and GC-owned: several drawables may share a frame. */
 internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
-    val image get() = levels[1]
+    val image get() = levels[0] // Fully blurred at capture resolution; avoid enlarging half-size texels.
+    fun recycle() { levels.forEach { if (!it.isRecycled) it.recycle() } }
+
+    /** Owns only a software bitmap/geometry: filtering and blur may safely run off the UI thread. */
+    class Capture internal constructor(private val bitmap: Bitmap, private val area: RectF,
+        private val width: Int, private val height: Int) : Closeable {
+        fun prepare(): GlassBackdrop {
+            var filtered: Bitmap? = null
+            try {
+                val input = if (bitmap.width == width && bitmap.height == height) bitmap else {
+                    // The view was rasterized at up to 2x this size to suppress fine-line aliasing.
+                    val scaled = try {
+                        Bitmap.createScaledBitmap(bitmap, width, height, true)
+                    } catch (_: Exception) {
+                        filteredCopy()
+                    } catch (_: OutOfMemoryError) {
+                        filteredCopy()
+                    }
+                    filtered = scaled
+                    scaled
+                }
+                return GlassBackdrop.prepare(input, area)
+            } finally {
+                filtered?.takeUnless { it === bitmap }?.recycle()
+            }
+        }
+
+        /** Bounded software-canvas fallback if the platform scaling helper rejects the frame. */
+        private fun filteredCopy(): Bitmap {
+            val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                Canvas(result).drawBitmap(bitmap, null, RectF(0f, 0f, width.toFloat(), height.toFloat()),
+                    Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                return result
+            } catch (error: Throwable) {
+                result.recycle()
+                throw error
+            }
+        }
+
+        override fun close() { if (!bitmap.isRecycled) bitmap.recycle() }
+    }
 
     companion object {
         fun prepare(bitmap: Bitmap, area: RectF): GlassBackdrop {
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            val levels = GlassBlur.pyramid(pixels, bitmap.width, bitmap.height).map {
-                Bitmap.createBitmap(it.pixels, it.width, it.height, Bitmap.Config.ARGB_8888)
+            val levels = ArrayList<Bitmap>(3)
+            try {
+                for (level in GlassBlur.pyramid(pixels, bitmap.width, bitmap.height)) {
+                    levels += Bitmap.createBitmap(level.pixels, level.width, level.height, Bitmap.Config.ARGB_8888)
+                }
+                return GlassBackdrop(levels, area)
+            } catch (error: Throwable) {
+                levels.forEach { it.recycle() } // None have been published to a drawable yet.
+                throw error
             }
-            return GlassBackdrop(levels, area)
         }
 
-        /** Only the target + bleed is rasterized; same-window callers can omit the target subtree. */
+        /** Synchronous entry for existing static surfaces. Live surfaces split snapshot/prepare. */
         fun capture(source: View, target: View, excludeTarget: Boolean = false): GlassBackdrop? {
+            return try {
+                snapshot(source, target, excludeTarget)?.use { it.prepare() }
+            } catch (_: Exception) { null }
+            catch (_: OutOfMemoryError) { null }
+        }
+
+        /** UI thread only: record target + bleed, never the full decor, and never its own glass. */
+        fun snapshot(source: View, target: View, excludeTarget: Boolean = false): Capture? {
             if (!GlassMaterial.supportsBlur(Build.VERSION.SDK_INT) || source.width <= 0 || source.height <= 0 ||
                 target.width <= 0 || target.height <= 0 || !target.isAttachedToWindow) return null
             var ancestor: View? = target
@@ -46,7 +102,6 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
                 }
                 ancestor = ancestor.parent as? View
             }
-            var bitmap: Bitmap? = null
             return try {
                 val sourceOrigin = IntArray(2); val targetOrigin = IntArray(2)
                 source.getLocationOnScreen(sourceOrigin); target.getLocationOnScreen(targetOrigin)
@@ -56,33 +111,49 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
                 val area = RectF(x - bleed, y - bleed, x + target.width + bleed, y + target.height + bleed)
                 // Keep the expanded source rectangle even at screen edges. The backdrop shader
                 // clamps its actual edge pixels; no transparent/black padding enters the blur.
-                area.intersect(0f, 0f, source.width.toFloat(), source.height.toFloat())
-                if (area.width() <= 0 || area.height() <= 0) return null
-                val scale = minOf(1f, GlassMaterial.CAPTURE_EDGE / maxOf(area.width(), area.height()))
-                val w = ceil(area.width() * scale).toInt().coerceAtLeast(1)
-                val h = ceil(area.height() * scale).toInt().coerceAtLeast(1)
-                bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                bitmap.eraseColor(if (target.context.glassDark()) 0xFF15251F.toInt() else 0xFFF0F6F3.toInt())
-                val canvas = Canvas(bitmap)
-                canvas.scale(w / area.width(), h / area.height())
-                canvas.translate(-area.left, -area.top)
-                val originalAlpha = target.alpha.takeIf { excludeTarget && targetInsideSource }
-                try {
-                    // Inline glass surfaces share the Activity window. Omit the complete target
-                    // subtree during this one synchronous snapshot so its labels/icons cannot
-                    // appear as a blurred ghost behind the newly installed surface.
-                    if (originalAlpha != null) target.alpha = 0f
-                    source.draw(canvas)
-                } finally {
-                    if (originalAlpha != null) target.alpha = originalAlpha
-                }
+                if (!area.intersect(0f, 0f, source.width.toFloat(), source.height.toFloat())) return null
+                val size = GlassMaterial.captureSize(area.width(), area.height()) ?: return null
+                val rasterWidth = minOf(ceil(area.width()).toInt(), size.width * 2)
+                val rasterHeight = minOf(ceil(area.height()).toInt(), size.height * 2)
+                val omitTarget = excludeTarget && targetInsideSource
+                val bitmap = render(source, target, area, rasterWidth, rasterHeight, omitTarget)
+                    ?: if (rasterWidth != size.width || rasterHeight != size.height)
+                        render(source, target, area, size.width, size.height, omitTarget) else null
+                bitmap ?: return null
                 area.offset(-x, -y) // Store in target-local coordinates, including bleed.
-                prepare(bitmap, area)
+                Capture(bitmap, area, size.width, size.height)
             } catch (_: Exception) {
                 null // Hardware-only host images may reject a software canvas. Keep the readable fill.
             } catch (_: OutOfMemoryError) {
                 null
-            } finally { bitmap?.recycle() }
+            }
+        }
+
+        private fun render(source: View, target: View, area: RectF, width: Int, height: Int,
+            omitTarget: Boolean): Bitmap? {
+            var bitmap: Bitmap? = null
+            return try {
+                val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bitmap = image
+                image.eraseColor(if (target.context.glassDark()) 0xFF15251F.toInt() else 0xFFF0F6F3.toInt())
+                val canvas = Canvas(image)
+                canvas.scale(width / area.width(), height / area.height())
+                canvas.translate(-area.left, -area.top)
+                val originalAlpha = target.alpha
+                try {
+                    if (omitTarget) target.alpha = 0f
+                    source.draw(canvas)
+                } finally {
+                    if (omitTarget) target.alpha = originalAlpha
+                }
+                image
+            } catch (_: Exception) {
+                bitmap?.recycle()
+                null
+            } catch (_: OutOfMemoryError) {
+                bitmap?.recycle()
+                null
+            }
         }
     }
 }

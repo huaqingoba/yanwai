@@ -45,7 +45,7 @@ class AnalysisCardSurfaceTest {
         }
     }
 
-    @Test fun `missing or failed snapshot selects an opaque fallback without replacing content`() {
+    @Test fun `missing or failed snapshot keeps its readable fallback except at explicit zero`() {
         for (dark in listOf(false, true)) RendererHarness(dark).use { h ->
             val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
             h.opacity(88, palette); h.show(content, cached = true)
@@ -56,12 +56,54 @@ class AnalysisCardSurfaceTest {
                 h.opacity(opacity, palette)
                 val canvas = h.draw()
                 assertEquals(AnalysisCardBackdrop.colors(false, opacity, dark), canvas.gradient().let { it.top to it.bottom })
-                assertEquals(255, canvas.gradient().top ushr 24)
+                assertEquals(if (opacity == 0) 0 else 255, canvas.gradient().top ushr 24)
                 assertFalse(canvas.events.any { it is RenderCanvas.Image })
                 assertEquals("呈现内容", canvas.events.filterIsInstance<RenderCanvas.Text>().single().text)
             }
             repeat(5) { h.captureFrame(it + 2L) }
             assertEquals("Failure settles until explicit refresh", 1, root.draws)
+        }
+    }
+
+    @Test fun `zero removes tint and edges while text and a captured backdrop remain available`() {
+        for (dark in listOf(false, true)) RendererHarness(dark).use { h ->
+            val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
+            h.opacity(0, palette)
+            h.show(content, cached = true); h.attach(); h.captureFrame(1)
+            repeat(3) {
+                val canvas = h.draw()
+                assertEquals(0, canvas.gradient().top ushr 24)
+                assertEquals(0, canvas.gradient().bottom ushr 24)
+                assertEquals(0, canvas.events.filterIsInstance<RenderCanvas.Border>().single().ink.alpha)
+                assertTrue(canvas.events.filterIsInstance<RenderCanvas.Edge>().isEmpty())
+                assertEquals(1, canvas.events.filterIsInstance<RenderCanvas.Image>().size)
+                val text = canvas.events.filterIsInstance<RenderCanvas.Text>().single()
+                assertEquals("呈现内容", text.text)
+                assertEquals(255, text.alpha)
+            }
+            h.opacity(100, palette)
+            assertTrue(h.draw().events.none { it is RenderCanvas.Image })
+            assertEquals(255, h.draw().gradient().top ushr 24)
+        }
+        for (dark in listOf(false, true)) {
+            val colors = AnalysisCardDrawingCache { _: Float, top: Int, bottom: Int -> top to bottom }
+            for (snapshot in listOf(false, true)) for (moments in listOf(false, true)) {
+                val gradient = colors.gradient(80f, snapshot, 0, dark, moments)
+                assertEquals(0, gradient.first ushr 24)
+                assertEquals(0, gradient.second ushr 24)
+            }
+        }
+    }
+
+    @Test fun `zero also clears loading decoration without hiding the loading label`() {
+        RendererHarness().use { h ->
+            h.opacity(0)
+            h.show(content.copy(loading = true), cached = true)
+            val canvas = h.draw()
+            assertEquals(0, canvas.gradient().top ushr 24)
+            assertTrue(canvas.events.filterIsInstance<RenderCanvas.Border>().all { it.ink.alpha == 0 })
+            assertTrue(canvas.events.none { it is RenderCanvas.Edge })
+            assertEquals(255, canvas.events.filterIsInstance<RenderCanvas.Text>().single().alpha)
         }
     }
 

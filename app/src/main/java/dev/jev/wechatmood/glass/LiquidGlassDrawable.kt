@@ -142,6 +142,7 @@ internal class LiquidGlassDrawable(
 
     override fun draw(canvas: Canvas) {
         if (box.width() <= 0 || box.height() <= 0 || opacity == 0) return
+        if (!decorationOnly && tintAlpha == 0f) return // Includes the sampled texture and every edge.
         val checkpoint = canvas.save()
         canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
         canvas.clipPath(path)
@@ -155,8 +156,10 @@ internal class LiquidGlassDrawable(
             if (gradient == null || color != lastColor || hasBackdrop != lastHasBackdrop) {
                 lastColor = color; lastHasBackdrop = hasBackdrop
                 val alpha = if (hasBackdrop) tintAlpha else maxOf(tintAlpha, .94f)
-                val top = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, if (dark) .025f else .12f), alpha)
-                val bottom = GlassMaterial.alpha(color, alpha)
+                val topWhite = if (hasBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f }
+                val bottomWhite = if (hasBackdrop) { if (dark) .08f else .30f } else 0f
+                val top = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, topWhite), alpha)
+                val bottom = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, bottomWhite), alpha)
                 gradient = LinearGradient(0f, 0f, box.width() * .3f, box.height(), top, bottom, Shader.TileMode.CLAMP)
             }
             paint.shader = gradient
@@ -164,21 +167,17 @@ internal class LiquidGlassDrawable(
             canvas.drawRect(box, paint)
         }
         paint.shader = null
+        val edgeAlpha = if (decorationOnly) 1f else tintAlpha
         val strokeColor = border
         if (strokeColor != null) {
             paint.color = GlassMaterial.alpha(strokeColor, .7f)
-            paint.alpha = (Color.alpha(paint.color) * opacity / 255)
+            paint.alpha = (Color.alpha(paint.color) * opacity / 255f * edgeAlpha + .5f).toInt()
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = density * 2f
             canvas.drawPath(path, paint)
         }
         // Edges are part of the background, so neither text nor icons are blurred/refracted.
-        if (opacity == 255) edges.draw(canvas, box.width(), box.height(), radius, density, dark)
-        else {
-            val layer = canvas.saveLayerAlpha(box, opacity)
-            edges.draw(canvas, box.width(), box.height(), radius, density, dark)
-            canvas.restoreToCount(layer)
-        }
+        edges.draw(canvas, box.width(), box.height(), radius, density, dark, edgeAlpha * opacity / 255f)
         canvas.restoreToCount(checkpoint)
     }
 

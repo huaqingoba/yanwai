@@ -385,6 +385,7 @@ class RenderCanvas(private val bitmap: RenderBitmap? = null) {
     data class Clip(val bounds: RenderRect, val radius: Float) : Event
     data class Fill(val bounds: RenderRect, val ink: RenderPaint.Ink) : Event
     data class Border(val bounds: RenderRect, val radius: Float, val ink: RenderPaint.Ink) : Event
+    data class Edge(val ink: RenderPaint.Ink) : Event
     data class Image(val image: RenderBitmap, val sx: Float, val sy: Float, val tx: Float, val ty: Float) : Event
     data class Text(val text: String, val alpha: Int) : Event
     val events = mutableListOf<Event>()
@@ -394,7 +395,7 @@ class RenderCanvas(private val bitmap: RenderBitmap? = null) {
     fun saveLayerAlpha(l: Float, t: Float, r: Float, b: Float, alpha: Int): Int { layerAlpha = alpha; return 1 }
     fun scale(x: Float, y: Float) {}
     fun clipPath(path: RenderPath): Boolean { events += Clip(path.bounds.copy(), path.radius); return true }
-    fun drawPath(path: RenderPath, paint: RenderPaint) {}
+    fun drawPath(path: RenderPath, paint: RenderPaint) { events += Edge(paint.snapshot()) }
     fun drawRect(rect: RenderRect, paint: RenderPaint) { events += Fill(rect.copy(), paint.snapshot()) }
     fun drawRoundRect(rect: RenderRect, x: Float, y: Float, paint: RenderPaint) { events += Border(rect.copy(), x, paint.snapshot()) }
     fun drawBitmap(image: RenderBitmap, matrix: RenderMatrix, paint: RenderPaint) { events += Image(image, matrix.sx, matrix.sy, matrix.tx, matrix.ty) }

@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CardOpacityEditTest {
+    @Test fun zeroCommitsAndRemainsTheSavedRollbackValue() {
+        val commits = mutableListOf<Int>()
+        val previews = mutableListOf<Int>()
+        var accepted = true
+        val edit = CardOpacityEdit(88, { commits += it; accepted }, previews::add, {})
+        edit.start(); (87 downTo 0).forEach(edit::change); edit.finish(); edit.finish()
+        assertEquals(listOf(0), commits)
+        assertEquals(0, edit.saved)
+        accepted = false
+        edit.change(1)
+        assertEquals(0, edit.saved)
+        assertEquals(0, edit.value)
+        assertEquals(0, previews.last())
+        assertEquals(0, CardOpacityEdit(0, { true }, {}, {}).saved)
+    }
+
     @Test fun fortyDragChangesCommitOnlyFinalValueOnce() {
         val commits = mutableListOf<Int>()
         val previews = mutableListOf<Int>()

@@ -2,8 +2,8 @@ package dev.jev.wechatmood.glass
 
 /** Resource/Android-free material policy. No preference, content or interaction state lives here. */
 internal object GlassMaterial {
-    const val SCENE_EDGE = 192
-    const val CAPTURE_EDGE = 192
+    const val SCENE_EDGE = 384
+    const val CAPTURE_EDGE = 480
     const val SETTLE_MS = 140L
     const val SAMPLE_BLEED_DP = 24
     const val SURFACE_TINT_ALPHA = .68f
@@ -29,6 +29,16 @@ internal object GlassMaterial {
     fun supportsBlur(api: Int) = api >= 31
     fun supportsRefraction(api: Int) = api >= 33
 
+    data class CaptureSize(val width: Int, val height: Int)
+
+    /** Bound the final texture independently of screen density; never upscale a small source. */
+    fun captureSize(width: Float, height: Float): CaptureSize? {
+        if (!width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) return null
+        val scale = minOf(1f, CAPTURE_EDGE / maxOf(width, height))
+        return CaptureSize(kotlin.math.ceil(width * scale).toInt().coerceIn(1, CAPTURE_EDGE),
+            kotlin.math.ceil(height * scale).toInt().coerceIn(1, CAPTURE_EDGE))
+    }
+
     fun mix(first: Int, second: Int, amount: Float): Int {
         val t = amount.coerceIn(0f, 1f)
         fun channel(shift: Int) = (((first ushr shift) and 255) * (1f - t) +
@@ -43,6 +53,9 @@ internal object GlassMaterial {
 /** A small immutable CPU blur pyramid, shared by every surface in a scene. */
 internal object GlassBlur {
     data class Level(val width: Int, val height: Int, val pixels: IntArray)
+
+    /** Three box rounds approximate a Gaussian with sigma close to this radius (22px at 320px). */
+    fun radius(width: Int, height: Int): Int = (minOf(width, height) / 14).coerceIn(2, 32)
 
     fun pyramid(pixels: IntArray, width: Int, height: Int): List<Level> {
         require(width > 0 && height > 0 && pixels.size == width * height)
@@ -77,25 +90,41 @@ internal object GlassBlur {
         return Level(w, h, pixels)
     }
 
-    /** Three separable radius-one box passes; work is bounded by the captured region. */
+    /** Running channel sums make each horizontal/vertical round O(N), independent of radius. */
     private fun soften(pixels: IntArray, width: Int, height: Int) {
         val scratch = IntArray(pixels.size)
+        val radius = radius(width, height)
         repeat(3) {
-            for (vertical in 0..1) {
-                val source = if (vertical == 0) pixels else scratch
-                val target = if (vertical == 0) scratch else pixels
-                for (y in 0 until height) for (x in 0 until width) {
-                    var a = 0; var r = 0; var g = 0; var b = 0
-                    for (offset in -1..1) {
-                        val xx = if (vertical == 1) x else (x + offset).coerceIn(0, width - 1)
-                        val yy = if (vertical == 1) (y + offset).coerceIn(0, height - 1) else y
-                        val c = source[yy * width + xx]
-                        a += c ushr 24; r += (c ushr 16) and 255
-                        g += (c ushr 8) and 255; b += c and 255
-                    }
-                    target[y * width + x] = ((a / 3) shl 24) or ((r / 3) shl 16) or
-                        ((g / 3) shl 8) or (b / 3)
-                }
+            boxPass(pixels, scratch, width, height, radius, vertical = false)
+            boxPass(scratch, pixels, width, height, radius, vertical = true)
+        }
+    }
+
+    private fun boxPass(source: IntArray, target: IntArray, width: Int, height: Int,
+        radius: Int, vertical: Boolean) {
+        val length = if (vertical) height else width
+        val lines = if (vertical) width else height
+        val stride = if (vertical) width else 1
+        val taps = radius * 2 + 1
+        val rounding = taps / 2
+        for (line in 0 until lines) {
+            val start = if (vertical) line else line * width
+            var a = 0; var r = 0; var g = 0; var b = 0
+            for (offset in -radius..radius) {
+                val color = source[start + offset.coerceIn(0, length - 1) * stride]
+                a += color ushr 24; r += (color ushr 16) and 255
+                g += (color ushr 8) and 255; b += color and 255
+            }
+            for (position in 0 until length) {
+                target[start + position * stride] = (((a + rounding) / taps) shl 24) or
+                    (((r + rounding) / taps) shl 16) or (((g + rounding) / taps) shl 8) or
+                    ((b + rounding) / taps)
+                val leaving = source[start + (position - radius).coerceIn(0, length - 1) * stride]
+                val entering = source[start + (position + radius + 1).coerceIn(0, length - 1) * stride]
+                a += (entering ushr 24) - (leaving ushr 24)
+                r += ((entering ushr 16) and 255) - ((leaving ushr 16) and 255)
+                g += ((entering ushr 8) and 255) - ((leaving ushr 8) and 255)
+                b += (entering and 255) - (leaving and 255)
             }
         }
     }
