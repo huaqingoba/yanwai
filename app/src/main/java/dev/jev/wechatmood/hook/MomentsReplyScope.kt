@@ -5,7 +5,7 @@ import dev.jev.wechatmood.core.MomentsCommentKind
 
 /** Applies the reply drawer's selected Moments range without touching Android views. */
 internal object MomentsReplyScope {
-    fun apply(context: ReplyContext, scope: MomentsAnalysisScope): ReplyContext {
+    fun apply(context: ReplyContext, scope: MomentsAnalysisScope, includeLocation: Boolean = true): ReplyContext {
         val selectedCommentEntries = scope.selectedCommentIndices(context.momentsCommentEntries.size)
             .mapNotNull(context.momentsCommentEntries::getOrNull)
         val selectedComments = if (context.momentsCommentEntries.isEmpty()) {
@@ -26,7 +26,7 @@ internal object MomentsReplyScope {
             context.momentsPostText.isBlank()
         val evidence = if (legacyContext) null else if (!scope.text && selectedComments.isEmpty() &&
             selectedCommentImageCount == 0) "" else momentsEvidenceText(context.momentsAuthor, context.momentsPostText,
-            selectedComments, scope.text, selectedCommentImageCount)
+            selectedComments, scope.text, selectedCommentImageCount, includeLocation = includeLocation)
         val messages = if (legacyContext) {
             if (scope.text) context.messages else context.messages.map { it.copy(text = "") }
         } else context.messages.map { it.copy(text = evidence.orEmpty()) }

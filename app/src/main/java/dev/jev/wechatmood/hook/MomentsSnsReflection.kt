@@ -38,12 +38,15 @@ internal object MomentsSnsReflection {
             readString(timeline, "NickName"),
         ).firstOrNull { !it.isNullOrBlank() }.orEmpty()
         val content = invokeNoArg(snsInfo, "getContent") ?: readValue(snsInfo, "content")
-        val body = listOf(
+        val decodedContent = MomentsContentDecoder.decode(content)
+        val describedBody = listOf(
             invokeNoArg(snsInfo, "getContentDesc")?.toString(),
             readString(timeline, "ContentDesc"),
             readString(timeline, "contentDesc"),
         ).firstOrNull { !it.isNullOrBlank() }?.trim()
-            ?: MomentsContentDecoder.decode(content).takeUnless { it == MomentsContentDecoder.FALLBACK }.orEmpty()
+        val location = decodedContent.lineSequence().filter { it.trimStart().startsWith("[位置]") }.joinToString("\n")
+        val body = describedBody?.let { listOf(it, location).filter(String::isNotBlank).joinToString("\n") }
+            ?: decodedContent.takeUnless { it == MomentsContentDecoder.FALLBACK }.orEmpty()
         val createdAt = (invokeNoArg(snsInfo, "getCreateTime") as? Number)?.toLong()
             ?.let { if (it < 10_000_000_000L) it * 1_000L else it } ?: 0L
         val type = (invokeNoArg(snsInfo, "getTypeFlag") as? Number)?.toInt()

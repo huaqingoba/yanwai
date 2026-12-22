@@ -44,6 +44,51 @@ class ReplyHistoryReaderTest {
         assertNull(result.historyFailure)
     }
 
+    @Test fun regularHistoryQueryIncludesPositionRowsOnlyWhenEnabledAndFallbackFiltersCachedRows() {
+        val location = MessageMetadata(48, 0, "<msg><location label=\"历史位置\" /></msg>",
+            "friend", 201, 201_000L)
+        for (includeLocation in listOf(true, false)) {
+            val db = ReplyHistoryQuery { sql, _ ->
+                if (sql.contains("msgId = ?")) listOf(row(200)) else {
+                    assertEquals(includeLocation,
+                        sql.contains("(type = 1 OR type = 34 OR type = 48) AND isSend IN"))
+                    if (includeLocation) (101..200).map(::row) + location else (101..200).map(::row)
+                }
+            }
+            val result = ReplyHistoryReader.read(loaded, listOf(db), includeLocation = includeLocation)
+            assertEquals(includeLocation, result.messages.any { it.text == "[位置] 历史位置" })
+        }
+
+        val stale = ReplyContext.collect("friend", listOf(row(200), location), includeLocation = true)
+        val fallback = ReplyHistoryReader.read(stale, emptyList(), includeLocation = false)
+        assertFalse(fallback.messages.any { it.text.contains("[位置]") })
+    }
+
+    @Test fun focusedHistoryQueryIncludesPositionRowsOnlyWhenEnabled() {
+        val target = row(150)
+        val location = MessageMetadata(48, 0, "<msg><location label=\"长按位置\" /></msg>",
+            "friend", 149, 149_000L)
+        val window = ReplyFocusWindow(150, ReplyFocusRange(2, 1))
+        for (includeLocation in listOf(true, false)) {
+            val db = ReplyHistoryQuery { sql, args ->
+                when {
+                    sql.contains("msgId = ?") && args[1] == "200" -> listOf(row(200))
+                    sql.contains("msgId = ?") && args[1] == "150" -> listOf(target)
+                    sql.contains("msgId < ?") -> {
+                        assertEquals(includeLocation,
+                            sql.contains("(type = 1 OR type = 34 OR type = 48) AND isSend IN"))
+                        if (includeLocation) listOf(row(148), location) else listOf(row(148))
+                    }
+                    sql.contains("msgId > ?") -> listOf(row(151))
+                    else -> error("Unexpected focus SQL: $sql")
+                }
+            }
+            val result = ReplyHistoryReader.read(focusedPage(target), listOf(db), focusWindow = window,
+                includeLocation = includeLocation)
+            assertEquals(includeLocation, result.messages.any { it.text == "[位置] 长按位置" })
+        }
+    }
+
     @Test fun selectedWindowLoadsLatestHistoryWithoutExpandingThePage() {
         for (limit in listOf(1, 10, 17, 30, 50, 100)) {
             val source = ReplyHistoryQuery { sql, _ ->

@@ -27,26 +27,28 @@ fun interface ReplyHistoryQuery {
 object ReplyHistoryReader {
     private const val FIELDS = "msgId, type, isSend, content, talker, createTime, imgPath, msgSvrId"
     private const val ANCHOR_SQL = "SELECT $FIELDS FROM message WHERE talker = ? AND msgId = ? LIMIT 1"
-    private const val ELIGIBLE = "(type = 1 OR type = 34) AND isSend IN (0, 1) " +
-        "AND (type = 34 OR (content IS NOT NULL AND length(trim(content)) > 0))"
-    private fun historySql(limit: Int) = "SELECT $FIELDS FROM message WHERE talker = ? AND $ELIGIBLE " +
+    private fun eligible(includeLocation: Boolean) = "(type = 1 OR type = 34${if (includeLocation) " OR type = 48" else ""}) " +
+        "AND isSend IN (0, 1) AND (type = 34 OR type = 48 OR (content IS NOT NULL AND length(trim(content)) > 0))"
+    private fun historySql(limit: Int, includeLocation: Boolean) = "SELECT $FIELDS FROM message WHERE talker = ? AND ${eligible(includeLocation)} " +
         "ORDER BY createTime DESC, msgId DESC LIMIT ${limit + 1}"
-    private fun beforeSql(limit: Int) = "SELECT $FIELDS FROM message WHERE talker = ? AND $ELIGIBLE " +
+    private fun beforeSql(limit: Int, includeLocation: Boolean) = "SELECT $FIELDS FROM message WHERE talker = ? AND ${eligible(includeLocation)} " +
         "AND (createTime < ? OR (createTime = ? AND msgId < ?)) " +
         "ORDER BY createTime DESC, msgId DESC LIMIT $limit"
-    private fun afterSql(limit: Int) = "SELECT $FIELDS FROM message WHERE talker = ? AND $ELIGIBLE " +
+    private fun afterSql(limit: Int, includeLocation: Boolean) = "SELECT $FIELDS FROM message WHERE talker = ? AND ${eligible(includeLocation)} " +
         "AND (createTime > ? OR (createTime = ? AND msgId > ?)) " +
         "ORDER BY createTime ASC, msgId ASC LIMIT $limit"
 
     fun read(loaded: ReplyContext, sources: List<ReplyHistoryQuery>, limit: Int = ReplyContext.MAX_MESSAGES,
-        focusWindow: ReplyFocusWindow? = null, checkActive: () -> Unit = {}): ReplyContext {
+        focusWindow: ReplyFocusWindow? = null, includeLocation: Boolean = true,
+        checkActive: () -> Unit = {}): ReplyContext {
         require(limit in 1..ReplyContext.MAX_MESSAGES)
-        fun fallback(reason: String) = loaded.copy(messages = loaded.messages.takeLast(limit),
-            trimmed = loaded.trimmed || loaded.messages.size > limit, requestedMessages = limit,
+        val visibleLoaded = if (includeLocation) loaded else loaded.withoutLocationEvidence()
+        fun fallback(reason: String) = visibleLoaded.copy(messages = visibleLoaded.messages.takeLast(limit),
+            trimmed = visibleLoaded.trimmed || visibleLoaded.messages.size > limit, requestedMessages = limit,
             source = ReplyContextSource.LOADED_PAGE, historyFailure = reason)
-        if (focusWindow != null) return readFocused(loaded, sources, focusWindow, checkActive)
-        val anchor = loaded.historyAnchor
-        val textAnchor = loaded.messages.lastOrNull { it.id > 0 && it.time > 0 }
+        if (focusWindow != null) return readFocused(visibleLoaded, sources, focusWindow, includeLocation, checkActive)
+        val anchor = visibleLoaded.historyAnchor
+        val textAnchor = visibleLoaded.messages.lastOrNull { it.id > 0 && it.time > 0 }
         val anchorId = anchor?.id ?: textAnchor?.id ?: return fallback("无法核对历史记录，仅参考页面消息")
         if (sources.isEmpty()) return fallback("历史读取尚未就绪，仅参考页面消息；重进聊天或重启微信后重试")
         var failure: String? = null
@@ -54,19 +56,21 @@ object ReplyHistoryReader {
             checkActive()
             try {
                 val found = source.query(ANCHOR_SQL, arrayOf(loaded.talker, anchorId.toString()))
-                if (found.size != 1 || found.single().talker != loaded.talker) continue
+                if (found.size != 1 || found.single().talker != visibleLoaded.talker) continue
                 val matches = anchor?.matches(found.single())
-                    ?: (ReplyContext.collect(loaded.talker, found).messages.singleOrNull() == textAnchor)
+                    ?: (ReplyContext.collect(visibleLoaded.talker, found).messages.singleOrNull() == textAnchor)
                 if (!matches) continue
                 checkActive()
-                val records = source.query(historySql(limit), arrayOf(loaded.talker))
+                val records = source.query(historySql(limit, includeLocation), arrayOf(visibleLoaded.talker))
                 checkActive()
-                if (records.isEmpty() || records.any { it.talker != loaded.talker || it.type !in setOf(1, 34) || it.isSend !in 0..1 }) continue
-                val result = ReplyContext.collect(loaded.talker, records.sortedWith(compareBy({ it.createdAt }, { it.messageId })), limit)
+                val acceptedTypes = if (includeLocation) setOf(1, 34, 48) else setOf(1, 34)
+                if (records.isEmpty() || records.any { it.talker != visibleLoaded.talker || it.type !in acceptedTypes || it.isSend !in 0..1 }) continue
+                val result = ReplyContext.collect(visibleLoaded.talker,
+                    records.sortedWith(compareBy({ it.createdAt }, { it.messageId })), limit, includeLocation = includeLocation)
                 // A stale/mismatched table must not replace newer evidence already visible on screen.
                 if (result.messages.isEmpty() || (textAnchor != null && result.messages.last().time < textAnchor.time)) continue
-                return result.copy(source = ReplyContextSource.LOCAL_HISTORY, latestLoadedId = loaded.latestLoadedId,
-                    targetImage = loaded.targetImage)
+                return result.copy(source = ReplyContextSource.LOCAL_HISTORY, latestLoadedId = visibleLoaded.latestLoadedId,
+                    targetImage = visibleLoaded.targetImage)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (ChatHistoryUnavailable.denied(e)) failure = ChatHistoryUnavailable.PERMISSION
@@ -76,7 +80,7 @@ object ReplyHistoryReader {
     }
 
     private fun readFocused(loaded: ReplyContext, sources: List<ReplyHistoryQuery>, window: ReplyFocusWindow,
-        checkActive: () -> Unit): ReplyContext {
+        includeLocation: Boolean, checkActive: () -> Unit): ReplyContext {
         fun failure(reason: String) = loaded.copy(messages = emptyList(), trimmed = false,
             requestedMessages = window.requestedMessages, source = ReplyContextSource.LOADED_PAGE,
             historyFailure = reason, focusWindow = window)
@@ -101,23 +105,25 @@ object ReplyHistoryReader {
                 val focusRows = source.query(ANCHOR_SQL, arrayOf(loaded.talker, window.focusMessageId.toString()))
                 if (focusRows.size != 1 || focusRows.single().talker != loaded.talker || !focusAnchor.matches(focusRows.single())) continue
                 val focus = focusRows.single()
-                if (focus.type !in setOf(1, 34) && loaded.targetImage?.messageId != window.focusMessageId)
+                val acceptedTypes = if (includeLocation) setOf(1, 34, 48) else setOf(1, 34)
+                if (focus.type !in acceptedTypes && loaded.targetImage?.messageId != window.focusMessageId)
                     return failure("长按选中的消息没有可读取的文字或图片证据")
 
                 checkActive()
-                val before = if (window.beforeCount == 0) emptyList() else source.query(beforeSql(window.beforeCount),
+                val before = if (window.beforeCount == 0) emptyList() else source.query(beforeSql(window.beforeCount, includeLocation),
                     arrayOf(loaded.talker, focus.createdAt.toString(), focus.createdAt.toString(), focus.messageId.toString()))
                 checkActive()
-                val after = if (window.afterCount == 0) emptyList() else source.query(afterSql(window.afterCount),
+                val after = if (window.afterCount == 0) emptyList() else source.query(afterSql(window.afterCount, includeLocation),
                     arrayOf(loaded.talker, focus.createdAt.toString(), focus.createdAt.toString(), focus.messageId.toString()))
                 checkActive()
                 val sides = before + after
-                if (sides.any { it.talker != loaded.talker || it.type !in setOf(1, 34) || it.isSend !in 0..1 ||
+                if (sides.any { it.talker != loaded.talker || it.type !in acceptedTypes || it.isSend !in 0..1 ||
                         (it.type == 1 && it.content.isBlank()) }) continue
                 val orderedBefore = before.sortedWith(compareBy({ it.createdAt }, { it.messageId }))
                 val orderedAfter = after.sortedWith(compareBy({ it.createdAt }, { it.messageId }))
                 if (orderedBefore.any { comparePosition(it, focus) >= 0 } || orderedAfter.any { comparePosition(it, focus) <= 0 }) continue
-                val result = ReplyContext.collectFocused(loaded.talker, orderedBefore, focus, orderedAfter, window, loaded)
+                val result = ReplyContext.collectFocused(loaded.talker, orderedBefore, focus, orderedAfter, window, loaded,
+                    includeLocation)
                 if (result.historyFailure != null) return result
                 return result.copy(source = ReplyContextSource.LOCAL_HISTORY, latestLoadedId = loaded.latestLoadedId,
                     historyAnchor = loaded.historyAnchor, focusAnchor = focusAnchor, focusWindow = window,

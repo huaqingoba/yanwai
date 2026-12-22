@@ -21,6 +21,7 @@ class RuntimeSettings(val revision: Long,
     val analysisContextEnabled: Boolean = AnalysisSettings.DEFAULT_CONTEXT_ENABLED,
     val analysisContextBefore: Int = AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
     val analysisContextAfter: Int = AnalysisSettings.DEFAULT_CONTEXT_AFTER,
+    val analysisLocationEnabled: Boolean = AnalysisSettings.DEFAULT_LOCATION_ENABLED,
     val momentsAntiDelete: Boolean = false,
     val memoryEffort: dev.jev.wechatmood.reply.ThinkingEffort = dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL,
     /** Learned voice-style destinations; legacy snapshots migrate to chat/Moments reply switches. */
@@ -45,6 +46,7 @@ class RuntimeSettings(val revision: Long,
             analysisMediaEnabled = analysisMediaEnabled, analysisImageEnabled = analysisImageEnabled,
             analysisEmojiEnabled = analysisEmojiEnabled, analysisContextEnabled = analysisContextEnabled,
             analysisContextBefore = analysisContextBefore, analysisContextAfter = analysisContextAfter,
+            analysisLocationEnabled = analysisLocationEnabled,
             momentsAntiDelete = momentsAntiDelete,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage)
     }
@@ -59,11 +61,13 @@ class RuntimeSettings(val revision: Long,
             analysisEmojiEnabled == AnalysisSettings.DEFAULT_EMOJI_ENABLED &&
             analysisContextEnabled == AnalysisSettings.DEFAULT_CONTEXT_ENABLED &&
             analysisContextBefore == AnalysisSettings.DEFAULT_CONTEXT_BEFORE &&
-            analysisContextAfter == AnalysisSettings.DEFAULT_CONTEXT_AFTER) learned
+            analysisContextAfter == AnalysisSettings.DEFAULT_CONTEXT_AFTER &&
+            analysisLocationEnabled == AnalysisSettings.DEFAULT_LOCATION_ENABLED) learned
         else AnalysisCacheKey.digest(learned, "analysis-options-v1", analysisImageEnabled.toString(),
             analysisEmojiEnabled.toString(), analysisContextEnabled.toString(),
             analysisContextBefore.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT).toString(),
-            analysisContextAfter.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT).toString())
+            analysisContextAfter.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT).toString(),
+            analysisLocationEnabled.toString())
     }
     private val scopedFingerprint by lazy { AnalysisCacheKey.digest(fingerprint, rolesRevision.toString()) }
     fun analysisFingerprint(): String = scopedFingerprint

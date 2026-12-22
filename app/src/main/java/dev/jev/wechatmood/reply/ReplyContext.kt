@@ -72,6 +72,27 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
             .joinToString("") { "%02x".format(it) }
     }
 
+    fun withoutLocationEvidence(): ReplyContext {
+        val safeMessages = messages.mapNotNull { message ->
+            val text = withoutLocation(message.text)
+            if (text.isBlank() && message.voice == null) null else message.copy(text = text)
+        }
+        return copy(messages = safeMessages, momentsPostText = withoutLocation(momentsPostText))
+    }
+
+    private fun withoutLocation(text: String): String = text.lineSequence().mapNotNull { line ->
+        val trimmed = line.trimStart()
+        if (trimmed.startsWith("[位置]")) return@mapNotNull null
+        val bodyPrefix = "正文："
+        if (!trimmed.startsWith(bodyPrefix)) return@mapNotNull line
+        val prefixIndex = line.indexOf(bodyPrefix)
+        val body = line.substring(prefixIndex + bodyPrefix.length)
+        val locationIndex = body.indexOf(" [位置]")
+        val visibleBody = (if (locationIndex < 0) body else body.substring(0, locationIndex)).trimEnd()
+        if (visibleBody.isBlank() || visibleBody.trimStart().startsWith("[位置]")) null
+        else line.substring(0, prefixIndex) + bodyPrefix + visibleBody
+    }.joinToString("\n").trim()
+
     /** Reapply the focus-centered character cap after voice transcription expands placeholders. */
     fun enforceFocusCharacterBudget(): ReplyContext {
         val window = focusWindow ?: return this
@@ -113,10 +134,10 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
         const val MAX_MESSAGES = 100
         const val MAX_CHARACTERS = 48000
         fun collect(talker: String, records: List<MessageMetadata>, maxMessages: Int = MAX_MESSAGES,
-            targetImage: ReplyImage? = null): ReplyContext {
+            targetImage: ReplyImage? = null, includeLocation: Boolean = true): ReplyContext {
             require(maxMessages in 1..MAX_MESSAGES)
             val same = records.filter { it.talker == talker }.distinctBy { if (it.messageId > 0) "id:${it.messageId}" else "${it.createdAt}:${it.isSend}:${it.content}" }
-            val eligible = same.mapNotNull(ReplyHistory::message)
+            val eligible = same.mapNotNull { ReplyHistory.message(it, includeLocation) }
             val text = eligible.takeLast(maxMessages)
             var budget = MAX_CHARACTERS
             var trimmed = eligible.size > maxMessages
@@ -131,7 +152,8 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
                 budget -= cut.length
                 if (cut.length == body.length) message else message.copy(text = cut)
             }.asReversed()
-            val omitted = same.count { it.type !in setOf(1, 34) && it.messageId != targetImage?.messageId }
+            val acceptedTypes = if (includeLocation) setOf(1, 34, 48) else setOf(1, 34)
+            val omitted = same.count { it.type !in acceptedTypes && it.messageId != targetImage?.messageId }
             return ReplyContext(talker, selected, omitted, trimmed, same.lastOrNull()?.messageId ?: 0,
                 requestedMessages = maxMessages, targetImage = targetImage,
                 targetImages = targetImage?.let(::listOf).orEmpty(),
@@ -145,11 +167,12 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
          * are removed before closer context, and a single oversized focus row is clipped last.
          */
         internal fun collectFocused(talker: String, before: List<MessageMetadata>, focus: MessageMetadata,
-            after: List<MessageMetadata>, window: ReplyFocusWindow, live: ReplyContext): ReplyContext {
+            after: List<MessageMetadata>, window: ReplyFocusWindow, live: ReplyContext,
+            includeLocation: Boolean = true): ReplyContext {
             require(window.valid() && window.focusMessageId == focus.messageId && focus.talker == talker)
             val rows = (before.takeLast(window.beforeCount) + focus + after.take(window.afterCount))
                 .distinctBy { it.messageId }
-            val eligible = rows.mapNotNull(ReplyHistory::message)
+            val eligible = rows.mapNotNull { ReplyHistory.message(it, includeLocation) }
             val hasTextFocus = eligible.any { it.id == window.focusMessageId }
             val hasImageFocus = live.targetImage?.messageId == window.focusMessageId
             if (!hasTextFocus && !hasImageFocus) return live.copy(messages = emptyList(), trimmed = false,
@@ -158,7 +181,7 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
 
             val retained = eligible.toMutableList()
             var centerPosition = if (hasTextFocus) eligible.indexOfFirst { it.id == window.focusMessageId }
-                else rows.takeWhile { it.messageId != window.focusMessageId }.count { ReplyHistory.message(it) != null }
+                else rows.takeWhile { it.messageId != window.focusMessageId }.count { ReplyHistory.message(it, includeLocation) != null }
             var trimmed = before.size > window.beforeCount || after.size > window.afterCount
             var characters = retained.sumOf { it.text.length.toLong() }
             while (characters > MAX_CHARACTERS && retained.size > 1) {
@@ -186,7 +209,8 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
                 trimmed = true
             }
             val sorted = retained.sortedWith(compareBy({ it.time }, { it.id }))
-            val media = (before + focus + after).count { it.type !in setOf(1, 34) }
+            val acceptedTypes = if (includeLocation) setOf(1, 34, 48) else setOf(1, 34)
+            val media = (before + focus + after).count { it.type !in acceptedTypes }
             return live.copy(messages = sorted, omittedMedia = media, trimmed = trimmed,
                 latestLoadedId = live.latestLoadedId, source = ReplyContextSource.LOCAL_HISTORY,
                 historyFailure = null, requestedMessages = window.requestedMessages,

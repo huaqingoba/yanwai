@@ -10,14 +10,14 @@ import dev.jev.wechatmood.core.MessagePolicy
 object MessageContext {
     fun collect(message: MessageMetadata, position: Int, itemAt: (Int) -> MessageMetadata?): AnalysisInput? =
         collect(message, position, contextEnabled = true, before = AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
-            after = 0, itemCount = null, itemAt = itemAt)
+            after = 0, itemCount = null, includeLocation = true, itemAt = itemAt)
 
     fun collect(message: MessageMetadata, position: Int,
         contextEnabled: Boolean = true, before: Int = AnalysisSettings.DEFAULT_CONTEXT_BEFORE, after: Int = 0,
-        itemCount: Int? = null, itemAt: (Int) -> MessageMetadata?): AnalysisInput? {
+        itemCount: Int? = null, includeLocation: Boolean = true, itemAt: (Int) -> MessageMetadata?): AnalysisInput? {
         if (message.isSend != 0) return null
         val imageKey = message.imageKey
-        val text = message.analysisText() ?: if (imageKey != null) "[图片]" else return null
+        val text = message.analysisText(includeLocation) ?: if (imageKey != null) "[图片]" else return null
         val recent = mutableListOf<ContextMessage>()
         var scanned = 0
         var media = 0
@@ -40,8 +40,8 @@ object MessageContext {
                 invalidTime++; continue
             }
             if (previous.createdAt > 0) newerTime = previous.createdAt
-            if (!previous.isAnalysisContent()) { media++; continue }
-            val previousText = previous.analysisText()
+            if (!previous.isAnalysisContent(includeLocation)) { media++; continue }
+            val previousText = previous.analysisText(includeLocation)
             if (previousText == null) { omittedText++; continue }
             val quoted = previous.quotedMessage()
             val size = previousText.length + (quoted?.text?.length ?: 0)
@@ -67,8 +67,8 @@ object MessageContext {
                 invalidTime++; continue
             }
             if (next.createdAt > 0) olderTime = next.createdAt
-            if (!next.isAnalysisContent()) { media++; continue }
-            val nextText = next.analysisText()
+            if (!next.isAnalysisContent(includeLocation)) { media++; continue }
+            val nextText = next.analysisText(includeLocation)
             if (nextText == null) { omittedText++; continue }
             val quoted = next.quotedMessage()
             val size = nextText.length + (quoted?.text?.length ?: 0)

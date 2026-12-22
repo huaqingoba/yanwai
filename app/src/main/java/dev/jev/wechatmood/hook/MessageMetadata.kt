@@ -11,10 +11,13 @@ data class MessageMetadata(val type: Int, val isSend: Int, val content: String, 
         if (type in setOf(49, 822083633) && isSend in 0..1 && talker.isNotBlank()) QuoteMessage.parse(body()) else null
     }
     fun quotedMessage() = quoteReply?.quoted
-    fun isAnalysisContent() = type in setOf(1, 34) || quoteReply != null
-    fun incomingText(): String? = if (isSend == 0) plainText() else null
-    fun isReplyTarget(): Boolean = isSend == 0 && talker.isNotBlank() && messageId > 0 &&
-        (type == 1 && content.isNotBlank() || type == 34 || imageKey != null)
+    fun locationText(includeLocation: Boolean = true): String? = if (includeLocation && type == 48 &&
+        isSend in 0..1 && talker.isNotBlank()) MessageLocation.parse(body()) else null
+    fun isAnalysisContent(includeLocation: Boolean = true) = type in setOf(1, 34) || quoteReply != null ||
+        type == 48 && includeLocation
+    fun incomingText(includeLocation: Boolean = true): String? = if (isSend == 0) plainText(includeLocation) else null
+    fun isReplyTarget(includeLocation: Boolean = true): Boolean = isSend == 0 && talker.isNotBlank() && messageId > 0 &&
+        (type == 1 && content.isNotBlank() || type == 34 || type == 48 && includeLocation || imageKey != null)
 
     /** Stable across frames of an animated sticker. Never use its XML or file token as model input. */
     val imageKey: String? by lazy {
@@ -30,11 +33,16 @@ data class MessageMetadata(val type: Int, val isSend: Int, val content: String, 
     fun voiceSource(): VoiceSource? = if (type == 34 && isSend in 0..1 && talker.isNotBlank() && messageId > 0)
         VoiceSource(talker, messageId, createdAt, isSend, imagePath, serverId) else null
 
-    fun analysisText(): String? = if (voiceSource() != null) VoiceText.WAITING else plainText()
+    fun analysisText(includeLocation: Boolean = true): String? =
+        if (voiceSource() != null) VoiceText.WAITING else plainText(includeLocation)
 
-    fun plainText(): String? {
+    fun plainText(includeLocation: Boolean = true): String? {
         if (isSend !in 0..1 || talker.isBlank()) return null
-        val text = if (type == 1) body() else quoteReply?.text ?: return null
+        val text = when (type) {
+            1 -> body()
+            48 -> locationText(includeLocation) ?: return null
+            else -> quoteReply?.text ?: return null
+        }
         return MessagePolicy.textOrNull(text)
     }
 

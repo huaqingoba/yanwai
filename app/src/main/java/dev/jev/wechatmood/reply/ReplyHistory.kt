@@ -24,11 +24,12 @@ class ReplyHistory(private val capacity: Int = 12) {
         val process = ReplyHistory()
 
         /** Decode the sender and body once, before applying a feature's own window or text budget. */
-        internal fun message(row: MessageMetadata): ReplyMessage? {
+        internal fun message(row: MessageMetadata, includeLocation: Boolean = true): ReplyMessage? {
             if (row.isSend !in 0..1) return null
             val voice = row.voiceSource()
             val text = when {
                 voice != null -> VoiceText.WAITING
+                row.type == 48 -> row.locationText(includeLocation) ?: return null
                 row.type != 1 || row.content.isBlank() -> return null
                 row.isSend == 0 && row.talker.endsWith("@chatroom") -> row.content.substringAfter(":\n")
                 else -> row.content
