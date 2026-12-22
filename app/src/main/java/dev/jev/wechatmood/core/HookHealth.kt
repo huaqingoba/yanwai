@@ -81,6 +81,7 @@ object HookHealth {
     const val KEY_MESSAGE_MENU = "message.menu"
     const val KEY_MESSAGE_BIND = "message.bind"
     const val KEY_SETTINGS_ENTRY = "settings.entry"
+    const val KEY_CHAT_ANTI_RECALL = "chat.anti_recall"
 
     internal const val RECORD_METHOD = "hook_health_record"
     internal const val SESSION_METHOD = "hook_health_session"
@@ -103,6 +104,7 @@ object HookHealth {
         Spec(KEY_MESSAGE_MENU, "聊天「翻译意图 / 帮我回」菜单", "MessageMenu builders/select handlers"),
         Spec(KEY_MESSAGE_BIND, "聊天消息绑定", "xl5.g.h / MvvmChattingItem.onBindView"),
         Spec(KEY_SETTINGS_ENTRY, "微信设置入口", "SETTINGS_ENTRY_HOOK_READY"),
+        Spec(KEY_CHAT_ANTI_RECALL, "聊天防撤回", "XmlParser / NetSceneRevokeMsg"),
     )
 
     private val reporter = Executors.newSingleThreadExecutor { runnable ->

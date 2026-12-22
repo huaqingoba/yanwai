@@ -48,6 +48,21 @@ class SettingsLayoutTest {
         assertTrue(home.nodes.none { it.attributes["android:text"].orEmpty().contains("好友删除的朋友圈会留在本机") })
     }
 
+    @Test fun chatAntiRecallControlsLiveOnTheMorePage() {
+        val more = SettingsResources("activity_main", "aboutPanel")
+        listOf("switchChatAntiRecall", "switchChatAntiRecallOutgoing").forEach { id ->
+            assertTrue(more.node(id).minimumHeight >= 48)
+            assertFalse(more.node(id).savesState)
+        }
+        assertEquals("聊天防撤回", more.node("switchChatAntiRecall").label)
+        assertEquals("防撤回自己的消息", more.node("switchChatAntiRecallOutgoing").label)
+        assertEquals("图标", more.node("chatAntiRecallBadgeIcon").label)
+        assertEquals("文本", more.node("chatAntiRecallBadgeText").label)
+        assertTrue(more.nodes.any { it.attributes["android:text"].orEmpty().contains("已撤回") })
+        val home = SettingsResources("activity_main", "homePanel")
+        assertTrue(home.nodes.none { it.id.startsWith("switchChatAntiRecall") || it.id.startsWith("chatAntiRecallBadge") })
+    }
+
     @Test fun replyPageOffersVisibleRoleManagementAndModelConfiguration() {
         val page = SettingsResources("activity_main", "replyPanel")
         assertNotNull(page.node("roleManager"))

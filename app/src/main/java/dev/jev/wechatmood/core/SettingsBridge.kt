@@ -151,6 +151,9 @@ class SettingsBridge<T>(
                         previous.intent.llm.apiKey != snapshot.intent.llm.apiKey ||
                         previous.exploreMode != snapshot.exploreMode ||
                         previous.momentsAntiDelete != snapshot.momentsAntiDelete ||
+                        previous.chatAntiRecall != snapshot.chatAntiRecall ||
+                        previous.chatAntiRecallOutgoing != snapshot.chatAntiRecallOutgoing ||
+                        previous.chatAntiRecallBadge != snapshot.chatAntiRecallBadge ||
                         previous.conversationLearning != snapshot.conversationLearning)) writer?.clear(order())
                 writer?.save(order(), candidate.raw)
                 onAdopted(snapshot, fromProvider)

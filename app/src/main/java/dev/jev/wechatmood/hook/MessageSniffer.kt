@@ -42,6 +42,7 @@ object MessageSniffer {
     private val main = Handler(Looper.getMainLooper())
     private data class BoundMessage(val talker: String, val input: AnalysisInput?,
         val adapter: WeakReference<Any>? = null, val position: Int = -1, val metadata: MessageMetadata? = null)
+    internal data class AntiRecallBinding(val row: View, val talker: String, val serverId: Long, val isSelf: Boolean)
     private val bindings = Collections.synchronizedMap(WeakHashMap<View, BoundMessage>())
     private var active = WeakReference<Activity>(null)
     private var installed = false
@@ -131,6 +132,8 @@ object MessageSniffer {
             .onFailure { MoodLog.e("WEKIT_MOMENTS_INSTALL_FAILED", it) }
         runCatching { MomentsFilterHook.install(context) }
             .onFailure { MoodLog.e("MOMENTS_FILTER_INSTALL_FAILED", it) }
+        runCatching { ChatAntiRecall.install(context) }
+            .onFailure { MoodLog.e("CHAT_ANTI_RECALL_PREFS_FAILED", it) }
         Thread({
             runCatching {
                 System.loadLibrary("dexkit")
@@ -141,6 +144,7 @@ object MessageSniffer {
                 val methods = paths.flatMap { path ->
                     DexKitBridge.create(path).use { bridge ->
                         NativeVoiceBridge.install(bridge, loader)
+                        ChatAntiRecall.install(context, bridge, loader)
                         HostSettingsEntry.locate(bridge, loader)?.let(settingsPoints::add)
                         menuPoints += MessageMenu.locate(bridge, loader)
                         momentsPoints += MomentsMenu.locate(bridge, loader)
@@ -176,7 +180,7 @@ object MessageSniffer {
                             runCatching {
                                 val row = fields(holder.javaClass).firstOrNull { it.type == View::class.java }?.get(holder) as? View
                                 if (row != null) {
-                                    cancelPendingCard(row); BubbleDecorator.prepareForBind(row); bindings.remove(row)
+                                    cancelPendingCard(row); BubbleDecorator.prepareForBind(row); ChatAntiRecall.onRowRecycled(row); bindings.remove(row)
                                     bindingRevision.incrementAndGet()
                                 }
                             }
@@ -188,6 +192,7 @@ object MessageSniffer {
                                 fields(holder.javaClass).firstOrNull { it.type == View::class.java }?.get(holder) as? View
                             }.getOrNull() ?: return
                             // Clear first, even on a non-text rebind or a host reflection failure.
+                            ChatAntiRecall.onRowRecycled(row)
                             bindings.remove(row)
                             bindingRevision.incrementAndGet()
                             runCatching {
@@ -205,6 +210,7 @@ object MessageSniffer {
                                 }
                                 if (message != null) {
                                     bindings[row] = message
+                                    message.metadata?.let { ChatAntiRecall.onRowBound(row, it.talker, it.serverId, it.isSend == 1) }
                                     restoreBoundCard(row)
                                 } else {
                                     BubbleDecorator.clear(row)
@@ -263,6 +269,12 @@ object MessageSniffer {
     }
 
     fun hasBoundMessage(row: View) = bindings.containsKey(row)
+
+    internal fun antiRecallBindings(): List<AntiRecallBinding> = synchronized(bindings) {
+        bindings.mapNotNull { (row, bound) ->
+            bound.metadata?.let { AntiRecallBinding(row, it.talker, it.serverId, it.isSend == 1) }
+        }
+    }
 
     private fun restoreCard(row: View) {
         val bound = bindings[row] ?: return

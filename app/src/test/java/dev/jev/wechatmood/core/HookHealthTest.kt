@@ -63,7 +63,7 @@ class HookHealthTest {
         assertEquals("✗", HookHealthPresentation.row(failed).icon)
         assertEquals("未命中", HookHealthPresentation.row(failed).state)
         assertTrue(HookHealthPresentation.homeSummary(HookHealthSnapshot(entries = listOf(passed)))
-            .contains("有 8 项未适配"))
+            .contains("有 9 项未适配"))
         assertEquals("微信适配自检 · 尚未收到微信上报", HookHealthPresentation.homeSummary(HookHealthSnapshot()))
     }
 }

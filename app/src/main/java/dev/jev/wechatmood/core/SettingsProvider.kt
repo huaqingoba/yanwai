@@ -199,6 +199,12 @@ class SettingsProvider : ContentProvider() {
                 putBoolean(ModulePrefs.KEY_EXPLORE, prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false))
                 putBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE,
                     prefs.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false))
+                putBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL,
+                    prefs.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL, false))
+                putBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING,
+                    prefs.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, false))
+                putString(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE,
+                    ChatAntiRecallSettings.badge(prefs.all[ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE]))
                 putBoolean(AnalysisMedia.KEY, AnalysisMedia.enabled { prefs.all[it] })
                 // Preserve key absence so the old all-media false migration remains observable.
                 listOf(AnalysisSettings.IMAGE_KEY, AnalysisSettings.EMOJI_KEY, AnalysisSettings.CONTEXT_KEY).forEach { key ->

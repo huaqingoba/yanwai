@@ -23,6 +23,9 @@ class RuntimeSettings(val revision: Long,
     val analysisContextAfter: Int = AnalysisSettings.DEFAULT_CONTEXT_AFTER,
     val analysisLocationEnabled: Boolean = AnalysisSettings.DEFAULT_LOCATION_ENABLED,
     val momentsAntiDelete: Boolean = false,
+    val chatAntiRecall: Boolean = false,
+    val chatAntiRecallOutgoing: Boolean = false,
+    chatAntiRecallBadge: String = "icon",
     val memoryEffort: dev.jev.wechatmood.reply.ThinkingEffort = dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL,
     /** Learned voice-style destinations; legacy snapshots migrate to chat/Moments reply switches. */
     val styleUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_STYLE,
@@ -30,6 +33,7 @@ class RuntimeSettings(val revision: Long,
     val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE) {
 
     val cardOpacity = CardOpacity.normalize(cardOpacity)
+    val chatAntiRecallBadge = ChatAntiRecallSettings.badge(chatAntiRecallBadge)
     val emotionLlm get() = intent.llm
     val canGenerateReply get() = reply.isConfigured
     /**
@@ -48,6 +52,8 @@ class RuntimeSettings(val revision: Long,
             analysisContextBefore = analysisContextBefore, analysisContextAfter = analysisContextAfter,
             analysisLocationEnabled = analysisLocationEnabled,
             momentsAntiDelete = momentsAntiDelete,
+            chatAntiRecall = chatAntiRecall, chatAntiRecallOutgoing = chatAntiRecallOutgoing,
+            chatAntiRecallBadge = chatAntiRecallBadge,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage)
     }
     val canAnalyze get() = intent.llm.isConfigured
@@ -88,6 +94,7 @@ enum class SettingsAcceptance { ADOPTED, IGNORED, NEEDS_VERIFICATION }
 
 class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
     var onCardOpacityChanged: () -> Unit = {}
+    var onChatAntiRecallChanged: () -> Unit = {}
     private val state = MutableStateFlow<RuntimeSettings?>(null)
     val snapshots = state.asStateFlow()
     var current: RuntimeSettings?
@@ -122,6 +129,9 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
         if (snapshot.revision >= (current?.revision ?: -1L)) {
             val appearanceChanged = current?.cardOpacity != snapshot.cardOpacity ||
                 current?.cardPalette != snapshot.cardPalette
+            val recallChanged = current?.chatAntiRecall != snapshot.chatAntiRecall ||
+                current?.chatAntiRecallOutgoing != snapshot.chatAntiRecallOutgoing ||
+                current?.chatAntiRecallBadge != snapshot.chatAntiRecallBadge
             if (current?.sameAnalysis(snapshot) != true) {
                 // Block new submissions while revoking old jobs and their ownership.
                 current = null
@@ -130,6 +140,7 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
             }
             current = snapshot
             if (appearanceChanged) onCardOpacityChanged()
+            if (recallChanged) onChatAntiRecallChanged()
             return SettingsAcceptance.ADOPTED
         }
         return SettingsAcceptance.IGNORED

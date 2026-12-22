@@ -98,6 +98,9 @@ object SettingsSync {
             analysisContextBefore = analysis.contextBefore, analysisContextAfter = analysis.contextAfter,
             analysisLocationEnabled = analysis.locationEnabled,
             momentsAntiDelete = bundle.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false),
+            chatAntiRecall = bundle.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL, false),
+            chatAntiRecallOutgoing = bundle.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, false),
+            chatAntiRecallBadge = ChatAntiRecallSettings.badge(bundle.get(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE)),
             memoryEffort = memoryEffort, styleUsage = usages.style, profileUsage = usages.profile)
     }.getOrNull()
 }

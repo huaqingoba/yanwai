@@ -104,6 +104,21 @@ object ReplyDatabaseHistory {
         finally { moduleQuery.set(previous) }
     }
 
+    /** Read only the identity needed to decide whether a revoke sysmsg can be retained. */
+    internal fun chatMessageSenderBySvrId(serverId: String): Pair<String, Int>? {
+        val databases = synchronized(this) { handles.mapNotNull { it.get() }.distinct() }
+        for (db in databases) {
+            val found = runCatching {
+                query(db, "SELECT talker, isSend, msgSvrId FROM message WHERE msgSvrId = ? LIMIT 1",
+                    arrayOf(serverId)).use { cursor ->
+                    if (!cursor.moveToFirst()) null else cursor.getString(0).orEmpty() to cursor.getInt(1)
+                }
+            }.getOrNull()
+            if (found != null) return found
+        }
+        return null
+    }
+
     /** Verify the visible target against its account before reusing or saving a durable result. */
     private fun findAnalysisAccount(input: AnalysisInput): String? {
         val databases = synchronized(this) { handles.mapNotNull { it.get() } }

@@ -139,6 +139,20 @@
                         <TextView style="@style/Yanwai.Caption" android:text="好友删除的朋友圈会留在本机并标记「拦截删除」，下次刷新即可看到。" />
                     </LinearLayout>
                 </dev.jev.wechatmood.glass.LiquidGlassCardView>
+                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="聊天" />
+                        <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchChatAntiRecall" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="聊天防撤回" android:saveEnabled="false" />
+                        <TextView style="@style/Yanwai.Caption" android:text="阻止撤回消息：被撤回的消息保留在本机，并标记「已撤回」；只保留本机已收到的内容。再次进入会话仍保留。" />
+                        <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchChatAntiRecallOutgoing" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="防撤回自己的消息" android:saveEnabled="false" />
+                        <TextView style="@style/Yanwai.Caption" android:text="是否对自己发出的消息也生效" />
+                        <TextView style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:labelFor="@id/chatAntiRecallBadgeGroup" android:text="撤回标记" />
+                        <com.google.android.material.button.MaterialButtonToggleGroup android:id="@+id/chatAntiRecallBadgeGroup" android:layout_width="match_parent" android:layout_height="wrap_content" android:saveEnabled="false" app:singleSelection="true" app:selectionRequired="true" app:checkedButton="@id/chatAntiRecallBadgeIcon">
+                            <com.google.android.material.button.MaterialButton android:id="@+id/chatAntiRecallBadgeIcon" style="@style/Yanwai.ModelTab" android:text="图标" android:saveEnabled="false" />
+                            <com.google.android.material.button.MaterialButton android:id="@+id/chatAntiRecallBadgeText" style="@style/Yanwai.ModelTab" android:text="文本" android:saveEnabled="false" />
+                        </com.google.android.material.button.MaterialButtonToggleGroup>
+                    </LinearLayout>
+                </dev.jev.wechatmood.glass.LiquidGlassCardView>
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAllModels" style="@style/Yanwai.Button.Outline" android:layout_marginTop="16dp" android:text="模型配置" app:icon="@drawable/ic_settings" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openReports" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="关系报告" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAgreements" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="约定雷达 · 查看待办" />

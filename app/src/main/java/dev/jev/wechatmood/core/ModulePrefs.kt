@@ -12,6 +12,9 @@ object ModulePrefs {
     const val FILE_NAME = "wechatmood_config"
     const val KEY_EXPLORE = "explore_mode"
     const val KEY_MOMENTS_ANTI_DELETE = "moments_anti_delete"
+    const val KEY_CHAT_ANTI_RECALL = "chat_anti_recall"
+    const val KEY_CHAT_ANTI_RECALL_OUTGOING = "chat_anti_recall_outgoing"
+    const val KEY_CHAT_ANTI_RECALL_BADGE = "chat_anti_recall_badge"
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     @Volatile private var context: Context? = null
     @Volatile private var analysisAmbient = ReplyAmbient()
@@ -33,6 +36,13 @@ object ModulePrefs {
         analysisSnapshots.clear()
         learnedContexts.clear()
     }.apply {
+        onChatAntiRecallChanged = {
+            if (context?.packageName == "com.tencent.mm") {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    dev.jev.wechatmood.hook.ChatAntiRecall.refreshBoundRows()
+                }
+            }
+        }
         onCardOpacityChanged = {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 val settings = analysisSettings()
@@ -274,6 +284,9 @@ object ModulePrefs {
     val profileUsage get() = session.current?.profileUsage ?: ReplyContextSwitches.DEFAULT_PROFILE
     val exploreMode get() = session.current?.exploreMode == true
     val momentsAntiDelete get() = session.current?.momentsAntiDelete == true
+    val chatAntiRecall get() = session.current?.chatAntiRecall == true
+    val chatAntiRecallOutgoing get() = session.current?.chatAntiRecallOutgoing == true
+    val chatAntiRecallBadge get() = ChatAntiRecallSettings.badge(session.current?.chatAntiRecallBadge)
     fun isChatEnabled(talker: String?) = conversations?.isEnabled(
         accounts?.analysisAccount(talker), talker) == true
     fun chatNeedsMigration(talker: String?) = conversations?.needsMigration(

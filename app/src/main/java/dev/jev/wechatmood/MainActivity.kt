@@ -29,6 +29,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.glass.LiquidGlass
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.ChatAntiRecallSettings
 import dev.jev.wechatmood.core.AnalysisSettings
 import dev.jev.wechatmood.core.CardOpacity
 import dev.jev.wechatmood.core.CardOpacityEdit
@@ -244,6 +245,19 @@ class MainActivity : AppCompatActivity() {
         binding.switchMomentsAntiDelete.setOnCheckedChangeListener { _, value ->
             if (!syncingSwitches) save(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, value)
         }
+        syncingSwitches = true
+        renderChatAntiRecallSettings(prefs)
+        syncingSwitches = false
+        binding.switchChatAntiRecall.setOnCheckedChangeListener { _, value ->
+            if (!syncingSwitches) save(ModulePrefs.KEY_CHAT_ANTI_RECALL, value)
+        }
+        binding.switchChatAntiRecallOutgoing.setOnCheckedChangeListener { _, value ->
+            if (!syncingSwitches) save(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, value)
+        }
+        binding.chatAntiRecallBadgeGroup.addOnButtonCheckedListener { _, id, checked ->
+            if (checked && !syncingSwitches) save(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE,
+                if (id == R.id.chatAntiRecallBadgeText) "text" else "icon")
+        }
         val storedLogLevel = LogLevelPolicy.Level.parse(getSharedPreferences(
             MoodLog.LEVEL_PREFERENCES, MODE_PRIVATE).getString(MoodLog.LEVEL_KEY, null))
         binding.logLevelGroup.check(when (storedLogLevel) {
@@ -425,6 +439,22 @@ class MainActivity : AppCompatActivity() {
         refresh()
     }
 
+    private fun save(key: String, value: String) {
+        if (!SettingsProvider.save(this) { putString(key, value) }) {
+            Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show()
+        }
+        ModulePrefs.reload(force = true)
+        refresh()
+    }
+
+    private fun renderChatAntiRecallSettings(prefs: SharedPreferences) {
+        binding.switchChatAntiRecall.isChecked = prefs.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL, false)
+        binding.switchChatAntiRecallOutgoing.isChecked = prefs.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, false)
+        binding.chatAntiRecallBadgeGroup.check(
+            if (ChatAntiRecallSettings.badge(prefs.all[ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE]) == "text")
+                R.id.chatAntiRecallBadgeText else R.id.chatAntiRecallBadgeIcon)
+    }
+
     private fun openHelp(url: String) {
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
         catch (_: android.content.ActivityNotFoundException) {
@@ -465,6 +495,7 @@ class MainActivity : AppCompatActivity() {
         syncingSwitches = true
         binding.switchExplore.isChecked = prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false)
         binding.switchMomentsAntiDelete.isChecked = prefs.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false)
+        renderChatAntiRecallSettings(prefs)
         renderAnalysisSettings(prefs)
         syncingSwitches = false
         val wechat = runCatching {
