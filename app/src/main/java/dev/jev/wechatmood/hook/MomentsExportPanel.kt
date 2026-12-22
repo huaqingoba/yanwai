@@ -288,9 +288,14 @@ internal class MomentsExportPanel private constructor(
     }
 
     private fun loadedMediaSummary(row: ExportRowCache): String {
-        val images = mediaByKey[row.key] ?: return row.mediaSummary
-        return listOfNotNull(images.size.takeIf { it > 0 }?.let { "图$it" },
-            videoCountsByKey[row.key]?.takeIf { it > 0 }?.let { "视频$it" }).joinToString("  ·  ")
+        val images = mediaByKey[row.key]
+        return MomentsExportMediaSummary.summary(
+            loaded = images != null,
+            images = images?.size ?: 0,
+            videos = videoCountsByKey[row.key] ?: 0,
+            fallback = row.mediaSummary,
+            failed = row.key in mediaFailures,
+        )
     }
 
     private fun cancelOrDismiss() {
@@ -473,6 +478,7 @@ internal class MomentsExportPanel private constructor(
             val row = rows[position]
             holder.boundKey = row.key
             holder.bindGeneration++
+            loadImages(row)
             val moment = row.moment
             val rowEnabled = cancelSignal == null
             val checked = key(moment) in selected
@@ -487,7 +493,7 @@ internal class MomentsExportPanel private constructor(
                 "已导出 · ${MomentsExportNaming.dateTimeText(it).take(16)}"
             }
             val failure = lastFailures[row.key]?.let { "上次失败：${it.take(100)}" }
-            holder.summary.text = listOfNotNull(body, loadedMediaSummary(row).ifBlank { "无媒体" }, exportTime, failure).joinToString("\n")
+            holder.summary.text = listOfNotNull(body, loadedMediaSummary(row), exportTime, failure).joinToString("\n")
             holder.row.isEnabled = rowEnabled
             holder.row.setOnClickListener {
                 val boundPosition = holder.adapterPosition
@@ -510,7 +516,7 @@ internal class MomentsExportPanel private constructor(
             holder.imageContent.visibility = if (expanded) View.VISIBLE else View.GONE
             holder.imageToggle.setOnClickListener {
                 if (cancelSignal != null || holder.boundKey != row.key) return@setOnClickListener
-                if (!expandedKeys.add(row.key)) expandedKeys.remove(row.key) else mediaFailures.remove(row.key)
+                if (!expandedKeys.add(row.key)) expandedKeys.remove(row.key)
                 refresh(row.key)
             }
             if (!expanded) return
