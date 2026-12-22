@@ -11,6 +11,7 @@ import android.text.InputFilter
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -72,6 +73,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private var measuringWindowHeight = false
     var isWindowHeightAnimating = false
     private var homeWindowTransitionActive = false
+    private var homeWindowEnvelopeHeight: Int? = null
     private var homeWindowFrameHeight: Int? = null
     val isHomeWindowHeightAnimating get() = homeWindowTransitionActive
     var onUserInteraction: (() -> Unit)? = null
@@ -118,6 +120,20 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         isFocusableInTouchMode = true
     }
 
+    val windowContent = object : FrameLayout(activity) {
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            val activeFrameHeight = homeWindowFrameHeight ?: return super.dispatchTouchEvent(event)
+            val frame = ReplyHomeWindowFrame.at(activeFrameHeight,
+                maxOf(body.height, homeWindowEnvelopeHeight ?: 0))
+            if (!frame.containsTouch(event.y - body.top)) return false
+            return super.dispatchTouchEvent(event)
+        }
+    }.apply {
+        clipChildren = true
+        clipToPadding = true
+        addView(body, FrameLayout.LayoutParams(-1, -1, Gravity.BOTTOM))
+    }
+
     private val homeViewportLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         if (homeViewportCleanupPending) {
             if (homeViewportSettlementPending && ReplyHomeViewportFrame.canClearAfterLayout(body.height, homeViewportTargetHeight)) {
@@ -146,6 +162,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         val visiblePageHeight = transition.viewportHeightAt(chromeHeight, 0f)
         val reservedPageHeight = maxOf(visiblePageHeight,
             transition.viewportHeightAt(chromeHeight, 1f))
+        homeWindowEnvelopeHeight = transition.envelopeHeight
+        setBodyWindowHeight(transition.envelopeHeight)
+        setWindowHeightLimit(transition.envelopeHeight)
         homePager.prepareWindowHeightTransition(transition, chromeHeight,
             (surfaceHeight - chromeHeight).coerceAtLeast(1))
         applyHomeWindowHeightFrame(transition.from)
@@ -155,13 +174,16 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     fun applyHomeWindowHeightFrame(height: Int) {
         homeWindowTransitionActive = true
         homeWindowFrameHeight = height.coerceAtLeast(1)
-        setWindowHeightLimit(height.coerceAtLeast(1))
+        if (homeWindowEnvelopeHeight == null) setWindowHeightLimit(height.coerceAtLeast(1))
     }
 
     fun releaseHomeViewportReservation() {
         homeWindowTransitionActive = false
+        homeWindowEnvelopeHeight = null
         homePager.releaseWindowHeightTransition()
         if (!homeViewportCleanupPending) homeWindowFrameHeight = null
+        windowHeightLimit = Int.MAX_VALUE
+        setBodyMatchWindow()
         body.requestLayout()
     }
 
@@ -178,14 +200,26 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         val baseHeight = ReplyHomeViewportFrame.chromeHeight(
             body.measuredHeight, pageHost.measuredHeight, homePageDots.measuredHeight,
         )
-        val frame = homeWindowFrameHeight?.let { ReplyHomeViewportFrame.at(0, it, it, body.height) }
-            ?: ReplyHomeViewportFrame.at(baseHeight, visiblePageHeight, reservedPageHeight, body.height)
-        val nextClipHeight = frame.clipHeight
-        val nextTranslationY = frame.translationY
+        val nextClipHeight: Int
+        val nextTranslationY: Float
+        val nextVisibleBodyHeight: Int
+        val activeFrameHeight = homeWindowFrameHeight
+        if (activeFrameHeight != null) {
+            val frame = ReplyHomeWindowFrame.at(activeFrameHeight,
+                maxOf(body.height, homeWindowEnvelopeHeight ?: 0))
+            nextClipHeight = frame.clipHeight
+            nextTranslationY = frame.translationY
+            nextVisibleBodyHeight = frame.visibleBodyHeight
+        } else {
+            val frame = ReplyHomeViewportFrame.at(baseHeight, visiblePageHeight, reservedPageHeight, body.height)
+            nextClipHeight = frame.clipHeight
+            nextTranslationY = frame.translationY
+            nextVisibleBodyHeight = frame.visibleBodyHeight
+        }
         val outlineChanged = homeViewportClipHeight != nextClipHeight
         homeViewportClipHeight = nextClipHeight
         if (body.translationY != nextTranslationY) body.translationY = nextTranslationY
-        homeViewportTargetHeight = frame.visibleBodyHeight
+        homeViewportTargetHeight = nextVisibleBodyHeight
         homeViewportCleanupPending = true
         if (outlineChanged) body.invalidateOutline()
     }
@@ -215,6 +249,27 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         homeViewportSettlementDiagnostic = null
         diagnostic?.invoke()
     }
+
+    private fun setBodyWindowHeight(height: Int) {
+        val params = body.layoutParams as? FrameLayout.LayoutParams ?: return
+        val nextHeight = height.coerceAtLeast(1)
+        if (params.height == nextHeight && params.gravity == Gravity.BOTTOM) return
+        params.width = ViewGroup.LayoutParams.MATCH_PARENT
+        params.height = nextHeight
+        params.gravity = Gravity.BOTTOM
+        body.layoutParams = params
+    }
+
+    private fun setBodyMatchWindow() {
+        val params = body.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (params.height == ViewGroup.LayoutParams.MATCH_PARENT && params.gravity == Gravity.BOTTOM) return
+        params.width = ViewGroup.LayoutParams.MATCH_PARENT
+        params.height = ViewGroup.LayoutParams.MATCH_PARENT
+        params.gravity = Gravity.BOTTOM
+        body.layoutParams = params
+    }
+
+    internal val currentHomeWindowFrameHeight: Int? get() = homeWindowFrameHeight
     private val contentPaddingLeft = body.paddingLeft
     private val contentPaddingTop = body.paddingTop
     private val contentPaddingRight = body.paddingRight

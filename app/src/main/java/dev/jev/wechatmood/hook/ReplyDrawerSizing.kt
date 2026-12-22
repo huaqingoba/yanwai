@@ -144,11 +144,32 @@ internal data class ReplyHomeWindowHeightTransition(val from: Int, val target: I
     val needsAnimation get() = ReplyDrawerHeightTransition.shouldAnimate(from, target,
         ReplyDrawerHeightReason.PAGE, imeVisible = false, detailFullscreen = false)
 
-    // No max(from, target) window reservation, and no different endpoint to apply at settlement.
+    val envelopeHeight get() = maxOf(from, target).coerceAtLeast(1)
+
     fun heightAt(fraction: Float) = ReplyHomePageTransitionFrame.at(from, target, fraction.coerceIn(0f, 1f))
     fun viewportHeightAt(chromeHeight: Int, fraction: Float) =
         (heightAt(fraction) - chromeHeight).coerceAtLeast(1)
     fun isSettled(layoutHeight: Int) = layoutHeight == target
+}
+
+internal data class ReplyHomeWindowFrame(
+    val windowHeight: Int,
+    val backgroundHeight: Int,
+    val clipHeight: Int,
+    val translationY: Float,
+) {
+    companion object {
+        fun at(frameWindowHeight: Int, backgroundHeight: Int): ReplyHomeWindowFrame {
+            val window = frameWindowHeight.coerceAtLeast(1)
+            val background = maxOf(window, backgroundHeight.coerceAtLeast(1))
+            return ReplyHomeWindowFrame(window, background, window, (background - window).toFloat())
+        }
+    }
+
+    val visibleBottom get() = translationY + clipHeight
+    val visibleBodyHeight get() = windowHeight
+
+    fun containsTouch(y: Float) = y >= translationY && y < visibleBottom
 }
 
 /** Both the attach/insets pass and the initial asynchronous history render belong to opening. */

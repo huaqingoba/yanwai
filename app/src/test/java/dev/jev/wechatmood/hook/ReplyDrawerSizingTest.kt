@@ -99,6 +99,49 @@ class ReplyDrawerSizingTest {
         assertEquals(240L, ReplyHomeWindowHeightTransition.DURATION_MS)
     }
 
+    @Test fun `home transition envelope keeps body background clip and touch geometry aligned`() {
+        for (transition in listOf(ReplyHomeWindowHeightTransition(1420, 2335),
+            ReplyHomeWindowHeightTransition(2335, 1420))) {
+            val envelope = transition.envelopeHeight
+            for (index in 0..60) {
+                val fraction = index / 60f
+                val windowHeight = transition.heightAt(fraction)
+                val frame = ReplyHomeWindowFrame.at(windowHeight, envelope)
+                assertEquals(windowHeight, frame.windowHeight)
+                assertEquals(windowHeight, frame.clipHeight)
+                assertTrue(frame.backgroundHeight >= frame.windowHeight)
+                assertEquals(frame.backgroundHeight.toFloat(), frame.visibleBottom, 0f)
+                assertTrue(frame.containsTouch(frame.translationY + frame.clipHeight / 2f))
+                assertFalse(frame.containsTouch(frame.translationY - 1f))
+                assertFalse(frame.containsTouch(frame.visibleBottom))
+
+                val chromeHeight = 608
+                val visiblePageHeight = transition.viewportHeightAt(chromeHeight, fraction)
+                val viewport = ReplyHomeViewportFrame.at(chromeHeight, visiblePageHeight,
+                    visiblePageHeight, envelope)
+                assertEquals(windowHeight, viewport.visibleBodyHeight)
+                assertEquals(windowHeight, viewport.clipHeight)
+                assertTrue(viewport.visibleBodyHeight <= envelope)
+            }
+        }
+    }
+
+    @Test fun `home transition changes the window once and keeps frame updates inside the root`() {
+        val controller = source("ReplyDrawerController")
+        val frame = controller.substringAfter("private fun applyHomeTransitionFrame(")
+            .substringBefore("private fun refreshUsageEstimate()")
+        assertFalse(frame.contains("panelWindow.setLayout("))
+        val fit = controller.substringAfter("private fun fitWindow(")
+            .substringBefore("private fun variantCount()")
+        assertTrue(fit.contains("val windowTarget = if (animate) transition.envelopeHeight else plan.target"))
+        assertTrue(fit.contains("panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, windowTarget)"))
+        val view = source("ReplyDrawerView")
+        assertTrue(view.contains("val windowContent = object : FrameLayout(activity)"))
+        assertTrue(view.contains("setBodyWindowHeight(transition.envelopeHeight)"))
+        assertTrue(view.contains("setBodyMatchWindow()"))
+        assertTrue(view.contains("frame.containsTouch(event.y - body.top)"))
+    }
+
     @Test fun `home transitions start at the actual window before considering fit or body heights`() {
         fun transition(actual: Int, fit: Int?, body: Int) =
             ReplyHomeWindowHeightTransition.fromCurrent(actual, fit, body, 2515)
@@ -609,7 +652,8 @@ class ReplyDrawerSizingTest {
         assertTrue(measure.contains("ReplyHomeMeasureAction.START_PAGE_TRANSITION"))
         assertTrue(measure.contains("postOnAnimation(transition)"))
         assertFalse(measure.contains("navigation.pageAt") || measure.contains("scrollTo("))
-        assertTrue(measure.contains("setMeasuredDimension(measuredWidth, resolveSize(viewportHeight, heightMeasureSpec))"))
+        assertTrue(measure.contains("val layoutHeight = if (windowHeightTransition != null"))
+        assertTrue(measure.contains("setMeasuredDimension(measuredWidth, resolveSize(layoutHeight, heightMeasureSpec))"))
         val showPage = pager.substringAfter("fun showPage(").substringBefore("override fun onMeasure(")
         assertTrue(showPage.contains("navigation.show(page)"))
         assertTrue(showPage.contains("requestLayout()"))
@@ -819,7 +863,7 @@ class ReplyDrawerSizingTest {
         assertTrue(frameUpdate.contains("viewportHeight = frameHeight"))
         assertTrue(frameUpdate.contains("onTransitionFrame?.invoke(fraction)"))
         assertTrue(frameUpdate.indexOf("onTransitionFrame?.invoke(fraction)") < frameUpdate.indexOf("onViewportFrame?.invoke("))
-        assertTrue("the real window frame needs a matching viewport layout", frameUpdate.contains("if (heightChanged) requestLayout()"))
+        assertFalse("the fixed envelope removes per-frame parent relayout", frameUpdate.contains("requestLayout()"))
         assertFalse(frameUpdate.contains("fitWindow") || frameUpdate.contains("MoodLog") ||
             frameUpdate.contains("GlassBackdrop") || frameUpdate.contains("capture("))
         assertTrue(pager.contains("super.onMeasure(widthMeasureSpec, pageMeasureSpec)"))
@@ -960,7 +1004,7 @@ class ReplyDrawerSizingTest {
         assertTrue(fit.contains("ReplyDrawerHeightTransition.shouldAnimate("))
         assertTrue(fit.indexOf("val imeVisible =") < fit.indexOf("reason == ReplyDrawerHeightReason.OTHER && !imeVisible"))
         assertFalse(fit.contains("drawer.setWindowHeightLimit(surfaceHeight)"))
-        assertTrue(fit.contains("val plan = ReplyHomeWindowHeightTransition.fromCurrent(attributeHeight,"))
+        assertTrue(fit.contains("ReplyHomeWindowHeightTransition.fromCurrent("))
         assertTrue(fit.contains("drawer.prepareHomeWindowTransition(transition, homeChromeHeight, surfaceHeight)"))
         assertFalse(controller.contains("phase=reserve") || controller.contains("phase=settle"))
         assertFalse(controller.contains("reserveHomeViewport("))
@@ -993,7 +1037,7 @@ class ReplyDrawerSizingTest {
 
         val pager = source("ReplyHomePager")
         val update = pager.substringAfter("addUpdateListener {").substringBefore("addListener(")
-        assertTrue(update.contains("if (heightChanged) requestLayout()"))
+        assertFalse(update.contains("requestLayout()"))
         assertTrue(update.contains("onTransitionFrame?.invoke(fraction)"))
         assertFalse(update.contains("fitWindow") || update.contains("setLayout("))
         val view = source("ReplyDrawerView")
@@ -1016,7 +1060,7 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("clipToOutline = true"))
         assertTrue(view.contains("elevation = dp(12).toFloat()"))
         assertFalse(view.contains("canvas.clipPath") || view.contains("homeViewportClipPath"))
-        assertTrue(view.contains("val nextTranslationY = frame.translationY"))
+        assertTrue(view.contains("nextTranslationY: Float"))
         assertTrue(view.contains("body.translationY = nextTranslationY"))
         assertTrue(view.contains("override fun dispatchTouchEvent(event: android.view.MotionEvent)"))
         assertFalse(view.contains("setClipBounds("))
@@ -1050,7 +1094,7 @@ class ReplyDrawerSizingTest {
         assertTrue(release.contains("View.LAYER_TYPE_NONE"))
         val finish = pager.substringAfter("private fun finishTransition()").substringBefore("private fun stopTransition()")
         assertTrue(finish.contains("releaseTransitionLayersAfterFrame()"))
-        assertTrue(finish.indexOf("onViewportWillSettle?.invoke()") in 0 until finish.indexOf("if (heightChanged) requestLayout()"))
+        assertFalse(finish.contains("heightChanged"))
         assertFalse(finish.contains("post {"))
         assertTrue(finish.contains("onTransitionSettled?.invoke()"))
         assertTrue(pager.contains("private val releaseTransitionLayers = Runnable"))
@@ -1095,7 +1139,7 @@ class ReplyDrawerSizingTest {
             .substringBefore("private fun refreshUsageEstimate()")
         assertTrue(frame.contains("transition.heightAt(fraction)"))
         assertTrue(frame.contains("drawer.applyHomeWindowHeightFrame(frameWindowHeight)"))
-        assertTrue(frame.contains("panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, frameWindowHeight)"))
+        assertFalse(frame.contains("panelWindow.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, frameWindowHeight)"))
         assertTrue(frame.contains("lastAppliedFit = ReplyDrawerHeightTransition.alignedFit(target, frameWindowHeight, frameWindowHeight)"))
         assertFalse(frame.contains("ValueAnimator") || frame.contains("fitWindow(") || frame.contains("requestWindowFit("))
         assertEquals(1, Regex("REPLY_DRAWER_HEIGHT").findAll(frame).count())
@@ -1106,7 +1150,9 @@ class ReplyDrawerSizingTest {
         val limit = view.substringAfter("fun applyHomeWindowHeightFrame(").substringBefore("fun releaseHomeViewportReservation()")
         assertTrue(limit.contains("setWindowHeightLimit(height.coerceAtLeast(1))"))
         val viewport = view.substringAfter("private fun updateHomeViewport(").substringBefore("private fun prepareHomeViewportSettlement()")
-        assertTrue(viewport.contains("homeWindowFrameHeight?.let { ReplyHomeViewportFrame.at(0, it, it, body.height) }"))
+        assertTrue(viewport.contains("val activeFrameHeight = homeWindowFrameHeight"))
+        assertTrue(viewport.contains("if (activeFrameHeight != null)"))
+        assertTrue(viewport.contains("ReplyHomeWindowFrame.at(activeFrameHeight"))
         val cancel = source("ReplyHomePager").substringAfter("fun cancelPageTransition()").substringBefore("private fun enableTransitionLayers()")
         assertFalse(cancel.contains("alignOnLayout = true") || cancel.contains("viewportHeight = -1") ||
             cancel.contains("transitionFrameHeight = contentHeight") || cancel.contains("scrollTo("))
