@@ -14,6 +14,7 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -48,6 +49,7 @@ internal object MomentsFilterHook {
     private val recyclerBindings = Collections.synchronizedMap(WeakHashMap<Any, FilterBinding>())
     private val buttons = Collections.synchronizedMap(WeakHashMap<Activity, TopButtons>())
     private val iconLogStates = Collections.synchronizedMap(WeakHashMap<Activity, MutableMap<Int, Boolean>>())
+    private val buttonLayoutLogStates = Collections.synchronizedMap(WeakHashMap<View, String>())
     private val panels = Collections.synchronizedMap(WeakHashMap<Activity, WeakReference<MomentsFilterPanel>>())
     private val ensureStates = Collections.synchronizedMap(WeakHashMap<Activity, EnsureState>())
     private val installStates = Collections.synchronizedMap(WeakHashMap<View, String>())
@@ -63,6 +65,7 @@ internal object MomentsFilterHook {
 
     private data class TopButtons(val filter: TopButton, val archive: TopButton)
     private data class ButtonHost(val parent: ViewGroup, val slotGroup: ViewGroup?, val reservedWidth: Int)
+    private data class GroupPosition(val top: Int, val translationY: Float)
 
     private class EnsureState(activity: Activity) : Runnable {
         val activity = WeakReference(activity)
@@ -596,6 +599,7 @@ internal object MomentsFilterHook {
         val group = host.slotGroup
         if (parent.findViewWithTag<View>(OVERLAY_TAG) != null) {
             buttons[activity]?.let { updateButtonState(activity, it) }
+            (parent.findViewWithTag<View>(OVERLAY_TAG) as? ViewGroup)?.let { updateButtonLayout(host, it) }
             ensureState.lastButtonPendingSignature = null
             return true
         }
@@ -733,7 +737,24 @@ internal object MomentsFilterHook {
     private fun watchButtonLayout(activity: Activity, host: ButtonHost, overlay: ViewGroup) {
         val group = host.slotGroup ?: return
         val slotParent = group.parent as? View
-        val listener = object : View.OnLayoutChangeListener {
+        val observedViews = listOf<View?>(group, slotParent, host.parent).filterNotNull().distinct()
+        var layoutListener: View.OnLayoutChangeListener? = null
+        var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
+        var attachListener: View.OnAttachStateChangeListener? = null
+        var removed = false
+
+        fun removeListeners() {
+            if (removed) return
+            removed = true
+            layoutListener?.let { listener -> observedViews.forEach { it.removeOnLayoutChangeListener(listener) } }
+            preDrawListener?.let { listener ->
+                overlay.viewTreeObserver.takeIf { it.isAlive }?.removeOnPreDrawListener(listener)
+            }
+            attachListener?.let(overlay::removeOnAttachStateChangeListener)
+            buttonLayoutLogStates.remove(overlay)
+        }
+
+        layoutListener = object : View.OnLayoutChangeListener {
             override fun onLayoutChange(
                 view: View,
                 left: Int,
@@ -746,15 +767,45 @@ internal object MomentsFilterHook {
                 oldBottom: Int,
             ) {
                 if (activity.isFinishing || activity.isDestroyed || overlay.parent !== host.parent) {
-                    group.removeOnLayoutChangeListener(this)
-                    slotParent?.removeOnLayoutChangeListener(this)
+                    removeListeners()
                     return
                 }
                 updateButtonLayout(host, overlay)
             }
         }
-        group.addOnLayoutChangeListener(listener)
-        slotParent?.addOnLayoutChangeListener(listener)
+        layoutListener?.let { listener -> observedViews.forEach { it.addOnLayoutChangeListener(listener) } }
+
+        preDrawListener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (activity.isFinishing || activity.isDestroyed || overlay.parent !== host.parent) {
+                    removeListeners()
+                    return true
+                }
+                if (overlay.isAttachedToWindow && overlay.visibility == View.VISIBLE) {
+                    updateButtonLayout(host, overlay)
+                }
+                return true
+            }
+        }
+        preDrawListener?.let { listener ->
+            overlay.viewTreeObserver.takeIf { it.isAlive }?.addOnPreDrawListener(listener)
+        }
+
+        attachListener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                if (!activity.isFinishing && !activity.isDestroyed && overlay.parent === host.parent) {
+                    updateButtonLayout(host, overlay)
+                }
+            }
+
+            override fun onViewDetachedFromWindow(view: View) {
+                if (activity.isFinishing || activity.isDestroyed || overlay.parent !== host.parent) {
+                    removeListeners()
+                }
+            }
+        }
+        attachListener?.let(overlay::addOnAttachStateChangeListener)
+        updateButtonLayout(host, overlay)
     }
 
     private fun updateButtonLayout(host: ButtonHost, overlay: ViewGroup) {
@@ -776,14 +827,86 @@ internal object MomentsFilterHook {
             is FrameLayout.LayoutParams -> params.rightMargin != endMargin
             else -> false
         }
-        if (params.width == slotWidth * BUTTON_COUNT && params.height == slotHeight && !marginChanged) return
+        val layoutChanged = params.width != slotWidth * BUTTON_COUNT || params.height != slotHeight || marginChanged
         params.width = slotWidth * BUTTON_COUNT
         params.height = slotHeight
         when (params) {
             is RelativeLayout.LayoutParams -> params.marginEnd = endMargin
             is FrameLayout.LayoutParams -> params.rightMargin = endMargin
         }
-        overlay.layoutParams = params
+        if (layoutChanged) overlay.layoutParams = params
+
+        val group = host.slotGroup
+        val overlayHeight = overlay.height.takeIf { it > 0 } ?: params.height.takeIf { it > 0 } ?: 0
+        val groupPosition = groupPositionInHost(host)
+        if (
+            host.parent.height <= 0 || overlayHeight <= 0 || group == null || group.visibility != View.VISIBLE ||
+            !group.isShown || group.width <= 0 || group.height <= 0 || groupPosition == null
+        ) {
+            if (overlay.translationY != 0f) overlay.translationY = 0f
+            buttonLayoutLogStates.remove(overlay)
+            return
+        }
+
+        val targetTop = momentsButtonTopForGroup(
+            hostHeight = host.parent.height,
+            groupTop = groupPosition.top,
+            groupHeight = group.height,
+            overlayHeight = overlayHeight,
+            groupTranslationY = groupPosition.translationY,
+        )
+        if (overlay.y != targetTop.toFloat()) overlay.y = targetTop.toFloat()
+        logButtonLayout(host, overlay, groupPosition, targetTop, overlayHeight)
+    }
+
+    private fun groupPositionInHost(host: ButtonHost): GroupPosition? {
+        val group = host.slotGroup ?: return null
+        val container = host.parent
+        var current: View = group
+        var top = 0
+        var translationY = 0f
+        while (current !== container) {
+            val parent = current.parent as? View ?: return null
+            top += current.top - parent.scrollY
+            translationY += current.translationY
+            current = parent
+        }
+        if (group.isAttachedToWindow && container.isAttachedToWindow) {
+            val groupLocation = IntArray(2)
+            val containerLocation = IntArray(2)
+            group.getLocationInWindow(groupLocation)
+            container.getLocationInWindow(containerLocation)
+            val visualTop = groupLocation[1] - containerLocation[1]
+            translationY += visualTop - (top + translationY)
+        }
+        return GroupPosition(top, translationY)
+    }
+
+    private fun logButtonLayout(
+        host: ButtonHost,
+        overlay: View,
+        groupPosition: GroupPosition,
+        overlayTop: Int,
+        overlayHeight: Int,
+    ) {
+        val groupHeight = host.slotGroup?.height ?: 0
+        val groupTranslation = groupPosition.translationY.toString()
+        val signature = listOf(
+            host.parent.height,
+            host.parent.width,
+            groupPosition.top,
+            groupHeight,
+            groupTranslation,
+            overlayTop,
+            overlayHeight,
+        ).joinToString()
+        if (buttonLayoutLogStates[overlay] == signature) return
+        buttonLayoutLogStates[overlay] = signature
+        MoodLog.i(
+            "MOMENTS_FILTER_BUTTONS_LAYOUT hostH=${host.parent.height} hostW=${host.parent.width} " +
+                "groupTop=${groupPosition.top} groupH=$groupHeight groupTransY=$groupTranslation " +
+                "overlayTop=$overlayTop overlayH=$overlayHeight",
+        )
     }
 
     private fun logButtonsPending(state: EnsureState, hasParent: Boolean, groupWidth: Int, hasOverlay: Boolean) {
