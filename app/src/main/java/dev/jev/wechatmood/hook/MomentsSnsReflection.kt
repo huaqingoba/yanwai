@@ -37,18 +37,19 @@ internal object MomentsSnsReflection {
             readString(timeline, "PublicPhotoAccountNickName"),
             readString(timeline, "NickName"),
         ).firstOrNull { !it.isNullOrBlank() }.orEmpty()
+        val content = invokeNoArg(snsInfo, "getContent") ?: readValue(snsInfo, "content")
         val body = listOf(
             invokeNoArg(snsInfo, "getContentDesc")?.toString(),
             readString(timeline, "ContentDesc"),
             readString(timeline, "contentDesc"),
-        ).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+        ).firstOrNull { !it.isNullOrBlank() }?.trim()
+            ?: MomentsContentDecoder.decode(content).takeUnless { it == MomentsContentDecoder.FALLBACK }.orEmpty()
         val createdAt = (invokeNoArg(snsInfo, "getCreateTime") as? Number)?.toLong()
             ?.let { if (it < 10_000_000_000L) it * 1_000L else it } ?: 0L
         val type = (invokeNoArg(snsInfo, "getTypeFlag") as? Number)?.toInt()
             ?: (invokeNoArg(snsInfo, "getType") as? Number)?.toInt()
         val sourceType = (invokeNoArg(snsInfo, "getSourceType") as? Number)?.toInt()
             ?: (readValue(snsInfo, "sourceType") as? Number)?.toInt()
-        val content = invokeNoArg(snsInfo, "getContent")
         val attrBuf = invokeNoArg(snsInfo, "getAttrBuf") ?: readValue(snsInfo, "attrBuf")
         val postBuf = invokeNoArg(snsInfo, "getPostBuf") ?: readValue(snsInfo, "postBuf")
         val timelineContent = invokeNoArg(timeline, "getContentObj")

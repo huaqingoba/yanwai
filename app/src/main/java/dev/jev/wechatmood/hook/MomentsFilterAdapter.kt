@@ -5,6 +5,7 @@ import android.widget.BaseAdapter
 import android.widget.ListAdapter
 import android.widget.ListView
 import dev.jev.wechatmood.core.MoodLog
+import java.lang.ref.WeakReference
 
 /** Keeps WeChat's adapter and view holders intact while presenting only matching post positions. */
 internal class MomentsFilterAdapter(
@@ -12,10 +13,13 @@ internal class MomentsFilterAdapter(
     private val list: ListView,
     private val selectedCriteria: () -> MomentsFilterCriteria,
     private val onMappingChanged: (Collection<MomentsAuthor>, Int, Collection<MomentsFeedItem>) -> Unit,
+    private val indexProvider: () -> MomentsDbIndex? = { null },
 ) : BaseAdapter() {
     private var dirty = true
     private var mappedPositions = IntArray(0)
     private var lastCriteria = MomentsFilterCriteria()
+    private var lastIndex: WeakReference<MomentsDbIndex>? = null
+    private var lastIndexAvailable = false
     private var lastAuthors = emptyList<MomentsAuthor>()
     private var lastLoadedPosts = emptyList<MomentsFeedItem>()
     private var lastUnresolvedCount = 0
@@ -126,7 +130,9 @@ internal class MomentsFilterAdapter(
 
     private fun ensureMapping() {
         val criteria = selectedCriteria().normalized()
-        if (!dirty && criteria == lastCriteria) return
+        val index = if (criteria.query.isNotBlank()) indexProvider() else null
+        if (!dirty && criteria == lastCriteria && (index != null) == lastIndexAvailable &&
+            (index == null || index === lastIndex?.get())) return
         val contactLabels = MomentsContactLabelCache.snapshot()
         val sourceCount = runCatching { source.count }.getOrDefault(0).coerceAtLeast(0)
         val items = ArrayList<SourceItem>(sourceCount)
@@ -175,10 +181,11 @@ internal class MomentsFilterAdapter(
             }
         }
 
+        val indexedPosts = MomentsFilterLogic.indexedPostsForCandidates(items.asSequence().map { it.post }, criteria, index)
         val positions = ArrayList<Int>()
         for (item in items) {
             val authorId = authorsByPosition[item.position]?.id
-            val matches = item.post?.let { MomentsFilterLogic.matchesLivePost(it, criteria, contactLabels) }
+            val matches = item.post?.let { MomentsFilterLogic.matchesLivePost(it, criteria, contactLabels, indexedPosts) }
                 ?: MomentsFilterLogic.matchesUnresolvedLive(authorId, false, criteria)
             if (matches) {
                 positions += item.position
@@ -186,6 +193,8 @@ internal class MomentsFilterAdapter(
         }
         mappedPositions = positions.toIntArray()
         lastCriteria = criteria
+        lastIndex = index?.let { WeakReference(it) }
+        lastIndexAvailable = index != null
         dirty = false
         val nextAuthors = authors.values.toList()
         val nextLoadedPosts = items.mapNotNull { it.post }

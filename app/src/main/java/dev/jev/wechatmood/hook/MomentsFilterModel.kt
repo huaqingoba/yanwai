@@ -144,7 +144,54 @@ internal object MomentsFilterLogic {
         post: MomentsFeedItem,
         criteria: MomentsFilterCriteria,
         contactLabels: MomentsContactLabelSnapshot = MomentsContactLabelSnapshot.EMPTY,
-    ): Boolean = matches(post.toSavedMoment(), criteria, contactLabels)
+        indexedPostsBySnsId: Map<String, MomentsDbPost>? = null,
+    ): Boolean {
+        // Database query rows can expose an empty description or a wxid instead of the body.
+        val indexed = if (criteria.query.isNotBlank()) {
+            indexedPostsBySnsId?.get(MomentsSnsId.canonical(post.snsId))
+        } else null
+        return if (indexed != null) matches(indexed, criteria, contactLabels)
+            else matches(post.toSavedMoment(), criteria, contactLabels)
+    }
+
+    /** Uses the same decoded fields and per-field keyword checks as MomentsDbIndex.countMatches. */
+    fun matches(
+        post: MomentsDbPost,
+        criteria: MomentsFilterCriteria,
+        contactLabels: MomentsContactLabelSnapshot = MomentsContactLabelSnapshot.EMPTY,
+    ): Boolean {
+        val filter = criteria.normalized()
+        val time = post.createTimeSeconds.coerceAtLeast(0L) * 1_000L
+        return matchesAuthor(post.userName, filter.authors) &&
+            matchesContactLabels(post.userName, filter.labels, contactLabels) &&
+            (!filter.interceptedOnly || post.intercepted) &&
+            (filter.dateFrom == null || time >= filter.dateFrom) &&
+            (filter.dateTo == null || time <= filter.dateTo) &&
+            (filter.types.isEmpty() || post.postType in filter.types) &&
+            (filter.tags.isEmpty() || MomentsFilterTags.extract(post.text).any(filter.tags::contains)) &&
+            (filter.query.isBlank() || post.text.contains(filter.query, true) ||
+                post.userName.contains(filter.query, true) || post.authorName.contains(filter.query, true) ||
+                post.snsId.contains(filter.query, true))
+    }
+
+    /** Mapping-local lookup: one index scan, with at most one entry per current candidate ID. */
+    fun indexedPostsForCandidates(
+        candidates: Sequence<MomentsFeedItem?>,
+        criteria: MomentsFilterCriteria,
+        index: MomentsDbIndex?,
+    ): Map<String, MomentsDbPost>? {
+        if (criteria.query.isBlank() || index == null) return null
+        val candidateIds = candidates.mapNotNull { it?.snsId?.let(MomentsSnsId::canonical) }
+            .filter(String::isNotBlank).toHashSet()
+        if (candidateIds.isEmpty()) return emptyMap()
+        val matches = HashMap<String, MomentsDbPost>()
+        // A partial index can still resolve its known rows; other candidates keep the live fallback.
+        for (post in index.posts) {
+            val id = MomentsSnsId.canonical(post.snsId)
+            if (id in candidateIds) matches[id] = post
+        }
+        return matches
+    }
 
     private fun matchesContactLabels(
         authorId: String,

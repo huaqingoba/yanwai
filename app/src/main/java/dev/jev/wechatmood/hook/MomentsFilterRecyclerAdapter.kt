@@ -52,6 +52,7 @@ internal class MomentsFilterRecyclerMapping private constructor(
             dataItems: List<MomentsFeedItem?>,
             criteria: MomentsFilterCriteria,
             contactLabels: MomentsContactLabelSnapshot = MomentsContactLabelSnapshot.EMPTY,
+            indexedPostsBySnsId: Map<String, MomentsDbPost>? = null,
         ): MomentsFilterRecyclerMapping {
             val headers = headerCount.coerceAtLeast(0)
             val data = dataCount.coerceAtLeast(0)
@@ -62,7 +63,9 @@ internal class MomentsFilterRecyclerMapping private constructor(
                 if (post == null) {
                     MomentsFilterLogic.matchesUnresolvedLive(null, false, normalized)
                 } else {
-                    !normalized.isActive || MomentsFilterLogic.matchesLivePost(post, normalized, contactLabels)
+                    !normalized.isActive || MomentsFilterLogic.matchesLivePost(
+                        post, normalized, contactLabels, indexedPostsBySnsId,
+                    )
                 }
             }.toIntArray()
             return MomentsFilterRecyclerMapping(headers, data, footers, included)
@@ -179,6 +182,7 @@ internal class FilterBinding(
     adapter: Any,
     private var selectedCriteria: () -> MomentsFilterCriteria,
     private var onMappingChanged: (MomentsFilterSnapshot) -> Unit,
+    private val indexProvider: () -> MomentsDbIndex? = { null },
 ) {
     private data class Row(val post: MomentsFeedItem?)
 
@@ -193,6 +197,8 @@ internal class FilterBinding(
     private var adapterState = MomentsFilterAdapterState(0, 0, 0)
     private var lastAdapterState = adapterState
     private var lastCriteria = MomentsFilterCriteria()
+    private var lastIndex: WeakReference<MomentsDbIndex>? = null
+    private var lastIndexAvailable = false
     private var lastSnapshot: MomentsFilterSnapshot? = null
     private var mappingDiagnostic: String? = null
     private var rawCount = -1
@@ -296,7 +302,10 @@ internal class FilterBinding(
     @Synchronized
     private fun ensureMapping(criteria: MomentsFilterCriteria, state: MomentsFilterAdapterState) {
         val normalized = criteria.normalized()
-        if (!dirty && normalized == lastCriteria && state == lastAdapterState && rows.size == state.dataCount) return
+        val index = if (normalized.query.isNotBlank()) indexProvider() else null
+        if (!dirty && normalized == lastCriteria && state == lastAdapterState &&
+            rows.size == state.dataCount && (index != null) == lastIndexAvailable &&
+            (index == null || index === lastIndex?.get())) return
         val adapter = adapterReference.get()
         val nextRows = ArrayList<Row>(state.dataCount)
         val authors = LinkedHashMap<String, MomentsAuthor>()
@@ -318,13 +327,16 @@ internal class FilterBinding(
                 }
             }
         }
+        val dataItems = nextRows.map(Row::post)
+        val indexedPosts = MomentsFilterLogic.indexedPostsForCandidates(dataItems.asSequence(), normalized, index)
         val nextMapping = MomentsFilterRecyclerMapping.create(
             state.headerCount,
             state.dataCount,
             state.footerCount,
-            nextRows.map(Row::post),
+            dataItems,
             normalized,
             MomentsContactLabelCache.snapshot(),
+            indexedPosts,
         )
         val nextSnapshot = MomentsFilterSnapshot(
             sourceCount = rawCount.coerceAtLeast(0),
@@ -340,6 +352,8 @@ internal class FilterBinding(
         adapterState = state
         lastAdapterState = state
         lastCriteria = normalized
+        lastIndex = index?.let { WeakReference(it) }
+        lastIndexAvailable = index != null
         lastSnapshot = nextSnapshot
         dirty = false
         val diagnostic = "source=${rawCount.coerceAtLeast(0)} headers=${state.headerCount} data=${state.dataCount} " +

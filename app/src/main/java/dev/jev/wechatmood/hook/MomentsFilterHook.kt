@@ -282,6 +282,7 @@ internal object MomentsFilterHook {
                 val state = panels[activity]?.get()
                 state?.updateData(authors, unresolved, posts.map(MomentsFeedItem::toSavedMoment), MomentsContactLabelCache.snapshot())
             },
+            indexProvider = MomentsDbIndexCache::current,
         )
         adapters[list] = filter
         return runCatching {
@@ -323,7 +324,8 @@ internal object MomentsFilterHook {
         }
         val binding = synchronized(recyclerBindings) {
             recyclerBindings[source]?.also { it.updateCallbacks(criteriaProvider, mappingChanged) }
-                ?: FilterBinding(source, criteriaProvider, mappingChanged).also { recyclerBindings[source] = it }
+                ?: FilterBinding(source, criteriaProvider, mappingChanged, MomentsDbIndexCache::current)
+                    .also { recyclerBindings[source] = it }
         }
         binding.addRecycler(recycler)
         if (!hookAdapterInstance(source)) return false
