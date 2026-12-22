@@ -25,8 +25,11 @@ class AnalysisCardBackdropTest {
         assertTrue(capture.contains("target.alpha = 0f"))
         assertTrue(capture.contains("fun prepare(): GlassBackdrop"))
         assertTrue(capture.contains("GlassBlur.pyramid(pixels"))
-        assertTrue(File("src/main/java/dev/jev/wechatmood/glass/GlassMaterial.kt").readText()
-            .contains("const val CAPTURE_EDGE = 480"))
+        val material = File("src/main/java/dev/jev/wechatmood/glass/GlassMaterial.kt").readText()
+        assertTrue(material.contains("const val CAPTURE_WIDTH = 720"))
+        assertTrue(material.contains("const val CAPTURE_HEIGHT = 1400"))
+        assertTrue(capture.contains("GlassBackdrop.prepare(input, area, sigmaScreenPx)"))
+        assertTrue(capture.contains("val sigmaScreenPx = density * GlassMaterial.BLUR_SIGMA_DP"))
         assertTrue(capture.contains("image.use { it.prepare() }" ).not()) // worker boundary is in the view owner.
         val binding = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
         assertTrue(binding.contains("image.use { it.prepare() }"))

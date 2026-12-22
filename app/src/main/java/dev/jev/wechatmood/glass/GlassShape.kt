@@ -60,21 +60,25 @@ internal class GlassEdges {
     private var lastRadius = -1f
     private var lastDensity = -1f
     private var lastDark = false
+    private var lastLiquid = false
     private var highlight: Shader? = null
     private var glint: Shader? = null
 
     fun draw(canvas: Canvas, width: Float, height: Float, radius: Float, density: Float, dark: Boolean,
-        alphaScale: Float = 1f) {
+        alphaScale: Float = 1f, liquid: Boolean = false) {
         if (width <= 0 || height <= 0 || alphaScale <= 0f) return
         val alpha = alphaScale.coerceIn(0f, 1f)
-        if (width != lastWidth || height != lastHeight || radius != lastRadius || density != lastDensity || dark != lastDark) {
+        if (width != lastWidth || height != lastHeight || radius != lastRadius || density != lastDensity ||
+            dark != lastDark || liquid != lastLiquid) {
             lastWidth = width; lastHeight = height; lastRadius = radius; lastDensity = density; lastDark = dark
+            lastLiquid = liquid
             inset.set(density * .5f, density * .5f, width - density * .5f, height - density * .5f)
             GlassShape.build(rim, inset, radius)
             inset.inset(density * 1.4f, density * 1.4f)
             GlassShape.build(inner, inset, (radius - density * 1.4f).coerceAtLeast(0f))
             highlight = LinearGradient(0f, 0f, width * .4f, height,
-                intArrayOf(if (dark) 0x83FFFFFF.toInt() else 0xE6FFFFFF.toInt(),
+                if (liquid) intArrayOf(0xD9FFFFFF.toInt(), 0x40FFFFFF, 0x73FFFFFF) else
+                    intArrayOf(if (dark) 0x83FFFFFF.toInt() else 0xE6FFFFFF.toInt(),
                     if (dark) 0x16D7FFF1 else 0x29698480, if (dark) 0x43CBF1E7 else 0x83FFFFFF.toInt()),
                 floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP)
             glint = LinearGradient(0f, 0f, width * .55f, height.coerceAtMost(density * 72),
@@ -83,14 +87,26 @@ internal class GlassEdges {
         paint.alpha = (255 * alpha + .5f).toInt() // Do not retain the last frame's inner-line alpha.
         paint.style = Paint.Style.FILL; paint.shader = glint
         canvas.drawPath(rim, paint)
+        if (liquid) {
+            // A soft white band just inside the rim approximates WeKit's BloomStroke.
+            paint.shader = null
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = density * 2.4f
+            paint.color = 0x1AFFFFFF
+            paint.alpha = ((paint.color ushr 24) * alpha + .5f).toInt()
+            canvas.drawPath(inner, paint)
+        }
+        paint.alpha = (255 * alpha + .5f).toInt()
         paint.style = Paint.Style.STROKE; paint.strokeWidth = density
         paint.shader = highlight
         canvas.drawPath(rim, paint)
         paint.shader = null
-        paint.strokeWidth = density * .65f
-        paint.color = if (dark) 0x0EFFFFFF else 0x220A4037
-        paint.alpha = ((paint.color ushr 24) * alpha + .5f).toInt()
-        canvas.drawPath(inner, paint)
+        if (!liquid) {
+            paint.strokeWidth = density * .65f
+            paint.color = if (dark) 0x0EFFFFFF else 0x220A4037
+            paint.alpha = ((paint.color ushr 24) * alpha + .5f).toInt()
+            canvas.drawPath(inner, paint)
+        }
         paint.style = Paint.Style.FILL
     }
 }

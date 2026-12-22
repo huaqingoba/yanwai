@@ -40,12 +40,31 @@ class GlassLensShaderTest {
         assertTrue(source.contains("if (w != width || h != height)"))
         assertTrue(source.contains("if (radius != lastRadius)"))
         assertTrue(source.contains("if (density != lastDensity)"))
-        assertTrue(source.contains("catch (_: OutOfMemoryError) { disable(); false }"))
+        assertTrue(source.contains("catch (error: OutOfMemoryError) { disable(error); false }"))
         val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
         assertTrue(drawable.contains("private val liquidLens: Boolean = false"))
         assertTrue(drawable.contains("if (!liquidLens && GlassMaterial.supportsRefraction"))
         assertTrue(drawable.contains("paint.shader = sampled"))
         val reply = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
         assertTrue(reply.contains("border = theme.border, liquidLens = true"))
+    }
+
+    @Test fun firstSuccessfulDrawAndPermanentDisableHaveBoundedDiagnosticsWithFailureReasons() {
+        val source = File("src/main/java/dev/jev/wechatmood/glass/GlassLens.kt").readText()
+        assertTrue(source.contains("MoodLog.i(\"GLASS_LENS_READY api=33\")"))
+        val ready = source.substringAfter("@Synchronized private fun logReady()").substringBefore("internal const val SOURCE")
+        assertTrue(ready.contains("if (readyLogged) return"))
+        assertTrue(ready.contains("readyLogged = true"))
+        assertTrue(source.indexOf("canvas.drawRect(bounds, paint)") < source.indexOf("logReady()"))
+        assertTrue(source.contains("getOrElse { error -> disable(error); null }"))
+        val disable = source.substringAfter("fun disable(reason: Throwable)").substringBefore("fun release()")
+        assertTrue(disable.contains("if (failed) return"))
+        assertTrue(disable.contains("MoodLog.w(\"GLASS_LENS_DISABLED reason="))
+        assertTrue(disable.contains("reason.javaClass.simpleName"))
+        assertTrue(disable.contains("reason.message"))
+        for (kind in listOf("Exception", "LinkageError", "OutOfMemoryError")) {
+            assertTrue(source.contains("catch (error: $kind) { disable(error); false }"))
+        }
+        assertTrue(source.contains("setFloatUniform(\"refractionHeight\", 24f * density)"))
     }
 }

@@ -186,7 +186,7 @@ internal class LiquidGlassDrawable(
         }
         if (hasBackdrop && liquidLens) drawInnerShadow(canvas)
         paint.shader = null
-        val edgeAlpha = if (decorationOnly) 1f else tintAlpha
+        val edgeAlpha = if (decorationOnly || liquidLens) 1f else tintAlpha
         val strokeColor = border
         if (strokeColor != null) {
             paint.color = GlassMaterial.alpha(strokeColor, .7f)
@@ -196,7 +196,8 @@ internal class LiquidGlassDrawable(
             canvas.drawPath(path, paint)
         }
         // Edges are part of the background, so neither text nor icons are blurred/refracted.
-        edges.draw(canvas, box.width(), box.height(), radius, density, dark, edgeAlpha * opacity / 255f)
+        edges.draw(canvas, box.width(), box.height(), radius, density, dark, edgeAlpha * opacity / 255f,
+            liquid = liquidLens)
         canvas.restoreToCount(checkpoint)
     }
 
@@ -205,11 +206,11 @@ internal class LiquidGlassDrawable(
         if (innerShadow == null) {
             shadowHeight = minOf(24f * density, box.height() / 4f)
             innerShadow = LinearGradient(0f, 0f, 0f, shadowHeight,
-                0x1A000000, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                0x26000000, Color.TRANSPARENT, Shader.TileMode.CLAMP)
         }
         paint.style = Paint.Style.FILL
         paint.shader = innerShadow
-        paint.alpha = (opacity * tintAlpha + .5f).toInt()
+        paint.alpha = opacity
         // draw() already clips the complete material to the same rounded-rectangle path.
         canvas.drawRect(0f, 0f, box.width(), shadowHeight, paint)
     }

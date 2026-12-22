@@ -5,6 +5,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
+import dev.jev.wechatmood.core.MoodLog
 import java.lang.ref.WeakReference
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -20,6 +21,8 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     private val poller = LiveBackdropPoller(intervalMs)
     private var observer: ViewTreeObserver? = null
     private var worker: ThreadPoolExecutor? = null
+    private var frameLogged = false
+    private var lastSnapshotNullLogAt = -SNAPSHOT_NULL_LOG_INTERVAL_MS
     private val capture = Runnable { captureFrame() }
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { updateVisibility() }
 
@@ -80,6 +83,11 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
         val image = if (source != null && target != null)
             GlassBackdrop.snapshot(source, target, excludeTarget = true) else null
         if (image == null) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastSnapshotNullLogAt >= SNAPSHOT_NULL_LOG_INTERVAL_MS) {
+                lastSnapshotNullLogAt = now
+                MoodLog.w("GLASS_LIVE_SNAPSHOT_NULL")
+            }
             accept(ticket, null)
             return
         }
@@ -112,7 +120,16 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
         val drawable = drawableReference.get()
         if (current && poller.running && frame != null && drawable != null) {
             drawable.setBackdrop(frame)
+            if (!frameLogged) {
+                frameLogged = true
+                MoodLog.i("GLASS_LIVE_FRAME w=${frame.image.width} h=${frame.image.height} " +
+                    "areaW=${frame.area.width()} areaH=${frame.area.height()} radius=${frame.blurRadius}")
+            }
         } else frame?.recycle()
         // updateVisibility schedules at the next cadence, or sleeps with no callbacks while hidden.
+    }
+
+    companion object {
+        private const val SNAPSHOT_NULL_LOG_INTERVAL_MS = 10_000L
     }
 }

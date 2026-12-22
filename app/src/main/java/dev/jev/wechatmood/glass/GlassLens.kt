@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
+import dev.jev.wechatmood.core.MoodLog
 
 /** One lazy, cached program per liquid surface. Older hosts never construct the API 33 class. */
 internal class GlassLensShader {
@@ -22,14 +23,19 @@ internal class GlassLensShader {
         return runCatching {
             val cached = program ?: Api33().also { program = it }
             cached.shader(texture, w, h, GlassMaterial.radius(w, h, radius), density)
-        }.getOrElse { disable(); null }
+        }.getOrElse { error -> disable(error); null }
     }
 
     /** A BitmapShader local-matrix change also changes its native input, even at the same identity. */
     fun invalidateInput() { program?.input = null }
 
     /** Never retry a rejected program on every host frame. The caller retains its bitmap fallback. */
-    fun disable() { failed = true; program = null }
+    fun disable(reason: Throwable) {
+        if (failed) return
+        failed = true
+        program = null
+        MoodLog.w("GLASS_LENS_DISABLED reason=${reason.javaClass.simpleName}: ${reason.message}")
+    }
 
     fun release() { program = null }
 
@@ -40,10 +46,11 @@ internal class GlassLensShader {
         return try {
             paint.shader = effect
             canvas.drawRect(bounds, paint)
+            if (!readyLogged) logReady()
             true
-        } catch (_: Exception) { disable(); false }
-        catch (_: LinkageError) { disable(); false }
-        catch (_: OutOfMemoryError) { disable(); false }
+        } catch (error: Exception) { disable(error); false }
+        catch (error: LinkageError) { disable(error); false }
+        catch (error: OutOfMemoryError) { disable(error); false }
         finally { paint.shader = null }
     }
 
@@ -82,6 +89,14 @@ internal class GlassLensShader {
     }
 
     companion object {
+        @Volatile private var readyLogged = false
+
+        @Synchronized private fun logReady() {
+            if (readyLogged) return
+            readyLogged = true
+            MoodLog.i("GLASS_LENS_READY api=33")
+        }
+
         internal const val SOURCE = """
 uniform shader content;
 uniform float2 size;

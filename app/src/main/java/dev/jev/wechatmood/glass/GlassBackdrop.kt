@@ -12,7 +12,9 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.SystemClock
 import android.view.View
+import dev.jev.wechatmood.core.MoodLog
 import java.io.Closeable
 import kotlin.math.ceil
 
@@ -20,13 +22,13 @@ internal fun Context.glassDark() = resources.configuration.uiMode and
     Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
 /** Published bitmaps are immutable and GC-owned: several drawables may share a frame. */
-internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
+internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blurRadius: Int) {
     val image get() = levels[0] // Fully blurred at capture resolution; avoid enlarging half-size texels.
     fun recycle() { levels.forEach { if (!it.isRecycled) it.recycle() } }
 
     /** Owns only a software bitmap/geometry: filtering and blur may safely run off the UI thread. */
     class Capture internal constructor(private val bitmap: Bitmap, private val area: RectF,
-        private val width: Int, private val height: Int) : Closeable {
+        private val width: Int, private val height: Int, private val sigmaScreenPx: Float) : Closeable {
         fun prepare(): GlassBackdrop {
             var filtered: Bitmap? = null
             try {
@@ -42,7 +44,7 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
                     filtered = scaled
                     scaled
                 }
-                return GlassBackdrop.prepare(input, area)
+                return GlassBackdrop.prepare(input, area, sigmaScreenPx)
             } finally {
                 filtered?.takeUnless { it === bitmap }?.recycle()
             }
@@ -65,15 +67,31 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
     }
 
     companion object {
-        fun prepare(bitmap: Bitmap, area: RectF): GlassBackdrop {
+        private const val FAILURE_LOG_INTERVAL_MS = 10_000L
+        private var lastFailureLogAt = -FAILURE_LOG_INTERVAL_MS
+
+        @Synchronized private fun logSnapshotFailure(stage: String, error: Throwable) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastFailureLogAt < FAILURE_LOG_INTERVAL_MS) return
+            lastFailureLogAt = now
+            MoodLog.w("GLASS_SNAPSHOT_FAILED stage=$stage reason=${error.javaClass.simpleName}: ${error.message}")
+        }
+
+        fun prepare(bitmap: Bitmap, area: RectF, sigmaScreenPx: Float): GlassBackdrop {
+            val areaWidth = area.width()
+            val blurRadius = GlassBlur.radius(sigmaScreenPx, bitmap.width / areaWidth)
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
             val levels = ArrayList<Bitmap>(3)
             try {
-                for (level in GlassBlur.pyramid(pixels, bitmap.width, bitmap.height)) {
+                // Recompute the radius from each level's actual width, including odd-size rounding.
+                val pyramid = GlassBlur.pyramid(pixels, bitmap.width, bitmap.height) { width ->
+                    GlassBlur.radius(sigmaScreenPx, width / areaWidth)
+                }
+                for (level in pyramid) {
                     levels += Bitmap.createBitmap(level.pixels, level.width, level.height, Bitmap.Config.ARGB_8888)
                 }
-                return GlassBackdrop(levels, area)
+                return GlassBackdrop(levels, area, blurRadius)
             } catch (error: Throwable) {
                 levels.forEach { it.recycle() } // None have been published to a drawable yet.
                 throw error
@@ -84,8 +102,8 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
         fun capture(source: View, target: View, excludeTarget: Boolean = false): GlassBackdrop? {
             return try {
                 snapshot(source, target, excludeTarget)?.use { it.prepare() }
-            } catch (_: Exception) { null }
-            catch (_: OutOfMemoryError) { null }
+            } catch (error: Exception) { logSnapshotFailure("capture", error); null }
+            catch (error: OutOfMemoryError) { logSnapshotFailure("capture", error); null }
         }
 
         /** UI thread only: record target + bleed, never the full decor, and never its own glass. */
@@ -107,7 +125,9 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
                 source.getLocationOnScreen(sourceOrigin); target.getLocationOnScreen(targetOrigin)
                 val x = (targetOrigin[0] - sourceOrigin[0]).toFloat()
                 val y = (targetOrigin[1] - sourceOrigin[1]).toFloat()
-                val bleed = target.resources.displayMetrics.density * GlassMaterial.SAMPLE_BLEED_DP
+                val density = target.resources.displayMetrics.density
+                val bleed = density * GlassMaterial.SAMPLE_BLEED_DP
+                val sigmaScreenPx = density * GlassMaterial.BLUR_SIGMA_DP
                 val area = RectF(x - bleed, y - bleed, x + target.width + bleed, y + target.height + bleed)
                 // Keep the expanded source rectangle even at screen edges. The backdrop shader
                 // clamps its actual edge pixels; no transparent/black padding enters the blur.
@@ -121,10 +141,12 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
                         render(source, target, area, size.width, size.height, omitTarget) else null
                 bitmap ?: return null
                 area.offset(-x, -y) // Store in target-local coordinates, including bleed.
-                Capture(bitmap, area, size.width, size.height)
-            } catch (_: Exception) {
+                Capture(bitmap, area, size.width, size.height, sigmaScreenPx)
+            } catch (error: Exception) {
+                logSnapshotFailure("snapshot", error)
                 null // Hardware-only host images may reject a software canvas. Keep the readable fill.
-            } catch (_: OutOfMemoryError) {
+            } catch (error: OutOfMemoryError) {
+                logSnapshotFailure("snapshot", error)
                 null
             }
         }
@@ -147,11 +169,13 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF) {
                     if (omitTarget) target.alpha = originalAlpha
                 }
                 image
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 bitmap?.recycle()
+                logSnapshotFailure("render", error)
                 null
-            } catch (_: OutOfMemoryError) {
+            } catch (error: OutOfMemoryError) {
                 bitmap?.recycle()
+                logSnapshotFailure("render", error)
                 null
             }
         }
@@ -180,7 +204,8 @@ internal class GlassScene(private val owner: View) {
             canvas.scale(bitmap.width.toFloat() / width, bitmap.height.toFloat() / height)
             background.setBounds(0, 0, width, height)
             background.draw(canvas)
-            GlassBackdrop.prepare(bitmap, RectF(0f, 0f, width.toFloat(), height.toFloat()))
+            GlassBackdrop.prepare(bitmap, RectF(0f, 0f, width.toFloat(), height.toFloat()),
+                owner.resources.displayMetrics.density * GlassMaterial.BLUR_SIGMA_DP)
         } catch (_: Exception) { null }
         catch (_: OutOfMemoryError) { null }
         finally { bitmap?.recycle() }

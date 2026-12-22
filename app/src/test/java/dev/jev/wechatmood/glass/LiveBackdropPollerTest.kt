@@ -73,4 +73,21 @@ class LiveBackdropPollerTest {
         assertTrue(source.contains("handler.removeCallbacks(capture)"))
         assertTrue(source.contains("removeOnGlobalLayoutListener(layoutListener)"))
     }
+
+    @Test fun firstPublishedFrameLogsActualBlurRadiusAndNullSnapshotsAreThrottled() {
+        val source = File("src/main/java/dev/jev/wechatmood/glass/LiveGlassBackdropBinding.kt").readText()
+        val accept = source.substringAfter("private fun accept(")
+        assertTrue(accept.contains("if (!frameLogged)"))
+        assertTrue(accept.contains("frameLogged = true"))
+        assertTrue(accept.contains("MoodLog.i(\"GLASS_LIVE_FRAME w="))
+        assertTrue(accept.contains("frame.image.width"))
+        assertTrue(accept.contains("frame.image.height"))
+        assertTrue(accept.contains("frame.area.width()"))
+        assertTrue(accept.contains("frame.area.height()"))
+        assertTrue(accept.contains("frame.blurRadius"))
+        assertTrue(accept.indexOf("drawable.setBackdrop(frame)") < accept.indexOf("GLASS_LIVE_FRAME"))
+        assertTrue(source.contains("SNAPSHOT_NULL_LOG_INTERVAL_MS = 10_000L"))
+        assertTrue(source.contains("if (now - lastSnapshotNullLogAt >= SNAPSHOT_NULL_LOG_INTERVAL_MS)"))
+        assertTrue(source.contains("MoodLog.w(\"GLASS_LIVE_SNAPSHOT_NULL\")"))
+    }
 }

@@ -70,4 +70,18 @@ class AnalysisCardSnapshotTest {
         assertTrue(view.contains("if (capturing) return"))
         assertTrue(view.contains("GlassBackdrop.capture" ).not())
     }
+
+    @Test fun firstAcceptedBackdropLogsTextureGeometryAfterVisibilityValidation() {
+        val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
+        val accept = view.substringAfter("internal fun acceptBackdrop(")
+            .substringBefore("internal fun releaseBackdropForTrim()")
+        assertTrue(accept.contains("if (momentsSurface || value == null"))
+        assertTrue(accept.contains("if (!backdropLogged)"))
+        assertTrue(accept.contains("backdropLogged = true"))
+        assertTrue(accept.contains("MoodLog.i(\"ANALYSIS_CARD_BACKDROP w="))
+        assertTrue(accept.contains("value.image.width"))
+        assertTrue(accept.contains("value.image.height"))
+        assertTrue(accept.contains("value.area.width()"))
+        assertTrue(accept.indexOf("snapshot = Snapshot(") < accept.indexOf("ANALYSIS_CARD_BACKDROP"))
+    }
 }

@@ -1,9 +1,14 @@
 package dev.jev.wechatmood.glass
 
+import kotlin.math.ceil
+import kotlin.math.sqrt
+
 /** Resource/Android-free material policy. No preference, content or interaction state lives here. */
 internal object GlassMaterial {
     const val SCENE_EDGE = 384
-    const val CAPTURE_EDGE = 480
+    const val CAPTURE_WIDTH = 720
+    const val CAPTURE_HEIGHT = 1400
+    const val BLUR_SIGMA_DP = 8f
     const val SETTLE_MS = 140L
     const val SAMPLE_BLEED_DP = 24
     const val SURFACE_TINT_ALPHA = .68f
@@ -34,9 +39,9 @@ internal object GlassMaterial {
     /** Bound the final texture independently of screen density; never upscale a small source. */
     fun captureSize(width: Float, height: Float): CaptureSize? {
         if (!width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) return null
-        val scale = minOf(1f, CAPTURE_EDGE / maxOf(width, height))
-        return CaptureSize(kotlin.math.ceil(width * scale).toInt().coerceIn(1, CAPTURE_EDGE),
-            kotlin.math.ceil(height * scale).toInt().coerceIn(1, CAPTURE_EDGE))
+        val scale = minOf(1f, CAPTURE_WIDTH / width, CAPTURE_HEIGHT / height)
+        return CaptureSize(ceil(width * scale).toInt().coerceIn(1, CAPTURE_WIDTH),
+            ceil(height * scale).toInt().coerceIn(1, CAPTURE_HEIGHT))
     }
 
     fun mix(first: Int, second: Int, amount: Float): Int {
@@ -54,17 +59,26 @@ internal object GlassMaterial {
 internal object GlassBlur {
     data class Level(val width: Int, val height: Int, val pixels: IntArray)
 
-    /** Three box rounds approximate a Gaussian with sigma close to this radius (22px at 320px). */
-    fun radius(width: Int, height: Int): Int = (minOf(width, height) / 14).coerceIn(2, 32)
+    /** Three box rounds have variance r(r + 1). Convert screen sigma to this level's texels. */
+    fun radius(sigmaScreenPx: Float, textureScale: Float): Int {
+        require(sigmaScreenPx.isFinite() && sigmaScreenPx >= 0f && textureScale.isFinite() && textureScale > 0f)
+        val sigmaTex = sigmaScreenPx.toDouble() * textureScale
+        return ceil((sqrt(1.0 + 4.0 * sigmaTex * sigmaTex) - 1.0) / 2.0).toInt().coerceIn(1, 48)
+    }
 
-    fun pyramid(pixels: IntArray, width: Int, height: Int): List<Level> {
+    fun pyramid(pixels: IntArray, width: Int, height: Int, radius: Int): List<Level> =
+        pyramid(pixels, width, height) { radius }
+
+    /** Each level is blurred independently, so downsampling never accumulates the previous blur. */
+    fun pyramid(pixels: IntArray, width: Int, height: Int, radiusForWidth: (Int) -> Int): List<Level> {
         require(width > 0 && height > 0 && pixels.size == width * height)
         val levels = ArrayList<Level>(3)
-        var current = Level(width, height, pixels.copyOf())
+        var input = Level(width, height, pixels)
         repeat(3) { level ->
-            if (level > 0) current = downsample(current)
-            soften(current.pixels, current.width, current.height)
-            levels += current
+            if (level > 0) input = downsample(input)
+            val blurred = input.copy(pixels = input.pixels.copyOf())
+            soften(blurred.pixels, blurred.width, blurred.height, radiusForWidth(blurred.width).coerceIn(1, 48))
+            levels += blurred
         }
         return levels
     }
@@ -91,9 +105,8 @@ internal object GlassBlur {
     }
 
     /** Running channel sums make each horizontal/vertical round O(N), independent of radius. */
-    private fun soften(pixels: IntArray, width: Int, height: Int) {
+    private fun soften(pixels: IntArray, width: Int, height: Int, radius: Int) {
         val scratch = IntArray(pixels.size)
-        val radius = radius(width, height)
         repeat(3) {
             boxPass(pixels, scratch, width, height, radius, vertical = false)
             boxPass(scratch, pixels, width, height, radius, vertical = true)

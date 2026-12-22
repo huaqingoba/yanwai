@@ -45,6 +45,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
     private var snapshot: Snapshot? = null
     private var backdropCapture: AnalysisCardBackdropCapture? = null
+    private var backdropLogged = false
     private val radius get() = 18f * resources.displayMetrics.density
     private var contentAlpha = 1f
     private var contentAnimator: ValueAnimator? = null
@@ -362,6 +363,10 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         backdropShader = null
         shaderBackdrop = null
         previous?.release?.invoke()
+        if (!backdropLogged) {
+            backdropLogged = true
+            MoodLog.i("ANALYSIS_CARD_BACKDROP w=${value.image.width} h=${value.image.height} areaW=${value.area.width()}")
+        }
         invalidate()
     }
 

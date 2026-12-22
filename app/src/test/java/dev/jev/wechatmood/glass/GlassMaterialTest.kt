@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.glass
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -21,16 +22,38 @@ class GlassMaterialTest {
         assertTrue(GlassMaterial.supportsRefraction(33))
     }
 
-    @Test fun captureResolutionAndBlurRadiusStayBoundedAndScaleWithTheSurface() {
+    @Test fun captureResolutionHasSeparateWidthAndHeightLimitsWithoutUpscaling() {
         assertEquals(384, GlassMaterial.SCENE_EDGE)
-        assertEquals(480, GlassMaterial.CAPTURE_EDGE)
-        assertEquals(480 to 240, GlassMaterial.captureSize(960f, 480f)?.let { it.width to it.height })
+        assertEquals(720, GlassMaterial.CAPTURE_WIDTH)
+        assertEquals(1400, GlassMaterial.CAPTURE_HEIGHT)
+        assertEquals(720 to 360, GlassMaterial.captureSize(960f, 480f)?.let { it.width to it.height })
+        assertEquals(720 to 720, GlassMaterial.captureSize(1440f, 1440f)?.let { it.width to it.height })
+        assertEquals(720 to 1400, GlassMaterial.captureSize(1440f, 2800f)?.let { it.width to it.height })
+        assertEquals(637 to 1400, GlassMaterial.captureSize(1440f, 3168f)?.let { it.width to it.height })
+        assertEquals(360 to 1400, GlassMaterial.captureSize(720f, 2800f)?.let { it.width to it.height })
         assertEquals(320 to 180, GlassMaterial.captureSize(320f, 180f)?.let { it.width to it.height })
         assertEquals(2 to 1, GlassMaterial.captureSize(2f, 1f)?.let { it.width to it.height })
         assertEquals(null, GlassMaterial.captureSize(0f, 200f))
-        assertEquals(22, GlassBlur.radius(320, 320))
-        assertTrue(GlassBlur.radius(480, 480) <= 32)
-        assertEquals(2, GlassBlur.radius(5, 5))
+        assertEquals(null, GlassMaterial.captureSize(Float.NaN, 200f))
+        assertEquals(null, GlassMaterial.captureSize(200f, Float.POSITIVE_INFINITY))
+    }
+
+    @Test fun boxRadiusConvertsEightDpFromScreenPixelsToEachTextureScale() {
+        assertEquals(8f, GlassMaterial.BLUR_SIGMA_DP, 0f)
+        val sigmaScreenPx = GlassMaterial.BLUR_SIGMA_DP * 3.5f
+        assertEquals(28f, sigmaScreenPx, 0f)
+        assertEquals(14, GlassBlur.radius(sigmaScreenPx, .5f))
+        assertEquals(7, GlassBlur.radius(sigmaScreenPx, .25f))
+        assertEquals(4, GlassBlur.radius(sigmaScreenPx, .125f))
+        assertEquals(28, GlassBlur.radius(sigmaScreenPx, 1f))
+        assertEquals(1, GlassBlur.radius(0f, .5f))
+        assertEquals(48, GlassBlur.radius(1000f, 1f))
+        for (density in listOf(1f, 2f, 3.5f)) for (scale in listOf(.125f, .25f, .5f, 1f)) {
+            val sigma = GlassMaterial.BLUR_SIGMA_DP * density * scale
+            val radius = GlassBlur.radius(GlassMaterial.BLUR_SIGMA_DP * density, scale)
+            assertTrue("three box rounds reach the requested variance", radius * (radius + 1) >= sigma * sigma)
+            assertTrue("the previous integer radius is insufficient", radius * (radius - 1) < sigma * sigma)
+        }
     }
 
     @Test fun threeRunningSumBoxRoundsRemoveTextureScaleGrainWhileKeepingWideColorFields() {
@@ -39,12 +62,12 @@ class GlassMaterialTest {
             val x = index % width; val y = index / width
             if ((x + y) % 2 == 0) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
         }
-        val blurred = GlassBlur.pyramid(checker, width, height).first().pixels
+        val blurred = GlassBlur.pyramid(checker, width, height, radius = 8).first().pixels
         val center = blurred[36 * width + 48]
         assertTrue("checkerboard noise becomes a smooth neutral field", center in 0xFF7C7C7C.toInt()..0xFF838383.toInt())
         assertTrue(blurred.all { it ushr 24 == 255 })
         val split = IntArray(width * height) { if (it % width < width / 2) 0xFFC06040.toInt() else 0xFF4060C0.toInt() }
-        val fields = GlassBlur.pyramid(split, width, height).first().pixels
+        val fields = GlassBlur.pyramid(split, width, height, radius = 8).first().pixels
         assertEquals(0xFFC06040.toInt(), fields[36 * width + 10])
         assertEquals(0xFF4060C0.toInt(), fields[36 * width + 85])
         assertTrue((fields[36 * width + 47] and 255) in 65..191)
@@ -78,11 +101,34 @@ class GlassMaterialTest {
         val width = 5; val height = 3
         val source = IntArray(width * height) { index -> if (index == sourceLastIndex(width, height))
             0xFFFF0000.toInt() else 0xFF204060.toInt() }
-        val levels = GlassBlur.pyramid(source, width, height)
+        val levels = GlassBlur.pyramid(source, width, height, radius = 1)
         assertEquals(listOf(5 to 3, 3 to 2, 2 to 1), levels.map { it.width to it.height })
         assertNotEquals("the odd final pixel must contribute to the pyramid",
             levels[1].pixels[levels[1].pixels.lastIndex], 0xFF204060.toInt())
         assertTrue("blur retains fully opaque pixels", levels.all { level -> level.pixels.all { it ushr 24 == 255 } })
+    }
+
+    @Test fun pyramidBlursEachRawLevelAtItsOwnScreenScaleWithoutAccumulatingEarlierBlur() {
+        fun step(width: Int, height: Int) = IntArray(width * height) {
+            if (it % width < width / 2) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
+        val source = step(720, 4)
+        val original = source.copyOf()
+        val widths = mutableListOf<Int>()
+        val radii = mutableListOf<Int>()
+        val levels = GlassBlur.pyramid(source, 720, 4) { width ->
+            widths += width
+            GlassBlur.radius(8f * 3.5f, width / 1440f).also { radii += it }
+        }
+        assertEquals(listOf(720, 360, 180), widths)
+        assertEquals(listOf(14, 7, 4), radii)
+        assertArrayEquals("published blur must not mutate capture pixels", original, source)
+        levels.forEachIndexed { index, level ->
+            val independentlyBlurred = GlassBlur.pyramid(step(level.width, level.height),
+                level.width, level.height, radius = radii[index]).first()
+            assertArrayEquals("level $index must have only its own three box rounds",
+                independentlyBlurred.pixels, level.pixels)
+        }
     }
 
     @Test fun drawableReusesGeometryAndShaderWorkOutsideItsPerFrameDrawPath() {
@@ -117,12 +163,40 @@ class GlassMaterialTest {
         assertTrue(draw.contains("edgeAlpha"))
     }
 
+    @Test fun liquidRimAndFifteenPercentShadowStayIndependentOfTintButRespectDrawableAlpha() {
+        val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
+        val draw = drawable.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private fun drawInnerShadow")
+        assertTrue(draw.indexOf("if (!decorationOnly && tintAlpha == 0f) return") < draw.indexOf("val sampled = sample()"))
+        assertTrue(draw.contains("val edgeAlpha = if (decorationOnly || liquidLens) 1f else tintAlpha"))
+        assertTrue(draw.contains("edgeAlpha * opacity / 255f"))
+        assertTrue(draw.contains("liquid = liquidLens"))
+        val shadow = drawable.substringAfter("private fun drawInnerShadow").substringBefore("override fun getOutline")
+        assertTrue(shadow.contains("minOf(24f * density, box.height() / 4f)"))
+        assertTrue(shadow.contains("0x26000000, Color.TRANSPARENT"))
+        assertTrue(shadow.contains("paint.alpha = opacity"))
+        assertFalse(shadow.contains("tintAlpha"))
+        val edges = File("src/main/java/dev/jev/wechatmood/glass/GlassShape.kt").readText().substringAfter("class GlassEdges")
+        assertTrue(edges.contains("liquid: Boolean = false"))
+        assertTrue(edges.contains("liquid != lastLiquid"))
+        assertTrue(edges.contains("lastLiquid = liquid"))
+        assertTrue(edges.contains("intArrayOf(0xD9FFFFFF.toInt(), 0x40FFFFFF, 0x73FFFFFF)"))
+        assertTrue(edges.contains("paint.strokeWidth = density * 2.4f"))
+        assertTrue(edges.contains("paint.color = 0x1AFFFFFF"))
+        assertTrue(edges.contains("((paint.color ushr 24) * alpha + .5f).toInt()"))
+        assertTrue(edges.contains("if (!liquid)"))
+    }
+
     @Test fun captureRasterIsFilteredBeforeTheWorkerBlurAndLiveBindingIsBounded() {
         val backdrop = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
         assertTrue(backdrop.contains("Bitmap.createScaledBitmap(bitmap, width, height, true)"))
         assertTrue(backdrop.contains("Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)"))
         assertTrue(backdrop.contains("fun prepare(): GlassBackdrop"))
         assertTrue(backdrop.contains("target.alpha = 0f"))
+        assertTrue(backdrop.contains("val sigmaScreenPx = density * GlassMaterial.BLUR_SIGMA_DP"))
+        assertTrue(backdrop.contains("Capture(bitmap, area, size.width, size.height, sigmaScreenPx)"))
+        assertTrue(backdrop.contains("GlassBackdrop.prepare(input, area, sigmaScreenPx)"))
+        assertTrue(backdrop.contains("GlassBlur.radius(sigmaScreenPx, width / areaWidth)"))
+        assertTrue(backdrop.contains("owner.resources.displayMetrics.density * GlassMaterial.BLUR_SIGMA_DP"))
         val binding = File("src/main/java/dev/jev/wechatmood/glass/LiveGlassBackdropBinding.kt").readText()
         assertTrue(binding.contains("ArrayBlockingQueue<Runnable>(1)"))
         assertTrue(binding.contains("ThreadPoolExecutor(0, 1"))
@@ -139,6 +213,20 @@ class GlassMaterialTest {
         val drawer = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
         assertTrue(drawer.contains("LiquidGlass.liveBackdrop(this, activity.window.decorView, glass)"))
         assertTrue(drawer.contains("override fun onWindowVisibilityChanged(visibility: Int)"))
+    }
+
+    @Test fun snapshotAndRenderFailuresLogRateLimitedReasons() {
+        val backdrop = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
+        assertTrue(backdrop.contains("FAILURE_LOG_INTERVAL_MS = 10_000L"))
+        assertTrue(backdrop.contains("@Synchronized private fun logSnapshotFailure("))
+        assertTrue(backdrop.contains("if (now - lastFailureLogAt < FAILURE_LOG_INTERVAL_MS) return"))
+        assertTrue(backdrop.contains("MoodLog.w(\"GLASS_SNAPSHOT_FAILED stage="))
+        assertTrue(backdrop.contains("error.javaClass.simpleName"))
+        assertTrue(backdrop.contains("error.message"))
+        assertTrue(backdrop.contains("logSnapshotFailure(\"snapshot\", error)"))
+        assertTrue(backdrop.contains("logSnapshotFailure(\"render\", error)"))
+        assertTrue(File("src/main/java/dev/jev/wechatmood/core/MoodLog.kt").readText()
+            .contains("private const val TAG = \"WeChatMood\""))
     }
 
     private fun sourceLastIndex(width: Int, height: Int) = width * height - 1

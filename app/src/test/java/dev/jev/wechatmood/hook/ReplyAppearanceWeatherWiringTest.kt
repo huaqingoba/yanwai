@@ -1,5 +1,7 @@
 package dev.jev.wechatmood.hook
 
+import dev.jev.wechatmood.core.PanelOpacity
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -8,6 +10,7 @@ class ReplyAppearanceWeatherWiringTest {
     private fun source(name: String) = File("src/main/java/dev/jev/wechatmood/$name").readText()
 
     @Test fun drawerSurfaceAndSliderUsePanelOpacityAndSaveCallbacks() {
+        assertEquals(45, PanelOpacity.DEFAULT)
         val view = source("hook/ReplyDrawerView.kt")
         val controller = source("hook/ReplyDrawerController.kt")
         val drawable = source("glass/LiquidGlassDrawable.kt")
