@@ -22,6 +22,23 @@ internal object MomentsFilterSql {
         "(?<![\\w.])(?:SnsInfo\\s*\\.\\s*)?snsId\\s*>=\\s*(?:[+-]?\\d+|\\?)",
         RegexOption.IGNORE_CASE,
     )
+    private val restoreCachedSnsIdBypassPattern = Regex(
+        "\\(\\s*1\\s*=\\s*1\\s+or\\s+((?:SnsInfo\\s*\\.\\s*)?snsId\\s*>=\\s*(?:[+-]?\\d+|\\?))\\s*\\)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val expandedSourceTypePattern = Regex(
+        "(?<![\\w.])((?:SnsInfo\\s*\\.\\s*)?sourceType\\s+in\\s*\\()([^()]*)\\)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val numericSourceTypeListPattern = Regex("\\s*\\d+\\s*(?:,\\s*\\d+\\s*)*")
+    private val standaloneTautologyPattern = Regex("\\(\\s*1\\s*=\\s*1\\s*\\)")
+    private val nativeSourceTypeList =
+        "8,264,10,266,12,268,14,270,24,280,26,282,28,284,30,286," +
+            "72,328,74,330,76,332,78,334,88,344,90,346,92,348,94,350," +
+            "136,392,138,394,140,396,142,398,152,408,154,410,156,412,158,414," +
+            "200,456,202,458,204,460,206,462,216,472,218,474,220,476,222,478"
+    private val nativeSourceTypes = nativeSourceTypeList.split(',').map(String::toInt).toSet()
+    private val extraSourceTypes = setOf(0, 2)
     private val limitClausePattern = Regex(
         "^\\s*(\\?|\\d+)(?:\\s*,\\s*(\\?|\\d+)|\\s+offset\\s+(\\?|\\d+))?" +
             "(?=\\s*(?:;|--|/\\*|$))",
@@ -60,6 +77,9 @@ internal object MomentsFilterSql {
         // Never walk posts or concatenate a full-library ID list on WeChat's query thread.
         return buildRewrite(sql, criteria, contactLabels, contactLabelsReady, args, contactWxids, showCached)
     }
+
+    internal fun needsCachedSqlRestore(sql: String): Boolean =
+        isSnsInfoSelect(sql) && singleUserName(sql) != null
 
     internal fun needsIndexedPosts(criteria: MomentsFilterCriteria): Boolean =
         criteria.interceptedOnly || criteria.types.isNotEmpty() || criteria.tags.isNotEmpty()
@@ -100,15 +120,22 @@ internal object MomentsFilterSql {
         if (!isSnsInfoSelect(sql)) return RewriteResult(sql, args, false, emptyList(), false)
         val filter = criteria.normalized()
         // Inspect the original WHERE, before authors/keyword predicates are appended.
-        val cachedUserName = if (showCached) singleUserName(sql) else null
+        val singleUser = singleUserName(sql)
+        val cachedUserName = if (showCached) singleUser else null
         val relaxCached = cachedUserName != null
-        if (!filter.isActive && !relaxCached) return RewriteResult(sql, args, false, emptyList(), false)
-        val cachedAlbumRewrite = if (relaxCached) relaxCachedAlbumSql(sql) else null
+        val restoredSql = if (!showCached && singleUser != null) restoreCachedSql(sql) else sql
+        val restoredCached = restoredSql != sql
+        if (!filter.isActive && !relaxCached) {
+            if (!restoredCached) return RewriteResult(sql, args, false, emptyList(), false)
+            return RewriteResult(restoredSql, args, true, listOf("restoreCached"), false)
+        }
+        val cachedAlbumRewrite = if (relaxCached) relaxCachedAlbumSql(restoredSql) else null
         val baseSql = cachedAlbumRewrite?.sql ?:
-            if (filter.interceptedOnly) removeNormalPostGate(sql) else sql
+            if (filter.interceptedOnly) removeNormalPostGate(restoredSql) else restoredSql
 
         val predicates = ArrayList<String>()
         val conditionNames = ArrayList<String>()
+        if (restoredCached) conditionNames += "restoreCached"
         if (relaxCached) conditionNames += "cached"
         if (cachedAlbumRewrite?.snsIdBypass == true) conditionNames += "snsIdBypass"
         var indexFallback = false
@@ -317,6 +344,52 @@ internal object MomentsFilterSql {
             }
         }
         return CachedAlbumSqlRewrite(output.toString(), snsIdBypass)
+    }
+
+    private fun restoreCachedSql(sql: String): String {
+        val snsIdRestored = rewriteNonCodeFragments(sql, restoreCachedSnsIdBypassPattern) {
+            "(${it.groupValues[1]})"
+        }
+        val sourceTypesRestored = rewriteNonCodeFragments(snsIdRestored, expandedSourceTypePattern) { match ->
+            val entries = match.groupValues[2].split(',')
+            val sourceTypes = entries.map { it.trim().toIntOrNull() }
+            if (!numericSourceTypeListPattern.matches(match.groupValues[2]) || sourceTypes.any { it == null } ||
+                !sourceTypes.contains(0) || !sourceTypes.contains(2) ||
+                sourceTypes.filterNotNull().toSet() - extraSourceTypes != nativeSourceTypes) {
+                match.value
+            } else {
+                "${match.groupValues[1]}$nativeSourceTypeList)"
+            }
+        }
+        return rewriteNonCodeFragments(sourceTypesRestored, standaloneTautologyPattern) {
+            "(sourceType & 2 != 0 )"
+        }
+    }
+
+    private fun rewriteNonCodeFragments(
+        sql: String,
+        pattern: Regex,
+        replacement: (MatchResult) -> String,
+    ): String {
+        val output = StringBuilder(sql.length)
+        var index = 0
+        while (index < sql.length) {
+            val end = nonCodeEnd(sql, index)
+            if (end > index) {
+                output.append(sql, index, end)
+                index = end
+                continue
+            }
+            val match = pattern.matchAt(sql, index)
+            if (match == null) {
+                output.append(sql[index])
+                index++
+            } else {
+                output.append(replacement(match))
+                index = match.range.last + 1
+            }
+        }
+        return output.toString()
     }
 
     private fun alreadyBypassesSnsIdLowerBound(sql: String, start: Int): Boolean {

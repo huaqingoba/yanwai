@@ -88,14 +88,14 @@ internal object MomentsFilterSqlHook {
                 rewriteLogStates.clear()
             }
         }
-        if (!criteria.isActive && !showCached) return
+        if (!criteria.isActive && !showCached && !MomentsFilterSql.needsCachedSqlRestore(sql)) return
         val index = MomentsDbIndexCache.current()
         val hasPostConstraints = criteria.interceptedOnly || criteria.types.isNotEmpty() ||
             criteria.tags.isNotEmpty() || criteria.query.isNotBlank()
         val labels = MomentsContactLabelCache.snapshot()
         val contactWxids = criteria.query.takeIf(String::isNotBlank)
             ?.let(ReplyDatabaseHistory::momentsContactWxidsMatching).orEmpty()
-        MomentsDbIndexCache.prepareSqlAsync(MomentsDbIndexSqlRequest(
+        if (hasPostConstraints) MomentsDbIndexCache.prepareSqlAsync(MomentsDbIndexSqlRequest(
             sql, criteria.normalized(), labels, labels.loaded, originalArgs.toList(), contactWxids, showCached,
         ))
         if (hasPostConstraints && index == null) MomentsDbIndexCache.loadAsync()
