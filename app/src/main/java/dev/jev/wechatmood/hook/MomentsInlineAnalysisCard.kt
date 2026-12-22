@@ -517,8 +517,9 @@ internal class MomentsInlineAnalysisCard(
                 if (!mediaEnabled && selected.isNotEmpty()) imageReadStatus =
                     "已读 0/${selected.size} 张图 · 图片分析已关闭"
                 val unavailable = selected.any { captures[it] == null }
+                val includeLocation = ModulePrefs.analysisLocationEnabled
                 var input = target.post.analysisInput(imageDataUris = captures, imageUnavailable = unavailable,
-                    scope = scope, supplement = supplement)
+                    scope = scope, supplement = supplement, includeLocation = includeLocation)
                 if (!mediaEnabled && !scope.text && selected.isNotEmpty()) {
                     update(token, "图片分析已关闭；请先开启图片分析再试")
                     return@launch
@@ -529,7 +530,7 @@ internal class MomentsInlineAnalysisCard(
                     val profile = withContext(Dispatchers.IO) {
                         val background = runCatching { ReplyIdentityBridge.loadBackground(activity, key) }.getOrDefault(ContactBackground())
                         val facts = if (settings.profileUsage.includes(ReplyContextScope.MOMENTS_ANALYSIS)) {
-                            val page = target.post.replyContext(1).let { current ->
+                            val page = target.post.replyContext(1, includeLocation = includeLocation).let { current ->
                                 if (scope.text) current else current.copy(messages = emptyList())
                             }
                             HostMemory.reply(activity, account, page, includeStyle = false)?.turn?.forReply()?.analysisContactProfile().orEmpty()
@@ -554,6 +555,7 @@ internal class MomentsInlineAnalysisCard(
                     val client = ReplyHttpClient(recordUsage = recorder)
                     AnalysisRouter.analyze(input, settings,
                         exchangeLlm = { config, payload -> client.request(config, payload) { it } },
+                        shouldContinue = { ModulePrefs.analysisLocationEnabled == includeLocation },
                         mediaEnabled = { ModulePrefs.analysisMediaEnabled })
                 }
                 updateMood(token, resultMood)

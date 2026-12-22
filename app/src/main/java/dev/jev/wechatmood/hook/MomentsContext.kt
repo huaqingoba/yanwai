@@ -71,11 +71,13 @@ internal data class MomentsAnalysisScope(
 }
 
 internal fun momentsEvidenceText(author: String, postText: String, comments: List<String>, includePostText: Boolean,
-    commentImageCount: Int = 0): String {
+    commentImageCount: Int = 0, includeLocation: Boolean = true): String {
     val singleLine: (String) -> String = { it.trim().replace('\r', ' ').replace('\n', ' ') }
+    val visiblePostText = if (includeLocation) postText else postText.lineSequence()
+        .filterNot { it.trimStart().startsWith("[位置]") }.joinToString("\n").trim()
     val lines = buildList {
         add("朋友圈 · 作者：${author.ifBlank { "未知" }}")
-        if (includePostText && postText.isNotBlank()) add("正文：${singleLine(postText)}")
+        if (includePostText && visiblePostText.isNotBlank()) add("正文：${singleLine(visiblePostText)}")
         val selectedComments = comments.map(singleLine).filter(String::isNotBlank)
         if (selectedComments.isNotEmpty()) {
             add("评论：")
@@ -252,20 +254,22 @@ internal data class MomentsContext(
     val totalImageCount: Int get() = imageCount + commentImageCount
     val imageKey: String? = if (totalImageCount > 0) "moments:${AnalysisCacheKey.digest("moments-image", snsId)}" else null
 
-    private fun evidenceText(scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT): String {
+    private fun evidenceText(scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT,
+        includeLocation: Boolean = true): String {
         val selectedCommentEntries = scope.selectedCommentIndices(commentEntries.size).mapNotNull(commentEntries::getOrNull)
         val selectedComments = selectedCommentEntries
             .filter { it.kind == MomentsCommentKind.TEXT }
             .map { it.text.trim() }.filter(String::isNotBlank)
         val commentImageCount = scope.selectedCommentImageCount(totalImageCount, commentEntries)
         if (!scope.text && selectedComments.isEmpty() && commentImageCount == 0) return ""
-        return momentsEvidenceText(author, text, selectedComments, scope.text, commentImageCount)
+        return momentsEvidenceText(author, text, selectedComments, scope.text, commentImageCount,
+            includeLocation = includeLocation)
     }
 
     fun analysisInput(imageDataUri: String? = null, imageUnavailable: Boolean = false,
         imageDataUris: List<String?> = imageDataUri?.let(::listOf).orEmpty(),
         scope: MomentsAnalysisScope = MomentsAnalysisScope.DEFAULT,
-        supplement: String = ""): AnalysisInput {
+        supplement: String = "", includeLocation: Boolean = true): AnalysisInput {
         val selectedCommentEntries = scope.selectedCommentIndices(commentEntries.size).mapNotNull(commentEntries::getOrNull)
         val selectedTextComments = selectedCommentEntries.filter { it.kind == MomentsCommentKind.TEXT }
         val selectedIndices = scope.selectedIndices(totalImageCount)
@@ -274,7 +278,7 @@ internal data class MomentsContext(
         val expectedImages = selectedIndices.size
         val imageScope = expectedImages > 0
         val hasTextEvidence = scope.text || selectedTextComments.isNotEmpty()
-        return AnalysisInput(text = evidenceText(scope), talker = talker, messageId = messageId,
+        return AnalysisInput(text = evidenceText(scope, includeLocation), talker = talker, messageId = messageId,
             speaker = author.ifBlank { "朋友圈作者" }, createdAt = createdAt,
             coverage = ContextCoverage(source = "moments", scanned = selectedTextComments.size),
             zoneId = java.util.TimeZone.getDefault().id, imageKey = imageKey?.takeIf { imageScope },
@@ -284,13 +288,14 @@ internal data class MomentsContext(
             analysisScope = scope.label(totalImageCount, commentEntries), supplement = supplement)
     }
 
-    fun replyContext(limit: Int, imageDataUri: String? = null, imageDataUris: List<String?> = imageDataUri?.let(::listOf).orEmpty()): ReplyContext {
+    fun replyContext(limit: Int, imageDataUri: String? = null,
+        imageDataUris: List<String?> = imageDataUri?.let(::listOf).orEmpty(), includeLocation: Boolean = true): ReplyContext {
         require(limit in 1..ReplyContext.MAX_MESSAGES)
         // Keep one ReplyImage slot per host image. An empty URI marks a failed capture without
         // shifting every later image to the wrong visual index.
         val images = imageDataUris.map { ReplyImage(messageId, author.ifBlank { "朋友圈作者" }, createdAt, it.orEmpty()) }
         return ReplyContext(talker, listOf(ReplyMessage(messageId, "对方", createdAt,
-            evidenceText())), latestLoadedId = messageId, source = ReplyContextSource.LOADED_PAGE,
+            evidenceText(includeLocation = includeLocation))), latestLoadedId = messageId, source = ReplyContextSource.LOADED_PAGE,
             requestedMessages = limit, targetImage = images.firstOrNull { it.dataUri.isNotBlank() }, targetImages = images,
             momentsMode = true, momentsSnsId = snsId, momentsImageCount = totalImageCount,
             momentsImageUnavailable = totalImageCount > 0 && (imageDataUris.size < totalImageCount ||

@@ -1265,7 +1265,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         historyJob = drawerScope.launch {
             try {
                 if (!verifyAccount()) { window.dismiss(); return@launch }
-                val pending = ReplyDatabaseHistory.load(loaded, limit, selectedWindow)
+                val pending = ReplyDatabaseHistory.load(loaded, limit, selectedWindow, ModulePrefs.analysisLocationEnabled)
                 val voiceCount = pending.messages.count { it.voice != null }
                 var voiceIndex = 0
                 val current = VoicePreparation.reply(pending) { source ->
@@ -1381,15 +1381,17 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (!composition.hasValidRelationship) { customRole.requestFocus(); toast("请先填写对方身份"); return }
         if (!ownsDrawer()) { window.dismiss(); return }
         if (!canGenerate()) { configure(); return }
+        val includeLocation = ModulePrefs.analysisLocationEnabled
         val base = reference.context?.copy(background = composition.background,
             momentsTargetComment = if (momentsOnly) selectedMomentsComment else null)
             ?: run { prepareHistory(composition.historyLimit); return }
+        val visibleBase = if (includeLocation) base else base.withoutLocationEvidence()
         val current = if (momentsOnly) {
-            runCatching { MomentsReplyScope.apply(base, selectedMomentsScope) }.getOrElse {
+            runCatching { MomentsReplyScope.apply(visibleBase, selectedMomentsScope, includeLocation) }.getOrElse {
                 toast("请至少选择正文、评论或一张图片")
                 return
             }
-        } else base
+        } else visibleBase
         val latest = if (externalContext) null else MessageSniffer.replyBoundary()
         if (latest != null && latest != current.latestLoadedId && current.messages.none { it.id == latest }) {
             prepareHistory(composition.historyLimit); toast("聊天有更新，读取完成后再点生成"); return
@@ -1463,6 +1465,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     "usedProfile=${activeMemory?.known?.isNotEmpty() == true}")
                 if (ModulePrefs.styleUsage != styleUsage || ModulePrefs.profileUsage != profileUsage) {
                     state.text = "用途设置已改变，请重新生成"
+                    return@launch
+                }
+                if (ModulePrefs.analysisLocationEnabled != includeLocation) {
+                    state.text = "位置分析设置已改变，请重新生成"
                     return@launch
                 }
                 if (findTopics && time != null) {

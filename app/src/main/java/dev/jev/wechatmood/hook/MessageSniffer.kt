@@ -380,12 +380,12 @@ object MessageSniffer {
     }
 
     fun replyTargetForView(view: View): MessageMetadata? =
-        rowForView(view)?.second?.metadata?.takeIf { it.isReplyTarget() }
+        rowForView(view)?.second?.metadata?.takeIf { it.isReplyTarget(ModulePrefs.analysisLocationEnabled) }
 
     fun suggestReply(view: View, expected: MessageMetadata): Boolean {
         val (row, bound) = rowForView(view) ?: return false
         val target = bound.metadata ?: return false
-        if (target != expected || !target.isReplyTarget()) return false
+        if (target != expected || !target.isReplyTarget(ModulePrefs.analysisLocationEnabled)) return false
         val focusAnchor = ReplyHistoryAnchor.from(target)
         val key = target.imageKey ?: return ui?.suggestReply(target.messageId, focusAnchor) == true
         return ui?.suggestReply(target.messageId, focusAnchor) {
@@ -516,9 +516,12 @@ object MessageSniffer {
             val record = read(index) ?: continue
             if (record.talker != talker) continue
             messages += record
-            if (record.type in setOf(1, 34) && ++textCount >= ReplyContext.MAX_MESSAGES) break
+            if ((record.type in setOf(1, 34) || record.type == 48 && ModulePrefs.analysisLocationEnabled) &&
+                ++textCount >= ReplyContext.MAX_MESSAGES) break
         }
-        val result = ReplyContext.collect(talker, messages.asReversed(), targetImage = targetImage)
+        val includeLocation = ModulePrefs.analysisLocationEnabled
+        val result = ReplyContext.collect(talker, messages.asReversed(), targetImage = targetImage,
+            includeLocation = includeLocation)
         check(result.historyAnchor != null || result.messages.isNotEmpty()) { "暂时无法核对当前聊天，请重新进入后重试" }
         return ReplyPage(result.copy(trimmed = result.trimmed || messages.size < count), messages)
     }
@@ -707,7 +710,8 @@ object MessageSniffer {
     private fun collectAnalysisContext(message: MessageMetadata, position: Int,
         itemAt: (Int) -> MessageMetadata?, itemCount: Int? = null): AnalysisInput? = MessageContext.collect(message, position,
         contextEnabled = ModulePrefs.analysisContextEnabled, before = ModulePrefs.analysisContextBefore,
-        after = ModulePrefs.analysisContextAfter, itemCount = itemCount, itemAt = itemAt)
+        after = ModulePrefs.analysisContextAfter, itemCount = itemCount,
+        includeLocation = ModulePrefs.analysisLocationEnabled, itemAt = itemAt)
 
     private fun adapterItemCount(adapter: Any): Int? = runCatching {
         adapter.javaClass.methods.firstOrNull {

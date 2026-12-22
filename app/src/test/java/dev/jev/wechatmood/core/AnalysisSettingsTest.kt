@@ -11,6 +11,7 @@ class AnalysisSettingsTest {
         assertTrue(defaults.imageEnabled)
         assertTrue(defaults.emojiEnabled)
         assertTrue(defaults.contextEnabled)
+        assertTrue(defaults.locationEnabled)
         assertEquals(24, defaults.contextBefore)
         assertEquals(0, defaults.contextAfter)
 
@@ -20,6 +21,7 @@ class AnalysisSettingsTest {
         assertTrue(oldDisabled.contextEnabled)
         assertEquals(24, oldDisabled.contextBefore)
         assertEquals(0, oldDisabled.contextAfter)
+        assertTrue(oldDisabled.locationEnabled)
     }
 
     @Test fun eitherNewMediaKeyTakesOverTheLegacyFlagAndMissingSiblingUsesNewDefault() {
@@ -51,9 +53,13 @@ class AnalysisSettingsTest {
             AnalysisSettings.CONTEXT_KEY to false,
             AnalysisSettings.CONTEXT_BEFORE_KEY to 999,
             AnalysisSettings.CONTEXT_AFTER_KEY to -4,
+            AnalysisSettings.LOCATION_KEY to false,
         )
         val restored = AnalysisSettings.read(stored::get)
-        assertEquals(AnalysisSettings.Values(false, true, false, 50, 0), restored)
+        assertEquals(AnalysisSettings.Values(false, true, false, 50, 0, false), restored)
+        assertFalse(restored.isDefault)
+        assertTrue(AnalysisSettings.keyAllowed(AnalysisSettings.LOCATION_KEY))
+        assertFalse(AnalysisSettings.read { key -> if (key == AnalysisSettings.LOCATION_KEY) false else null }.locationEnabled)
         assertEquals(AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
             AnalysisSettings.read { key -> if (key == AnalysisSettings.CONTEXT_BEFORE_KEY) "bad" else null }.contextBefore)
         assertEquals(restored, SettingsSync.analysisSettings(stored::get))
@@ -75,7 +81,8 @@ class AnalysisSettingsTest {
         val oldBase = AnalysisCacheKey.digest("analysis-llm-v3", "install", "", "", "", ThinkingEffort.MINIMAL.name)
         assertEquals(AnalysisCacheKey.digest(oldBase, "0"), baseline.analysisFingerprint())
         val same = RuntimeSettings(2, false, "install", analysisImageEnabled = true, analysisEmojiEnabled = true,
-            analysisContextEnabled = true, analysisContextBefore = 24, analysisContextAfter = 0)
+            analysisContextEnabled = true, analysisContextBefore = 24, analysisContextAfter = 0,
+            analysisLocationEnabled = true)
         assertEquals(baseline.analysisFingerprint(), same.analysisFingerprint())
         listOf(
             RuntimeSettings(3, false, "install", analysisImageEnabled = false),
@@ -83,6 +90,7 @@ class AnalysisSettingsTest {
             RuntimeSettings(5, false, "install", analysisContextEnabled = false),
             RuntimeSettings(6, false, "install", analysisContextBefore = 25),
             RuntimeSettings(7, false, "install", analysisContextAfter = 1),
+            RuntimeSettings(8, false, "install", analysisLocationEnabled = false),
         ).forEach { assertNotEquals(baseline.analysisFingerprint(), it.analysisFingerprint()) }
     }
 }

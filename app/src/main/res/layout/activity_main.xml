@@ -85,6 +85,8 @@
                 <TextView style="@style/Yanwai.Body" android:text="选择怎样理解聊天，连接在模型页统一管理。" />
                 <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/analysisImageEnabled" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:layout_marginTop="16dp" android:text="分析图片" android:checked="true" android:saveEnabled="false" />
                 <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/analysisEmojiEnabled" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="分析表情" android:checked="true" android:saveEnabled="false" />
+                <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/analysisLocationEnabled" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="分析位置" android:checked="true" android:saveEnabled="false" />
+                <TextView style="@style/Yanwai.Caption" android:text="关闭后聊天位置消息和朋友圈所在位置不会交给模型。" />
                 <TextView style="@style/Yanwai.Caption" android:text="关闭某类视觉分析后，不读取或发送该类图片；已有结果不受影响。" />
                 <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/analysisContextEnabled" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:layout_marginTop="8dp" android:text="结合聊天上下文" android:checked="true" android:saveEnabled="false" />
                 <TextView style="@style/Yanwai.Caption" android:text="只读取当前聊天已加载的消息，不足的条数自动忽略。" />

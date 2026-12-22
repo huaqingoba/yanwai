@@ -7,12 +7,14 @@ object AnalysisSettings {
     const val CONTEXT_KEY = "analysis_context_enabled"
     const val CONTEXT_BEFORE_KEY = "analysis_context_before"
     const val CONTEXT_AFTER_KEY = "analysis_context_after"
+    const val LOCATION_KEY = "analysis_location_enabled"
 
     const val DEFAULT_IMAGE_ENABLED = true
     const val DEFAULT_EMOJI_ENABLED = true
     const val DEFAULT_CONTEXT_ENABLED = true
     const val DEFAULT_CONTEXT_BEFORE = 24
     const val DEFAULT_CONTEXT_AFTER = 0
+    const val DEFAULT_LOCATION_ENABLED = true
     const val MAX_CONTEXT_COUNT = 50
 
     data class Values(
@@ -21,11 +23,13 @@ object AnalysisSettings {
         val contextEnabled: Boolean = DEFAULT_CONTEXT_ENABLED,
         val contextBefore: Int = DEFAULT_CONTEXT_BEFORE,
         val contextAfter: Int = DEFAULT_CONTEXT_AFTER,
+        val locationEnabled: Boolean = DEFAULT_LOCATION_ENABLED,
     ) {
         val mediaEnabled: Boolean get() = imageEnabled || emojiEnabled
         val isDefault: Boolean get() = imageEnabled == DEFAULT_IMAGE_ENABLED &&
             emojiEnabled == DEFAULT_EMOJI_ENABLED && contextEnabled == DEFAULT_CONTEXT_ENABLED &&
-            contextBefore == DEFAULT_CONTEXT_BEFORE && contextAfter == DEFAULT_CONTEXT_AFTER
+            contextBefore == DEFAULT_CONTEXT_BEFORE && contextAfter == DEFAULT_CONTEXT_AFTER &&
+            locationEnabled == DEFAULT_LOCATION_ENABLED
     }
 
     /**
@@ -45,9 +49,10 @@ object AnalysisSettings {
             ?.coerceIn(0, MAX_CONTEXT_COUNT) ?: DEFAULT_CONTEXT_BEFORE
         val after = (read(CONTEXT_AFTER_KEY) as? Number)?.toInt()
             ?.coerceIn(0, MAX_CONTEXT_COUNT) ?: DEFAULT_CONTEXT_AFTER
-        return Values(image, emoji, context, before, after)
+        val location = read(LOCATION_KEY) as? Boolean ?: DEFAULT_LOCATION_ENABLED
+        return Values(image, emoji, context, before, after, location)
     }
 
     fun keyAllowed(key: String): Boolean = key in setOf(
-        IMAGE_KEY, EMOJI_KEY, CONTEXT_KEY, CONTEXT_BEFORE_KEY, CONTEXT_AFTER_KEY)
+        IMAGE_KEY, EMOJI_KEY, CONTEXT_KEY, CONTEXT_BEFORE_KEY, CONTEXT_AFTER_KEY, LOCATION_KEY)
 }

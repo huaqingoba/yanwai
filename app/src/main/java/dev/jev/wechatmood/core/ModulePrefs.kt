@@ -230,6 +230,7 @@ object ModulePrefs {
     val analysisEmojiEnabled get() = session.current?.analysisEmojiEnabled ?: AnalysisSettings.DEFAULT_EMOJI_ENABLED
     val analysisMediaEnabled get() = analysisImageEnabled || analysisEmojiEnabled
     val analysisContextEnabled get() = session.current?.analysisContextEnabled ?: AnalysisSettings.DEFAULT_CONTEXT_ENABLED
+    val analysisLocationEnabled get() = session.current?.analysisLocationEnabled ?: AnalysisSettings.DEFAULT_LOCATION_ENABLED
     val analysisContextBefore get() = (session.current?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
         .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
     val analysisContextAfter get() = (session.current?.analysisContextAfter ?: AnalysisSettings.DEFAULT_CONTEXT_AFTER)
@@ -318,18 +319,26 @@ object ModulePrefs {
     /** Re-apply live range settings to adapter-bound inputs before caching or submitting them. */
     private fun configuredAnalysisContext(input: AnalysisInput): AnalysisInput {
         val settings = session.current ?: return input
+        val locationFiltered = if (settings.analysisLocationEnabled) input else input.copy(
+            text = withoutLocation(input.text),
+            context = input.context.filterNot { it.text.trimStart().startsWith("[位置]") })
         val beforeLimit = settings.analysisContextBefore.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
         val afterLimit = settings.analysisContextAfter.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
-        if (!settings.analysisContextEnabled) return input.copy(context = emptyList(),
+        if (!settings.analysisContextEnabled) return locationFiltered.copy(context = emptyList(),
             contextBeforeLimit = beforeLimit, contextAfterLimit = afterLimit)
-        val before = input.context.filterNot { it.isAfterTarget }.takeLast(beforeLimit)
-        val after = input.context.filter { it.isAfterTarget }.take(afterLimit)
+        val before = locationFiltered.context.filterNot { it.isAfterTarget }.takeLast(beforeLimit)
+        val after = locationFiltered.context.filter { it.isAfterTarget }.take(afterLimit)
         val selected = before + after
-        return if (selected.size == input.context.size && input.contextBeforeLimit == beforeLimit &&
-            input.contextAfterLimit == afterLimit) input
-        else input.copy(context = selected, contextBeforeLimit = beforeLimit, contextAfterLimit = afterLimit,
-            coverage = input.coverage.copy(truncated = input.coverage.truncated || selected.size != input.context.size))
+        return if (selected.size == locationFiltered.context.size && locationFiltered.contextBeforeLimit == beforeLimit &&
+            locationFiltered.contextAfterLimit == afterLimit) locationFiltered
+        else locationFiltered.copy(context = selected, contextBeforeLimit = beforeLimit, contextAfterLimit = afterLimit,
+            coverage = locationFiltered.coverage.copy(truncated = locationFiltered.coverage.truncated ||
+                selected.size != locationFiltered.context.size))
     }
+
+    private fun withoutLocation(text: String): String = text.lineSequence()
+        .filterNot { it.trimStart().startsWith("[位置]") }
+        .joinToString("\n").trim()
 
     /** Attach only the learned material routed to analysis. Role/background identity remains separate. */
     private fun enrichAnalysis(input: AnalysisInput): AnalysisInput {

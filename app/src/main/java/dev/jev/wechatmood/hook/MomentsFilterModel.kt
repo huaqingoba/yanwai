@@ -285,7 +285,9 @@ internal object MomentsContentDecoder {
                 .filter { it.number != 5 }
                 .mapNotNull { it.text?.let(::fallbackText) }
                 .firstOrNull()
-        return format(body, containsMarker(bytes))
+        val location = MomentsContentLocation.decode(bytes)
+        val combined = listOfNotNull(body, location).joinToString("\n").takeIf(String::isNotBlank)
+        return format(combined, containsMarker(bytes))
     }
 
     private fun readTextFields(bytes: ByteArray, start: Int): List<TextField> {
