@@ -945,7 +945,7 @@ internal class MomentsActionCard(
             // Preserve failed capture slots so the range picker keeps host image indices stable.
             val post = withContext(Dispatchers.IO) { MomentsInteractionEvidence.resolveContactNames(target.post) }
             val context = post.replyContext(historyLimit, imageDataUris = captures,
-                includeLocation = dev.jev.wechatmood.core.ModulePrefs.analysisLocationEnabled)
+                includeLocation = dev.jev.wechatmood.core.ModulePrefs.momentsLocationEnabled)
             val host = withContext(Dispatchers.Main.immediate) {
                 MessageSniffer.suggestMomentsReply(context, identity, historyLimit)
             }

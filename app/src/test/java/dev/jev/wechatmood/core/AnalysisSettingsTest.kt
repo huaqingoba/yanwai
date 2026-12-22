@@ -12,6 +12,7 @@ class AnalysisSettingsTest {
         assertTrue(defaults.emojiEnabled)
         assertTrue(defaults.contextEnabled)
         assertTrue(defaults.locationEnabled)
+        assertTrue(defaults.momentsLocationEnabled)
         assertEquals(24, defaults.contextBefore)
         assertEquals(0, defaults.contextAfter)
 
@@ -54,12 +55,15 @@ class AnalysisSettingsTest {
             AnalysisSettings.CONTEXT_BEFORE_KEY to 999,
             AnalysisSettings.CONTEXT_AFTER_KEY to -4,
             AnalysisSettings.LOCATION_KEY to false,
+            AnalysisSettings.MOMENTS_LOCATION_KEY to false,
         )
         val restored = AnalysisSettings.read(stored::get)
-        assertEquals(AnalysisSettings.Values(false, true, false, 50, 0, false), restored)
+        assertEquals(AnalysisSettings.Values(false, true, false, 50, 0, false, false), restored)
         assertFalse(restored.isDefault)
         assertTrue(AnalysisSettings.keyAllowed(AnalysisSettings.LOCATION_KEY))
+        assertTrue(AnalysisSettings.keyAllowed(AnalysisSettings.MOMENTS_LOCATION_KEY))
         assertFalse(AnalysisSettings.read { key -> if (key == AnalysisSettings.LOCATION_KEY) false else null }.locationEnabled)
+        assertFalse(AnalysisSettings.read { key -> if (key == AnalysisSettings.MOMENTS_LOCATION_KEY) false else null }.momentsLocationEnabled)
         assertEquals(AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
             AnalysisSettings.read { key -> if (key == AnalysisSettings.CONTEXT_BEFORE_KEY) "bad" else null }.contextBefore)
         assertEquals(restored, SettingsSync.analysisSettings(stored::get))
@@ -83,6 +87,7 @@ class AnalysisSettingsTest {
         val same = RuntimeSettings(2, false, "install", analysisImageEnabled = true, analysisEmojiEnabled = true,
             analysisContextEnabled = true, analysisContextBefore = 24, analysisContextAfter = 0,
             analysisLocationEnabled = true)
+        assertTrue(same.momentsLocationEnabled)
         assertEquals(baseline.analysisFingerprint(), same.analysisFingerprint())
         listOf(
             RuntimeSettings(3, false, "install", analysisImageEnabled = false),
@@ -91,6 +96,11 @@ class AnalysisSettingsTest {
             RuntimeSettings(6, false, "install", analysisContextBefore = 25),
             RuntimeSettings(7, false, "install", analysisContextAfter = 1),
             RuntimeSettings(8, false, "install", analysisLocationEnabled = false),
+            RuntimeSettings(9, false, "install", momentsLocationEnabled = false),
         ).forEach { assertNotEquals(baseline.analysisFingerprint(), it.analysisFingerprint()) }
+        val chatLocationOnly = RuntimeSettings(10, false, "install", analysisLocationEnabled = false)
+        val oldChatLocationFingerprint = AnalysisCacheKey.digest(oldBase, "analysis-options-v1",
+            "true", "true", "true", "24", "0", "false")
+        assertEquals(AnalysisCacheKey.digest(oldChatLocationFingerprint, "0"), chatLocationOnly.analysisFingerprint())
     }
 }

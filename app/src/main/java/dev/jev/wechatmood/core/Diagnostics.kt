@@ -130,6 +130,39 @@ object Diagnostics {
             }
     }
 
+    /** Provider entry used by the WeChat drawer; the file format and destination match [export]. */
+    fun exportForHost(context: Context): String {
+        require(Build.VERSION.SDK_INT >= 29) { "当前 Android 版本不支持直接导出到下载目录" }
+        val report = collect(context)
+        val name = logFileName(context)
+        saveReport(context.applicationContext ?: context, name, report)
+        return "下载目录 / Yanwai / $name"
+    }
+
+    private fun logFileName(context: Context) =
+        "yanwai-${if (context.packageName == "com.tencent.mm") "wechat" else "app"}-${SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())}.txt"
+
+    private fun saveReport(context: Context, name: String, report: String): android.net.Uri {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, name)
+            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Yanwai")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)) { "无法创建日志文件" }
+        try {
+            requireNotNull(resolver.openOutputStream(uri)) { "无法写入日志文件" }.use { it.write(report.toByteArray(Charsets.UTF_8)) }
+            check(resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) > 0) {
+                "日志文件未完成发布"
+            }
+            return uri
+        } catch (error: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw error
+        }
+    }
+
     fun export(activity: Activity, chatMode: ChatKnowledgeMode? = null) {
         val report = collect(activity, chatMode)
         if (Build.VERSION.SDK_INT < 29) {
@@ -138,25 +171,10 @@ object Diagnostics {
             return
         }
         val context = activity.applicationContext
-        val name = "yanwai-${if (activity.packageName == "com.tencent.mm") "wechat" else "app"}-${SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())}.txt"
+        val name = logFileName(activity)
         Thread({
             val result = runCatching {
-                val resolver = context.contentResolver
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, name)
-                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Yanwai")
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)) { "无法创建日志文件" }
-                try {
-                    requireNotNull(resolver.openOutputStream(uri)) { "无法写入日志文件" }.use { it.write(report.toByteArray(Charsets.UTF_8)) }
-                    check(resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) > 0) { "日志文件未完成发布" }
-                    uri
-                } catch (error: Exception) {
-                    runCatching { resolver.delete(uri, null, null) }
-                    throw error
-                }
+                saveReport(context, name, report)
             }
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread

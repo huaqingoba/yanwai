@@ -241,6 +241,7 @@ object ModulePrefs {
     val analysisMediaEnabled get() = analysisImageEnabled || analysisEmojiEnabled
     val analysisContextEnabled get() = session.current?.analysisContextEnabled ?: AnalysisSettings.DEFAULT_CONTEXT_ENABLED
     val analysisLocationEnabled get() = session.current?.analysisLocationEnabled ?: AnalysisSettings.DEFAULT_LOCATION_ENABLED
+    val momentsLocationEnabled get() = session.current?.momentsLocationEnabled ?: AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED
     val analysisContextBefore get() = (session.current?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
         .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
     val analysisContextAfter get() = (session.current?.analysisContextAfter ?: AnalysisSettings.DEFAULT_CONTEXT_AFTER)

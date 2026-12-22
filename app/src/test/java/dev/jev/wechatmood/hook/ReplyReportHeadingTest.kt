@@ -6,13 +6,16 @@ import org.junit.Test
 import java.io.File
 
 class ReplyReportHeadingTest {
-    @Test fun allFiveActionsKeepIdenticalPaddingHeightAndBaselineInEveryStatusCombination() {
+    @Test fun allSixActionsKeepIdenticalPaddingHeightAndBaselineInEveryStatusCombination() {
+        val source = File("src/main/java/dev/jev/wechatmood/hook/ReplyReportHeading.kt").readText()
+        assertTrue(source.contains("private val actions = listOf(style, profile, report, history, more, close)"))
         for (density in listOf(1f, 2.75f)) for (fontScale in listOf(1f, 1.3f)) for (width in listOf(280, 360, 480)) {
             val h = ReportHeadingHarness(density, fontScale)
             h.measure(width)
             val before = h.actions.map { listOf(it.paddingLeft, it.paddingTop, it.paddingRight, it.paddingBottom, it.height, it.baseline) }
             val paddingCalls = h.actions.map { it.paddingCalls }
-            assertEquals(listOf("口吻", "档案", "报告", "历史"), h.actions.take(4).map { it.text })
+            assertEquals(listOf("口吻", "档案", "报告", "历史", "更多"), h.actions.take(5).map { it.text })
+            assertTrue(h.actions.last().text.toString() in setOf("关闭", "×"))
             assertEquals(1, before.distinct().size)
             repeat(2) {
                 for (generating in listOf(false, true)) for (unread in listOf(false, true)) {

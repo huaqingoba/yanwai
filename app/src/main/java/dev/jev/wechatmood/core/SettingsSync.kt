@@ -97,6 +97,7 @@ object SettingsSync {
             analysisEmojiEnabled = analysis.emojiEnabled, analysisContextEnabled = analysis.contextEnabled,
             analysisContextBefore = analysis.contextBefore, analysisContextAfter = analysis.contextAfter,
             analysisLocationEnabled = analysis.locationEnabled,
+            momentsLocationEnabled = analysis.momentsLocationEnabled,
             momentsAntiDelete = bundle.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false),
             chatAntiRecall = bundle.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL, false),
             chatAntiRecallOutgoing = bundle.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, false),

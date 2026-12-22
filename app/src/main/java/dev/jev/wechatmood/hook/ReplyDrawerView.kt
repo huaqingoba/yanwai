@@ -3,10 +3,8 @@ package dev.jev.wechatmood.hook
 import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.text.InputFilter
 import android.text.InputType
 import android.util.TypedValue
@@ -155,7 +153,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
 
     fun homeWindowChromeHeight() = ReplyHomeViewportFrame.chromeHeight(
-        body.height, pageHost.height, homePageDots.height)
+        body.height, pageHost.height, 0)
 
     fun prepareHomeWindowTransition(transition: ReplyHomeWindowHeightTransition, chromeHeight: Int,
         surfaceHeight: Int) {
@@ -195,10 +193,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         if (registerLayoutListener && !homeViewportCleanupPending) {
             body.addOnLayoutChangeListener(homeViewportLayoutListener)
         }
-        // pageHost can receive unused weighted space when the body is EXACTLY-sized. Exclude
-        // that space from the stable chrome height, then add the fixed page dots explicitly.
+        // pageHost can receive unused weighted space when the body is EXACTLY-sized.
         val baseHeight = ReplyHomeViewportFrame.chromeHeight(
-            body.measuredHeight, pageHost.measuredHeight, homePageDots.measuredHeight,
+            body.measuredHeight, pageHost.measuredHeight, 0,
         )
         val nextClipHeight: Int
         val nextTranslationY: Float
@@ -408,9 +405,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     val progress = ReplyLoadingView(activity, theme)
     val scroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
-    val toolsScroll = ScrollView(activity).apply { isFillViewport = false; clipToPadding = false }
     val results = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(8)) }
-    val toolsResults = LinearLayout(activity).apply {
+    val moreResults = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(0, 0, 0, dp(ReplyDrawerSizing.TOOL_GAP_DP))
     }
@@ -465,6 +461,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val momentsTargetPicker = action("回复对象：整条朋友圈", quiet = true, chevron = true)
     val momentsLengthPicker = action("长度：简短", quiet = true, chevron = true)
     private val toneChipButtons: Map<MomentsReplyTone, TextView>
+    private lateinit var moreToneChipButtons: Map<MomentsReplyTone, TextView>
+    val moreMomentsToneRow = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
+    }
     var selectedMomentsTone: MomentsReplyTone? = null
         private set
     var selectedMomentsLength: MomentsReplyLength = MomentsReplyLength.SHORT
@@ -519,11 +519,26 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         contentDescription = "朋友圈评论语气：${tone.label}"
         setOnClickListener { setMomentsTone(if (selectedMomentsTone == tone) null else tone) }
     }
+    private fun moreMomentsToneChip(tone: MomentsReplyTone) = action(tone.label, quiet = true).apply {
+        tag = "moments_more_tone_${tone.name.lowercase()}"
+        textSize = 11.5f; minHeight = dp(32); setPadding(dp(8), 0, dp(8), 0)
+        contentDescription = "朋友圈评论语气：${tone.label}"
+        setOnClickListener { setMomentsTone(if (selectedMomentsTone == tone) null else tone) }
+    }
     private val momentsToneRow = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false
     }
     init {
         toneChipButtons = MomentsReplyTone.entries.associateWith(::momentsToneChip)
+        moreToneChipButtons = MomentsReplyTone.entries.associateWith(::moreMomentsToneChip)
+        moreMomentsToneRow.addView(theme.label("语气", 11f, theme.muted).apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(-2, dp(32)).apply { marginEnd = dp(4) })
+        moreToneChipButtons.values.forEachIndexed { index, button ->
+            moreMomentsToneRow.addView(button, LinearLayout.LayoutParams(-2, dp(32)).apply {
+                if (index > 0) marginStart = dp(4)
+            })
+        }
         if (momentsOnly) {
             momentsTargetPicker.textSize = 11.5f
             momentsTargetPicker.gravity = Gravity.START or Gravity.CENTER_VERTICAL
@@ -590,7 +605,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         momentsTargetPicker.isEnabled = enabled && momentsOnly
         momentsLengthPicker.isEnabled = enabled
         toneChipButtons.values.forEach { it.isEnabled = enabled }
+        moreMomentsLengthPicker.isEnabled = enabled
+        moreToneChipButtons.values.forEach { it.isEnabled = enabled }
         momentsDensityButton.isEnabled = enabled
+        moreMomentsDensityButton.isEnabled = enabled
     }
     private fun updateMomentsOptions() {
         if (!momentsOnly) return
@@ -628,6 +646,17 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
                 if (selected) theme.accent else theme.border)
             button.contentDescription = "评论语气：${tone.label}${if (selected) "，已选择，再次点击取消" else "，点击选择"}"
         }
+        moreMomentsLengthPicker.text = momentsLengthPicker.text
+        moreMomentsLengthPicker.contentDescription = momentsLengthPicker.contentDescription
+        moreToneChipButtons.forEach { (tone, button) ->
+            val selected = selectedMomentsTone == tone
+            button.isSelected = selected
+            button.background = theme.shape(if (selected) theme.soft else theme.card, 16,
+                if (selected) theme.accent else theme.border)
+            button.contentDescription = "评论语气：${tone.label}${if (selected) "，已选择，再次点击取消" else "，点击选择"}"
+        }
+        moreMomentsDensityButton.text = "候选密度：${momentsDensity.label}"
+        moreMomentsDensityButton.contentDescription = "候选显示密度：${momentsDensity.label}，点击切换舒适或紧凑"
     }
     val styleCapture = action("读取中…").apply { isEnabled = false }
     val styleTidy = action("整理", chevron = true)
@@ -662,6 +691,22 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val analysisContextAfter = action("往下 0 条", quiet = true, chevron = true).apply {
         tag = "analysis_context_after"
     }
+    val chatLocationSwitch = analysisSwitch("聊天使用位置", "analysis_location_enabled")
+    val momentsLocationSwitch = analysisSwitch("朋友圈使用位置", "moments_location_enabled")
+    val momentsAntiDeleteSwitch = analysisSwitch("朋友圈防撤回", "moments_anti_delete")
+    val momentsShowCachedSwitch = analysisSwitch("显示缓存与已删除", "moments_filter_show_cached")
+    val conversationLearningSwitch = analysisSwitch("口吻与档案学习", "conversation_learning")
+    val moreReplyEffortButton = action(initialEffortLabel, chevron = true).apply { tag = "reply_more_effort" }
+    val moreMomentsLengthPicker = action("长度：简短", quiet = true, chevron = true).apply {
+        tag = "moments_more_length"
+    }
+    val moreMomentsDensityButton = action("候选密度：舒适", quiet = true).apply {
+        tag = "moments_more_density"
+    }
+    val resetMoreButton = action("重置本页设置", quiet = true)
+    val clearAnalysisCacheButton = action("清空分析缓存", quiet = true)
+    val copyDiagnosticsButton = action("复制诊断日志", quiet = true)
+    val exportDiagnosticsButton = action("导出运行日志", quiet = true)
     val styleThreshold = thresholdButton("口吻")
     val profileThreshold = thresholdButton("档案")
     private data class UsageSwitchSet(val container: LinearLayout, val switches: Map<ReplyContextScope, Switch>)
@@ -698,6 +743,46 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         switches.values.forEach { it.background = theme.shape(card, 10, theme.border) }
         return UsageSwitchSet(container, switches)
     }
+    private fun moreUsageSwitches(trackKey: String, scopes: List<ReplyContextScope>): UsageSwitchSet {
+        val switches = linkedMapOf<ReplyContextScope, Switch>()
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            tag = "more_${trackKey}_usage"
+        }
+        scopes.chunked(2).forEach { rowScopes ->
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            rowScopes.forEach { scope ->
+                val toggle = Switch(activity).apply {
+                    text = scope.label
+                    textSize = 11f
+                    setTextColor(theme.ink)
+                    minHeight = dp(38)
+                    setPadding(dp(2), 0, dp(2), 0)
+                    showText = false
+                    isEnabled = false
+                    tag = "more_${trackKey}_usage_${scope.wire}"
+                    contentDescription = "${if (trackKey == "style") "口吻" else "档案"}用于${scope.label}"
+                    val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                    thumbTintList = ColorStateList(states, intArrayOf(theme.accent, theme.muted))
+                    trackTintList = ColorStateList(states, intArrayOf(theme.soft, theme.border))
+                    background = theme.shape(theme.card, 10, theme.border)
+                }
+                switches[scope] = toggle
+                row.addView(toggle, LinearLayout.LayoutParams(0, dp(38), 1f))
+            }
+            if (rowScopes.size == 1) row.addView(View(activity), LinearLayout.LayoutParams(0, dp(38), 1f))
+            container.addView(row, LinearLayout.LayoutParams(-1, dp(38)))
+        }
+        return UsageSwitchSet(container, switches)
+    }
+    private val moreVisibleScopes = if (momentsOnly) listOf(
+        ReplyContextScope.MOMENTS_ANALYSIS, ReplyContextScope.MOMENTS_REPLY) else ReplyContextScope.entries.toList()
+    private val moreStyleUsageViews = moreUsageSwitches("style", moreVisibleScopes)
+    private val moreProfileUsageViews = moreUsageSwitches("profile", moreVisibleScopes)
+    val moreStyleUsage = moreStyleUsageViews.container
+    val moreStyleUsageSwitches = moreStyleUsageViews.switches
+    val moreProfileUsage = moreProfileUsageViews.container
+    val moreProfileUsageSwitches = moreProfileUsageViews.switches
     private val styleUsageViews = usageSwitches("style", "口吻", theme.accent, theme.soft, theme.card)
     private val profileUsageViews = usageSwitches("profile", "档案", theme.accent, theme.soft, theme.card)
     val styleUsage = styleUsageViews.container
@@ -918,45 +1003,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
     }
 
-    private fun homePageDot(tag: String, indicatorOffset: Int) = FrameLayout(activity).apply {
-        this.tag = tag
-        isClickable = true
-        isFocusable = true
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        // The transparent parent is the touch target; only its small centered dot is painted.
-        background = null
-        addView(View(activity).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            translationX = dp(indicatorOffset).toFloat()
-        },
-            FrameLayout.LayoutParams(dp(8), dp(8), Gravity.CENTER))
-    }
-    val mainPageDot = homePageDot("reply_home_page_dot_1", 12)
-    val toolsPageDot = homePageDot("reply_home_page_dot_2", -12)
-    val homePageDots = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER
-        isBaselineAligned = false
-        addView(mainPageDot, LinearLayout.LayoutParams(dp(40), dp(36)))
-        addView(toolsPageDot, LinearLayout.LayoutParams(dp(40), dp(36)))
-    }
-    private fun updateHomePageDots(page: ReplyHomePage) {
-        listOf(mainPageDot to ReplyHomePage.MAIN, toolsPageDot to ReplyHomePage.TOOLS).forEach { (dot, dotPage) ->
-            val selected = dotPage == page
-            val indicator = dot.getChildAt(0)
-            if (dot.isSelected == selected && indicator.background != null) return@forEach
-            dot.isSelected = selected
-            dot.contentDescription = "第 ${dotPage.pageNumber} 页，共 2 页，${if (dotPage == ReplyHomePage.MAIN) "回复" else "工具"}${if (selected) "，当前页" else "，点击切换"}"
-            val diameter = dp(if (selected) 8 else 6)
-            indicator.layoutParams = FrameLayout.LayoutParams(diameter, diameter, Gravity.CENTER)
-            indicator.background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(if (selected) theme.accent else Color.TRANSPARENT)
-                if (!selected) setStroke(dp(1).coerceAtLeast(1), theme.muted)
-            }
-        }
-    }
-    val homePager = ReplyHomePager(activity, ::updateHomePageDots, singlePageMode = momentsOnly).apply {
+    val homePager = ReplyHomePager(activity, {}, singlePageMode = true).apply {
         isPageExpanded = { page -> page == ReplyHomePage.MAIN &&
             ReplyDrawerSizing.expandsResults(composition.result != null, composition.result?.topics != null) }
         isWindowHeightAnimating = { this@ReplyDrawerView.isWindowHeightAnimating || this@ReplyDrawerView.isHomeWindowHeightAnimating }
@@ -994,21 +1041,64 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         resultActions.addView(shorter, LinearLayout.LayoutParams(0, -2, 1f))
         results.addView(resultActions); results.addView(reason)
         val toolGap = dp(ReplyDrawerSizing.TOOL_GAP_DP)
-        toolsResults.addView(toolSection("找聊天内容"), spacedRow(toolGap))
-        toolsResults.addView(toolRow(conversationSearch, memoryTimeline), spacedRow(toolGap))
-        toolsResults.addView(toolSection("聊天分析"), spacedRow(dp(8)))
-        toolsResults.addView(analysisImageSwitch, spacedRow(dp(2)))
-        toolsResults.addView(analysisEmojiSwitch, spacedRow(dp(2)))
-        toolsResults.addView(analysisContextSwitch, spacedRow(dp(2)))
-        toolsResults.addView(toolRow(analysisContextBefore, analysisContextAfter), spacedRow(toolGap))
-        toolsResults.addView(toolSection("回复设置"), spacedRow(dp(8)))
-        if (!momentsOnly) toolsResults.addView(toolRow(knowledgePicker, variantButton), spacedRow(toolGap))
-        toolsResults.addView(toolRow(analysisEffortButton, memoryEffortButton), spacedRow(toolGap))
-        toolsResults.addView(toolSection("话术库"), spacedRow(dp(8)))
-        toolsResults.addView(phraseActions, spacedRow(toolGap))
-        toolsResults.addView(toolRow(groupRolesEntry), spacedRow(toolGap))
+        fun addSection(group: ReplyMorePageCatalog.Group, content: () -> Unit) {
+            if (ReplyMorePageCatalog.visible(momentsOnly).none { it.group == group }) return
+            moreResults.addView(toolSection(group.title), spacedRow(if (moreResults.childCount == 0) toolGap else dp(8)))
+            content()
+        }
+        fun add(view: View, margin: Int = toolGap) { moreResults.addView(view, spacedRow(margin)) }
+
+        addSection(ReplyMorePageCatalog.Group.FIND_CHAT) {
+            add(toolRow(conversationSearch, memoryTimeline))
+        }
+        addSection(ReplyMorePageCatalog.Group.CHAT_ANALYSIS) {
+            add(analysisImageSwitch, dp(2))
+            add(analysisEmojiSwitch, dp(2))
+            if (!momentsOnly) {
+                add(analysisContextSwitch, dp(2))
+                add(toolRow(analysisContextBefore, analysisContextAfter))
+            }
+            add(toolRow(analysisEffortButton))
+            if (!momentsOnly) add(chatLocationSwitch, dp(2))
+        }
+        addSection(ReplyMorePageCatalog.Group.REPLY_SETTINGS) {
+            if (!momentsOnly) {
+                add(toolRow(knowledgePicker, variantButton))
+                add(toolRow(moreReplyEffortButton))
+            } else {
+                add(toolRow(moreMomentsLengthPicker))
+                add(HorizontalScrollView(activity).apply {
+                    isHorizontalScrollBarEnabled = false; clipToPadding = false
+                    addView(moreMomentsToneRow, ViewGroup.LayoutParams(-2, -2))
+                    contentDescription = "朋友圈评论语气预设，可横向滚动"
+                })
+            }
+        }
+        addSection(ReplyMorePageCatalog.Group.ORGANIZE) {
+            add(toolRow(memoryEffortButton))
+        }
+        addSection(ReplyMorePageCatalog.Group.PHRASES) {
+            add(phraseActions)
+            add(toolRow(groupRolesEntry))
+        }
+        addSection(ReplyMorePageCatalog.Group.LEARNING) {
+            add(conversationLearningSwitch, dp(2))
+            add(theme.label("口吻用途", 11f, theme.muted), dp(2))
+            add(moreStyleUsage)
+            add(theme.label("档案用途", 11f, theme.muted), dp(4))
+            add(moreProfileUsage)
+        }
+        addSection(ReplyMorePageCatalog.Group.MOMENTS) {
+            add(momentsAntiDeleteSwitch, dp(2))
+            add(momentsShowCachedSwitch, dp(2))
+            add(momentsLocationSwitch, dp(2))
+            if (momentsOnly) add(moreMomentsDensityButton)
+        }
+        addSection(ReplyMorePageCatalog.Group.LOCAL_TOOLS) {
+            add(toolRow(resetMoreButton, clearAnalysisCacheButton))
+            add(toolRow(copyDiagnosticsButton, exportDiagnosticsButton))
+        }
         scroll.addView(results)
-        toolsScroll.addView(toolsResults)
 
         mainPageContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         mainPageContainer.addView(progress, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
@@ -1016,18 +1106,6 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))
         mainPageContainer.addView(line(), LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)))
         homePager.addPage(mainPageContainer)
-
-        val toolsPage = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -2))
-        if (!momentsOnly) homePager.addPage(toolsPage) else {
-            homePageDots.visibility = View.GONE
-            toolsPageDot.visibility = View.GONE
-            toolsResults.visibility = View.GONE
-        }
-
-        mainPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }
-        toolsPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }
-        home.addView(homePageDots, LinearLayout.LayoutParams(-1, dp(36)))
         home.addView(homePager, LinearLayout.LayoutParams(-1, -2))
         homePager.showPage(ReplyHomePage.MAIN, smooth = false)
     }

@@ -8,6 +8,7 @@ object AnalysisSettings {
     const val CONTEXT_BEFORE_KEY = "analysis_context_before"
     const val CONTEXT_AFTER_KEY = "analysis_context_after"
     const val LOCATION_KEY = "analysis_location_enabled"
+    const val MOMENTS_LOCATION_KEY = "moments_location_enabled"
 
     const val DEFAULT_IMAGE_ENABLED = true
     const val DEFAULT_EMOJI_ENABLED = true
@@ -15,6 +16,7 @@ object AnalysisSettings {
     const val DEFAULT_CONTEXT_BEFORE = 24
     const val DEFAULT_CONTEXT_AFTER = 0
     const val DEFAULT_LOCATION_ENABLED = true
+    const val DEFAULT_MOMENTS_LOCATION_ENABLED = true
     const val MAX_CONTEXT_COUNT = 50
 
     data class Values(
@@ -24,12 +26,14 @@ object AnalysisSettings {
         val contextBefore: Int = DEFAULT_CONTEXT_BEFORE,
         val contextAfter: Int = DEFAULT_CONTEXT_AFTER,
         val locationEnabled: Boolean = DEFAULT_LOCATION_ENABLED,
+        val momentsLocationEnabled: Boolean = DEFAULT_MOMENTS_LOCATION_ENABLED,
     ) {
         val mediaEnabled: Boolean get() = imageEnabled || emojiEnabled
         val isDefault: Boolean get() = imageEnabled == DEFAULT_IMAGE_ENABLED &&
             emojiEnabled == DEFAULT_EMOJI_ENABLED && contextEnabled == DEFAULT_CONTEXT_ENABLED &&
             contextBefore == DEFAULT_CONTEXT_BEFORE && contextAfter == DEFAULT_CONTEXT_AFTER &&
-            locationEnabled == DEFAULT_LOCATION_ENABLED
+            locationEnabled == DEFAULT_LOCATION_ENABLED &&
+            momentsLocationEnabled == DEFAULT_MOMENTS_LOCATION_ENABLED
     }
 
     /**
@@ -50,9 +54,11 @@ object AnalysisSettings {
         val after = (read(CONTEXT_AFTER_KEY) as? Number)?.toInt()
             ?.coerceIn(0, MAX_CONTEXT_COUNT) ?: DEFAULT_CONTEXT_AFTER
         val location = read(LOCATION_KEY) as? Boolean ?: DEFAULT_LOCATION_ENABLED
-        return Values(image, emoji, context, before, after, location)
+        val momentsLocation = read(MOMENTS_LOCATION_KEY) as? Boolean ?: DEFAULT_MOMENTS_LOCATION_ENABLED
+        return Values(image, emoji, context, before, after, location, momentsLocation)
     }
 
     fun keyAllowed(key: String): Boolean = key in setOf(
-        IMAGE_KEY, EMOJI_KEY, CONTEXT_KEY, CONTEXT_BEFORE_KEY, CONTEXT_AFTER_KEY, LOCATION_KEY)
+        IMAGE_KEY, EMOJI_KEY, CONTEXT_KEY, CONTEXT_BEFORE_KEY, CONTEXT_AFTER_KEY, LOCATION_KEY,
+        MOMENTS_LOCATION_KEY)
 }

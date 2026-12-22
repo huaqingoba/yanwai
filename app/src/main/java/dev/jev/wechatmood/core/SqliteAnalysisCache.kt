@@ -145,5 +145,7 @@ class SqliteAnalysisCache(private val db: AnalysisCacheDatabase,
         }
     }
 
+    @Synchronized fun clear() { db.execute("DELETE FROM analysis_results") }
+
     @Synchronized override fun close() = db.close()
 }

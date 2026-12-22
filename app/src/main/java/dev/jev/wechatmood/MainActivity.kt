@@ -576,6 +576,7 @@ class MainActivity : AppCompatActivity() {
         bindAnalysisSwitch(binding.analysisImageEnabled, AnalysisSettings.IMAGE_KEY, "图片分析开关保存失败，请重试")
         bindAnalysisSwitch(binding.analysisEmojiEnabled, AnalysisSettings.EMOJI_KEY, "表情分析开关保存失败，请重试")
         bindAnalysisSwitch(binding.analysisLocationEnabled, AnalysisSettings.LOCATION_KEY, "位置分析开关保存失败，请重试")
+        bindAnalysisSwitch(binding.analysisMomentsLocationEnabled, AnalysisSettings.MOMENTS_LOCATION_KEY, "朋友圈位置开关保存失败，请重试")
         bindAnalysisSwitch(binding.analysisContextEnabled, AnalysisSettings.CONTEXT_KEY, "上下文开关保存失败，请重试")
         binding.analysisContextBefore.setOnClickListener {
             val current = AnalysisSettings.read { prefs.all[it] }.contextBefore
@@ -597,6 +598,7 @@ class MainActivity : AppCompatActivity() {
         binding.analysisImageEnabled.isChecked = value.imageEnabled
         binding.analysisEmojiEnabled.isChecked = value.emojiEnabled
         binding.analysisLocationEnabled.isChecked = value.locationEnabled
+        binding.analysisMomentsLocationEnabled.isChecked = value.momentsLocationEnabled
         binding.analysisContextEnabled.isChecked = value.contextEnabled
         syncingSwitches = false
         binding.analysisContextBefore.text = AnalysisContextSelectionUi.label("往上", value.contextBefore)
@@ -614,6 +616,7 @@ class MainActivity : AppCompatActivity() {
                         AnalysisSettings.IMAGE_KEY -> it.imageEnabled
                         AnalysisSettings.EMOJI_KEY -> it.emojiEnabled
                         AnalysisSettings.LOCATION_KEY -> it.locationEnabled
+                        AnalysisSettings.MOMENTS_LOCATION_KEY -> it.momentsLocationEnabled
                         else -> it.contextEnabled
                     }
                 } == enabled) return@setOnCheckedChangeListener

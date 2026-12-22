@@ -22,7 +22,7 @@ class ReplyPageNavigationTest {
         val navigation = ReplyPageNavigation()
         repeat(50) {
             for (page in listOf(ReplyPage.STYLE, ReplyPage.PROFILE, ReplyPage.REPORT, ReplyPage.HISTORY,
-                ReplyPage.SEARCH, ReplyPage.GROUP_ROLES, ReplyPage.DETAIL)) {
+                ReplyPage.SEARCH, ReplyPage.GROUP_ROLES, ReplyPage.MORE, ReplyPage.DETAIL)) {
                 navigation.open(page)
                 navigation.open(page)
             }
@@ -32,7 +32,7 @@ class ReplyPageNavigationTest {
         assertFalse(navigation.back())
     }
 
-    @Test fun sixRetainedPagesShareOneWidthAndNavigationDoesNotDisposeWork() {
+    @Test fun retainedPagesShareOneWidthAndNavigationDoesNotDisposeWork() {
         val host = replyDrawerSources()
         for (page in ReplyPage.entries) assertEquals(1, Regex("addPage\\(ReplyPage\\.${page.name},").findAll(host).count())
         val navigation = host.substringAfter("fun showPage(").substringBefore("fun secondaryPage(")
@@ -77,15 +77,19 @@ class ReplyPageNavigationTest {
         assertTrue(editor.contains("embedded != null && dialog?.hasChanges() == true"))
     }
 
-    @Test fun analysisSwitchesAndContextRangesAreMountedOnTheSecondDrawerPageAndUseSharedSettings() {
+    @Test fun analysisSwitchesAndContextRangesAreMountedOnMoreAndUseSharedSettings() {
         val view = source("hook/ReplyDrawerView.kt")
         val controller = source("hook/ReplyDrawerController.kt")
-        val toolsPage = view.substringAfter("val toolGap = dp(ReplyDrawerSizing.TOOL_GAP_DP)")
-            .substringBefore("scroll.addView(results)")
+        val morePage = view.substringAfter("addSection(ReplyMorePageCatalog.Group.CHAT_ANALYSIS)")
+            .substringBefore("addSection(ReplyMorePageCatalog.Group.REPLY_SETTINGS)")
         listOf("analysisImageSwitch", "analysisEmojiSwitch", "analysisContextSwitch").forEach { control ->
-            assertTrue("$control is on the tools page", toolsPage.contains("toolsResults.addView($control"))
+            assertTrue("$control is on More", morePage.contains("add($control"))
         }
-        assertTrue(toolsPage.contains("toolRow(analysisContextBefore, analysisContextAfter)"))
+        assertTrue(morePage.contains("add(toolRow(analysisContextBefore, analysisContextAfter))"))
+        assertTrue(morePage.contains("add(toolRow(analysisEffortButton))"))
+        assertTrue(morePage.contains("if (!momentsOnly) add(chatLocationSwitch, dp(2))"))
+        assertTrue(view.contains("addSection(ReplyMorePageCatalog.Group.MOMENTS)"))
+        assertTrue(view.contains("add(momentsLocationSwitch, dp(2))"))
         assertTrue(view.contains("analysisSwitch(\"分析图片\", \"analysis_image_enabled\")"))
         assertTrue(view.contains("analysisSwitch(\"分析表情\", \"analysis_emoji_enabled\")"))
         assertTrue(view.contains("analysisSwitch(\"结合聊天上下文\", \"analysis_context_enabled\")"))
@@ -144,7 +148,7 @@ class ReplyPageNavigationTest {
         assertTrue(row.contains("ReplyDrawerSizing.selectorRows(widthDp, resources.configuration.fontScale)"))
         assertTrue(row.contains("height = 48, padding = 4"))
         assertTrue(host.contains("LinearLayout.LayoutParams(0, dp(height), 1f)"))
-        assertTrue(host.contains("toolsResults.addView(toolRow(knowledgePicker, variantButton), spacedRow(toolGap))"))
+        assertTrue(host.contains("add(toolRow(knowledgePicker, variantButton))"))
         assertTrue(host.contains("KnowledgeModeProvider.putGlobal(activity, picked)"))
         val picker = source("hook/ReplyKnowledgePicker.kt")
         assertTrue(picker.contains("库：\$label ▾"))
@@ -156,8 +160,9 @@ class ReplyPageNavigationTest {
         val controller = source("hook/ReplyDrawerController.kt")
         val heading = source("hook/ReplyReportHeading.kt")
         assertTrue(view.contains("if (momentsOnly) results.addView(toolRow(knowledgePicker, variantButton), spacedRow())"))
-        assertTrue(view.contains("if (!momentsOnly) toolsResults.addView(toolRow(knowledgePicker, variantButton), spacedRow(toolGap))"))
-        assertTrue(view.contains("if (!momentsOnly) homePager.addPage(toolsPage)"))
+        assertTrue(view.contains("if (!momentsOnly) {\n                add(toolRow(knowledgePicker, variantButton))"))
+        assertTrue(view.contains("homePager.addPage(mainPageContainer)"))
+        assertTrue(controller.contains("pageHost.addPage(ReplyPage.MORE, secondaryPage(\"更多\", moreResults))"))
         assertTrue(controller.contains("historyPicker.visibility = if (momentsOnly) View.GONE else View.VISIBLE"))
         assertTrue(controller.contains("reports.mountPages(drawer, prefs)"))
         assertTrue(controller.contains("reports.watch(reportHeading)"))

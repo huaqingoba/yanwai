@@ -517,7 +517,7 @@ internal class MomentsInlineAnalysisCard(
                 if (!mediaEnabled && selected.isNotEmpty()) imageReadStatus =
                     "已读 0/${selected.size} 张图 · 图片分析已关闭"
                 val unavailable = selected.any { captures[it] == null }
-                val includeLocation = ModulePrefs.analysisLocationEnabled
+                val includeLocation = ModulePrefs.momentsLocationEnabled
                 val post = withContext(Dispatchers.IO) { MomentsInteractionEvidence.resolveContactNames(target.post) }
                 var input = post.analysisInput(imageDataUris = captures, imageUnavailable = unavailable,
                     scope = scope, supplement = supplement, includeLocation = includeLocation)
@@ -556,7 +556,7 @@ internal class MomentsInlineAnalysisCard(
                     val client = ReplyHttpClient(recordUsage = recorder)
                     AnalysisRouter.analyze(input, settings,
                         exchangeLlm = { config, payload -> client.request(config, payload) { it } },
-                        shouldContinue = { ModulePrefs.analysisLocationEnabled == includeLocation },
+                        shouldContinue = { ModulePrefs.momentsLocationEnabled == includeLocation },
                         mediaEnabled = { ModulePrefs.analysisMediaEnabled })
                 }
                 updateMood(token, resultMood)

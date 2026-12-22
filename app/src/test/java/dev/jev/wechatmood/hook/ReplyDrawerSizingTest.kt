@@ -85,10 +85,7 @@ class ReplyDrawerSizingTest {
     @Test fun `home page height transition targets the destination without a reserve or settle height`() {
         val main = ReplyDrawerSizing.homeTransitionFitMode(ReplyHomePage.MAIN,
             hasResult = true, hasTopicBatch = false)
-        val tools = ReplyDrawerSizing.homeTransitionFitMode(ReplyHomePage.TOOLS,
-            hasResult = true, hasTopicBatch = false)
         assertTrue(main.expandedResults)
-        assertFalse(tools.expandedResults)
         for (transition in listOf(ReplyHomeWindowHeightTransition(2857, 2485),
             ReplyHomeWindowHeightTransition(2485, 2857))) {
             assertEquals(transition.from, transition.heightAt(0f))
@@ -237,9 +234,8 @@ class ReplyDrawerSizingTest {
         }
     }
 
-    @Test fun `home destination semantics preserve compact tools topics and expanded main results`() {
+    @Test fun `single home destination expands only plain reply results`() {
         for (hasResult in listOf(false, true)) for (hasTopics in listOf(false, true)) {
-            assertFalse(ReplyDrawerSizing.homeTransitionFitMode(ReplyHomePage.TOOLS, hasResult, hasTopics).expandedResults)
             assertEquals(hasResult && !hasTopics,
                 ReplyDrawerSizing.homeTransitionFitMode(ReplyHomePage.MAIN, hasResult, hasTopics).expandedResults)
         }
@@ -455,9 +451,9 @@ class ReplyDrawerSizingTest {
         assertEquals(560, ReplyDrawerSizing.height(ReplyPage.HOME, 1000, 560,
             expandResults = ReplyDrawerSizing.expandsResults(composition.result != null, composition.result?.topics != null)))
         val view = source("ReplyDrawerView")
-        assertTrue(view.contains("singlePageMode = momentsOnly"))
-        assertTrue(view.contains("homePageDots.visibility = View.GONE"))
-        assertTrue(view.contains("if (!momentsOnly) homePager.addPage(toolsPage)"))
+        assertTrue(view.contains("ReplyHomePager(activity, {}, singlePageMode = true)"))
+        assertFalse(view.contains("homePageDots") || view.contains("toolsPageDot") || view.contains("mainPageDot"))
+        assertFalse(view.contains("homePager.addPage(toolsPage)"))
         val controller = source("ReplyDrawerController")
         assertTrue(controller.contains("ReplyDrawerSizing.fitMode("))
         assertTrue(controller.contains("ReplyDrawerSizing.windowHeight(page, screenHeight, bars.top, bars.bottom, fullscreen, expandedResults)"))
@@ -625,12 +621,12 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(view.contains("addView(region, LinearLayout.LayoutParams(-1, -2, 1f)"))
-        assertEquals(3, Regex("isFillViewport = false").findAll(view).count())
+        assertEquals(2, Regex("isFillViewport = false").findAll(view).count())
         assertTrue(view.contains("val safeBottom = contentPaddingBottom + bottom"))
         assertTrue(source("ReplyPageHost").contains("addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))"))
     }
 
-    @Test fun `home pager measures both natural pages and freezes the viewport while dragging`() {
+    @Test fun `home pager keeps its result viewport sizing without a tools page`() {
         val pager = source("ReplyHomePager")
         assertTrue(pager.contains("orientation = LinearLayout.HORIZONTAL"))
         assertTrue(pager.contains("isFillViewport = false"))
@@ -662,7 +658,8 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("home.addView(homePager, LinearLayout.LayoutParams(-1, -2))"))
         assertFalse(view.contains("home.addView(homePager, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
-        assertTrue(view.contains("toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -2))"))
+        assertFalse(view.contains("toolsPage.addView") || view.contains("toolsScroll"))
+        assertEquals(1, Regex("homePager.addPage\\(mainPageContainer\\)").findAll(view).count())
     }
 
     @Test fun `page switches resize synchronously before revealing retained content`() {
@@ -679,29 +676,15 @@ class ReplyDrawerSizingTest {
         assertFalse(hostShow.contains("post") || hostShow.contains("removeView"))
     }
 
-    @Test fun `home swipe navigation starts on page one and switches both ways`() {
-        val navigation = ReplyHomePageNavigation()
-        assertEquals(ReplyHomePage.MAIN, navigation.current)
-        assertEquals(ReplyHomePage.MAIN, navigation.pageAt(0, 360))
-        assertEquals(ReplyHomePage.TOOLS, navigation.pageForSwipe(-14f))
-        navigation.show(ReplyHomePage.TOOLS)
-        assertEquals(ReplyHomePage.TOOLS, navigation.current)
-        assertEquals(ReplyHomePage.TOOLS, navigation.pageAt(200, 360))
-        assertEquals(ReplyHomePage.MAIN, navigation.pageForSwipe(14f))
-        navigation.show(ReplyHomePage.MAIN)
-        assertEquals(ReplyHomePage.MAIN, navigation.current)
-        assertEquals(ReplyHomePage.MAIN, ReplyHomePageNavigation().current)
-    }
-
     @Test fun `home placements contain each function once and keep requested controls on their page`() {
-        assertTrue(ReplyHomeControlPlacement.main.intersect(ReplyHomeControlPlacement.tools).isEmpty())
+        assertTrue(ReplyHomeControlPlacement.main.intersect(ReplyHomeControlPlacement.more).isEmpty())
         assertEquals(ReplyHomeControlPlacement.all,
-            ReplyHomeControlPlacement.main + ReplyHomeControlPlacement.tools)
+            ReplyHomeControlPlacement.main + ReplyHomeControlPlacement.more)
         assertTrue(ReplyHomeControlPlacement.main.containsAll(setOf(ReplyHomeControl.IDENTITY,
             ReplyHomeControl.THINKING, ReplyHomeControl.HISTORY, ReplyHomeControl.ROLE_BACKGROUND,
             ReplyHomeControl.INSTRUCTION, ReplyHomeControl.SAVE_ROLE, ReplyHomeControl.GENERATE_REPLY,
             ReplyHomeControl.FIND_TOPIC)))
-        assertTrue(ReplyHomeControlPlacement.tools.containsAll(setOf(ReplyHomeControl.SEARCH,
+        assertTrue(ReplyHomeControlPlacement.more.containsAll(setOf(ReplyHomeControl.SEARCH,
             ReplyHomeControl.MEMORY_TIMELINE, ReplyHomeControl.KNOWLEDGE, ReplyHomeControl.VARIANTS,
             ReplyHomeControl.ANALYSIS_THINKING, ReplyHomeControl.MEMORY_THINKING,
             ReplyHomeControl.ANALYSIS_IMAGE, ReplyHomeControl.ANALYSIS_EMOJI, ReplyHomeControl.ANALYSIS_CONTEXT,
@@ -711,34 +694,17 @@ class ReplyDrawerSizingTest {
         val view = source("ReplyDrawerView")
         val selectors = view.substringAfter("val selectors =").substringBefore("val selectorGrid =")
         assertTrue(selectors.contains("listOf(rolePicker, effortButton, historyPicker)"))
-        val toolsPage = view.substringAfter("val toolGap = dp(ReplyDrawerSizing.TOOL_GAP_DP)")
-            .substringBefore("scroll.addView(results)")
-        val phraseRow = view.substringAfter("val phraseActions = toolRow(").substringBefore(")")
-            .split(", ")
-        val toolRows = Regex("toolsResults\\.addView\\((?:toolRow\\(([^)]+)\\)|phraseActions),")
-            .findAll(toolsPage).map { match ->
-                match.groupValues[1].takeIf(String::isNotEmpty)?.split(", ") ?: phraseRow
-            }.toList()
-        assertEquals(listOf(
-            listOf("conversationSearch", "memoryTimeline"),
-            listOf("analysisContextBefore", "analysisContextAfter"),
-            listOf("knowledgePicker", "variantButton"),
-            listOf("analysisEffortButton", "memoryEffortButton"),
-            listOf("phraseLibraryButton", "savePhraseButton"),
-            listOf("groupRolesEntry")), toolRows)
-        assertEquals(listOf(2, 2, 2, 2, 2, 1), toolRows.map(List<String>::size))
-        val tools = toolRows.flatten() + listOf("analysisImageSwitch", "analysisEmojiSwitch", "analysisContextSwitch")
-        assertEquals(ReplyHomeControlPlacement.tools.size, tools.size)
-        assertEquals("every tool is mounted once", tools.size, tools.toSet().size)
-        for (title in listOf("找聊天内容", "回复设置", "话术库")) {
-            assertTrue("$title stays on the tools page", toolsPage.contains("toolSection(\"$title\")"))
-        }
-        for (control in listOf("analysisImageSwitch", "analysisEmojiSwitch", "analysisContextSwitch")) {
-            assertTrue("$control stays on the tools page", toolsPage.contains("toolsResults.addView($control"))
-        }
-        for (control in tools + "phraseActions") {
-            assertFalse("$control must not also appear on the main page", view.contains("results.addView($control"))
-        }
+        assertTrue(view.contains("addSection(ReplyMorePageCatalog.Group.CHAT_ANALYSIS)"))
+        assertTrue(view.contains("addSection(ReplyMorePageCatalog.Group.REPLY_SETTINGS)"))
+        assertTrue(view.contains("addSection(ReplyMorePageCatalog.Group.LEARNING)"))
+        assertTrue(view.contains("addSection(ReplyMorePageCatalog.Group.MOMENTS)"))
+        assertTrue(view.contains("addSection(ReplyMorePageCatalog.Group.LOCAL_TOOLS)"))
+        assertTrue(view.contains("add(toolRow(analysisEffortButton))"))
+        assertTrue(view.contains("add(toolRow(memoryEffortButton))"))
+        assertTrue(view.contains("add(toolRow(moreReplyEffortButton))"))
+        assertTrue(view.contains("if (momentsOnly) add(moreMomentsDensityButton)"))
+        assertFalse(view.contains("toolsResults") || view.contains("toolsScroll") || view.contains("toolsPage"))
+        assertFalse(view.contains("homePageDots") || view.contains("toolsPageDot") || view.contains("mainPageDot"))
         for (control in listOf("rolePicker", "effortButton", "historyPicker")) {
             assertEquals("$control occurs once in the main selector grid", 1, Regex("listOf\\(rolePicker, effortButton, historyPicker\\)").findAll(selectors).count())
         }
@@ -748,14 +714,14 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("mainPageContainer.addView(progress,"))
         assertTrue(view.contains("mainPageContainer.addView(footerActions,"))
         assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
-        assertTrue(view.contains("toolsPage.addView(toolsScroll, LinearLayout.LayoutParams(-1, -2))"))
-        assertTrue(view.contains("mainPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.MAIN) }"))
-        assertTrue(view.contains("toolsPageDot.setOnClickListener { homePager.showPage(ReplyHomePage.TOOLS) }"))
+        assertTrue(view.contains("homePager.addPage(mainPageContainer)"))
+        assertTrue(view.contains("ReplyHomePager(activity, {}, singlePageMode = true)"))
+        assertTrue(source("ReplyDrawerController").contains("pageHost.addPage(ReplyPage.MORE, secondaryPage(\"更多\", moreResults))"))
     }
 
     @Test fun `tool cells wrap and autosize complete labels including the clickable knowledge picker`() {
         val view = source("ReplyDrawerView")
-        val row = view.substringAfter("private fun toolRow(").substringBefore("private fun homePageDot(")
+        val row = view.substringAfter("private fun toolRow(").substringBefore("val homePager =")
         assertTrue(row.contains("isBaselineAligned = false"))
         assertTrue(row.contains("ReplyDrawerSizing.toolControlHeight(resources.configuration.fontScale)"))
         assertTrue(row.contains("if (control is ReplyKnowledgePicker) control.button else control as TextView"))
@@ -777,58 +743,17 @@ class ReplyDrawerSizingTest {
         }
     }
 
-    @Test fun `home page dots replace text tabs with compact accessible touch targets`() {
+    @Test fun `more is a secondary page and the home pager has no dots or horizontal switching`() {
         val view = source("ReplyDrawerView")
-        assertFalse(Regex("(?:回复|工具) · [12] / 2").containsMatchIn(view))
-        assertTrue(view.contains("val mainPageDot = homePageDot(\"reply_home_page_dot_1\", 12)"))
-        assertTrue(view.contains("val toolsPageDot = homePageDot(\"reply_home_page_dot_2\", -12)"))
-        assertEquals(2, Regex("val \\w+PageDot = homePageDot\\(").findAll(view).count())
-        val dots = view.substringAfter("private fun homePageDot(").substringBefore("private fun updateHomePageDots(")
-        assertTrue(dots.contains("isClickable = true"))
-        assertTrue(dots.contains("isFocusable = true"))
-        assertTrue(dots.contains("importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES"))
-        assertTrue(dots.contains("importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO"))
-        assertTrue(dots.contains("background = null"))
-        assertTrue(dots.contains("gravity = Gravity.CENTER"))
-        assertEquals(2, Regex("LinearLayout.LayoutParams\\(dp\\(40\\), dp\\(36\\)\\)").findAll(dots).count())
-        assertFalse(dots.contains("action(") || dots.contains("TextView("))
-        val placement = view.indexOf("home.addView(homePageDots, LinearLayout.LayoutParams(-1, dp(36)))")
-        assertTrue(placement in 0 until view.indexOf("home.addView(homePager,"))
-    }
-
-    @Test fun `home page dots preview intermediate swipe positions without committing page height`() {
-        val view = source("ReplyDrawerView")
-        val update = view.substringAfter("private fun updateHomePageDots(").substringBefore("private fun toolSection(")
-        assertTrue(update.contains("mainPageDot to ReplyHomePage.MAIN, toolsPageDot to ReplyHomePage.TOOLS"))
-        assertTrue(update.contains("val selected = dotPage == page"))
-        assertTrue(update.contains("dot.isSelected = selected"))
-        assertTrue(update.contains("dot.contentDescription ="))
-        assertTrue(update.contains("当前页") && update.contains("点击切换"))
-        assertTrue(update.contains("dp(if (selected) 8 else 6)"))
-        assertTrue(update.contains("shape = GradientDrawable.OVAL"))
-        assertTrue(update.contains("setColor(if (selected) theme.accent else Color.TRANSPARENT)"))
-        assertTrue(update.contains("if (!selected) setStroke(dp(1).coerceAtLeast(1), theme.muted)"))
-        assertTrue(update.contains("ReplyHomePager(activity, ::updateHomePageDots, singlePageMode = momentsOnly)"))
+        assertFalse(view.contains("homePageDots") || view.contains("homePageDot") || view.contains("PageDot"))
+        assertFalse(view.contains("toolsPage") || view.contains("toolsScroll") || view.contains("toolsResults"))
+        assertTrue(view.contains("ReplyHomePager(activity, {}, singlePageMode = true)"))
         assertTrue(view.contains("homePager.showPage(ReplyHomePage.MAIN, smooth = false)"))
         val pager = source("ReplyHomePager")
-        val click = pager.substringAfter("fun showPage(").substringBefore("override fun onMeasure(")
-        assertTrue(click.indexOf("navigation.show(page)") in 0 until click.indexOf("onPageChanged(page)"))
-        val scroll = pager.substringAfter("setOnScrollChangeListener").substringBefore("override fun onInterceptTouchEvent(")
-        assertTrue(scroll.contains("if (touching)"))
-        assertTrue(scroll.contains("if (page != previewPage)"))
-        val navigation = ReplyHomePageNavigation()
-        assertEquals(ReplyHomePage.TOOLS, navigation.pageAt(200, 360))
-        assertEquals("the tools page is only previewed, so measured page remains main", ReplyHomePage.MAIN, navigation.current)
-        navigation.show(ReplyHomePage.TOOLS)
-        assertEquals(ReplyHomePage.TOOLS, navigation.current)
-        navigation.show(ReplyHomePage.MAIN)
-        for (width in listOf(180, 360, 640)) {
-            for ((x, expected) in listOf(0 to ReplyHomePage.MAIN, (width / 2 - 1) to ReplyHomePage.MAIN,
-                (width / 2) to ReplyHomePage.TOOLS, width to ReplyHomePage.TOOLS, 0 to ReplyHomePage.MAIN)) {
-                assertEquals(expected, navigation.pageAt(x, width))
-                assertEquals("preview does not commit $expected at x=$x", ReplyHomePage.MAIN, navigation.current)
-            }
-        }
+        assertTrue(pager.contains("if (singlePageMode) return false"))
+        val controller = source("ReplyDrawerController")
+        assertTrue(controller.contains("pageHost.addPage(ReplyPage.MORE, secondaryPage(\"更多\", moreResults))"))
+        assertTrue(controller.contains("onMore = { showPage(ReplyPage.MORE) }"))
     }
 
     @Test fun `home transition drives viewport and window with the single horizontal release animator`() {
@@ -878,17 +803,17 @@ class ReplyDrawerSizingTest {
     @Test fun `home viewport height is monotonic in both directions and never exceeds either page`() {
         val baseHeight = 200
         val mainPageHeight = 560
-        val toolsPageHeight = 720
+        val largerPageHeight = 720
         val up = listOf(560, 600, 640, 680, 720)
         val down = up.reversed()
 
         fun assertMonotonic(heights: List<Int>, increasing: Boolean, bodyHeight: (Int) -> Int) {
             var previous = heights.first()
             for ((index, height) in heights.withIndex()) {
-                val frame = ReplyHomeViewportFrame.at(baseHeight, height, toolsPageHeight, bodyHeight(height))
+                val frame = ReplyHomeViewportFrame.at(baseHeight, height, largerPageHeight, bodyHeight(height))
                 val visiblePageHeight = frame.visibleBodyHeight - baseHeight
                 assertEquals(height, visiblePageHeight)
-                assertTrue(visiblePageHeight in mainPageHeight..toolsPageHeight)
+                assertTrue(visiblePageHeight in mainPageHeight..largerPageHeight)
                 assertEquals(baseHeight + height, frame.clipHeight)
                 assertTrue(frame.translationY >= 0f)
                 if (index > 0 && increasing) assertTrue("height should strictly rise: $previous -> $height", height > previous)
@@ -905,19 +830,19 @@ class ReplyDrawerSizingTest {
         // inside that fixed surface while its clipped visible height remains monotonic.
         val exactBodyHeight = 1000
         for (height in up) {
-            val frame = ReplyHomeViewportFrame.at(baseHeight, height, toolsPageHeight, exactBodyHeight)
+            val frame = ReplyHomeViewportFrame.at(baseHeight, height, largerPageHeight, exactBodyHeight)
             assertEquals(baseHeight + height, frame.clipHeight)
             assertEquals(exactBodyHeight, frame.clipHeight + frame.translationY.toInt())
             assertEquals(exactBodyHeight - (baseHeight + height), frame.translationY.toInt())
         }
         for (height in down) {
-            val frame = ReplyHomeViewportFrame.at(baseHeight, height, toolsPageHeight, exactBodyHeight)
+            val frame = ReplyHomeViewportFrame.at(baseHeight, height, largerPageHeight, exactBodyHeight)
             assertEquals(baseHeight + height, frame.clipHeight)
             assertEquals(exactBodyHeight, frame.clipHeight + frame.translationY.toInt())
         }
 
-        assertEquals(608, ReplyHomeViewportFrame.chromeHeight(bodyHeight = 2857, pageHostHeight = 2357, pageDotsHeight = 108))
-        assertEquals(308, ReplyHomeViewportFrame.chromeHeight(bodyHeight = 1800, pageHostHeight = 1600, pageDotsHeight = 108))
+        assertEquals(500, ReplyHomeViewportFrame.chromeHeight(bodyHeight = 2857, pageHostHeight = 2357, pageDotsHeight = 0))
+        assertEquals(200, ReplyHomeViewportFrame.chromeHeight(bodyHeight = 1800, pageHostHeight = 1600, pageDotsHeight = 0))
     }
 
     @Test fun `animated visible height stays strictly monotonic without endpoint overshoot`() {
@@ -1051,7 +976,7 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("translationY="))
         assertTrue(view.contains("MoodLog.d(message.toString())"))
         assertTrue(view.contains("ReplyHomeViewportFrame.chromeHeight("))
-        assertTrue(view.contains("body.measuredHeight, pageHost.measuredHeight, homePageDots.measuredHeight"))
+        assertTrue(view.contains("body.measuredHeight, pageHost.measuredHeight, 0,"))
         assertTrue(view.contains("onViewportFrame = ::updateHomeViewport"))
         assertTrue(view.contains("updateHomeViewport(visiblePageHeight, reservedPageHeight)"))
         assertTrue(view.contains("onViewportWillSettle = ::prepareHomeViewportSettlement"))
@@ -1173,8 +1098,9 @@ class ReplyDrawerSizingTest {
         val row = view.substringAfter("private fun buttonRow(").substringBefore("fun roleLabel()")
         assertTrue(row.contains("LinearLayout.LayoutParams(0, dp(height), 1f)"))
         val pager = source("ReplyHomePager")
-        assertTrue(pager.contains("abs(distance) >= dp(14)"))
+        assertFalse(pager.contains("pageForSwipe") || pager.contains("abs(distance) >= dp(14)"))
         assertTrue(pager.contains("override fun onInterceptTouchEvent(event: MotionEvent): Boolean"))
+        assertTrue(pager.contains("if (singlePageMode) return false"))
         assertTrue(pager.contains("if (event.actionMasked == MotionEvent.ACTION_DOWN) downX = event.x"))
     }
 

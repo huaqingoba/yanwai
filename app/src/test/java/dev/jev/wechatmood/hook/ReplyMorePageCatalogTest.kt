@@ -1,0 +1,44 @@
+package dev.jev.wechatmood.hook
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ReplyMorePageCatalogTest {
+    @Test fun groupsFollowTheIntendedReadingOrderAndThinkingControlsStayWithTheirTask() {
+        assertEquals(listOf("找聊天内容", "聊天分析", "回复设置", "整理与报告", "话术库", "口吻与档案", "朋友圈", "本机数据 / 工具"),
+            ReplyMorePageCatalog.Group.entries.map { it.title })
+        val placement = ReplyMorePageCatalog.entries.associate { it.item to it.group }
+        assertEquals(ReplyMorePageCatalog.Group.CHAT_ANALYSIS, placement.getValue(ReplyMorePageCatalog.Item.ANALYSIS_EFFORT))
+        assertEquals(ReplyMorePageCatalog.Group.REPLY_SETTINGS, placement.getValue(ReplyMorePageCatalog.Item.REPLY_EFFORT))
+        assertEquals(ReplyMorePageCatalog.Group.ORGANIZE, placement.getValue(ReplyMorePageCatalog.Item.MEMORY_EFFORT))
+        assertNotEquals(ReplyMorePageCatalog.Group.REPLY_SETTINGS, placement.getValue(ReplyMorePageCatalog.Item.MEMORY_EFFORT))
+    }
+
+    @Test fun momentsAndLearningControlsArePlacedAndFilteredByMode() {
+        val placement = ReplyMorePageCatalog.entries.associate { it.item to it.group }
+        listOf(ReplyMorePageCatalog.Item.MOMENTS_ANTI_DELETE, ReplyMorePageCatalog.Item.MOMENTS_SHOW_CACHED,
+            ReplyMorePageCatalog.Item.MOMENTS_LOCATION, ReplyMorePageCatalog.Item.MOMENTS_DENSITY).forEach {
+            assertEquals(it.name, ReplyMorePageCatalog.Group.MOMENTS, placement.getValue(it))
+        }
+        assertEquals(ReplyMorePageCatalog.Group.REPLY_SETTINGS, placement.getValue(ReplyMorePageCatalog.Item.MOMENTS_LENGTH))
+        assertEquals(ReplyMorePageCatalog.Group.REPLY_SETTINGS, placement.getValue(ReplyMorePageCatalog.Item.MOMENTS_TONE))
+        assertEquals(ReplyMorePageCatalog.Group.LEARNING, placement.getValue(ReplyMorePageCatalog.Item.LEARNING_ENABLED))
+        assertEquals(ReplyMorePageCatalog.Group.LEARNING, placement.getValue(ReplyMorePageCatalog.Item.STYLE_USAGE))
+        assertEquals(ReplyMorePageCatalog.Group.LEARNING, placement.getValue(ReplyMorePageCatalog.Item.PROFILE_USAGE))
+
+        val chat = ReplyMorePageCatalog.visible(momentsOnly = false).mapTo(linkedSetOf()) { it.item }
+        val moments = ReplyMorePageCatalog.visible(momentsOnly = true).mapTo(linkedSetOf()) { it.item }
+        assertTrue(ReplyMorePageCatalog.Item.SEARCH in chat)
+        assertFalse(ReplyMorePageCatalog.Item.SEARCH in moments)
+        assertTrue(ReplyMorePageCatalog.Item.ANALYSIS_IMAGE in moments)
+        assertTrue(ReplyMorePageCatalog.Item.ANALYSIS_EMOJI in moments)
+        assertFalse(ReplyMorePageCatalog.Item.ANALYSIS_CONTEXT in moments)
+        assertTrue(ReplyMorePageCatalog.Item.ANALYSIS_EFFORT in moments)
+        assertTrue(ReplyMorePageCatalog.Item.MOMENTS_LOCATION in chat && ReplyMorePageCatalog.Item.MOMENTS_LOCATION in moments)
+        assertTrue(ReplyMorePageCatalog.Item.MOMENTS_LENGTH in moments && ReplyMorePageCatalog.Item.MOMENTS_LENGTH !in chat)
+        assertTrue(ReplyMorePageCatalog.Item.MOMENTS_DENSITY in moments && ReplyMorePageCatalog.Item.MOMENTS_DENSITY !in chat)
+        assertTrue(ReplyMorePageCatalog.Item.RESET in chat && ReplyMorePageCatalog.Item.RESET in moments)
+        assertTrue(ReplyMorePageCatalog.Item.CLEAR_ANALYSIS_CACHE in chat && ReplyMorePageCatalog.Item.CLEAR_ANALYSIS_CACHE in moments)
+        assertTrue(ReplyMorePageCatalog.Item.COPY_DIAGNOSTICS in chat && ReplyMorePageCatalog.Item.EXPORT_DIAGNOSTICS in moments)
+    }
+}

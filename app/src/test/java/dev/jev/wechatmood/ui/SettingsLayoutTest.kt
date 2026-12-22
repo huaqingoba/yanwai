@@ -19,13 +19,16 @@ class SettingsLayoutTest {
         val page = SettingsResources("activity_main", "emotionPanel")
         assertEquals("分析图片", page.node("analysisImageEnabled").label)
         assertEquals("分析表情", page.node("analysisEmojiEnabled").label)
-        assertEquals("分析位置", page.node("analysisLocationEnabled").label)
+        assertEquals("聊天使用位置", page.node("analysisLocationEnabled").label)
         assertEquals("true", page.node("analysisLocationEnabled").attributes["android:checked"])
         assertTrue(page.explanationAfter("analysisLocationEnabled").contains("位置"))
+        assertEquals("朋友圈使用位置", page.node("analysisMomentsLocationEnabled").label)
+        assertEquals("true", page.node("analysisMomentsLocationEnabled").attributes["android:checked"])
+        assertTrue(page.explanationAfter("analysisMomentsLocationEnabled").contains("朋友圈"))
         assertEquals("结合聊天上下文", page.node("analysisContextEnabled").label)
         assertEquals("往上 24 条", page.node("analysisContextBefore").label)
         assertEquals("往下 0 条", page.node("analysisContextAfter").label)
-        listOf("analysisImageEnabled", "analysisEmojiEnabled", "analysisLocationEnabled", "analysisContextEnabled").forEach {
+        listOf("analysisImageEnabled", "analysisEmojiEnabled", "analysisLocationEnabled", "analysisMomentsLocationEnabled", "analysisContextEnabled").forEach {
             assertTrue("$it has a usable touch target", page.node(it).minimumHeight >= 48)
             assertFalse(page.node(it).savesState)
         }

@@ -117,6 +117,11 @@ class SettingsProvider : ContentProvider() {
                 "reply_context_usage_get" -> contextUsageSnapshot(ctx)
                 "reply_context_usage_put" -> saveContextUsage(ctx, requireNotNull(extras))
                 "analysis_setting_put" -> saveAnalysisSetting(ctx, requireNotNull(arg), requireNotNull(extras))
+                "moments_setting_put" -> saveMomentsSetting(ctx, requireNotNull(arg), requireNotNull(extras))
+                "memory_learning_put" -> saveMemoryLearning(ctx, requireNotNull(extras))
+                "analysis_cache_clear" -> clearAnalysisCache(ctx)
+                "diag_text_get" -> Bundle().apply { putString("text", Diagnostics.collect(ctx)) }
+                "diag_export" -> Bundle().apply { putString("path", Diagnostics.exportForHost(ctx)) }
                 "conversation_state", "conversation_collect" -> dev.jev.wechatmood.memory.ContactLearning.dispatch(ctx, caller, method, arg, extras)
                 "cache_get", "cache_put" -> AnalysisCacheProvider.call(ctx, caller, method, arg, extras)
                 // 用量投递：微信进程写完本地行后经这里落到本应用账本，回执 saved 才删本地行。
@@ -216,6 +221,9 @@ class SettingsProvider : ContentProvider() {
                         else AnalysisSettings.DEFAULT_CONTEXT_AFTER) }.getOrDefault(
                             if (key == AnalysisSettings.CONTEXT_BEFORE_KEY) AnalysisSettings.DEFAULT_CONTEXT_BEFORE
                             else AnalysisSettings.DEFAULT_CONTEXT_AFTER).coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT))
+                }
+                listOf(AnalysisSettings.LOCATION_KEY, AnalysisSettings.MOMENTS_LOCATION_KEY).forEach { key ->
+                    if (prefs.contains(key)) putBoolean(key, prefs.getBoolean(key, true))
                 }
                 CardDisplaySettings.KEYS.forEach { putBoolean(it, prefs.getBoolean(it, true)) }
                 putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })
@@ -335,7 +343,8 @@ class SettingsProvider : ContentProvider() {
         private fun saveAnalysisSetting(context: Context, key: String, extras: Bundle): Bundle {
             require(AnalysisSettings.keyAllowed(key)) { "Unknown analysis setting" }
             val value = when (key) {
-                AnalysisSettings.IMAGE_KEY, AnalysisSettings.EMOJI_KEY, AnalysisSettings.CONTEXT_KEY -> {
+                AnalysisSettings.IMAGE_KEY, AnalysisSettings.EMOJI_KEY, AnalysisSettings.CONTEXT_KEY,
+                AnalysisSettings.LOCATION_KEY, AnalysisSettings.MOMENTS_LOCATION_KEY -> {
                     require(extras.containsKey("value"))
                     extras.getBoolean("value")
                 }
@@ -364,6 +373,33 @@ class SettingsProvider : ContentProvider() {
                 putBoolean("saved", saved)
                 if (saved) putBundle("config", snapshot(context))
             }
+        }
+
+        private fun saveMomentsSetting(context: Context, key: String, extras: Bundle): Bundle {
+            require(key == ModulePrefs.KEY_MOMENTS_ANTI_DELETE) { "Unknown Moments setting" }
+            require(extras.containsKey("value"))
+            val saved = save(context) { putBoolean(key, extras.getBoolean("value")) }
+            return Bundle().apply {
+                putBoolean("saved", saved)
+                if (saved) putBundle("config", snapshot(context))
+            }
+        }
+
+        private fun saveMemoryLearning(context: Context, extras: Bundle): Bundle {
+            require(extras.containsKey("value"))
+            dev.jev.wechatmood.memory.MemoryStorage.enable(context, extras.getBoolean("value"))
+            publish(context)
+            return Bundle().apply {
+                putBoolean("saved", true)
+                putBundle("config", snapshot(context))
+            }
+        }
+
+        private fun clearAnalysisCache(context: Context): Bundle {
+            AnalysisCacheProvider.clear(context)
+            AnalysisResultCache.clearMemory()
+            MoodStore.clear()
+            return Bundle().apply { putBoolean("cleared", true) }
         }
 
         @Synchronized private fun saveContextUsage(context: Context, extras: Bundle): Bundle {

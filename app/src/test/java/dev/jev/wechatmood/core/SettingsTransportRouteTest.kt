@@ -34,7 +34,7 @@ class SettingsTransportRouteTest {
         assertTrue(bound.closed)
         assertTrue(SettingsTransportRoute.EDITOR_WRITES.containsAll(setOf(
             "memory_facts_save", "memory_fact_keep", "memory_fact_add", "memory_profile_review",
-            "analysis_setting_put"
+            "analysis_setting_put", "moments_setting_put", "memory_learning_put", "analysis_cache_clear", "diag_export"
         )))
         assertFalse("memory_profile_evidence" in SettingsTransportRoute.EDITOR_WRITES)
     }

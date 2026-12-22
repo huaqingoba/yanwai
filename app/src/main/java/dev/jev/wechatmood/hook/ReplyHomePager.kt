@@ -13,7 +13,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal enum class ReplyHomePage(val index: Int) {
-    MAIN(0), TOOLS(1);
+    MAIN(0);
 
     val pageNumber get() = index + 1
 }
@@ -82,13 +82,8 @@ internal class ReplyHomePageNavigation {
     fun show(page: ReplyHomePage) { current = page }
 
     fun pageAt(scrollX: Int, pageWidth: Int): ReplyHomePage {
-        if (pageWidth <= 0) return current
-        // A drag previews the dots without changing the committed page or its height.
-        return if (scrollX >= pageWidth / 2) ReplyHomePage.TOOLS else ReplyHomePage.MAIN
+        return ReplyHomePage.MAIN
     }
-
-    fun pageForSwipe(fingerDeltaX: Float): ReplyHomePage =
-        if (fingerDeltaX < 0f) ReplyHomePage.TOOLS else ReplyHomePage.MAIN
 }
 
 /** Fixed-width pages keep stable natural measurements while the window follows the release animator. */
@@ -177,9 +172,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
             touching = false
             if (horizontalGesture || needsSettlement) {
-                val distance = event.x - downX
-                val target = if (horizontalGesture && event.actionMasked == MotionEvent.ACTION_UP && abs(distance) >= dp(14))
-                    navigation.pageForSwipe(distance) else navigation.pageAt(scrollX, pageWidth)
+                val target = navigation.pageAt(scrollX, pageWidth)
                 showPage(target)
             } else if (settling || viewportHeight != contentHeight) requestLayout()
             horizontalGesture = false
@@ -199,7 +192,7 @@ internal class ReplyHomePager(context: Context, private val onPageChanged: (Repl
     override fun fling(velocityX: Int) = Unit
 
     fun addPage(page: View) {
-        check(pages.size < ReplyHomePage.entries.size) { "The reply home has exactly two pages" }
+        check(pages.size < ReplyHomePage.entries.size) { "The reply home has exactly one page" }
         pages += page
         rail.addView(page, LinearLayout.LayoutParams(maxOf(width, 1), LayoutParams.WRAP_CONTENT))
     }
@@ -532,7 +525,7 @@ internal object ReplyHomeControlPlacement {
         ReplyHomeControl.GENERATE_REPLY, ReplyHomeControl.FIND_TOPIC, ReplyHomeControl.RESULTS,
         ReplyHomeControl.COPY_REPLY, ReplyHomeControl.SHORTER_REPLY, ReplyHomeControl.EXPLANATION,
         ReplyHomeControl.CLEAR_RESULTS, ReplyHomeControl.STALE_CONTEXT, ReplyHomeControl.PROGRESS)
-    val tools = setOf(ReplyHomeControl.SEARCH, ReplyHomeControl.MEMORY_TIMELINE, ReplyHomeControl.KNOWLEDGE,
+    val more = setOf(ReplyHomeControl.SEARCH, ReplyHomeControl.MEMORY_TIMELINE, ReplyHomeControl.KNOWLEDGE,
         ReplyHomeControl.VARIANTS, ReplyHomeControl.ANALYSIS_THINKING, ReplyHomeControl.MEMORY_THINKING,
         ReplyHomeControl.ANALYSIS_IMAGE, ReplyHomeControl.ANALYSIS_EMOJI, ReplyHomeControl.ANALYSIS_CONTEXT,
         ReplyHomeControl.ANALYSIS_CONTEXT_BEFORE, ReplyHomeControl.ANALYSIS_CONTEXT_AFTER,

@@ -38,4 +38,8 @@ object AnalysisCacheProvider {
             else -> throw IllegalArgumentException("Unknown cache method")
         }
     }
+
+    @Synchronized fun clear(context: Context) {
+        storage(context).clear()
+    }
 }

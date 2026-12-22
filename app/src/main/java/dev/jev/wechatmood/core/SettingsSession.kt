@@ -22,6 +22,7 @@ class RuntimeSettings(val revision: Long,
     val analysisContextBefore: Int = AnalysisSettings.DEFAULT_CONTEXT_BEFORE,
     val analysisContextAfter: Int = AnalysisSettings.DEFAULT_CONTEXT_AFTER,
     val analysisLocationEnabled: Boolean = AnalysisSettings.DEFAULT_LOCATION_ENABLED,
+    val momentsLocationEnabled: Boolean = AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED,
     val momentsAntiDelete: Boolean = false,
     val chatAntiRecall: Boolean = false,
     val chatAntiRecallOutgoing: Boolean = false,
@@ -51,6 +52,7 @@ class RuntimeSettings(val revision: Long,
             analysisEmojiEnabled = analysisEmojiEnabled, analysisContextEnabled = analysisContextEnabled,
             analysisContextBefore = analysisContextBefore, analysisContextAfter = analysisContextAfter,
             analysisLocationEnabled = analysisLocationEnabled,
+            momentsLocationEnabled = momentsLocationEnabled,
             momentsAntiDelete = momentsAntiDelete,
             chatAntiRecall = chatAntiRecall, chatAntiRecallOutgoing = chatAntiRecallOutgoing,
             chatAntiRecallBadge = chatAntiRecallBadge,
@@ -63,7 +65,7 @@ class RuntimeSettings(val revision: Long,
             intent.llm.model, intent.llm.effort.name)
         val learned = if (styleUsage == ReplyContextSwitches.DEFAULT_STYLE && profileUsage == ReplyContextSwitches.DEFAULT_PROFILE) base
         else AnalysisCacheKey.digest(base, "learned-context-usage-v1", styleUsage.wire, profileUsage.wire)
-        if (analysisImageEnabled == AnalysisSettings.DEFAULT_IMAGE_ENABLED &&
+        val analysisOptions = if (analysisImageEnabled == AnalysisSettings.DEFAULT_IMAGE_ENABLED &&
             analysisEmojiEnabled == AnalysisSettings.DEFAULT_EMOJI_ENABLED &&
             analysisContextEnabled == AnalysisSettings.DEFAULT_CONTEXT_ENABLED &&
             analysisContextBefore == AnalysisSettings.DEFAULT_CONTEXT_BEFORE &&
@@ -74,6 +76,8 @@ class RuntimeSettings(val revision: Long,
             analysisContextBefore.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT).toString(),
             analysisContextAfter.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT).toString(),
             analysisLocationEnabled.toString())
+        if (momentsLocationEnabled == AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED) analysisOptions
+        else AnalysisCacheKey.digest(analysisOptions, "moments-location-v1", momentsLocationEnabled.toString())
     }
     private val scopedFingerprint by lazy { AnalysisCacheKey.digest(fingerprint, rolesRevision.toString()) }
     fun analysisFingerprint(): String = scopedFingerprint

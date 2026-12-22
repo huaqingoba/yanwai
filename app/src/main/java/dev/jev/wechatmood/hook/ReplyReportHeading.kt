@@ -17,7 +17,7 @@ import kotlin.math.ceil
 internal class ReplyReportHeading(
     context: Context, private val theme: ReplyTheme,
     onStyle: () -> Unit, onProfile: () -> Unit, onReport: () -> Unit,
-    onHistory: () -> Unit, onClose: () -> Unit, onOpenApp: () -> Unit,
+    onHistory: () -> Unit, onMore: () -> Unit, onClose: () -> Unit, onOpenApp: () -> Unit,
 ) : LinearLayout(context) {
     private var unread = false
     private var generating = false
@@ -39,8 +39,9 @@ internal class ReplyReportHeading(
     private val profile = button("档案", onProfile)
     private val report = button("报告", onReport)
     private val history = button("历史", onHistory)
+    private val more = button("更多", onMore)
     private val close = button("关闭", onClose).apply { contentDescription = "关闭面板" }
-    private val actions = listOf(style, profile, report, history, close)
+    private val actions = listOf(style, profile, report, history, more, close)
 
     init {
         orientation = HORIZONTAL
@@ -81,7 +82,7 @@ internal class ReplyReportHeading(
             val half = badgeText.measureText("生成中") / 2f + theme.dp(3)
             val center = report.right - half
             // Overlay the lower right edge. Neither indicator takes part in measure/layout,
-            // so all five labels keep their shared padding, height and centered baseline.
+            // so all six labels keep their shared padding, height and centered baseline.
             val bottom = report.bottom.toFloat()
             val top = bottom - maxOf(theme.dp(11).toFloat(), badgeText.fontSpacing)
             canvas.drawRoundRect(center - half, top, center + half, bottom, theme.dp(3).toFloat(), theme.dp(3).toFloat(), badge)

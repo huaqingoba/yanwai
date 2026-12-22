@@ -165,6 +165,18 @@ class PersistentAnalysisCacheTest {
         }
     }
 
+    @Test fun `clear removes every persistent analysis result`() {
+        SqliteAnalysisCache(Jdbc(folder.newFile())).use { store ->
+            val keys = listOf(input, input.copy(text = "另一条分析")).map {
+                requireNotNull(AnalysisCacheKey.of(it, settings()))
+            }
+            keys.forEach { store.save(it, mood, "evidence") }
+            assertTrue(keys.all { store.find(it) != null })
+            store.clear()
+            assertTrue(keys.all { store.find(it) == null })
+        }
+    }
+
     @Test fun `stored data contains neither API keys nor raw model response`() {
         val file = folder.newFile()
         SqliteAnalysisCache(Jdbc(file)).use {

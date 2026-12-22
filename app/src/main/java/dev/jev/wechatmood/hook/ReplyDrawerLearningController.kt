@@ -154,15 +154,20 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
         val field = if (track == LearningTrack.STYLE) "style" else "profile"
         val default = if (track == LearningTrack.STYLE) ReplyContextSwitches.DEFAULT_STYLE
             else ReplyContextSwitches.DEFAULT_PROFILE
+        val groups = listOf(container to toggles) + if (track == LearningTrack.STYLE)
+            listOf(moreStyleUsage to moreStyleUsageSwitches) else listOf(moreProfileUsage to moreProfileUsageSwitches)
+        val allToggles = groups.flatMap { it.second.entries }
         fun render(value: ReplyContextSwitches?, retry: Boolean = false) {
-            toggles.forEach { (scope, toggle) -> toggle.isChecked = value?.includes(scope) == true }
-            container.contentDescription = when {
-                value != null -> "${if (track == LearningTrack.STYLE) "口吻" else "档案"}已开启：${value.label}"
-                retry -> "读取失败，点击任意开关重试"
-                else -> "正在读取${if (track == LearningTrack.STYLE) "口吻" else "档案"}用途"
+            allToggles.forEach { (scope, toggle) -> toggle.isChecked = value?.includes(scope) == true }
+            groups.forEach { (group, _) ->
+                group.contentDescription = when {
+                    value != null -> "${if (track == LearningTrack.STYLE) "口吻" else "档案"}已开启：${value.label}"
+                    retry -> "读取失败，点击任意开关重试"
+                    else -> "正在读取${if (track == LearningTrack.STYLE) "口吻" else "档案"}用途"
+                }
             }
         }
-        fun setEnabled(enabled: Boolean) { toggles.values.forEach { it.isEnabled = enabled } }
+        fun setEnabled(enabled: Boolean) { allToggles.forEach { it.value.isEnabled = enabled } }
         fun request(picked: ReplyContextSwitches?) {
             usageLoading.add(track)
             setEnabled(false)
@@ -205,7 +210,7 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
                 setEnabled(track !in learningBusy && (track in usageReady || track in usageRetry))
             }
         }
-        toggles.forEach { (scope, toggle) ->
+        allToggles.forEach { (scope, toggle) ->
             toggle.setOnClickListener {
                 if (!ownsDrawer() || track in learningBusy || track in usageLoading) return@setOnClickListener
                 val current = usage[track]
@@ -216,6 +221,21 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
             }
         }
         request(null)
+    }
+
+    fun renderUsageSnapshot() = with(drawer) {
+        listOf(
+            LearningTrack.STYLE to ModulePrefs.styleUsage,
+            LearningTrack.PROFILE to ModulePrefs.profileUsage,
+        ).forEach { (track, value) ->
+            if (track in usageLoading) return@forEach
+            usage[track] = value
+            usageReady.add(track)
+            usageRetry.remove(track)
+            val groups = if (track == LearningTrack.STYLE)
+                listOf(styleUsageSwitches, moreStyleUsageSwitches) else listOf(profileUsageSwitches, moreProfileUsageSwitches)
+            groups.forEach { toggles -> toggles.forEach { (scope, toggle) -> toggle.isChecked = value.includes(scope) } }
+        }
     }
     private fun ReplyDrawerView.editContact(track: LearningTrack, title: String) {
         if (!ownsDrawer()) return

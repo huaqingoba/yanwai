@@ -52,7 +52,7 @@ class ReportHeadingHarness(density: Float = 1f, fontScale: Float = 1f) {
         }
     }
     private val type = loader.loadClass("dev.jev.wechatmood.hook.ReplyReportHeading")
-    val view = type.declaredConstructors.single().newInstance(context, HeadingTheme(context), {}, {}, {}, {}, {}, {}) as HeadingRow
+    val view = type.declaredConstructors.single().newInstance(context, HeadingTheme(context), {}, {}, {}, {}, {}, {}, {}) as HeadingRow
     val actions get() = view.children.drop(1).map { it as HeadingTextView }
     val report get() = actions[2]
 

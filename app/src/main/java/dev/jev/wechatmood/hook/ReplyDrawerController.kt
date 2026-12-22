@@ -122,6 +122,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val tasks = ReplyDrawerTasks(scope)
     private val drawerScope = tasks.scope
     private val effortControl = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings, ModulePrefs::saveThinkingEffort)
+    private val moreEffortControl = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings, ModulePrefs::saveThinkingEffort)
     private val analysisEffortControl = dev.jev.wechatmood.core.ThinkingEffortControl(ModulePrefs::analysisSettings,
         { ModulePrefs.saveEffort(ModulePrefs.EffortScope.ANALYSIS, it) },
         effortOf = { it?.intent?.llm?.effort ?: ThinkingEffort.MINIMAL }, labelPrefix = "分析思考")
@@ -215,7 +216,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val reportHeading = with(drawer) { ReplyReportHeading(activity, theme,
         onStyle = { learning.open(LearningTrack.STYLE) }, onProfile = { learning.open(LearningTrack.PROFILE) },
         onReport = { reports.handle(ReplyDrawerReportEvent.REPORT) },
-        onHistory = { reports.handle(ReplyDrawerReportEvent.HISTORY) }, onClose = window::dismiss,
+        onHistory = { reports.handle(ReplyDrawerReportEvent.HISTORY) }, onMore = { showPage(ReplyPage.MORE) },
+        onClose = window::dismiss,
         onOpenApp = openSettings) }
     private var knowledgeMode: ReplyKnowledgeMode? = null
     private var candidates = with(drawer) { registerCandidates(remembered) }
@@ -230,6 +232,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var roleMenuLoading = false
     private var limitSaveRevision = 0L
     private var syncingAnalysisSettings = false
+    private var syncingMoreSettings = false
     private val analysisSettingsMutex = Mutex()
     private val hostLayoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
         if (window.isShowing && (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)) {
@@ -697,11 +700,14 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun variantsLabel() = "回复 ${variantCount()} 条"
     private fun ReplyDrawerView.effortLabel() = effortControl.label
     private fun ReplyDrawerView.showEffort() {
-        fun render(button: TextView, control: dev.jev.wechatmood.core.ThinkingEffortControl) {
+        fun render(button: TextView, control: dev.jev.wechatmood.core.ThinkingEffortControl,
+            enabled: Boolean = !control.saving) {
             button.text = if (control.saving) control.label else pickerLabel(control.label)
-            button.isEnabled = !control.saving
+            button.isEnabled = enabled
         }
-        render(effortButton, effortControl)
+        val replySaving = effortControl.saving || moreEffortControl.saving
+        render(effortButton, effortControl, !replySaving)
+        render(moreReplyEffortButton, moreEffortControl, !replySaving)
         render(analysisEffortButton, analysisEffortControl)
         render(memoryEffortButton, memoryEffortControl)
     }
@@ -712,7 +718,14 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         analysisImageSwitch.isChecked = settings?.analysisImageEnabled ?: AnalysisSettings.DEFAULT_IMAGE_ENABLED
         analysisEmojiSwitch.isChecked = settings?.analysisEmojiEnabled ?: AnalysisSettings.DEFAULT_EMOJI_ENABLED
         analysisContextSwitch.isChecked = settings?.analysisContextEnabled ?: AnalysisSettings.DEFAULT_CONTEXT_ENABLED
+        chatLocationSwitch.isChecked = settings?.analysisLocationEnabled ?: AnalysisSettings.DEFAULT_LOCATION_ENABLED
+        momentsLocationSwitch.isChecked = settings?.momentsLocationEnabled ?: AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED
         syncingAnalysisSettings = false
+        syncingMoreSettings = true
+        momentsAntiDeleteSwitch.isChecked = ModulePrefs.momentsAntiDelete
+        momentsShowCachedSwitch.isChecked = MomentsFilterState.showCached(activity)
+        conversationLearningSwitch.isChecked = ModulePrefs.conversationLearning
+        syncingMoreSettings = false
         val before = (settings?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
             .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
         val after = (settings?.analysisContextAfter ?: AnalysisSettings.DEFAULT_CONTEXT_AFTER)
@@ -733,6 +746,23 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         }
         analysisContextSwitch.setOnCheckedChangeListener { _, value ->
             if (!syncingAnalysisSettings && ownsDrawer()) saveAnalysisSetting(AnalysisSettings.CONTEXT_KEY, value)
+        }
+        chatLocationSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingAnalysisSettings && ownsDrawer()) saveAnalysisSetting(AnalysisSettings.LOCATION_KEY, value)
+        }
+        momentsLocationSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingAnalysisSettings && ownsDrawer()) saveAnalysisSetting(AnalysisSettings.MOMENTS_LOCATION_KEY, value)
+        }
+        momentsAntiDeleteSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingMoreSettings && ownsDrawer()) saveMomentsAntiDelete(value)
+        }
+        momentsShowCachedSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingMoreSettings && ownsDrawer()) {
+                MomentsFilterState.saveShowCached(activity, value)
+            }
+        }
+        conversationLearningSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingMoreSettings && ownsDrawer()) saveConversationLearning(value)
         }
         analysisContextBefore.setOnClickListener {
             if (!ownsDrawer()) return@setOnClickListener
@@ -760,23 +790,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
         }
         drawerScope.launch {
-            val saved = analysisSettingsMutex.withLock {
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        val extras = android.os.Bundle().apply {
-                            when (value) {
-                                is Boolean -> putBoolean("value", value)
-                                is Int -> putInt("value", value.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT))
-                                else -> error("Unsupported analysis setting")
-                            }
-                        }
-                        val response = SettingsTransport.call(activity, "analysis_setting_put", key, extras)
-                        val saved = response?.getBoolean("saved") == true
-                        if (saved) response?.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
-                        saved
-                    }.getOrDefault(false)
-                }
-            }
+            val saved = saveAnalysisSettingNow(key, value)
             if (!ownsDrawer()) return@launch
             if (!saved) {
                 drawer.renderAnalysisSettings()
@@ -784,6 +798,213 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
         }
     }
+    private suspend fun saveAnalysisSettingNow(key: String, value: Any): Boolean = analysisSettingsMutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val extras = android.os.Bundle().apply {
+                    when (value) {
+                        is Boolean -> putBoolean("value", value)
+                        is Int -> putInt("value", value.coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT))
+                        else -> error("Unsupported analysis setting")
+                    }
+                }
+                val response = SettingsTransport.call(activity, "analysis_setting_put", key, extras)
+                val saved = response?.getBoolean("saved") == true
+                if (saved) response?.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+                saved
+            }.getOrDefault(false)
+        }
+    }
+
+    private fun saveMomentsAntiDelete(enabled: Boolean) {
+        drawerScope.launch {
+            val response = withContext(Dispatchers.IO) {
+                runCatching {
+                    SettingsTransport.call(activity, "moments_setting_put", ModulePrefs.KEY_MOMENTS_ANTI_DELETE,
+                        android.os.Bundle().apply { putBoolean("value", enabled) })
+                }.getOrNull()
+            }
+            if (!ownsDrawer()) return@launch
+            if (response?.getBoolean("saved") == true) {
+                response.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+            } else {
+                drawer.renderAnalysisSettings()
+                toast("朋友圈防撤回设置保存失败，请重试")
+            }
+        }
+    }
+
+    private fun saveConversationLearning(enabled: Boolean) {
+        drawerScope.launch {
+            val response = withContext(Dispatchers.IO) {
+                runCatching {
+                    SettingsTransport.call(activity, "memory_learning_put", null,
+                        android.os.Bundle().apply { putBoolean("value", enabled) })
+                }.getOrNull()
+            }
+            if (!ownsDrawer()) return@launch
+            if (response?.getBoolean("saved") == true) {
+                response.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+            } else {
+                drawer.renderAnalysisSettings()
+                toast("口吻与档案学习设置保存失败，请重试")
+            }
+        }
+    }
+
+    private fun confirmResetMoreSettings() {
+        if (!ownsDrawer()) return
+        AppDialog.builder(activity).setTitle("重置本页设置")
+            .setMessage("把「更多」页可见的分析、位置、思考档位、回复条数、知识库、口吻与档案学习用途及朋友圈设置恢复默认值？")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("重置") { _, _ ->
+                drawerScope.launch {
+                    val reset = resetMoreSettings()
+                    if (!ownsDrawer()) return@launch
+                    drawer.renderAnalysisSettings()
+                    drawer.showEffort()
+                    learning.renderUsageSnapshot()
+                    if (reset) toast("已重置") else toast("部分设置重置失败，请重试")
+                }
+            }.show()
+    }
+
+    private suspend fun resetMoreSettings(): Boolean {
+        var ok = true
+        suspend fun analysis(key: String, value: Any) { if (!saveAnalysisSettingNow(key, value)) ok = false }
+        analysis(AnalysisSettings.IMAGE_KEY, AnalysisSettings.DEFAULT_IMAGE_ENABLED)
+        analysis(AnalysisSettings.EMOJI_KEY, AnalysisSettings.DEFAULT_EMOJI_ENABLED)
+        analysis(AnalysisSettings.CONTEXT_KEY, AnalysisSettings.DEFAULT_CONTEXT_ENABLED)
+        analysis(AnalysisSettings.CONTEXT_BEFORE_KEY, AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
+        analysis(AnalysisSettings.CONTEXT_AFTER_KEY, AnalysisSettings.DEFAULT_CONTEXT_AFTER)
+        if (momentsOnly) {
+            analysis(AnalysisSettings.MOMENTS_LOCATION_KEY, AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED)
+        } else {
+            analysis(AnalysisSettings.LOCATION_KEY, AnalysisSettings.DEFAULT_LOCATION_ENABLED)
+            analysis(AnalysisSettings.MOMENTS_LOCATION_KEY, AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED)
+            if (!ModulePrefs.saveEffort(ModulePrefs.EffortScope.REPLY, ThinkingEffort.MINIMAL)) ok = false
+            if (!ModulePrefs.saveEffort(ModulePrefs.EffortScope.MEMORY, ThinkingEffort.MINIMAL)) ok = false
+        }
+        if (!ModulePrefs.saveEffort(ModulePrefs.EffortScope.ANALYSIS, ThinkingEffort.MINIMAL)) ok = false
+        if (!saveMomentsAntiDeleteNow(false)) ok = false
+        if (!saveConversationLearningNow(false)) ok = false
+        fun resetUsage(current: ReplyContextSwitches, defaults: ReplyContextSwitches): ReplyContextSwitches = if (!momentsOnly) defaults
+            else ReplyContextSwitches.of(current.enabled.filterNot {
+                it == ReplyContextScope.MOMENTS_ANALYSIS || it == ReplyContextScope.MOMENTS_REPLY
+            } + defaults.enabled.filter {
+                it == ReplyContextScope.MOMENTS_ANALYSIS || it == ReplyContextScope.MOMENTS_REPLY
+            })
+        if (!saveContextUsageNow("style", resetUsage(ModulePrefs.styleUsage, ReplyContextSwitches.DEFAULT_STYLE))) ok = false
+        if (!saveContextUsageNow("profile", resetUsage(ModulePrefs.profileUsage, ReplyContextSwitches.DEFAULT_PROFILE))) ok = false
+        runCatching { MomentsFilterState.saveShowCached(activity, false) }.onFailure { ok = false }
+        if (!momentsOnly) {
+            val countSaved = prefs.edit().putInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS).commit()
+            if (!countSaved) ok = false else ModulePrefs.reload(force = true)
+            runCatching {
+                withContext(Dispatchers.IO) { KnowledgeModeProvider.putGlobal(activity, ReplyKnowledgeMode.HALF) }
+            }.onFailure { ok = false }
+            with(drawer) { knowledgeMode = ReplyKnowledgeMode.HALF; knowledgePicker.showMode(ReplyKnowledgeMode.HALF) }
+            drawer.variantButton.text = drawer.pickerLabel(variantsLabel())
+        } else {
+            with(drawer) {
+                setMomentsTone(null)
+                setMomentsLength(MomentsReplyLength.SHORT)
+                setMomentsDensity(MomentsCandidateDensity.COMFORTABLE)
+                renderParts(); controls(false)
+            }
+        }
+        return ok
+    }
+
+    private suspend fun saveMomentsAntiDeleteNow(enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val response = SettingsTransport.call(activity, "moments_setting_put", ModulePrefs.KEY_MOMENTS_ANTI_DELETE,
+                android.os.Bundle().apply { putBoolean("value", enabled) })
+            val saved = response?.getBoolean("saved") == true
+            if (saved) response?.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+            saved
+        }.getOrDefault(false)
+    }
+
+    private suspend fun saveConversationLearningNow(enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val response = SettingsTransport.call(activity, "memory_learning_put", null,
+                android.os.Bundle().apply { putBoolean("value", enabled) })
+            val saved = response?.getBoolean("saved") == true
+            if (saved) response?.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+            saved
+        }.getOrDefault(false)
+    }
+
+    private suspend fun saveContextUsageNow(field: String, value: ReplyContextSwitches): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val current = ModulePrefs.analysisSettings()
+            val response = SettingsTransport.call(activity, "reply_context_usage_put", null,
+                android.os.Bundle().apply {
+                    putString("field", field)
+                    putString("value", value.wire)
+                    current?.generation?.let { putString(dev.jev.wechatmood.core.SettingsProvider.KEY_GENERATION, it) }
+                })
+            val saved = response?.getBoolean("saved") == true
+            if (saved) response?.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+            saved
+        }.getOrDefault(false)
+    }
+
+    private fun confirmClearAnalysisCache() {
+        if (!ownsDrawer()) return
+        AppDialog.builder(activity, destructive = true).setTitle("清空分析缓存？")
+            .setMessage("只清空分析结果缓存和当前分析结果，不影响聊天记忆、口吻、档案或话术库。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("清空") { _, _ ->
+                drawerScope.launch {
+                    val cleared = withContext(Dispatchers.IO) {
+                        runCatching {
+                            SettingsTransport.call(activity, "analysis_cache_clear", null, null)
+                                ?.getBoolean("cleared") == true
+                        }.getOrDefault(false)
+                    }
+                    if (!ownsDrawer()) return@launch
+                    if (cleared) {
+                        dev.jev.wechatmood.core.AnalysisResultCache.clearMemory()
+                        dev.jev.wechatmood.core.MoodStore.clear()
+                        toast("已清空分析缓存")
+                    } else toast("清空分析缓存失败，请重试")
+                }
+            }.show()
+    }
+
+    private fun copyDiagnostics() {
+        drawerScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                runCatching {
+                    SettingsTransport.call(activity, "diag_text_get", null, null)?.getString("text")
+                }.getOrNull()
+            }
+            if (!ownsDrawer()) return@launch
+            if (report.isNullOrBlank()) {
+                toast("读取诊断日志失败，请重试")
+                return@launch
+            }
+            runCatching {
+                (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(ClipData.newPlainText("言外运行诊断", report))
+            }.onSuccess { toast("已复制诊断日志") }.onFailure { toast("复制诊断日志失败，请重试") }
+        }
+    }
+
+    private fun exportDiagnostics() {
+        drawerScope.launch {
+            val path = withContext(Dispatchers.IO) {
+                runCatching {
+                    SettingsTransport.call(activity, "diag_export", null, null)?.getString("path")
+                }.getOrNull()
+            }
+            if (!ownsDrawer()) return@launch
+            if (path.isNullOrBlank()) toast("导出运行日志失败，请重试") else toast("已导出到 $path")
+        }
+    }
+
     private fun bindEffortButton(button: TextView, control: dev.jev.wechatmood.core.ThinkingEffortControl,
         update: () -> Unit, failure: String) {
         button.setOnClickListener {
@@ -1382,7 +1603,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (!composition.hasValidRelationship) { customRole.requestFocus(); toast("请先填写对方身份"); return }
         if (!ownsDrawer()) { window.dismiss(); return }
         if (!canGenerate()) { configure(); return }
-        val includeLocation = ModulePrefs.analysisLocationEnabled
+                val includeLocation = ModulePrefs.momentsLocationEnabled
         val base = reference.context?.copy(background = composition.background,
             momentsTargetComment = if (momentsOnly) selectedMomentsComment else null)
             ?: run { prepareHistory(composition.historyLimit); return }
@@ -1468,7 +1689,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     state.text = "用途设置已改变，请重新生成"
                     return@launch
                 }
-                if (ModulePrefs.analysisLocationEnabled != includeLocation) {
+                if (ModulePrefs.momentsLocationEnabled != includeLocation) {
                     state.text = "位置分析设置已改变，请重新生成"
                     return@launch
                 }
@@ -1545,13 +1766,14 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
             window.setOnKeyListener { _, keyCode, event -> reportFullscreen.onBackKey(keyCode, event) }
             drawerScope.launch { ModulePrefs.settingsSnapshots.collect { if (ownsDrawer()) {
-                showEffort(); renderAnalysisSettings()
+                showEffort(); renderAnalysisSettings(); learning.renderUsageSnapshot()
             } } }
             pageHost.addPage(ReplyPage.HOME, home)
             if (!momentsOnly) {
                 pageHost.addPage(ReplyPage.SEARCH, secondaryPage("对话搜索", searchView.root))
                 pageHost.addPage(ReplyPage.GROUP_ROLES, secondaryPage("群聊分工图", groupRolesView.root))
             }
+            pageHost.addPage(ReplyPage.MORE, secondaryPage("更多", moreResults))
             reports.mountPages(drawer, prefs)
             if (momentsOnly) reportHeading.setMomentsOnly(true)
             mountHeading(reportHeading)
@@ -1590,9 +1812,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     }
                 }
             }
-            momentsLengthPicker.setOnClickListener {
-                if (!ownsDrawer() || busy) return@setOnClickListener
-                PopupMenu(activity, momentsLengthPicker).apply {
+            fun bindMomentsLength(button: TextView) {
+                button.setOnClickListener {
+                    if (!ownsDrawer() || busy) return@setOnClickListener
+                    PopupMenu(activity, button).apply {
                     MomentsReplyLength.entries.forEachIndexed { index, length ->
                         menu.add(0, index, index, length.label).isChecked = length == selectedMomentsLength
                     }
@@ -1601,11 +1824,15 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                         MomentsReplyLength.entries.getOrNull(item.itemId)?.let { setMomentsLength(it) }
                         true
                     }
-                }.show()
+                    }.show()
+                }
             }
-            momentsDensityButton.setOnClickListener {
-                if (!ownsDrawer() || busy) return@setOnClickListener
-                PopupMenu(activity, momentsDensityButton).apply {
+            bindMomentsLength(momentsLengthPicker)
+            bindMomentsLength(moreMomentsLengthPicker)
+            fun bindMomentsDensity(button: TextView) {
+                button.setOnClickListener {
+                    if (!ownsDrawer() || busy) return@setOnClickListener
+                    PopupMenu(activity, button).apply {
                     MomentsCandidateDensity.entries.forEachIndexed { index, density ->
                         menu.add(0, index, index, density.label).isChecked = density == momentsDensity
                     }
@@ -1616,8 +1843,15 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                         }
                         true
                     }
-                }.show()
+                    }.show()
+                }
             }
+            bindMomentsDensity(momentsDensityButton)
+            bindMomentsDensity(moreMomentsDensityButton)
+            resetMoreButton.setOnClickListener { confirmResetMoreSettings() }
+            clearAnalysisCacheButton.setOnClickListener { confirmClearAnalysisCache() }
+            copyDiagnosticsButton.setOnClickListener { copyDiagnostics() }
+            exportDiagnosticsButton.setOnClickListener { exportDiagnostics() }
             conversationSearch.setOnClickListener {
                 if (ownsDrawer() && !busy) showPage(ReplyPage.SEARCH)
             }
@@ -1653,6 +1887,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
     
             bindEffortButton(effortButton, effortControl, { showEffort() }, "思考强度保存失败，请重新选择后重试")
+            bindEffortButton(moreReplyEffortButton, moreEffortControl, { showEffort() }, "思考强度保存失败，请重新选择后重试")
             bindEffortButton(analysisEffortButton, analysisEffortControl, { showEffort() }, "分析档位保存失败，请重新选择后重试")
             bindEffortButton(memoryEffortButton, memoryEffortControl, { showEffort() }, "整理档位保存失败，请重新选择后重试")
             variantButton.setOnClickListener {
