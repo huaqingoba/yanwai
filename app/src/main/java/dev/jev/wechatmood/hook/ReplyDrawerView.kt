@@ -576,7 +576,6 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             }
             results.addView(toneScroll, spacedRow(dp(2)))
         }
-        updateMomentsOptions()
     }
     fun setMomentsTone(tone: MomentsReplyTone?) {
         if (selectedMomentsTone == tone) return
@@ -690,6 +689,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         tag = "analysis_context_after"
     }
     val chatLocationSwitch = analysisSwitch("聊天使用位置", "analysis_location_enabled")
+    val chatAntiRecallSwitch = analysisSwitch("聊天防撤回", "chat_anti_recall")
+    val chatAntiRecallOutgoingSwitch = analysisSwitch("防撤回自己的消息", "chat_anti_recall_outgoing")
+    val chatAntiRecallBadgeButton = action("撤回标记：图标", quiet = true, chevron = true).apply {
+        tag = "chat_anti_recall_badge"
+    }
     val momentsLocationSwitch = analysisSwitch("朋友圈使用位置", "moments_location_enabled")
     val momentsAntiDeleteSwitch = analysisSwitch("朋友圈防撤回", "moments_anti_delete")
     val momentsShowCachedSwitch = analysisSwitch("显示缓存与已删除", "moments_filter_show_cached")
@@ -1097,6 +1101,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             add(toolRow(analysisEffortButton))
             if (!momentsOnly) add(chatLocationSwitch, dp(2))
         }
+        addSection(ReplyMorePageCatalog.Group.CHAT_ANTI_RECALL) {
+            add(chatAntiRecallSwitch, dp(2))
+            add(chatAntiRecallOutgoingSwitch, dp(2))
+            add(toolRow(chatAntiRecallBadgeButton))
+        }
         addSection(ReplyMorePageCatalog.Group.REPLY_SETTINGS) {
             if (!momentsOnly) {
                 add(toolRow(knowledgePicker, variantButton))
@@ -1159,6 +1168,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     init {
         mainPageContainer.addView(footerActions, LinearLayout.LayoutParams(-1, -2))
         mainPageContainer.addView(footerHint, LinearLayout.LayoutParams(-1, -2))
+        // Both home and More controls must exist before the Moments-only labels are synchronized.
+        updateMomentsOptions()
     }
     fun renderParts(onSelect: (Int) -> Unit) {
         parts.removeAllViews()

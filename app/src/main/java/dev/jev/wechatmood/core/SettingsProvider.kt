@@ -122,6 +122,7 @@ class SettingsProvider : ContentProvider() {
                 "reply_context_usage_put" -> saveContextUsage(ctx, requireNotNull(extras))
                 "analysis_setting_put" -> saveAnalysisSetting(ctx, requireNotNull(arg), requireNotNull(extras))
                 "moments_setting_put" -> saveMomentsSetting(ctx, requireNotNull(arg), requireNotNull(extras))
+                "chat_anti_recall_put" -> saveChatAntiRecallSetting(ctx, requireNotNull(arg), requireNotNull(extras))
                 "memory_learning_put" -> saveMemoryLearning(ctx, requireNotNull(extras))
                 "analysis_cache_clear" -> clearAnalysisCache(ctx)
                 "diag_text_get" -> Bundle().apply { putString("text", Diagnostics.collect(ctx)) }
@@ -395,10 +396,30 @@ class SettingsProvider : ContentProvider() {
             }
         }
 
+        private fun saveChatAntiRecallSetting(context: Context, key: String, extras: Bundle): Bundle {
+            require(key in setOf(ModulePrefs.KEY_CHAT_ANTI_RECALL, ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING,
+                ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE)) { "Unknown chat anti-recall setting" }
+            require(extras.containsKey("value"))
+            val saved = save(context) {
+                if (key == ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE)
+                    putString(key, ChatAntiRecallSettings.badge(extras.getString("value")))
+                else putBoolean(key, extras.getBoolean("value"))
+            }
+            return Bundle().apply {
+                putBoolean("saved", saved)
+                if (saved) putBundle("config", snapshot(context))
+            }
+        }
+
         private fun saveAppearanceSetting(context: Context, extras: Bundle?, key: String,
             normalize: (Int) -> Int): Bundle {
             val value = normalize(requireNotNull(extras).getInt("value", if (key == WeatherRefresh.KEY) -1 else PanelOpacity.DEFAULT))
-            val saved = save(context) { putInt(key, value) }
+            val saved = save(context) {
+                if (key == PanelOpacity.KEY) {
+                    putInt(PanelOpacity.KEY, value)
+                    putInt(CardOpacity.KEY, value)
+                } else putInt(key, value)
+            }
             return Bundle().apply {
                 putBoolean("saved", saved)
                 putBundle("config", snapshot(context))

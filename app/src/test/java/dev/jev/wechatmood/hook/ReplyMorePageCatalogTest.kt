@@ -5,10 +5,14 @@ import org.junit.Test
 
 class ReplyMorePageCatalogTest {
     @Test fun groupsFollowTheIntendedReadingOrderAndThinkingControlsStayWithTheirTask() {
-        assertEquals(listOf("找聊天内容", "聊天分析", "回复设置", "整理与报告", "话术库", "口吻与档案", "朋友圈", "外观", "天气", "本机数据 / 工具"),
+        assertEquals(listOf("找聊天内容", "聊天分析", "聊天防撤回", "回复设置", "整理与报告", "话术库", "口吻与档案", "朋友圈", "外观", "天气", "本机数据 / 工具"),
             ReplyMorePageCatalog.Group.entries.map { it.title })
         val placement = ReplyMorePageCatalog.entries.associate { it.item to it.group }
         assertEquals(ReplyMorePageCatalog.Group.CHAT_ANALYSIS, placement.getValue(ReplyMorePageCatalog.Item.ANALYSIS_EFFORT))
+        listOf(ReplyMorePageCatalog.Item.CHAT_ANTI_RECALL, ReplyMorePageCatalog.Item.CHAT_ANTI_RECALL_OUTGOING,
+            ReplyMorePageCatalog.Item.CHAT_ANTI_RECALL_BADGE).forEach {
+            assertEquals(ReplyMorePageCatalog.Group.CHAT_ANTI_RECALL, placement.getValue(it))
+        }
         assertEquals(ReplyMorePageCatalog.Group.REPLY_SETTINGS, placement.getValue(ReplyMorePageCatalog.Item.REPLY_EFFORT))
         assertEquals(ReplyMorePageCatalog.Group.ORGANIZE, placement.getValue(ReplyMorePageCatalog.Item.MEMORY_EFFORT))
         assertNotEquals(ReplyMorePageCatalog.Group.REPLY_SETTINGS, placement.getValue(ReplyMorePageCatalog.Item.MEMORY_EFFORT))
@@ -36,6 +40,12 @@ class ReplyMorePageCatalogTest {
         assertTrue(ReplyMorePageCatalog.Item.ANALYSIS_EMOJI in moments)
         assertFalse(ReplyMorePageCatalog.Item.ANALYSIS_CONTEXT in moments)
         assertTrue(ReplyMorePageCatalog.Item.ANALYSIS_EFFORT in moments)
+        assertTrue(ReplyMorePageCatalog.Item.CHAT_ANTI_RECALL in chat)
+        assertTrue(ReplyMorePageCatalog.Item.CHAT_ANTI_RECALL_OUTGOING in chat)
+        assertTrue(ReplyMorePageCatalog.Item.CHAT_ANTI_RECALL_BADGE in chat)
+        assertFalse(ReplyMorePageCatalog.Item.CHAT_ANTI_RECALL in moments)
+        assertFalse(ReplyMorePageCatalog.Item.CHAT_ANTI_RECALL_OUTGOING in moments)
+        assertFalse(ReplyMorePageCatalog.Item.CHAT_ANTI_RECALL_BADGE in moments)
         assertTrue(ReplyMorePageCatalog.Item.MOMENTS_LOCATION in chat && ReplyMorePageCatalog.Item.MOMENTS_LOCATION in moments)
         assertTrue(ReplyMorePageCatalog.Item.MOMENTS_LENGTH in moments && ReplyMorePageCatalog.Item.MOMENTS_LENGTH !in chat)
         assertTrue(ReplyMorePageCatalog.Item.MOMENTS_DENSITY in moments && ReplyMorePageCatalog.Item.MOMENTS_DENSITY !in chat)

@@ -42,6 +42,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     }
     private val surface = AnalysisCardSurfaceState()
     private val snapshotState = surface.snapshotState
+    private var appearancePreview: Pair<Int, CardPalette>? = null
     private val dark get() = surface.palette.isDark(
         resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
     private var snapshot: Snapshot? = null
@@ -66,6 +67,11 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     init { updateTextPalette() }
 
     fun updateOpacity(opacity: Int, palette: CardPalette = surface.palette) {
+        updateOpacity(opacity, palette, preview = false)
+    }
+
+    fun updateOpacity(opacity: Int, palette: CardPalette, preview: Boolean) {
+        appearancePreview = if (preview) opacity to palette else null
         val opacityChanged = surface.updateOpacity(opacity)
         val paletteChanged = surface.updatePalette(palette)
         if (paletteChanged) updateTextPalette()
@@ -357,7 +363,13 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     override fun draw(canvas: Canvas) {
         if (capturing) return // Exclude all analysis surfaces AND their text from the host snapshot.
-        if (surface.readSettings(ModulePrefs.analysisSettings())) updateTextPalette()
+        val preview = appearancePreview
+        if (preview == null) {
+            if (surface.readSettings(ModulePrefs.analysisSettings())) updateTextPalette()
+        } else {
+            surface.updateOpacity(preview.first)
+            if (surface.updatePalette(preview.second)) updateTextPalette()
+        }
         val checkpoint = canvas.save()
         canvas.clipPath(clip)
         paint.style = Paint.Style.FILL

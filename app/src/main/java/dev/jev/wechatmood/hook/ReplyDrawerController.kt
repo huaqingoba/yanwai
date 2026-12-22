@@ -35,6 +35,8 @@ import dev.jev.wechatmood.core.KnowledgeModeProvider
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.CardOpacity
+import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.ReplyIdentityBridge
 import dev.jev.wechatmood.core.ReplyLimitBridge
 import dev.jev.wechatmood.core.ReplyContextScope
@@ -725,6 +727,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         momentsLocationSwitch.isChecked = settings?.momentsLocationEnabled ?: AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED
         syncingAnalysisSettings = false
         syncingMoreSettings = true
+        chatAntiRecallSwitch.isChecked = ModulePrefs.chatAntiRecall
+        chatAntiRecallOutgoingSwitch.isChecked = ModulePrefs.chatAntiRecallOutgoing
+        chatAntiRecallBadgeButton.text = pickerLabel("撤回标记：${if (ModulePrefs.chatAntiRecallBadge == "text") "文本" else "图标"}")
+        chatAntiRecallBadgeButton.contentDescription = "撤回标记：${if (ModulePrefs.chatAntiRecallBadge == "text") "文本" else "图标"}，点击更改"
         momentsAntiDeleteSwitch.isChecked = ModulePrefs.momentsAntiDelete
         momentsShowCachedSwitch.isChecked = MomentsFilterState.showCached(activity)
         conversationLearningSwitch.isChecked = ModulePrefs.conversationLearning
@@ -761,6 +767,29 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         momentsLocationSwitch.setOnCheckedChangeListener { _, value ->
             if (!syncingAnalysisSettings && ownsDrawer()) saveAnalysisSetting(AnalysisSettings.MOMENTS_LOCATION_KEY, value)
         }
+        chatAntiRecallSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingMoreSettings && ownsDrawer()) saveChatAntiRecallSetting(ModulePrefs.KEY_CHAT_ANTI_RECALL, value)
+        }
+        chatAntiRecallOutgoingSwitch.setOnCheckedChangeListener { _, value ->
+            if (!syncingMoreSettings && ownsDrawer()) saveChatAntiRecallSetting(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, value)
+        }
+        chatAntiRecallBadgeButton.setOnClickListener {
+            if (!ownsDrawer()) return@setOnClickListener
+            val choices = listOf("icon" to "图标", "text" to "文本")
+            PopupMenu(activity, chatAntiRecallBadgeButton).apply {
+                choices.forEachIndexed { index, (value, label) ->
+                    menu.add(0, index, index, label).isChecked = value == ModulePrefs.chatAntiRecallBadge
+                }
+                menu.setGroupCheckable(0, true, true)
+                setOnMenuItemClickListener { item ->
+                    val value = choices.getOrNull(item.itemId)?.first ?: return@setOnMenuItemClickListener false
+                    if (ownsDrawer() && value != ModulePrefs.chatAntiRecallBadge)
+                        saveChatAntiRecallSetting(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE, value)
+                    true
+                }
+                show()
+            }
+        }
         momentsAntiDeleteSwitch.setOnCheckedChangeListener { _, value ->
             if (!syncingMoreSettings && ownsDrawer()) saveMomentsAntiDelete(value)
         }
@@ -788,7 +817,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
         }
         drawer.onPanelOpacityPreview = { value ->
-            if (!syncingPanelOpacity && ownsDrawer()) drawer.applyPanelOpacity(value)
+            if (!syncingPanelOpacity && ownsDrawer()) {
+                drawer.applyPanelOpacity(value)
+                applyCardOpacity(value, preview = true)
+            }
         }
         drawer.onPanelOpacityCommit = { value ->
             if (!syncingPanelOpacity && ownsDrawer()) savePanelOpacity(value)
@@ -841,11 +873,21 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             if (response?.getBoolean("saved") == true) {
                 response.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
                 drawer.syncPanelOpacity(ModulePrefs.panelOpacity)
+                applyCardOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
+                    preview = false)
             } else {
                 drawer.syncPanelOpacity(previous)
+                applyCardOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
+                    preview = false)
                 toast("面板透明度保存失败，请重试")
             }
         }
+    }
+
+    private fun applyCardOpacity(percent: Int, preview: Boolean) {
+        val palette = ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT
+        BubbleDecorator.updateOpacity(percent, palette, preview)
+        MomentsInlineAnalysisCard.refreshVisibleOpacity(percent, palette, preview)
     }
 
     private fun saveAnalysisSetting(key: String, value: Any) {
@@ -902,6 +944,34 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         }
     }
 
+    private fun saveChatAntiRecallSetting(key: String, value: Any) {
+        if (!ownsDrawer()) return
+        drawerScope.launch {
+            val saved = saveChatAntiRecallNow(key, value)
+            if (!ownsDrawer()) return@launch
+            drawer.renderAnalysisSettings()
+            if (!saved) toast("聊天防撤回设置保存失败，请重试")
+        }
+    }
+
+    private suspend fun saveChatAntiRecallNow(key: String, value: Any): Boolean = analysisSettingsMutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val extras = android.os.Bundle().apply {
+                    when (value) {
+                        is Boolean -> putBoolean("value", value)
+                        is String -> putString("value", value)
+                        else -> error("Unsupported chat anti-recall setting")
+                    }
+                }
+                val response = SettingsTransport.call(activity, "chat_anti_recall_put", key, extras)
+                val saved = response?.getBoolean("saved") == true
+                if (saved) response?.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+                saved
+            }.getOrDefault(false)
+        }
+    }
+
     private fun saveConversationLearning(enabled: Boolean) {
         drawerScope.launch {
             val response = withContext(Dispatchers.IO) {
@@ -923,7 +993,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun confirmResetMoreSettings() {
         if (!ownsDrawer()) return
         AppDialog.builder(activity).setTitle("重置本页设置")
-            .setMessage("把「更多」页可见的分析、位置、思考档位、回复条数、知识库、口吻与档案学习用途、天气刷新和面板透明度恢复默认值？")
+            .setMessage("把「更多」页可见的分析、聊天防撤回、位置、思考档位、回复条数、知识库、口吻与档案学习用途、天气刷新和全局透明度恢复默认值？")
             .setNegativeButton("取消", null)
             .setPositiveButton("重置") { _, _ ->
                 drawerScope.launch {
@@ -945,6 +1015,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         analysis(AnalysisSettings.CONTEXT_KEY, AnalysisSettings.DEFAULT_CONTEXT_ENABLED)
         analysis(AnalysisSettings.CONTEXT_BEFORE_KEY, AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
         analysis(AnalysisSettings.CONTEXT_AFTER_KEY, AnalysisSettings.DEFAULT_CONTEXT_AFTER)
+        if (!saveChatAntiRecallNow(ModulePrefs.KEY_CHAT_ANTI_RECALL, false)) ok = false
+        if (!saveChatAntiRecallNow(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, false)) ok = false
+        if (!saveChatAntiRecallNow(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE, "icon")) ok = false
         if (momentsOnly) {
             analysis(AnalysisSettings.MOMENTS_LOCATION_KEY, AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED)
         } else {

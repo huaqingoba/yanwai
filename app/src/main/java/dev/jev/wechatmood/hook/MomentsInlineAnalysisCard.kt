@@ -135,7 +135,15 @@ internal class MomentsInlineAnalysisCard(
         }
     }
 
+    private fun refreshOpacity(percent: Int, palette: CardPalette, preview: Boolean) {
+        if (removed) return
+        if (preview) result.updateOpacity(percent, palette, true)
+        else result.updateOpacity(percent, palette)
+        result.invalidate()
+    }
+
     init {
+        synchronized(visibleCards) { visibleCards += this }
         result.onContentApplied = { content, spanCount, width ->
             diagnosticMood?.let { mood ->
                 val summary = mood.distribution.joinToString(",") { "${it.label}:${it.percent}%" }
@@ -279,6 +287,7 @@ internal class MomentsInlineAnalysisCard(
     fun remove(reason: String) {
         if (removed) return
         removed = true; generation++; analysisJob?.cancel(); analysisJob = null; analysisScope.cancel()
+        synchronized(visibleCards) { visibleCards.remove(this) }
         rowIdentityTextViews.distinct().forEach { it.removeTextChangedListener(sourceWatcher) }
         root.tag = null
         removeInlineAlignmentListeners()
@@ -570,5 +579,17 @@ internal class MomentsInlineAnalysisCard(
         track(token, job)
     }
 
-    private companion object { const val FIRST_CARD_TIP_KEY = "moments_analysis_card_tip_shown" }
+    companion object {
+        private const val FIRST_CARD_TIP_KEY = "moments_analysis_card_tip_shown"
+        private val visibleCards = Collections.newSetFromMap(WeakHashMap<MomentsInlineAnalysisCard, Boolean>())
+
+        /** Update only the surface tint of currently mounted cards; analysis/content stays untouched. */
+        internal fun refreshVisibleOpacity(percent: Int, palette: CardPalette, preview: Boolean = false) {
+            val cards = synchronized(visibleCards) { visibleCards.toList() }
+            cards.forEach { card ->
+                if (card.isCurrent()) card.refreshOpacity(percent, palette, preview)
+                else card.remove("opacityStale")
+            }
+        }
+    }
 }

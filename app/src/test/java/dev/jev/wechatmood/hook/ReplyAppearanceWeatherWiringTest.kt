@@ -40,4 +40,34 @@ class ReplyAppearanceWeatherWiringTest {
         assertTrue(environment.contains("suspend fun refresh(ctx: Context, requireWeather: Boolean = false, force: Boolean = false)"))
         assertTrue(environment.contains("!force && cached != null"))
     }
+
+    @Test fun chatAntiRecallSettingsUseTheDrawerCatalogAndProviderWriteRoute() {
+        val catalog = source("hook/ReplyMorePageCatalog.kt")
+        val view = source("hook/ReplyDrawerView.kt")
+        val controller = source("hook/ReplyDrawerController.kt")
+        val provider = source("core/SettingsProvider.kt")
+        val route = source("core/SettingsTransportRoute.kt")
+        assertTrue(catalog.contains("CHAT_ANTI_RECALL(\"聊天防撤回\")"))
+        assertTrue(catalog.contains("Entry(Item.CHAT_ANTI_RECALL, Group.CHAT_ANTI_RECALL, chat = true, moments = false)"))
+        assertTrue(view.contains("tag = \"chat_anti_recall_badge\""))
+        assertTrue(view.contains("add(chatAntiRecallSwitch, dp(2))"))
+        assertTrue(view.contains("add(chatAntiRecallOutgoingSwitch, dp(2))"))
+        assertTrue(controller.contains("SettingsTransport.call(activity, \"chat_anti_recall_put\""))
+        assertTrue(controller.contains("聊天防撤回设置保存失败，请重试"))
+        assertTrue(provider.contains("\"chat_anti_recall_put\" -> saveChatAntiRecallSetting"))
+        assertTrue(provider.contains("ChatAntiRecallSettings.badge"))
+        assertTrue(route.contains("\"chat_anti_recall_put\""))
+    }
+
+    @Test fun panelOpacityAndCardOpacityShareTheSameSaveAndPreviewFlow() {
+        val main = source("MainActivity.kt")
+        val provider = source("core/SettingsProvider.kt")
+        val controller = source("hook/ReplyDrawerController.kt")
+        val module = source("core/ModulePrefs.kt")
+        assertTrue(main.contains("putInt(PanelOpacity.KEY, PanelOpacity.normalize(value))"))
+        assertTrue(provider.contains("putInt(CardOpacity.KEY, value)"))
+        assertTrue(module.contains("MomentsInlineAnalysisCard.refreshVisibleOpacity"))
+        assertTrue(controller.contains("applyCardOpacity(value, preview = true)"))
+        assertTrue(controller.contains("MomentsInlineAnalysisCard.refreshVisibleOpacity(percent, palette, preview)"))
+    }
 }

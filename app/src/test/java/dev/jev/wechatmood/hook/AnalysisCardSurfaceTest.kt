@@ -37,8 +37,8 @@ class AnalysisCardSurfaceTest {
         for (dark in listOf(false, true)) {
             val surface = cache.gradient(88f, hasSnapshot = false, opacity = 60, dark = dark,
                 momentsSurface = true)
-            assertEquals(255, surface.first ushr 24)
-            assertEquals(255, surface.second ushr 24)
+            assertEquals(CardOpacity.alpha(60), surface.first ushr 24)
+            assertEquals(CardOpacity.alpha(60), surface.second ushr 24)
             val ink = if (dark) 0xFFF7FAFC.toInt() else 0xFF17232C.toInt()
             assertTrue("dark=$dark", MomentsGlassPalette.contrastRatio(ink, surface.first) >= 4.5)
             assertTrue("dark=$dark", MomentsGlassPalette.contrastRatio(ink, surface.second) >= 4.5)

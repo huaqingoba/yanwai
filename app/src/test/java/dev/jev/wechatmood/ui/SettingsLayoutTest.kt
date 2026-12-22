@@ -231,10 +231,10 @@ class SettingsLayoutTest {
     @Test fun opacityRetainsRangeDefaultAccessibleLabelAndOnePercentSaveCallbacks() {
         val page = SettingsResources("activity_main", "aboutPanel")
         val slider = page.node("cardOpacity")
-        assertEquals("60", slider.attributes["android:min"])
+        assertEquals("40", slider.attributes["android:min"])
         assertEquals("100", slider.attributes["android:max"])
         assertEquals("88", slider.attributes["android:progress"])
-        assertEquals(60, CardOpacity.MIN); assertEquals(100, CardOpacity.MAX); assertEquals(88, CardOpacity.DEFAULT)
+        assertEquals(40, CardOpacity.MIN); assertEquals(100, CardOpacity.MAX); assertEquals(88, CardOpacity.DEFAULT)
         assertFalse(slider.savesState)
         assertTrue(slider.label.isNotBlank())
         assertTrue(page.explanationAfter("cardOpacity").isNotBlank())
@@ -243,11 +243,11 @@ class SettingsLayoutTest {
         assertEquals(1, live.binding.cardOpacity.keyProgressIncrement)
         assertEquals(88, live.binding.cardOpacity.progress)
         for (value in 89..100) live.binding.cardOpacity.keyStep(1)
-        for (value in 99 downTo 60) live.binding.cardOpacity.keyStep(-1)
-        val expected = (89..100).toList() + (99 downTo 60).toList()
+        for (value in 99 downTo 40) live.binding.cardOpacity.keyStep(-1)
+        val expected = (89..100).toList() + (99 downTo 40).toList()
         assertEquals(expected, live.writes.map { it.getValue(CardOpacity.KEY) })
-        assertEquals("60%", live.binding.cardOpacity.stateDescription.toString())
-        assertEquals(60, live.values[CardOpacity.KEY])
+        assertEquals("40%", live.binding.cardOpacity.stateDescription.toString())
+        assertEquals(40, live.values[CardOpacity.KEY])
     }
 
     @Test fun paletteSelectionRoundTripsAndNotifiesTheVisiblePresentationImmediately() {

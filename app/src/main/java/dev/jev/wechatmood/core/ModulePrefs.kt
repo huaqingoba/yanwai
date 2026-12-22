@@ -50,6 +50,9 @@ object ModulePrefs {
                 dev.jev.wechatmood.hook.BubbleDecorator.updateOpacity(
                     settings?.cardOpacity ?: CardOpacity.DEFAULT,
                     settings?.cardPalette ?: CardPalette.DEFAULT)
+                dev.jev.wechatmood.hook.MomentsInlineAnalysisCard.refreshVisibleOpacity(
+                    settings?.cardOpacity ?: CardOpacity.DEFAULT,
+                    settings?.cardPalette ?: CardPalette.DEFAULT)
             }
         }
     }

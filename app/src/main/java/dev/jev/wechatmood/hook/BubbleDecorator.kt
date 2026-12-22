@@ -208,9 +208,10 @@ object BubbleDecorator {
     }
 
     /** Settings pushes redraw attached cards immediately, without binding content or taking a frame. */
-    fun updateOpacity(opacity: Int, palette: CardPalette = CardPalette.DEFAULT) {
+    fun updateOpacity(opacity: Int, palette: CardPalette = CardPalette.DEFAULT, preview: Boolean = false) {
         cards.values.forEach {
-            it.view.updateOpacity(opacity, palette)
+            if (preview) it.view.updateOpacity(opacity, palette, true)
+            else it.view.updateOpacity(opacity, palette)
             // A draw may already have read the shared settings before this posted callback runs.
             it.view.invalidate()
         }

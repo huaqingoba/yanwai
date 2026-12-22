@@ -10,18 +10,18 @@ class CardOpacityTest {
         assertEquals(0xD9, CardOpacity.alpha(85))
         assertEquals(0xF5, CardOpacity.alpha(96))
         assertEquals(0xFF, CardOpacity.alpha(100))
-        val alphas = (60..100).map(CardOpacity::alpha)
+        val alphas = (40..100).map(CardOpacity::alpha)
         assertTrue(alphas.zipWithNext().all { (before, after) -> after > before })
     }
 
     @Test fun `missing malformed and out of range values fall back to 88`() {
-        assertEquals(60, CardOpacity.MIN)
+        assertEquals(40, CardOpacity.MIN)
         assertEquals(100, CardOpacity.MAX)
         assertEquals(88, CardOpacity.DEFAULT)
-        for (value in listOf(null, "88", "bad", 88L, 88.0f, true, Int.MIN_VALUE, 0, 59, 101, Int.MAX_VALUE)) {
+        for (value in listOf(null, "88", "bad", 88L, 88.0f, true, Int.MIN_VALUE, 0, 39, 101, Int.MAX_VALUE)) {
             assertEquals("Value: $value", 88, CardOpacity.load { value })
         }
-        for (value in 60..100) assertEquals(value, CardOpacity.normalize(value))
+        for (value in 40..100) assertEquals(value, CardOpacity.normalize(value))
         assertEquals("card_opacity", CardOpacity.KEY)
         assertEquals(0xE0, CardOpacity.alpha(101))
     }

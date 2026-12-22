@@ -33,6 +33,7 @@ import dev.jev.wechatmood.core.ChatAntiRecallSettings
 import dev.jev.wechatmood.core.AnalysisSettings
 import dev.jev.wechatmood.core.CardOpacity
 import dev.jev.wechatmood.core.CardOpacityEdit
+import dev.jev.wechatmood.core.PanelOpacity
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.ApiCredentials
 import dev.jev.wechatmood.core.MoodLog
@@ -745,7 +746,10 @@ class MainActivity : AppCompatActivity() {
         binding.cardOpacity.progress = CardOpacity.load { prefs.all[it] }
         showOpacity(binding.cardOpacity.progress)
         val edit = CardOpacityEdit(binding.cardOpacity.progress,
-            save = { value -> SettingsProvider.save(this) { putInt(CardOpacity.KEY, value) } },
+            save = { value -> SettingsProvider.save(this) {
+                putInt(CardOpacity.KEY, value)
+                putInt(PanelOpacity.KEY, PanelOpacity.normalize(value))
+            } },
             preview = { value ->
                 binding.cardOpacity.progress = value
                 showOpacity(value)
