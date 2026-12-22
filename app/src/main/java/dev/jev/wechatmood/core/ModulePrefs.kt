@@ -367,6 +367,8 @@ object ModulePrefs {
     fun shouldDisplay(input: AnalysisInput): Boolean =
         input.accountScope == accounts?.accountScope(input) &&
             manualAnalysis.allows(input, isChatEnabled(input))
+    /** Keep descriptive card rows available to a user selection without treating them as scan targets. */
+    fun isManuallySelected(input: AnalysisInput): Boolean = manualAnalysis.selectedInput(scoped(input)) != null
     fun canAnalyze(input: AnalysisInput): Boolean = input.backgroundReady && input.learnedContextReady && backgroundCurrent(input) && !input.accountScope.startsWith("pending:") &&
         shouldDisplay(input) && session.current?.canAnalyze == true
     fun selectMessage(input: AnalysisInput): Boolean = manualAnalysis.select(scoped(input))

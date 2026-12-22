@@ -19,6 +19,15 @@ class AnalysisCacheWiringTest {
         assertFalse(prefetch.contains("AnalysisRouter.analyze"))
     }
 
+    @Test fun `descriptive message cards remain manual and never become automatic prefetch targets`() {
+        val sniffer = source("hook/MessageSniffer.kt")
+        assertTrue(sniffer.contains("message.metadata?.isAutomaticAnalysisTarget() == true"))
+        assertTrue(sniffer.contains("input?.let(ModulePrefs::isManuallySelected) == true"))
+        val tail = sniffer.substringAfter("private fun latestIncoming(").substringBefore("private fun scan(")
+        assertTrue(tail.contains("if (!message.isAutomaticAnalysisTarget()) return null"))
+        assertTrue(source("core/ModulePrefs.kt").contains("fun isManuallySelected(input: AnalysisInput)"))
+    }
+
     @Test fun `retry actions bypass cache and incomplete results are saved`() {
         val analyzer = source("analysis/SignalAnalyzer.kt")
         assertTrue(analyzer.contains("val bypassCache = forced.remove(input.key)"))

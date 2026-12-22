@@ -17,6 +17,8 @@ data class MessageMetadata(val type: Int, val isSend: Int, val content: String, 
         isSend in 0..1 && talker.isNotBlank()) MessageLocation.parse(body()) else null
     fun isAnalysisContent(includeLocation: Boolean = true) = type in setOf(1, 34) || quoteReply != null ||
         type == 48 && includeLocation || type == 47 || descriptiveText() != null
+    /** Message kinds that may be picked by the ordinary chat scan; cards stay long-press only. */
+    fun isAutomaticAnalysisTarget(): Boolean = type in setOf(1, 3, 34)
     fun incomingText(includeLocation: Boolean = true): String? =
         if (isSend == 0 && type != 34) readableText(includeLocation) else null
     fun isReplyTarget(includeLocation: Boolean = true): Boolean = isSend == 0 && talker.isNotBlank() && messageId > 0 &&

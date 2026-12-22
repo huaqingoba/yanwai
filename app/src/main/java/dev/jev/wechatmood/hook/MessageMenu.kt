@@ -6,7 +6,6 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
-import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.widget.PopupMenu
@@ -26,6 +25,21 @@ import java.util.Collections
 import java.util.WeakHashMap
 
 /** Extend the host bubble menu and provide the same analysis actions on our own card. */
+internal enum class MessageMenuAddShape { ICON_ARGUMENT, STANDARD_MENU }
+
+/** Match both the module's icon overload and Android/WeChat's standard Menu.add overload. */
+internal fun messageMenuAddShape(method: Method, menuItemType: Class<*>, drawableType: Class<*>): MessageMenuAddShape? {
+    if (!menuItemType.isAssignableFrom(method.returnType)) return null
+    val intType = Int::class.javaPrimitiveType ?: return null
+    return when {
+        method.parameterTypes.contentEquals(arrayOf(intType, CharSequence::class.java, drawableType)) ->
+            MessageMenuAddShape.ICON_ARGUMENT
+        method.parameterTypes.contentEquals(arrayOf(intType, intType, intType, CharSequence::class.java)) ->
+            MessageMenuAddShape.STANDARD_MENU
+        else -> null
+    }
+}
+
 object MessageMenu {
     private const val ITEM_ID = 0x4a455601
     private const val REPLY_ITEM_ID = 0x4a455602
@@ -148,29 +162,22 @@ object MessageMenu {
                         val replyTarget = MessageSniffer.replyTargetForView(view)
                         if (input == null && replyTarget == null) return@runCatching
                         val menu = param.args[0] ?: return@runCatching
-                        if (menu is Menu && (menu.findItem(ITEM_ID) != null || menu.findItem(REPLY_ITEM_ID) != null)) return@runCatching
-                        val add = menu.javaClass.methods.singleOrNull {
-                            it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType,
-                                CharSequence::class.java, Drawable::class.java)) &&
-                                MenuItem::class.java.isAssignableFrom(it.returnType)
-                        } ?: error("消息菜单不支持带图标的扩展入口")
-                        add.isAccessible = true
+                        if (containsItem(menu, ITEM_ID) || containsItem(menu, REPLY_ITEM_ID)) return@runCatching
                         val icon = IntentIcon(view.resources.displayMetrics.density,
                             view.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
                                 android.content.res.Configuration.UI_MODE_NIGHT_YES)
                         if (input != null) {
                             val force = BubbleDecorator.cardRow(view, input.key) != null
-                            val item = add.invoke(menu, ITEM_ID, if (force) REANALYZE else "翻译意图", icon) as? MenuItem
-                                ?: error("消息菜单未返回新增选项")
+                            val item = addItem(menu, ITEM_ID, if (force) REANALYZE else "翻译意图", icon)
                             targets[item] = Target(WeakReference(view), input, force = force)
                             if (force) {
-                                val close = add.invoke(menu, CLOSE_ITEM_ID, CLOSE, icon) as MenuItem
+                                val close = addItem(menu, CLOSE_ITEM_ID, CLOSE, icon)
                                 targets[close] = Target(WeakReference(view), input)
                             }
                         }
                         if (replyTarget != null) {
-                            val reply = add.invoke(menu, REPLY_ITEM_ID, "帮我回", icon) as? MenuItem
-                            if (reply != null) targets[reply] = Target(WeakReference(view), reply = replyTarget)
+                            val reply = addItem(menu, REPLY_ITEM_ID, "帮我回", icon)
+                            targets[reply] = Target(WeakReference(view), reply = replyTarget)
                         }
                     }.onFailure { MoodLog.e("MESSAGE_MENU_BUILD_FAILED 无法添加翻译意图菜单", it) }
                 }
@@ -193,16 +200,45 @@ object MessageMenu {
         }
     }
 
+    private fun containsItem(menu: Any, id: Int): Boolean {
+        val intType = Int::class.javaPrimitiveType ?: return false
+        val find = menu.javaClass.methods.firstOrNull {
+            it.name == "findItem" && it.parameterTypes.contentEquals(arrayOf(intType)) &&
+                MenuItem::class.java.isAssignableFrom(it.returnType)
+        } ?: return false
+        return runCatching { find.invoke(menu, id) != null }.getOrDefault(false)
+    }
+
+    private fun addItem(menu: Any, id: Int, title: CharSequence, icon: Drawable): MenuItem {
+        val methods = menu.javaClass.methods
+        val iconAdd = methods.firstOrNull {
+            messageMenuAddShape(it, MenuItem::class.java, Drawable::class.java) == MessageMenuAddShape.ICON_ARGUMENT
+        }
+        if (iconAdd != null) {
+            iconAdd.isAccessible = true
+            return iconAdd.invoke(menu, id, title, icon) as? MenuItem
+                ?: error("消息菜单未返回新增选项")
+        }
+        val standardAdd = methods.firstOrNull {
+            messageMenuAddShape(it, MenuItem::class.java, Drawable::class.java) == MessageMenuAddShape.STANDARD_MENU
+        } ?: error("消息菜单没有受支持的 add 签名")
+        standardAdd.isAccessible = true
+        val item = standardAdd.invoke(menu, 0, id, 0, title) as? MenuItem
+            ?: error("消息菜单未返回新增选项")
+        item.setIcon(icon)
+        return item
+    }
+
     private fun fields(type: Class<*>): List<Field> =
         generateSequence(type) { it.superclass }.takeWhile { it != Any::class.java }
             .flatMap { it.declaredFields.asSequence() }.filter { !Modifier.isStatic(it.modifiers) }
             .onEach { it.isAccessible = true }.toList()
 
     /** The host selection handler normally invokes these two menu/selection cleanup callbacks. */
-    private fun finishSelection(handler: Any) {
+    private fun finishSelection(handler: Any): Boolean {
         val listener = fields(handler.javaClass).firstOrNull {
             View.OnLongClickListener::class.java.isAssignableFrom(it.type)
-        }?.get(handler) ?: error("未找到消息长按监听器")
+        }?.get(handler) ?: return false
         val callbacks = fields(listener.javaClass).filter { field ->
             val type = field.type
             !type.isInterface && Modifier.isAbstract(type.modifiers) &&
@@ -210,13 +246,14 @@ object MessageMenu {
                     it.parameterCount == 0 && it.returnType == Void.TYPE
                 } == true
         }
-        check(callbacks.size == 2) { "消息菜单收尾回调数量不匹配：${callbacks.size}" }
+        if (callbacks.isEmpty()) return false
         callbacks.forEach { field ->
             val callback = field.get(listener) ?: return@forEach
             val method = field.type.declaredMethods.single { Modifier.isAbstract(it.modifiers) }
             method.isAccessible = true
             method.invoke(callback)
         }
+        return true
     }
 
     /** Runtime drawable avoids looking up module resources from WeChat's resource table. */

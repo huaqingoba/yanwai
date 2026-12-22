@@ -726,7 +726,8 @@ object MessageSniffer {
             for (position in count - 1 downTo (count - dev.jev.wechatmood.core.MessagePolicy.MAX_CONTEXT_SCAN).coerceAtLeast(0)) {
                 val message = itemAt(position) ?: continue
                 if (message.talker == talker && message.isSend == 0) {
-                    // Other media are not analysis targets; do not prefetch an older text instead.
+                    // Never prefetch a newer descriptive card or fall back behind it to older text.
+                    if (!message.isAutomaticAnalysisTarget()) return null
                     return collectAnalysisContext(message, position, itemAt, count)
                 }
             }
@@ -797,7 +798,10 @@ object MessageSniffer {
             }
         }
         val prepared = records.associate { (row, message) ->
-            row to message.input?.takeIf { it.talker == talker }?.let(ModulePrefs::analysisInput)
+            val input = message.input?.takeIf { it.talker == talker }
+            val eligible = message.metadata?.isAutomaticAnalysisTarget() == true ||
+                input?.let(ModulePrefs::isManuallySelected) == true
+            row to input?.takeIf { eligible }?.let(ModulePrefs::analysisInput)
         }
         val location = IntArray(2)
         val messages = prepared.mapNotNull { (row, input) ->
