@@ -71,7 +71,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private var expandedResults = false
     private var measuringWindowHeight = false
     var isWindowHeightAnimating = false
-    private var homeTransitionReservedHeight = 0
+    private var homeWindowTransitionActive = false
+    private var homeWindowFrameHeight: Int? = null
+    val isHomeWindowHeightAnimating get() = homeWindowTransitionActive
     var onUserInteraction: (() -> Unit)? = null
     private var homeViewportClipHeight: Int? = null
     private var homeViewportCleanupPending = false
@@ -98,7 +100,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
                 windowHeightLimit else minOf(windowHeightLimit, View.MeasureSpec.getSize(heightMeasureSpec))
             val mode = if (!measuringWindowHeight &&
                 (pageHost.navigation.current == ReplyPage.DETAIL || expandedResults || isWindowHeightAnimating ||
-                    homeTransitionReservedHeight > 0)) View.MeasureSpec.EXACTLY
+                    isHomeWindowHeightAnimating)) View.MeasureSpec.EXACTLY
                 else View.MeasureSpec.AT_MOST
             // Compact pages shrink naturally; weighted scroll regions absorb only overflow.
             super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, mode))
@@ -136,14 +138,30 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         updateHomeViewport(visiblePageHeight, reservedPageHeight)
     }
 
-    fun reserveHomeViewport(height: Int) {
-        homeTransitionReservedHeight = height.coerceAtLeast(1)
-        setWindowHeightLimit(homeTransitionReservedHeight)
-        body.requestLayout()
+    fun homeWindowChromeHeight() = ReplyHomeViewportFrame.chromeHeight(
+        body.height, pageHost.height, homePageDots.height)
+
+    fun prepareHomeWindowTransition(transition: ReplyHomeWindowHeightTransition, chromeHeight: Int,
+        surfaceHeight: Int) {
+        val visiblePageHeight = transition.viewportHeightAt(chromeHeight, 0f)
+        val reservedPageHeight = maxOf(visiblePageHeight,
+            transition.viewportHeightAt(chromeHeight, 1f))
+        homePager.prepareWindowHeightTransition(transition, chromeHeight,
+            (surfaceHeight - chromeHeight).coerceAtLeast(1))
+        applyHomeWindowHeightFrame(transition.from)
+        updateHomeViewport(visiblePageHeight, reservedPageHeight)
+    }
+
+    fun applyHomeWindowHeightFrame(height: Int) {
+        homeWindowTransitionActive = true
+        homeWindowFrameHeight = height.coerceAtLeast(1)
+        setWindowHeightLimit(height.coerceAtLeast(1))
     }
 
     fun releaseHomeViewportReservation() {
-        homeTransitionReservedHeight = 0
+        homeWindowTransitionActive = false
+        homePager.releaseWindowHeightTransition()
+        if (!homeViewportCleanupPending) homeWindowFrameHeight = null
         body.requestLayout()
     }
 
@@ -160,7 +178,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         val baseHeight = ReplyHomeViewportFrame.chromeHeight(
             body.measuredHeight, pageHost.measuredHeight, homePageDots.measuredHeight,
         )
-        val frame = ReplyHomeViewportFrame.at(baseHeight, visiblePageHeight, reservedPageHeight, body.height)
+        val frame = homeWindowFrameHeight?.let { ReplyHomeViewportFrame.at(0, it, it, body.height) }
+            ?: ReplyHomeViewportFrame.at(baseHeight, visiblePageHeight, reservedPageHeight, body.height)
         val nextClipHeight = frame.clipHeight
         val nextTranslationY = frame.translationY
         val outlineChanged = homeViewportClipHeight != nextClipHeight
@@ -188,6 +207,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         homeViewportSettlementPending = false
         val outlineChanged = homeViewportClipHeight != null
         homeViewportClipHeight = null
+        if (!homeWindowTransitionActive) homeWindowFrameHeight = null
         body.removeOnLayoutChangeListener(homeViewportLayoutListener)
         if (body.translationY != 0f) body.translationY = 0f
         if (outlineChanged) body.invalidateOutline()
@@ -884,7 +904,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val homePager = ReplyHomePager(activity, ::updateHomePageDots, singlePageMode = momentsOnly).apply {
         isPageExpanded = { page -> page == ReplyHomePage.MAIN &&
             ReplyDrawerSizing.expandsResults(composition.result != null, composition.result?.topics != null) }
-        isWindowHeightAnimating = { this@ReplyDrawerView.isWindowHeightAnimating }
+        isWindowHeightAnimating = { this@ReplyDrawerView.isWindowHeightAnimating || this@ReplyDrawerView.isHomeWindowHeightAnimating }
+        isHomeWindowHeightAnimating = { this@ReplyDrawerView.isHomeWindowHeightAnimating }
         onViewportFrame = ::updateHomeViewport
         onViewportWillSettle = ::prepareHomeViewportSettlement
         onTransitionDiagnostic = ::logHomeViewportTransition

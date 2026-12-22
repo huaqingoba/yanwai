@@ -130,10 +130,25 @@ internal object ReplyDrawerHeightTransition {
         fit.copy(windowHeight = fromHeight(layoutHeight, measuredHeight))
 }
 
-/** Reserve the larger window once; the pager animates its visible outline inside that reservation. */
-internal data class ReplyDrawerHomeHeightPlan(val from: Int, val target: Int) {
-    val reservedHeight = maxOf(from, target).coerceAtLeast(1)
-    val animateAtSettle = false
+/** The pager owns the clock: window and viewport consume the same eased fraction, including reversal. */
+internal data class ReplyHomeWindowHeightTransition(val from: Int, val target: Int) {
+    companion object {
+        const val DURATION_MS = 240L
+
+        fun fromCurrent(layoutHeight: Int, lastAppliedHeight: Int?, bodyHeight: Int,
+            targetHeight: Int) = ReplyHomeWindowHeightTransition(
+            ReplyDrawerHeightTransition.fromHeight(layoutHeight,
+                lastAppliedHeight?.takeIf { it > 0 } ?: bodyHeight), targetHeight.coerceAtLeast(1))
+    }
+
+    val needsAnimation get() = ReplyDrawerHeightTransition.shouldAnimate(from, target,
+        ReplyDrawerHeightReason.PAGE, imeVisible = false, detailFullscreen = false)
+
+    // No max(from, target) window reservation, and no different endpoint to apply at settlement.
+    fun heightAt(fraction: Float) = ReplyHomePageTransitionFrame.at(from, target, fraction.coerceIn(0f, 1f))
+    fun viewportHeightAt(chromeHeight: Int, fraction: Float) =
+        (heightAt(fraction) - chromeHeight).coerceAtLeast(1)
+    fun isSettled(layoutHeight: Int) = layoutHeight == target
 }
 
 /** Both the attach/insets pass and the initial asynchronous history render belong to opening. */
