@@ -26,7 +26,7 @@ internal class LiquidGlassDrawable(
     private val density: Float,
     private var radius: Float,
     private var fills: ColorStateList,
-    private val tintAlpha: Float = .84f,
+    private var tintAlpha: Float = .84f,
     private var border: Int? = null,
     private val decorationOnly: Boolean = false,
 ) : Drawable() {
@@ -70,6 +70,14 @@ internal class LiquidGlassDrawable(
         border = value
         invalidateSelf()
         return true
+    }
+
+    fun setTintAlpha(value: Float) {
+        val next = value.coerceIn(0f, 1f)
+        if (next == tintAlpha) return
+        tintAlpha = next
+        gradient = null
+        invalidateSelf()
     }
 
     override fun onBoundsChange(bounds: Rect) {

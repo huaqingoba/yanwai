@@ -32,6 +32,12 @@ internal class ReplyWeatherRow(context: Context, theme: ReplyTheme, private val 
     private var status: ReplyWeatherStatus? = null
     private var busy = false
     private val updateAge = Runnable { render() }
+    private val autoRefresh = Runnable {
+        if (active && status?.enabled == true && status?.permitted == true && !busy)
+            request(refresh = true, force = true, reportFailure = false)
+    }
+    private var active = false
+    private var openedInVisibleSession = false
 
     init {
         orientation = HORIZONTAL
@@ -55,30 +61,77 @@ internal class ReplyWeatherRow(context: Context, theme: ReplyTheme, private val 
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        // Also pick up permission/switch changes when returning from the module settings.
-        if (hasWindowFocus) request() else removeCallbacks(updateAge)
+        updateActiveState()
+    }
+
+    override fun onVisibilityChanged(changedView: android.view.View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        updateActiveState()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        openedInVisibleSession = false
+        updateActiveState()
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(updateAge)
+        openedInVisibleSession = false
+        active = false
+        clearTimers()
         super.onDetachedFromWindow()
     }
 
-    private fun request(refresh: Boolean = false) {
+    private fun updateActiveState() {
+        val shown = isAttachedToWindow && isShown
+        if (!shown) {
+            openedInVisibleSession = false
+            active = false
+            clearTimers()
+            return
+        }
+        val focused = hasWindowFocus()
+        active = focused
+        if (!focused) {
+            clearTimers()
+            return
+        }
+        if (!openedInVisibleSession) {
+            openedInVisibleSession = true
+            // Read STATUS first; only enabled weather with an existing permission gets an
+            // automatic forced refresh. Both requests stay silent on failure.
+            request(refreshAfterStatus = true, reportFailure = false)
+        } else {
+            // Returning from settings picks up an explicit switch or permission change.
+            request(reportFailure = false)
+        }
+    }
+
+    private fun request(refresh: Boolean = false, force: Boolean = false, reportFailure: Boolean = true,
+        refreshAfterStatus: Boolean = false) {
         if (busy) return
         val enable = refresh && status?.enabled == false
         busy = true
         render()
         scope.launch {
             try {
-                val (updated, failed) = ReplyWeatherBridge.request(context, refresh, enable)
+                val (updated, initialFailure) = ReplyWeatherBridge.request(context, refresh, enable, force)
                 status = updated
-                if (failed) toast("未能刷新天气，请稍后重试")
+                var failed = initialFailure
+                if (refreshAfterStatus && updated.enabled && updated.permitted) {
+                    val (refreshed, refreshFailed) = ReplyWeatherBridge.request(context,
+                        refresh = true, enable = false, force = true)
+                    status = refreshed
+                    failed = refreshFailed
+                }
+                if (reportFailure && failed) toast("未能刷新天气，请稍后重试")
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                if (!refresh || enable) status = null
-                toast(if (refresh) "未能刷新天气，请稍后重试" else "天气状态读取失败，请重试")
+                // Automatic status/refresh failures keep the last usable snapshot so the row can
+                // render its existing expiry text instead of flashing an unavailable state.
+                if ((!refresh || enable) && !refreshAfterStatus) status = null
+                if (reportFailure) toast(if (refresh) "未能刷新天气，请稍后重试" else "天气状态读取失败，请重试")
             } finally {
                 busy = false
                 if (isAttachedToWindow) render()
@@ -93,7 +146,18 @@ internal class ReplyWeatherRow(context: Context, theme: ReplyTheme, private val 
         contentDescription = "${label.text}，${action.text}"
         isEnabled = !busy
         removeCallbacks(updateAge)
-        if (!busy && hasWindowFocus()) status?.nextUpdateDelay(now)?.let { postDelayed(updateAge, it) }
+        removeCallbacks(autoRefresh)
+        if (!busy && active) {
+            status?.nextUpdateDelay(now)?.let { postDelayed(updateAge, it) }
+            status?.takeIf { it.enabled && it.permitted }?.let {
+                postDelayed(autoRefresh, it.refreshMinutes * 60_000L)
+            }
+        }
+    }
+
+    private fun clearTimers() {
+        removeCallbacks(updateAge)
+        removeCallbacks(autoRefresh)
     }
 
     private fun toast(message: String) {

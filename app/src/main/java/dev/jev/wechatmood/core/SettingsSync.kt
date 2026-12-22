@@ -102,6 +102,8 @@ object SettingsSync {
             chatAntiRecall = bundle.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL, false),
             chatAntiRecallOutgoing = bundle.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, false),
             chatAntiRecallBadge = ChatAntiRecallSettings.badge(bundle.get(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE)),
-            memoryEffort = memoryEffort, styleUsage = usages.style, profileUsage = usages.profile)
+            memoryEffort = memoryEffort, styleUsage = usages.style, profileUsage = usages.profile,
+            weatherRefreshMinutes = WeatherRefresh.normalize(bundle.getInt(WeatherRefresh.KEY, WeatherRefresh.DEFAULT)),
+            panelOpacity = PanelOpacity.normalize(bundle.getInt(PanelOpacity.KEY, PanelOpacity.DEFAULT)))
     }.getOrNull()
 }

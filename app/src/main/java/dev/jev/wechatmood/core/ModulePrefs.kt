@@ -16,6 +16,7 @@ object ModulePrefs {
     const val KEY_CHAT_ANTI_RECALL_OUTGOING = "chat_anti_recall_outgoing"
     const val KEY_CHAT_ANTI_RECALL_BADGE = "chat_anti_recall_badge"
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
+    const val KEY_WEATHER_REFRESH_MINUTES = WeatherRefresh.KEY
     @Volatile private var context: Context? = null
     @Volatile private var analysisAmbient = ReplyAmbient()
     @Volatile private var conversations: ConversationSwitches? = null
@@ -241,6 +242,8 @@ object ModulePrefs {
     val analysisMediaEnabled get() = analysisImageEnabled || analysisEmojiEnabled
     val analysisContextEnabled get() = session.current?.analysisContextEnabled ?: AnalysisSettings.DEFAULT_CONTEXT_ENABLED
     val analysisLocationEnabled get() = session.current?.analysisLocationEnabled ?: AnalysisSettings.DEFAULT_LOCATION_ENABLED
+    val weatherRefreshMinutes get() = WeatherRefresh.normalize(session.current?.weatherRefreshMinutes ?: WeatherRefresh.DEFAULT)
+    val panelOpacity get() = PanelOpacity.normalize(session.current?.panelOpacity ?: PanelOpacity.DEFAULT)
     val momentsLocationEnabled get() = session.current?.momentsLocationEnabled ?: AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED
     val analysisContextBefore get() = (session.current?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
         .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
@@ -254,6 +257,10 @@ object ModulePrefs {
     val canGenerateReply get() = session.current?.canGenerateReply == true
     internal fun localWeatherEnabled(ctx: Context) =
         ctx.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE).getBoolean(KEY_WEATHER_ENABLED, false)
+
+    internal fun localWeatherRefreshMinutes(ctx: Context) = WeatherRefresh.normalize(runCatching {
+        ctx.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE).getInt(WeatherRefresh.KEY, WeatherRefresh.DEFAULT)
+    }.getOrDefault(WeatherRefresh.DEFAULT))
 
     /** The setting and location grant belong to the module UID. Host reads use the settings bridge. */
     val weatherEnabled: Boolean get() {

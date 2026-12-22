@@ -9,6 +9,11 @@ class ReplyWeatherStatusTest {
     private val sample = NearbyWeather(now - 12 * 60_000L, 18.2, 0)
     private val hangzhou = ReplyAmbient("杭州市", now, sample)
 
+    @Test fun refreshMinutesDefaultsAndNormalizes() {
+        assertEquals(15, ReplyWeatherStatus(true, true).refreshMinutes)
+        assertEquals(5, ReplyWeatherStatus(true, true, refreshMinutes = 5).refreshMinutes)
+    }
+
     @Test fun switchAndPermissionTakePrecedenceOverCachedWeather() {
         val off = ReplyWeatherStatus(false, false, hangzhou)
         assertEquals("天气已关闭", off.text(now))

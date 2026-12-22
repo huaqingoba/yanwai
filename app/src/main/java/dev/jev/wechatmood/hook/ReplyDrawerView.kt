@@ -19,6 +19,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.graphics.Insets
 import dev.jev.wechatmood.BuildConfig
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.PanelOpacity
 import dev.jev.wechatmood.core.ReplyContextScope
 import dev.jev.wechatmood.glass.GlassMaterial
 import dev.jev.wechatmood.glass.LiquidGlass
@@ -108,13 +110,19 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         orientation = LinearLayout.VERTICAL
         style.padContent(this)
         val glass = LiquidGlass.surface(this, radiusDp = 24f, fill = theme.dialogSurface,
-            tintAlpha = dev.jev.wechatmood.glass.GlassMaterial.DIALOG_TINT_ALPHA, border = theme.border)
+            tintAlpha = PanelOpacity.fraction(ModulePrefs.panelOpacity), border = theme.border)
         background = glass
         LiquidGlass.frozenBackdrop(this, activity.window.decorView, glass)
         outlineProvider = homeViewportOutlineProvider
         clipToOutline = true
         elevation = dp(12).toFloat()
         isFocusableInTouchMode = true
+    }
+
+    fun applyPanelOpacity(percent: Int) {
+        (body.background as? dev.jev.wechatmood.glass.LiquidGlassDrawable)
+            ?.setTintAlpha(PanelOpacity.fraction(percent))
+        body.invalidate()
     }
 
     val windowContent = object : FrameLayout(activity) {
@@ -693,6 +701,62 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val moreMomentsDensityButton = action("候选密度：舒适", quiet = true).apply {
         tag = "moments_more_density"
     }
+    val moreWeatherRefreshButton = action("天气自动刷新：每 ${ModulePrefs.weatherRefreshMinutes} 分钟",
+        quiet = true, chevron = true).apply { tag = "more_weather_refresh" }
+    val panelOpacityValue = theme.label("${ModulePrefs.panelOpacity}%", 13f, theme.muted).apply {
+        tag = "more_panel_opacity_value"
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        contentDescription = "面板透明度 ${ModulePrefs.panelOpacity}%"
+    }
+    val panelOpacitySlider = SeekBar(activity).apply {
+        min = PanelOpacity.MIN
+        max = PanelOpacity.MAX
+        keyProgressIncrement = PanelOpacity.STEP
+        progress = ModulePrefs.panelOpacity
+        splitTrack = false
+        progressTintList = android.content.res.ColorStateList.valueOf(theme.accent)
+        thumbTintList = android.content.res.ColorStateList.valueOf(theme.accent)
+        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(theme.border)
+        tag = "more_panel_opacity"
+        contentDescription = "面板透明度"
+    }
+    val panelOpacityControls = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        val heading = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(theme.label("面板透明度", 14f, theme.ink), LinearLayout.LayoutParams(0, dp(32), 1f))
+            addView(panelOpacityValue, LinearLayout.LayoutParams(-2, dp(32)))
+        }
+        addView(heading, LinearLayout.LayoutParams(-1, dp(32)))
+        addView(panelOpacitySlider, LinearLayout.LayoutParams(-1, dp(48)))
+    }
+    var onPanelOpacityPreview: ((Int) -> Unit)? = null
+    var onPanelOpacityCommit: ((Int) -> Unit)? = null
+    init {
+        panelOpacitySlider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                val normalized = PanelOpacity.normalize(progress)
+                panelOpacityValue.text = "${normalized}%"
+                panelOpacityValue.contentDescription = "面板透明度 ${normalized}%"
+                if (progress != normalized) seekBar.progress = normalized
+                if (fromUser) onPanelOpacityPreview?.invoke(normalized)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar) {
+                onPanelOpacityCommit?.invoke(PanelOpacity.normalize(seekBar.progress))
+            }
+        })
+        syncPanelOpacity(ModulePrefs.panelOpacity)
+    }
+
+    fun syncPanelOpacity(percent: Int) {
+        val normalized = PanelOpacity.normalize(percent)
+        panelOpacityValue.text = "${normalized}%"
+        panelOpacityValue.contentDescription = "面板透明度 ${normalized}%"
+        if (panelOpacitySlider.progress != normalized) panelOpacitySlider.progress = normalized
+        applyPanelOpacity(normalized)
+    }
     val resetMoreButton = action("重置本页设置", quiet = true)
     val clearAnalysisCacheButton = action("清空分析缓存", quiet = true)
     val copyDiagnosticsButton = action("复制诊断日志", quiet = true)
@@ -1065,6 +1129,12 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             add(momentsShowCachedSwitch, dp(2))
             add(momentsLocationSwitch, dp(2))
             if (momentsOnly) add(moreMomentsDensityButton)
+        }
+        addSection(ReplyMorePageCatalog.Group.APPEARANCE) {
+            add(panelOpacityControls)
+        }
+        addSection(ReplyMorePageCatalog.Group.WEATHER) {
+            add(toolRow(moreWeatherRefreshButton))
         }
         addSection(ReplyMorePageCatalog.Group.LOCAL_TOOLS) {
             add(toolRow(resetMoreButton, clearAnalysisCacheButton))

@@ -35,7 +35,11 @@ class SettingsProvider : ContentProvider() {
                 throw SecurityException("Caller is not allowed: uid=$caller")
             }
             return when (method) {
-                ReplyWeatherBridge.STATUS, ReplyWeatherBridge.REFRESH -> ReplyWeatherBridge.dispatch(ctx, method, arg)
+                ReplyWeatherBridge.STATUS, ReplyWeatherBridge.REFRESH -> ReplyWeatherBridge.dispatch(ctx, method, arg, extras)
+                "weather_refresh_put" -> saveAppearanceSetting(ctx, extras, WeatherRefresh.KEY,
+                    WeatherRefresh::normalize)
+                "panel_opacity_put" -> saveAppearanceSetting(ctx, extras, PanelOpacity.KEY,
+                    PanelOpacity::normalize)
                 REPLY_WEATHER -> Bundle().apply {
                     val enabled = ModulePrefs.localWeatherEnabled(ctx)
                     putBoolean(ModulePrefs.KEY_WEATHER_ENABLED, enabled)
@@ -228,6 +232,12 @@ class SettingsProvider : ContentProvider() {
                 CardDisplaySettings.KEYS.forEach { putBoolean(it, prefs.getBoolean(it, true)) }
                 putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })
                 putString(CardPalette.KEY, CardPalette.load { prefs.all[it] }.id)
+                putInt(WeatherRefresh.KEY, WeatherRefresh.normalize(runCatching {
+                    prefs.getInt(WeatherRefresh.KEY, WeatherRefresh.DEFAULT)
+                }.getOrDefault(WeatherRefresh.DEFAULT)))
+                putInt(PanelOpacity.KEY, PanelOpacity.normalize(runCatching {
+                    prefs.getInt(PanelOpacity.KEY, PanelOpacity.DEFAULT)
+                }.getOrDefault(PanelOpacity.DEFAULT)))
                 val styleScopes = contextSwitches(prefs, ReplyContextSwitches.STYLE_KEY,
                     ReplyContextSwitches.LEGACY_STYLE_KEY, ReplyContextSwitches.DEFAULT_STYLE)
                 val profileScopes = contextSwitches(prefs, ReplyContextSwitches.PROFILE_KEY,
@@ -382,6 +392,16 @@ class SettingsProvider : ContentProvider() {
             return Bundle().apply {
                 putBoolean("saved", saved)
                 if (saved) putBundle("config", snapshot(context))
+            }
+        }
+
+        private fun saveAppearanceSetting(context: Context, extras: Bundle?, key: String,
+            normalize: (Int) -> Int): Bundle {
+            val value = normalize(requireNotNull(extras).getInt("value", if (key == WeatherRefresh.KEY) -1 else PanelOpacity.DEFAULT))
+            val saved = save(context) { putInt(key, value) }
+            return Bundle().apply {
+                putBoolean("saved", saved)
+                putBundle("config", snapshot(context))
             }
         }
 

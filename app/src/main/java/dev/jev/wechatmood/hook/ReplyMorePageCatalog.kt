@@ -10,6 +10,8 @@ internal object ReplyMorePageCatalog {
         PHRASES("话术库"),
         LEARNING("口吻与档案"),
         MOMENTS("朋友圈"),
+        APPEARANCE("外观"),
+        WEATHER("天气"),
         LOCAL_TOOLS("本机数据 / 工具"),
     }
 
@@ -22,6 +24,7 @@ internal object ReplyMorePageCatalog {
         PHRASE_LIBRARY, SAVE_PHRASE, GROUP_ROLES,
         LEARNING_ENABLED, STYLE_USAGE, PROFILE_USAGE,
         MOMENTS_ANTI_DELETE, MOMENTS_SHOW_CACHED, MOMENTS_LOCATION, MOMENTS_LENGTH, MOMENTS_TONE, MOMENTS_DENSITY,
+        PANEL_OPACITY, WEATHER_REFRESH,
         RESET, CLEAR_ANALYSIS_CACHE, COPY_DIAGNOSTICS, EXPORT_DIAGNOSTICS,
     }
 
@@ -53,6 +56,8 @@ internal object ReplyMorePageCatalog {
         Entry(Item.MOMENTS_LENGTH, Group.REPLY_SETTINGS, chat = false),
         Entry(Item.MOMENTS_TONE, Group.REPLY_SETTINGS, chat = false),
         Entry(Item.MOMENTS_DENSITY, Group.MOMENTS, chat = false),
+        Entry(Item.PANEL_OPACITY, Group.APPEARANCE),
+        Entry(Item.WEATHER_REFRESH, Group.WEATHER, moments = false),
         Entry(Item.RESET, Group.LOCAL_TOOLS),
         Entry(Item.CLEAR_ANALYSIS_CACHE, Group.LOCAL_TOOLS),
         Entry(Item.COPY_DIAGNOSTICS, Group.LOCAL_TOOLS),

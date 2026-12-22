@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.reply
 
+import dev.jev.wechatmood.core.WeatherRefresh
 import kotlin.math.roundToInt
 
 internal data class ReplyWeatherStatus(
@@ -7,6 +8,7 @@ internal data class ReplyWeatherStatus(
     val permitted: Boolean,
     val ambient: ReplyAmbient = ReplyAmbient(),
     val hadWeather: Boolean = ambient.weather != null,
+    val refreshMinutes: Int = WeatherRefresh.DEFAULT,
 ) {
     val actionLabel get() = when {
         !enabled -> "开启"

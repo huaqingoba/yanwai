@@ -31,7 +31,12 @@ class RuntimeSettings(val revision: Long,
     /** Learned voice-style destinations; legacy snapshots migrate to chat/Moments reply switches. */
     val styleUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_STYLE,
     /** Learned contact-profile destinations; legacy snapshots migrate to all four switches. */
-    val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE) {
+    val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE,
+    weatherRefreshMinutes: Int = WeatherRefresh.DEFAULT,
+    panelOpacity: Int = PanelOpacity.DEFAULT) {
+
+    val weatherRefreshMinutes: Int = WeatherRefresh.normalize(weatherRefreshMinutes)
+    val panelOpacity: Int = PanelOpacity.normalize(panelOpacity)
 
     val cardOpacity = CardOpacity.normalize(cardOpacity)
     val chatAntiRecallBadge = ChatAntiRecallSettings.badge(chatAntiRecallBadge)
@@ -56,7 +61,8 @@ class RuntimeSettings(val revision: Long,
             momentsAntiDelete = momentsAntiDelete,
             chatAntiRecall = chatAntiRecall, chatAntiRecallOutgoing = chatAntiRecallOutgoing,
             chatAntiRecallBadge = chatAntiRecallBadge,
-            memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage)
+            memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage,
+            weatherRefreshMinutes = weatherRefreshMinutes, panelOpacity = panelOpacity)
     }
     val canAnalyze get() = intent.llm.isConfigured
     // Media permission affects new requests, never invalidates or re-analyzes completed results.

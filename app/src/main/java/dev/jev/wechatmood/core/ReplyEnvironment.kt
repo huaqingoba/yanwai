@@ -42,9 +42,8 @@ import kotlin.math.roundToInt
 /** Location is requested only by refresh(), under the module's foreground location grant. */
 object ReplyEnvironment {
     private const val FILE = "reply_environment"
-    private const val WEATHER_INTERVAL = 15 * 60_000L
     private val refreshLock = Mutex()
-    /** 天气是每 15 分钟一次的小 GET，超时单独收紧，连接池与线程池与其它接口共用。 */
+    /** 天气是按更多页设置执行的小 GET，超时单独收紧，连接池与线程池与其它接口共用。 */
     private val client by lazy {
         dev.jev.wechatmood.core.HttpClients.shared.newBuilder()
             .connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
@@ -108,8 +107,13 @@ object ReplyEnvironment {
             .fresh(System.currentTimeMillis())
     }
 
-    suspend fun refresh(ctx: Context, requireWeather: Boolean = false): Boolean = refreshLock.withLock {
+    suspend fun refresh(ctx: Context, requireWeather: Boolean = false, force: Boolean = false): Boolean = refreshLock.withLock {
         if (!permitted(ctx)) return@withLock false
+        val beforePosition = load(ctx)
+        val requestNow = System.currentTimeMillis()
+        // A recent attempt is a quiet no-op even for forced drawer refreshes. Returning success
+        // prevents repeated taps/open-focus callbacks from reporting the already-running request.
+        if (requestNow - beforePosition.attemptedAt in 0 until 60_000L) return@withLock true
         val fix = position(ctx) ?: return@withLock false
         val now = System.currentTimeMillis()
         val age = (SystemClock.elapsedRealtime() - TimeUnit.NANOSECONDS.toMillis(fix.elapsedRealtimeNanos))
@@ -127,7 +131,8 @@ object ReplyEnvironment {
                 save()
             }
             val cached = area.ambient.weather
-            if (cached != null && now - cached.time in 0 until WEATHER_INTERVAL) return@coroutineScope true
+            val intervalMs = ModulePrefs.localWeatherRefreshMinutes(ctx) * 60_000L
+            if (!force && cached != null && now - cached.time in 0 until intervalMs) return@coroutineScope true
             if (now - area.attemptedAt in 0 until 60_000L) return@coroutineScope false
             area = area.copy(attemptedAt = now)
             save()

@@ -40,6 +40,8 @@ import dev.jev.wechatmood.core.ReplyLimitBridge
 import dev.jev.wechatmood.core.ReplyContextScope
 import dev.jev.wechatmood.core.ReplyContextSwitches
 import dev.jev.wechatmood.core.AnalysisSettings
+import dev.jev.wechatmood.core.PanelOpacity
+import dev.jev.wechatmood.core.WeatherRefresh
 import dev.jev.wechatmood.core.SettingsTransport
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.VisibleChatCapture
@@ -233,6 +235,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var limitSaveRevision = 0L
     private var syncingAnalysisSettings = false
     private var syncingMoreSettings = false
+    private var syncingPanelOpacity = false
     private val analysisSettingsMutex = Mutex()
     private val hostLayoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
         if (window.isShowing && (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)) {
@@ -734,6 +737,11 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         analysisContextAfter.text = pickerLabel(AnalysisContextSelectionUi.label("往下", after))
         analysisContextBefore.contentDescription = "分析往上读取 $before 条消息，点击更改"
         analysisContextAfter.contentDescription = "分析往下读取 $after 条消息，点击更改"
+        moreWeatherRefreshButton.text = pickerLabel("天气自动刷新：每 ${ModulePrefs.weatherRefreshMinutes} 分钟")
+        moreWeatherRefreshButton.contentDescription = "天气自动刷新间隔：每 ${ModulePrefs.weatherRefreshMinutes} 分钟，点击更改"
+        syncingPanelOpacity = true
+        syncPanelOpacity(ModulePrefs.panelOpacity)
+        syncingPanelOpacity = false
     }
 
     private fun ReplyDrawerView.bindAnalysisSettings() {
@@ -764,6 +772,27 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         conversationLearningSwitch.setOnCheckedChangeListener { _, value ->
             if (!syncingMoreSettings && ownsDrawer()) saveConversationLearning(value)
         }
+        moreWeatherRefreshButton.setOnClickListener {
+            if (!ownsDrawer()) return@setOnClickListener
+            val previous = ModulePrefs.weatherRefreshMinutes
+            PopupMenu(activity, moreWeatherRefreshButton).apply {
+                WeatherRefresh.OPTIONS.forEach { minutes ->
+                    menu.add(0, minutes, minutes, "每 $minutes 分钟").isChecked = minutes == previous
+                }
+                menu.setGroupCheckable(0, true, true)
+                setOnMenuItemClickListener { item ->
+                    saveWeatherRefresh(WeatherRefresh.normalize(item.itemId), previous)
+                    true
+                }
+                show()
+            }
+        }
+        drawer.onPanelOpacityPreview = { value ->
+            if (!syncingPanelOpacity && ownsDrawer()) drawer.applyPanelOpacity(value)
+        }
+        drawer.onPanelOpacityCommit = { value ->
+            if (!syncingPanelOpacity && ownsDrawer()) savePanelOpacity(value)
+        }
         analysisContextBefore.setOnClickListener {
             if (!ownsDrawer()) return@setOnClickListener
             val current = ModulePrefs.analysisSettings()?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE
@@ -776,6 +805,45 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             val current = ModulePrefs.analysisSettings()?.analysisContextAfter ?: AnalysisSettings.DEFAULT_CONTEXT_AFTER
             AnalysisContextSelectionUi.show(activity, analysisContextAfter, "往下", current) {
                 if (ownsDrawer()) saveAnalysisSetting(AnalysisSettings.CONTEXT_AFTER_KEY, it)
+            }
+        }
+    }
+
+    private fun saveWeatherRefresh(minutes: Int, previous: Int) {
+        drawerScope.launch {
+            val response = withContext(Dispatchers.IO) {
+                runCatching {
+                    SettingsTransport.call(activity, "weather_refresh_put", null,
+                        android.os.Bundle().apply { putInt("value", minutes) })
+                }.getOrNull()
+            }
+            if (!ownsDrawer()) return@launch
+            if (response?.getBoolean("saved") == true) {
+                response.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+                drawer.moreWeatherRefreshButton.text = drawer.pickerLabel("天气自动刷新：每 ${ModulePrefs.weatherRefreshMinutes} 分钟")
+            } else {
+                drawer.moreWeatherRefreshButton.text = drawer.pickerLabel("天气自动刷新：每 $previous 分钟")
+                toast("天气刷新间隔保存失败，请重试")
+            }
+        }
+    }
+
+    private fun savePanelOpacity(percent: Int) {
+        val previous = ModulePrefs.panelOpacity
+        drawerScope.launch {
+            val response = withContext(Dispatchers.IO) {
+                runCatching {
+                    SettingsTransport.call(activity, "panel_opacity_put", null,
+                        android.os.Bundle().apply { putInt("value", percent) })
+                }.getOrNull()
+            }
+            if (!ownsDrawer()) return@launch
+            if (response?.getBoolean("saved") == true) {
+                response.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+                drawer.syncPanelOpacity(ModulePrefs.panelOpacity)
+            } else {
+                drawer.syncPanelOpacity(previous)
+                toast("面板透明度保存失败，请重试")
             }
         }
     }
@@ -855,7 +923,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun confirmResetMoreSettings() {
         if (!ownsDrawer()) return
         AppDialog.builder(activity).setTitle("重置本页设置")
-            .setMessage("把「更多」页可见的分析、位置、思考档位、回复条数、知识库、口吻与档案学习用途及朋友圈设置恢复默认值？")
+            .setMessage("把「更多」页可见的分析、位置、思考档位、回复条数、知识库、口吻与档案学习用途、天气刷新和面板透明度恢复默认值？")
             .setNegativeButton("取消", null)
             .setPositiveButton("重置") { _, _ ->
                 drawerScope.launch {
@@ -888,6 +956,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (!ModulePrefs.saveEffort(ModulePrefs.EffortScope.ANALYSIS, ThinkingEffort.MINIMAL)) ok = false
         if (!saveMomentsAntiDeleteNow(false)) ok = false
         if (!saveConversationLearningNow(false)) ok = false
+        if (!saveAppearanceNow(WeatherRefresh.KEY, WeatherRefresh.DEFAULT)) ok = false
+        if (!saveAppearanceNow(PanelOpacity.KEY, PanelOpacity.DEFAULT)) ok = false
         fun resetUsage(current: ReplyContextSwitches, defaults: ReplyContextSwitches): ReplyContextSwitches = if (!momentsOnly) defaults
             else ReplyContextSwitches.of(current.enabled.filterNot {
                 it == ReplyContextScope.MOMENTS_ANALYSIS || it == ReplyContextScope.MOMENTS_REPLY
@@ -930,6 +1000,17 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         runCatching {
             val response = SettingsTransport.call(activity, "memory_learning_put", null,
                 android.os.Bundle().apply { putBoolean("value", enabled) })
+            val saved = response?.getBoolean("saved") == true
+            if (saved) response?.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+            saved
+        }.getOrDefault(false)
+    }
+
+    private suspend fun saveAppearanceNow(key: String, value: Int): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val method = if (key == WeatherRefresh.KEY) "weather_refresh_put" else "panel_opacity_put"
+            val response = SettingsTransport.call(activity, method, null,
+                android.os.Bundle().apply { putInt("value", value) })
             val saved = response?.getBoolean("saved") == true
             if (saved) response?.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
             saved
@@ -1766,7 +1847,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
             window.setOnKeyListener { _, keyCode, event -> reportFullscreen.onBackKey(keyCode, event) }
             drawerScope.launch { ModulePrefs.settingsSnapshots.collect { if (ownsDrawer()) {
-                showEffort(); renderAnalysisSettings(); learning.renderUsageSnapshot()
+                showEffort(); renderAnalysisSettings()
+                learning.renderUsageSnapshot()
             } } }
             pageHost.addPage(ReplyPage.HOME, home)
             if (!momentsOnly) {
