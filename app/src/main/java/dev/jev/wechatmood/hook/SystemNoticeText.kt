@@ -5,8 +5,8 @@ internal object SystemNoticeText {
     private val revokeTypes = setOf(268445456, 268445458, 285222674)
     private val patTypes = setOf(889192497, 922746929)
     private val systemTypes = setOf(10000, 10002)
-    private val parameter = Regex("\\$\\{([^}]+)}")
-    private val statusIcon = Regex("\\$[\\[{][^}\\]]+@textstatusicon[}\\]]")
+    private val parameter = Regex("\\$\\{([^\\}]+)\\}")
+    private val statusIcon = Regex("\\$[\\[\\{][^\\}\\]]+@textstatusicon[\\}\\]]")
     private val revokeMarker = Regex("<sysmsg\\s+[^>]*type\\s*=\\s*['\"](?:revokemsg|revokemsgcontent)['\"]")
     private val patMarker = Regex("<sysmsg\\s+[^>]*type\\s*=\\s*['\"]pat['\"]|<patMsg(?:\\s|>)")
 
