@@ -49,7 +49,10 @@ data class QuoteMessage(val text: String, val quoted: QuotedMessage) {
                 val text = MessagePolicy.textOrNull(value("title") ?: return null) ?: return null
                 val type = value("refermsg/type")?.trim()?.toIntOrNull()
                 val quote = value("refermsg/content")
-                val quotedText = if (type == 1) quote?.let(MessagePolicy::textOrNull) else null
+                val quotedText = when {
+                    type == 1 -> quote?.let(MessagePolicy::textOrNull)
+                    else -> QuotedMessageText.describe(type, quote)
+                }
                 val reason = when {
                     quotedText != null -> null
                     type != null && type != 1 -> "non_text"

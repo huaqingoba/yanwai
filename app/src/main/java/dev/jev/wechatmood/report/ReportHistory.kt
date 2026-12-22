@@ -73,7 +73,7 @@ internal class ReportHistory(val account: String, val talker: String, val total:
     private companion object {
         // Apply LIMIT to chat rows before decoding evidence. Avoid materializing unrelated media payloads.
         const val ROWS_SQL = "SELECT msgId, type, isSend, talker, createTime, msgSvrId, " +
-            "CASE WHEN type IN (1, 34, 49, 822083633) THEN content END AS content, " +
+            "CASE WHEN type IN (1, 34, 49, 822083633, 10000, 10002, 268445456, 268445458, 285222674, 889192497, 922746929) THEN content END AS content, " +
             "CASE WHEN type = 34 THEN imgPath END AS imgPath FROM message " +
             "WHERE talker = ? AND msgId <= ? ORDER BY createTime DESC, msgId DESC LIMIT ?"
 

@@ -331,7 +331,7 @@ object ReplyDatabaseHistory {
             arrayOf(talker, through.toString())).use { cursor -> check(cursor.moveToFirst()); Math.toIntExact(cursor.getLong(0)) }
         return WrappedHistory(talker, Math.toIntExact(total), through, ::count) { range, visit ->
             val sql = "SELECT msgId, type, isSend, talker, createTime, msgSvrId, " +
-                "CASE WHEN type IN (1, 34, 49, 822083633) THEN content END AS content, " +
+                "CASE WHEN type IN (1, 34, 49, 822083633, 10000, 10002, 268445456, 268445458, 285222674, 889192497, 922746929) THEN content END AS content, " +
                 "CASE WHEN type = 34 THEN imgPath END AS imgPath FROM message " +
                 "WHERE talker = ? AND msgId <= ?${where(range)} ORDER BY createTime DESC, msgId DESC"
             query(db, sql, arrayOf(talker, through.toString())).use { cursor ->

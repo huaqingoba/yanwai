@@ -119,6 +119,19 @@ class MessageMetadataTest {
         }
     }
 
+    @Test fun recognizedSystemNoticesReplaceTheOldShortPlaceholder() {
+        val pat = MessageMetadata(10000, 0,
+            "<sysmsg type=\"pat\"><pat><fromusername>A</fromusername><pattedusername>B</pattedusername></pat></sysmsg>",
+            "friend", 77)
+        assertTrue(pat.isAnalysisContent())
+        assertEquals("[拍一拍] A 拍了拍 B", pat.analysisText())
+        assertTrue(pat.isReplyTarget())
+        val revoke = MessageMetadata(10002, 0,
+            "<sysmsg type=\"revokemsg\"><revokemsg><replacemsg>你撤回了一条消息</replacemsg></revokemsg></sysmsg>",
+            "friend", 78)
+        assertEquals("[撤回] 你撤回了一条消息", revoke.incomingText())
+    }
+
     @Test fun incomingPicturesStickersAndStandaloneEmojiExposeBothTargets() {
         val base = MessageMetadata(3, 0, "<media>private-token</media>", "friend", 42, 1000)
         val incoming = listOf(base, base.copy(type = 47, content = "")) +

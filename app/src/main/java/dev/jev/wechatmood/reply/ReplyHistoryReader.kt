@@ -28,8 +28,9 @@ object ReplyHistoryReader {
     private const val FIELDS = "msgId, type, isSend, content, talker, createTime, imgPath, msgSvrId"
     private const val ANCHOR_SQL = "SELECT $FIELDS FROM message WHERE talker = ? AND msgId = ? LIMIT 1"
     private fun eligible(includeLocation: Boolean) = "(type = 1 OR type = 34 OR type = 42 OR type = 43 OR type = 47 " +
-        "OR type = 49 OR type = 50 OR type = 62 OR type = 822083633${if (includeLocation) " OR type = 48" else ""}) " +
-        "AND isSend IN (0, 1) AND (type IN (34, 42, 43, 47, 50, 62) OR " +
+        "OR type = 49 OR type = 50 OR type = 62 OR type = 822083633 OR type = 10000 OR type = 10002 " +
+        "OR type = 268445456 OR type = 268445458 OR type = 285222674 OR type = 889192497 OR type = 922746929${if (includeLocation) " OR type = 48" else ""}) " +
+        "AND isSend IN (0, 1) AND (type IN (34, 42, 43, 47, 50, 62, 10000, 10002, 268445456, 268445458, 285222674, 889192497, 922746929) OR " +
         "${if (includeLocation) "type = 48 OR " else ""}(content IS NOT NULL AND length(trim(content)) > 0))"
     private fun historySql(limit: Int, includeLocation: Boolean) = "SELECT $FIELDS FROM message WHERE talker = ? AND ${eligible(includeLocation)} " +
         "ORDER BY createTime DESC, msgId DESC LIMIT ${limit + 1}"

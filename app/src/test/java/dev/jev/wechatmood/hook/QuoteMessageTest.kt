@@ -49,8 +49,27 @@ class QuoteMessageTest {
         val message = MessageMetadata(49, 0, xml(quoted = "<img aeskey='secret'/>", quotedType = 3), "friend", 42)
         val state = AnalysisState.build(MessageContext.collect(message, 0) { null }!!)
         assertEquals("好的，明天见", state.getString("message"))
-        assertTrue(state.getJSONObject("quoted_message").isNull("message"))
+        assertEquals("[图片]", state.getJSONObject("quoted_message").getString("message"))
         assertFalse(state.toString().contains("secret"))
+    }
+
+    @Test fun `non text references have readable bounded labels without duplicating titles`() {
+        val cases = listOf(
+            3 to "<msg><img aeskey='private'/></msg>",
+            34 to "<msg><voicemsg length='1'/></msg>",
+            43 to "<msg><videomsg/></msg>",
+            48 to "<msg><location label='街道' poiname='公园'/></msg>",
+            49 to "<msg><appmsg><type>5</type><title>[链接] 标题</title></appmsg></msg>",
+            6 to "<msg><appmsg><type>6</type><title>文件.pdf</title></appmsg></msg>",
+            33 to "<msg><appmsg><type>33</type><title>小程序</title></appmsg></msg>",
+        )
+        val expected = listOf("[图片]", "[语音]", "[视频]", "[位置] 公园", "[链接] 标题", "[文件] 文件.pdf", "[小程序]")
+        cases.zip(expected).forEach { (fixture, text) ->
+            val (type, content) = fixture
+            assertEquals(text, QuoteMessage.parse(xml(quoted = content, quotedType = type))?.quoted?.text)
+        }
+        assertNull(QuoteMessage.parse("not xml"))
+        assertNull(QuoteMessage.parse(xml(quoted = "<!DOCTYPE msg><msg/>", quotedType = 3)))
     }
 
     @Test fun `card parsing never exposes xml or external entities`() {

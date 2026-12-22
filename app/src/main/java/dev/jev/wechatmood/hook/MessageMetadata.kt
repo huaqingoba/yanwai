@@ -11,6 +11,7 @@ data class MessageMetadata(val type: Int, val isSend: Int, val content: String, 
         if (type in setOf(49, 822083633) && isSend in 0..1 && talker.isNotBlank()) QuoteMessage.parse(body()) else null
     }
     private val cardDescription by lazy { MessageCardText.descriptiveText(type, body()) }
+    private val systemNotice by lazy { SystemNoticeText.descriptiveText(type, body()) }
     fun quotedMessage() = quoteReply?.quoted
     fun locationText(includeLocation: Boolean = true): String? = if (includeLocation && type == 48 &&
         isSend in 0..1 && talker.isNotBlank()) MessageLocation.parse(body()) else null
@@ -64,7 +65,7 @@ data class MessageMetadata(val type: Int, val isSend: Int, val content: String, 
     private fun readableText(includeLocation: Boolean): String? = plainText(includeLocation)
         ?: if (isSend in 0..1 && talker.isNotBlank()) descriptiveText()?.let(MessagePolicy::textOrNull) else null
 
-    private fun descriptiveText(): String? = cardDescription.takeUnless { type == 822083633 }
+    private fun descriptiveText(): String? = systemNotice ?: cardDescription.takeUnless { type == 822083633 }
 
     private fun groupSender(): String? {
         if (isSend != 0 || !talker.endsWith("@chatroom")) return null
