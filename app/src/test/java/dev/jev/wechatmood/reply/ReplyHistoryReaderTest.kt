@@ -34,6 +34,28 @@ class ReplyHistoryReaderTest {
         }
     }
 
+    @Test fun historyQueryReadsDescriptiveCardsAndRejectsSystemRowsWithoutCountingThemAsMedia() {
+        val title = "\u5c0f\u61c9\u7528"
+        val card = MessageMetadata(49, 0,
+            "<msg><appmsg><type>33</type><title>$title</title></appmsg></msg>", "friend", 201, 201_000L)
+        val system = MessageMetadata(10000, 0, "system event", "friend", 202, 202_000L)
+        val initial = ReplyContext.collect("friend", listOf(row(200), card, system))
+        val database = ReplyHistoryQuery { sql, args ->
+            if (sql.contains("msgId = ?")) {
+                if (args.last() == "202") listOf(system) else listOf(row(200))
+            } else {
+                assertTrue(sql.contains("type = 49"))
+                assertFalse(sql.contains("type = 33"))
+                listOf(row(200), card)
+            }
+        }
+        val result = ReplyHistoryReader.read(initial, listOf(database))
+        assertEquals(ReplyContextSource.LOCAL_HISTORY, result.source)
+        assertEquals("[\u5c0f\u7a0b\u5e8f] $title", result.messages.last().text)
+        assertEquals(0, result.omittedMedia)
+        assertFalse(result.messages.any { it.text == "system event" })
+    }
+
     @Test fun firstPageOf17ExpandsToLatest100InChronologicalOrder() {
         val result = ReplyHistoryReader.read(loaded, listOf(source()))
         assertEquals(100, result.messages.size)
@@ -50,8 +72,7 @@ class ReplyHistoryReaderTest {
         for (includeLocation in listOf(true, false)) {
             val db = ReplyHistoryQuery { sql, _ ->
                 if (sql.contains("msgId = ?")) listOf(row(200)) else {
-                    assertEquals(includeLocation,
-                        sql.contains("(type = 1 OR type = 34 OR type = 48) AND isSend IN"))
+                    assertEquals(includeLocation, sql.contains("OR type = 48) AND isSend IN"))
                     if (includeLocation) (101..200).map(::row) + location else (101..200).map(::row)
                 }
             }
@@ -75,8 +96,7 @@ class ReplyHistoryReaderTest {
                     sql.contains("msgId = ?") && args[1] == "200" -> listOf(row(200))
                     sql.contains("msgId = ?") && args[1] == "150" -> listOf(target)
                     sql.contains("msgId < ?") -> {
-                        assertEquals(includeLocation,
-                            sql.contains("(type = 1 OR type = 34 OR type = 48) AND isSend IN"))
+                        assertEquals(includeLocation, sql.contains("OR type = 48) AND isSend IN"))
                         if (includeLocation) listOf(row(148), location) else listOf(row(148))
                     }
                     sql.contains("msgId > ?") -> listOf(row(151))

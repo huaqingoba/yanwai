@@ -13,6 +13,7 @@ class QuoteMessageTest {
     @Test fun `quoted text reply is a target in both host encodings`() {
         for (type in listOf(49, 822083633)) {
             val message = MessageMetadata(type, 0, xml(), "friend", 42, 1000)
+            assertTrue(message.isReplyTarget())
             assertEquals("好的，明天见", message.incomingText())
             val input = MessageContext.collect(message, 0) { error("no history") }
             assertNotNull(input)
@@ -52,11 +53,13 @@ class QuoteMessageTest {
         assertFalse(state.toString().contains("secret"))
     }
 
-    @Test fun `links files malformed xml and external entities never become analyzable text`() {
+    @Test fun `card parsing never exposes xml or external entities`() {
         for (content in listOf(xml(subtype = 5), xml(subtype = 6), xml().dropLast(7),
             "<!DOCTYPE msg [<!ENTITY x SYSTEM 'file:///never-read'>]>" + xml("&x;"),
             xml(" "), xml("长".repeat(1001)), "not xml", xml().replace("<type>57</type>", ""))) {
-            assertNull(MessageMetadata(49, 0, content, "friend", 42).incomingText())
+            val text = MessageMetadata(49, 0, content, "friend", 42).incomingText().orEmpty()
+            assertFalse(text.contains("<msg>"))
+            assertFalse(text.contains("never-read"))
         }
         assertNull(MessageMetadata(3, 0, xml(), "friend", 42).incomingText())
     }

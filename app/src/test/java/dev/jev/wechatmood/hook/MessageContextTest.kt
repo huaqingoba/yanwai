@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MessageContextTest {
+    @Test fun `descriptive messages enter analysis context while system rows are neither text nor media`() {
+        val rows = listOf(
+            message("<msg><appmsg><type>5</type><title>event</title><des>Friday</des></appmsg></msg>", type = 49),
+            message("system event", type = 10000),
+            message("private image path", type = 3),
+            message("target"),
+        )
+        val input = MessageContext.collect(rows.last(), rows.lastIndex) { rows[it] }!!
+        assertEquals(listOf("[\u94fe\u63a5] event \u00b7 Friday"), input.context.map { it.text })
+        assertEquals(1, input.coverage.omittedMedia)
+    }
+
     private fun message(text: String, sent: Int = 0, talker: String = "friend", type: Int = 1) =
         MessageMetadata(type, sent, text, talker)
 

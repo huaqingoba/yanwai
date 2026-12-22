@@ -52,6 +52,22 @@ class MessageLocationTest {
         assertNull(MessageContext.collect(location, 0, includeLocation = false) { null })
     }
 
+    @Test fun describedCardsEnterReplyAndAnalysisContextsWithoutInflatingMediaCounts() {
+        val nickname = "\u5c0f\u738b"
+        val card = MessageMetadata(42, 0, "<msg nickname=\"$nickname\" />", "friend", 7, 700)
+        assertEquals("[\u540d\u7247] $nickname", ReplyHistory.message(card)?.text)
+        val history = ReplyContext.collect("friend", listOf(card))
+        assertEquals("[\u540d\u7247] $nickname", history.messages.single().text)
+        assertEquals(0, history.omittedMedia)
+
+        val photo = MessageMetadata(3, 0, "private image path", "friend", 8, 800)
+        val system = MessageMetadata(10000, 0, "system event", "friend", 9, 900)
+        val target = MessageMetadata(1, 0, "later", "friend", 10, 1000)
+        val input = MessageContext.collect(target, 3) { listOf(card, photo, system, target).getOrNull(it) }!!
+        assertEquals(listOf("[\u540d\u7247] $nickname"), input.context.map { it.text })
+        assertEquals(1, input.coverage.omittedMedia)
+    }
+
     @Test fun replyHistoryAndContextIncludeLocationsOnlyWhenEnabled() {
         val location = MessageMetadata(48, 0, "<msg><location label=\"北海公园\" /></msg>", "friend", 42, 100)
         assertEquals("[位置] 北海公园", ReplyHistory.message(location)?.text)

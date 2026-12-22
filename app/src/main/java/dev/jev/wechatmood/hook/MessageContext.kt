@@ -40,7 +40,10 @@ object MessageContext {
                 invalidTime++; continue
             }
             if (previous.createdAt > 0) newerTime = previous.createdAt
-            if (!previous.isAnalysisContent(includeLocation)) { media++; continue }
+            if (!previous.isAnalysisContent(includeLocation)) {
+                if (previous.isOmittedMedia(includeLocation)) media++
+                continue
+            }
             val previousText = previous.analysisText(includeLocation)
             if (previousText == null) { omittedText++; continue }
             val quoted = previous.quotedMessage()
@@ -67,7 +70,10 @@ object MessageContext {
                 invalidTime++; continue
             }
             if (next.createdAt > 0) olderTime = next.createdAt
-            if (!next.isAnalysisContent(includeLocation)) { media++; continue }
+            if (!next.isAnalysisContent(includeLocation)) {
+                if (next.isOmittedMedia(includeLocation)) media++
+                continue
+            }
             val nextText = next.analysisText(includeLocation)
             if (nextText == null) { omittedText++; continue }
             val quoted = next.quotedMessage()

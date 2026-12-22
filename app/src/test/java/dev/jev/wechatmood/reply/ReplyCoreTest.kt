@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.reply
 
 import dev.jev.wechatmood.hook.MessageMetadata
+import dev.jev.wechatmood.reply.ReplyHistory
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -61,6 +62,21 @@ class ReplyCoreTest {
         val context = ReplyContext.collect("a", listOf(MessageMetadata(1, 0,
             "a" + "😀".repeat(30000), "a", 1)))
         assertFalse(context.messages.single().text.last().isHighSurrogate())
+    }
+
+    @Test fun `descriptive cards count as reply text but photos and system noise do not`() {
+        val card = MessageMetadata(49, 0,
+            "<msg><appmsg><type>6</type><title>route.pdf</title><appattach><totallen>2048</totallen></appattach></appmsg></msg>",
+            "a", 2, 2000)
+        val photo = MessageMetadata(3, 0, "private-image-token", "a", 3, 3000)
+        val system = MessageMetadata(10000, 0, "system event", "a", 4, 4000)
+        val context = ReplyContext.collect("a", listOf(card, photo, system))
+        assertEquals("[\u6587\u4ef6] route.pdf \u00b7 2.0 KB", context.messages.single().text)
+        assertEquals(1, context.omittedMedia)
+        assertEquals(4L, context.latestLoadedId)
+        assertTrue(ReplyHistory.isReadable(card))
+        assertFalse(ReplyHistory.isReadable(system))
+        assertNull(ReplyHistory.reportMessage(card))
     }
 
     @Test fun `boundary includes newest media while model only gets text`() {

@@ -30,15 +30,21 @@ class ReplyHistory(private val capacity: Int = 12) {
             val text = when {
                 voice != null -> VoiceText.WAITING
                 row.type == 48 -> row.locationText(includeLocation) ?: return null
-                row.type != 1 || row.content.isBlank() -> return null
+                row.type != 1 -> row.replyText(includeLocation) ?: return null
+                row.content.isBlank() -> return null
                 row.isSend == 0 && row.talker.endsWith("@chatroom") -> row.content.substringAfter(":\n")
                 else -> row.content
             }
             return ReplyMessage(row.messageId, row.speaker(), row.createdAt, text, voice)
         }
 
+        internal fun isReadable(row: MessageMetadata, includeLocation: Boolean = true): Boolean =
+            row.isSend in 0..1 && (row.type == 1 && row.content.isNotBlank() ||
+                row.voiceSource() != null || row.replyText(includeLocation) != null)
+
         internal fun reportMessage(row: MessageMetadata): ReplyMessage? {
             if (row.messageId <= 0 || row.isSend !in 0..1) return null
+            if (row.type in setOf(42, 43, 47, 50, 62) || row.type == 49 && row.quotedMessage() == null) return null
             val decoded = message(row) ?: row.plainText()?.let { ReplyMessage(row.messageId, row.speaker(), row.createdAt, it) }
                 ?: return null
             if (decoded.text.isBlank()) return null

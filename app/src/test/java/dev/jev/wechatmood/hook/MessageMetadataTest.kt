@@ -36,15 +36,15 @@ class MessageMetadataTest {
         assertNull(message.incomingText())
         assertTrue(message.isReplyTarget())
         assertFalse(message.copy(isSend = 1).isReplyTarget())
-        assertFalse(message.copy(type = 43).isReplyTarget())
+        assertTrue(message.copy(type = 43).isReplyTarget())
         assertFalse(message.copy(messageId = 0).isReplyTarget())
     }
 
     @Test fun `read inherited message fields and preserve time-like text`() {
         assertEquals("12:30", MessageMetadata.read(Inherited())?.incomingText())
     }
-    @Test fun `all media and app types are skipped even when they contain readable text`() {
-        listOf(3, 34, 43, 62, 47, 49, 1090519089, 822083633, 10000, 0).forEach {
+    @Test fun `unreadable media and system types do not become text`() {
+        listOf(3, 34, 822083633, 1090519089, 10000, 10002, 0).forEach {
             assertNull("type=$it", MessageMetadata.read(Fields(it, field_content = "今晚见.pdf"))?.incomingText())
         }
     }
@@ -67,6 +67,56 @@ class MessageMetadataTest {
     }
     @Test fun `missing conversation identity fails closed`() {
         assertNull(MessageMetadata.read(Fields(field_talker = null))?.incomingText())
+    }
+
+    @Test fun descriptiveCardsEnterAnalysisAndReplyWithoutChangingGroupSpeakers() {
+        val fixtures = listOf(
+            MessageMetadata(43, 0, "<msg><videomsg playlength=\"12\" /></msg>", "friend", 43) to "[\u89c6\u9891] 12\u79d2",
+            MessageMetadata(42, 0, "<msg nickname=\"\u5c0f\u738b\" username=\"wxid_wang\" />", "friend", 42) to "[\u540d\u7247] \u5c0f\u738b",
+            MessageMetadata(49, 0, "<msg><appmsg><type>33</type><title>\u5c0f\u7a0b\u5e8f</title></appmsg></msg>", "friend", 49) to "[\u5c0f\u7a0b\u5e8f] \u5c0f\u7a0b\u5e8f",
+            MessageMetadata(62, 0, "<msg><videomsg playlength=\"5\" /></msg>", "friend", 62) to "[\u77ed\u89c6\u9891] 5\u79d2",
+            MessageMetadata(50, 0, "", "friend", 50) to "[\u97f3\u89c6\u9891\u901a\u8bdd]",
+            MessageMetadata(47, 0, "", "friend", 47) to "[\u8868\u60c5]",
+        )
+        for ((message, expected) in fixtures) {
+            assertTrue("type=${message.type}", message.isAnalysisContent())
+            assertNull("type=${message.type}", message.plainText())
+            assertEquals(expected, message.analysisText())
+            assertEquals(expected, message.incomingText())
+            assertTrue(message.isReplyTarget())
+        }
+        val group = MessageMetadata(42, 0, "alice:\n<msg nickname=\"\u5c0f\u738b\" />", "g@chatroom", 70)
+        assertEquals("alice", group.speaker())
+        assertEquals("[\u540d\u7247] \u5c0f\u738b", group.analysisText())
+    }
+
+    @Test fun allRequestedAppSubtypesAreAnalysisAndReplyTargets() {
+        for ((subtype, category) in listOf(
+            5 to "[\u94fe\u63a5]",
+            6 to "[\u6587\u4ef6]",
+            33 to "[\u5c0f\u7a0b\u5e8f]",
+            36 to "[\u5c0f\u7a0b\u5e8f]",
+        )) {
+            val content = "<msg><appmsg><title>title</title><type>$subtype</type></appmsg></msg>"
+            val message = MessageMetadata(49, 0, content, "friend", 49)
+            assertTrue("subtype=$subtype", message.isAnalysisContent())
+            assertEquals("$category title", message.analysisText())
+            assertTrue("subtype=$subtype", message.isReplyTarget())
+        }
+    }
+
+    @Test fun mediaPlaceholdersDoNotReplaceVisualAnalysisAndSystemNoiseIsIgnored() {
+        val sticker = MessageMetadata(47, 0, "", "friend", 47)
+        assertNotNull(sticker.imageKey)
+        assertTrue(sticker.imageIsEmoji)
+        assertEquals("[\u8868\u60c5]", sticker.analysisText())
+        for (type in listOf(10000, 10002)) {
+            val system = MessageMetadata(type, 0, "system event", "friend", type.toLong())
+            assertFalse(system.isAnalysisContent())
+            assertNull(system.analysisText())
+            assertFalse(system.isReplyTarget())
+            assertFalse(system.isOmittedMedia())
+        }
     }
 
     @Test fun incomingPicturesStickersAndStandaloneEmojiExposeBothTargets() {

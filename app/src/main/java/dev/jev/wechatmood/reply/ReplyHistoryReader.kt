@@ -27,8 +27,10 @@ fun interface ReplyHistoryQuery {
 object ReplyHistoryReader {
     private const val FIELDS = "msgId, type, isSend, content, talker, createTime, imgPath, msgSvrId"
     private const val ANCHOR_SQL = "SELECT $FIELDS FROM message WHERE talker = ? AND msgId = ? LIMIT 1"
-    private fun eligible(includeLocation: Boolean) = "(type = 1 OR type = 34${if (includeLocation) " OR type = 48" else ""}) " +
-        "AND isSend IN (0, 1) AND (type = 34 OR type = 48 OR (content IS NOT NULL AND length(trim(content)) > 0))"
+    private fun eligible(includeLocation: Boolean) = "(type = 1 OR type = 34 OR type = 42 OR type = 43 OR type = 47 " +
+        "OR type = 49 OR type = 50 OR type = 62 OR type = 822083633${if (includeLocation) " OR type = 48" else ""}) " +
+        "AND isSend IN (0, 1) AND (type IN (34, 42, 43, 47, 50, 62) OR " +
+        "${if (includeLocation) "type = 48 OR " else ""}(content IS NOT NULL AND length(trim(content)) > 0))"
     private fun historySql(limit: Int, includeLocation: Boolean) = "SELECT $FIELDS FROM message WHERE talker = ? AND ${eligible(includeLocation)} " +
         "ORDER BY createTime DESC, msgId DESC LIMIT ${limit + 1}"
     private fun beforeSql(limit: Int, includeLocation: Boolean) = "SELECT $FIELDS FROM message WHERE talker = ? AND ${eligible(includeLocation)} " +
@@ -63,8 +65,8 @@ object ReplyHistoryReader {
                 checkActive()
                 val records = source.query(historySql(limit, includeLocation), arrayOf(visibleLoaded.talker))
                 checkActive()
-                val acceptedTypes = if (includeLocation) setOf(1, 34, 48) else setOf(1, 34)
-                if (records.isEmpty() || records.any { it.talker != visibleLoaded.talker || it.type !in acceptedTypes || it.isSend !in 0..1 }) continue
+                if (records.isEmpty() || records.any { it.talker != visibleLoaded.talker ||
+                        !ReplyHistory.isReadable(it, includeLocation) }) continue
                 val result = ReplyContext.collect(visibleLoaded.talker,
                     records.sortedWith(compareBy({ it.createdAt }, { it.messageId })), limit, includeLocation = includeLocation)
                 // A stale/mismatched table must not replace newer evidence already visible on screen.
@@ -105,8 +107,7 @@ object ReplyHistoryReader {
                 val focusRows = source.query(ANCHOR_SQL, arrayOf(loaded.talker, window.focusMessageId.toString()))
                 if (focusRows.size != 1 || focusRows.single().talker != loaded.talker || !focusAnchor.matches(focusRows.single())) continue
                 val focus = focusRows.single()
-                val acceptedTypes = if (includeLocation) setOf(1, 34, 48) else setOf(1, 34)
-                if (focus.type !in acceptedTypes && loaded.targetImage?.messageId != window.focusMessageId)
+                if (!ReplyHistory.isReadable(focus, includeLocation) && loaded.targetImage?.messageId != window.focusMessageId)
                     return failure("长按选中的消息没有可读取的文字或图片证据")
 
                 checkActive()
@@ -117,8 +118,7 @@ object ReplyHistoryReader {
                     arrayOf(loaded.talker, focus.createdAt.toString(), focus.createdAt.toString(), focus.messageId.toString()))
                 checkActive()
                 val sides = before + after
-                if (sides.any { it.talker != loaded.talker || it.type !in acceptedTypes || it.isSend !in 0..1 ||
-                        (it.type == 1 && it.content.isBlank()) }) continue
+                if (sides.any { it.talker != loaded.talker || !ReplyHistory.isReadable(it, includeLocation) }) continue
                 val orderedBefore = before.sortedWith(compareBy({ it.createdAt }, { it.messageId }))
                 val orderedAfter = after.sortedWith(compareBy({ it.createdAt }, { it.messageId }))
                 if (orderedBefore.any { comparePosition(it, focus) >= 0 } || orderedAfter.any { comparePosition(it, focus) <= 0 }) continue

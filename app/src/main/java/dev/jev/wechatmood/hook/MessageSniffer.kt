@@ -22,6 +22,7 @@ import dev.jev.wechatmood.core.ManualAnalysis
 import dev.jev.wechatmood.core.HookHealth
 import dev.jev.wechatmood.memory.VisibleChatCapture
 import dev.jev.wechatmood.reply.ReplyContext
+import dev.jev.wechatmood.reply.ReplyHistory
 import dev.jev.wechatmood.search.SearchHit
 import dev.jev.wechatmood.reply.ReplyHistoryAnchor
 import dev.jev.wechatmood.reply.ReplyImage
@@ -516,7 +517,7 @@ object MessageSniffer {
             val record = read(index) ?: continue
             if (record.talker != talker) continue
             messages += record
-            if ((record.type in setOf(1, 34) || record.type == 48 && ModulePrefs.analysisLocationEnabled) &&
+            if (ReplyHistory.isReadable(record, ModulePrefs.analysisLocationEnabled) &&
                 ++textCount >= ReplyContext.MAX_MESSAGES) break
         }
         val includeLocation = ModulePrefs.analysisLocationEnabled

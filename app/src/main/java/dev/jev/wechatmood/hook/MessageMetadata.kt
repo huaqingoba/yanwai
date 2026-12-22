@@ -10,14 +10,29 @@ data class MessageMetadata(val type: Int, val isSend: Int, val content: String, 
     private val quoteReply by lazy {
         if (type in setOf(49, 822083633) && isSend in 0..1 && talker.isNotBlank()) QuoteMessage.parse(body()) else null
     }
+    private val cardDescription by lazy { MessageCardText.descriptiveText(type, body()) }
     fun quotedMessage() = quoteReply?.quoted
     fun locationText(includeLocation: Boolean = true): String? = if (includeLocation && type == 48 &&
         isSend in 0..1 && talker.isNotBlank()) MessageLocation.parse(body()) else null
     fun isAnalysisContent(includeLocation: Boolean = true) = type in setOf(1, 34) || quoteReply != null ||
-        type == 48 && includeLocation
-    fun incomingText(includeLocation: Boolean = true): String? = if (isSend == 0) plainText(includeLocation) else null
+        type == 48 && includeLocation || type == 47 || descriptiveText() != null
+    fun incomingText(includeLocation: Boolean = true): String? =
+        if (isSend == 0 && type != 34) readableText(includeLocation) else null
     fun isReplyTarget(includeLocation: Boolean = true): Boolean = isSend == 0 && talker.isNotBlank() && messageId > 0 &&
-        (type == 1 && content.isNotBlank() || type == 34 || type == 48 && includeLocation || imageKey != null)
+        (type == 1 && content.isNotBlank() || type == 34 || type == 48 && includeLocation ||
+            imageKey != null || quoteReply != null || descriptiveText() != null)
+
+    fun isOmittedMedia(includeLocation: Boolean = true): Boolean = type == 3 || type == 48 && !includeLocation
+
+    fun replyText(includeLocation: Boolean = true): String? {
+        if (isSend !in 0..1 || talker.isBlank()) return null
+        return when (type) {
+            1 -> content.takeIf(String::isNotBlank)
+            34 -> VoiceText.WAITING
+            48 -> locationText(includeLocation)
+            else -> quoteReply?.text ?: descriptiveText()
+        }
+    }
 
     /** Stable across frames of an animated sticker. Never use its XML or file token as model input. */
     val imageKey: String? by lazy {
@@ -33,8 +48,8 @@ data class MessageMetadata(val type: Int, val isSend: Int, val content: String, 
     fun voiceSource(): VoiceSource? = if (type == 34 && isSend in 0..1 && talker.isNotBlank() && messageId > 0)
         VoiceSource(talker, messageId, createdAt, isSend, imagePath, serverId) else null
 
-    fun analysisText(includeLocation: Boolean = true): String? =
-        if (voiceSource() != null) VoiceText.WAITING else plainText(includeLocation)
+    fun analysisText(includeLocation: Boolean = true): String? = if (voiceSource() != null) VoiceText.WAITING
+        else readableText(includeLocation)
 
     fun plainText(includeLocation: Boolean = true): String? {
         if (isSend !in 0..1 || talker.isBlank()) return null
@@ -45,6 +60,11 @@ data class MessageMetadata(val type: Int, val isSend: Int, val content: String, 
         }
         return MessagePolicy.textOrNull(text)
     }
+
+    private fun readableText(includeLocation: Boolean): String? = plainText(includeLocation)
+        ?: if (isSend in 0..1 && talker.isNotBlank()) descriptiveText()?.let(MessagePolicy::textOrNull) else null
+
+    private fun descriptiveText(): String? = cardDescription.takeUnless { type == 822083633 }
 
     private fun groupSender(): String? {
         if (isSend != 0 || !talker.endsWith("@chatroom")) return null

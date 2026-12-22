@@ -152,8 +152,7 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
                 budget -= cut.length
                 if (cut.length == body.length) message else message.copy(text = cut)
             }.asReversed()
-            val acceptedTypes = if (includeLocation) setOf(1, 34, 48) else setOf(1, 34)
-            val omitted = same.count { it.type !in acceptedTypes && it.messageId != targetImage?.messageId }
+            val omitted = same.count { it.isOmittedMedia(includeLocation) && it.messageId != targetImage?.messageId }
             return ReplyContext(talker, selected, omitted, trimmed, same.lastOrNull()?.messageId ?: 0,
                 requestedMessages = maxMessages, targetImage = targetImage,
                 targetImages = targetImage?.let(::listOf).orEmpty(),
@@ -209,8 +208,7 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
                 trimmed = true
             }
             val sorted = retained.sortedWith(compareBy({ it.time }, { it.id }))
-            val acceptedTypes = if (includeLocation) setOf(1, 34, 48) else setOf(1, 34)
-            val media = (before + focus + after).count { it.type !in acceptedTypes }
+            val media = (before + focus + after).count { it.isOmittedMedia(includeLocation) }
             return live.copy(messages = sorted, omittedMedia = media, trimmed = trimmed,
                 latestLoadedId = live.latestLoadedId, source = ReplyContextSource.LOCAL_HISTORY,
                 historyFailure = null, requestedMessages = window.requestedMessages,
