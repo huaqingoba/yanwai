@@ -32,6 +32,19 @@ class SettingsLayoutTest {
         }
     }
 
+    @Test fun momentsAntiDeleteSwitchLivesOnTheMorePageInsteadOfHome() {
+        val more = SettingsResources("activity_main", "aboutPanel")
+        val control = more.node("switchMomentsAntiDelete")
+        assertEquals("朋友圈防撤回", control.label)
+        assertTrue("moments anti-delete needs a usable touch target", control.minimumHeight >= 48)
+        assertFalse(control.savesState)
+        assertTrue(more.explanationAfter("switchMomentsAntiDelete").contains("拦截删除"))
+        assertTrue(more.nodes.indexOf(control) < more.nodes.indexOf(more.node("openAllModels")))
+        val home = SettingsResources("activity_main", "homePanel")
+        assertTrue(home.nodes.none { it.id == "switchMomentsAntiDelete" })
+        assertTrue(home.nodes.none { it.attributes["android:text"].orEmpty().contains("好友删除的朋友圈会留在本机") })
+    }
+
     @Test fun replyPageOffersVisibleRoleManagementAndModelConfiguration() {
         val page = SettingsResources("activity_main", "replyPanel")
         assertNotNull(page.node("roleManager"))

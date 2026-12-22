@@ -16,13 +16,6 @@
                         <com.google.android.material.button.MaterialButton android:id="@+id/buttonSetupGuide" style="@style/Yanwai.Button.Text" android:text="使用指南" />
                     </LinearLayout>
                 </dev.jev.wechatmood.glass.LiquidGlassCardView>
-                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="12dp">
-                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
-                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="朋友圈" />
-                        <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchMomentsAntiDelete" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="朋友圈防撤回" android:saveEnabled="false" />
-                        <TextView style="@style/Yanwai.Caption" android:text="好友删除的朋友圈会留在本机并标记「拦截删除」，下次刷新即可看到。" />
-                    </LinearLayout>
-                </dev.jev.wechatmood.glass.LiquidGlassCardView>
                 <LinearLayout android:id="@+id/setupGuidePanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                     <TextView style="@style/Yanwai.Section" android:text="第一次使用" />
                     <TextView style="@style/Yanwai.Body" android:text="1. 在「分析」或「回复」中配置模型并检测。\n2. 在 LSPosed 启用言外，作用域勾选微信。\n3. 彻底关闭并重新打开微信，进入一个聊天。" />
@@ -137,7 +130,14 @@
             <include android:id="@+id/usageStats" layout="@layout/usage_stats" />
             <LinearLayout android:id="@+id/aboutPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                 <TextView style="@style/Yanwai.PageTitle" android:text="更多" />
-                <com.google.android.material.button.MaterialButton android:id="@+id/openAllModels" style="@style/Yanwai.Button.Outline" android:text="模型配置" app:icon="@drawable/ic_settings" />
+                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="16dp">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="朋友圈" />
+                        <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchMomentsAntiDelete" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="朋友圈防撤回" android:saveEnabled="false" />
+                        <TextView style="@style/Yanwai.Caption" android:text="好友删除的朋友圈会留在本机并标记「拦截删除」，下次刷新即可看到。" />
+                    </LinearLayout>
+                </dev.jev.wechatmood.glass.LiquidGlassCardView>
+                <com.google.android.material.button.MaterialButton android:id="@+id/openAllModels" style="@style/Yanwai.Button.Outline" android:layout_marginTop="16dp" android:text="模型配置" app:icon="@drawable/ic_settings" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openReports" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="关系报告" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAgreements" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="约定雷达 · 查看待办" />
                 <TextView style="@style/Yanwai.Section" android:layout_marginTop="24dp" android:text="隐私中心" />
