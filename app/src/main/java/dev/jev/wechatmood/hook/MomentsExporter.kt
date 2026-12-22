@@ -32,6 +32,7 @@ internal object MomentsExporter {
         moment: SavedMoment,
         cancelled: () -> Boolean,
         history: MomentsExportHistory? = null,
+        selectedImageIds: Set<String>? = null,
     ): MomentsExportResult {
         if (cancelled()) return MomentsExportResult(moment, MomentsExportStatus.CANCELLED)
         val root = File(ROOT)
@@ -47,10 +48,11 @@ internal object MomentsExporter {
             val mediaStoreExisting = previous == null && hasMediaStoreSnsId(context, baseRelativePath, identity)
             val directoryName = if (incomplete == null && !mediaStoreExisting && existing.any { it.name.equals(baseName, true) })
                 MomentsExportNaming.uniqueDirectoryName(baseName, existing.map(File::getName)) else baseName
-            val recordedDirectory = history?.get(moment.snsId)?.directory?.let { safeRecordedDirectory(root, it) }
+            val recordedDirectory = history?.get(identity)?.directory?.let { safeRecordedDirectory(root, it) }
             val postDir = recordedDirectory ?: previous ?: incomplete ?: File(authorDir, directoryName)
             val destination = destination(context, postDir)
-            val resources = resources(moment)
+            val resources = resources(moment, selectedImageIds)
+            if (resources.any { it.mediaId != null }) MomentsSnsMediaCache.ensureIndex(context)
             val saved = ArrayList<MomentsExportMediaFile>()
             val savedPaths = ArrayList<String>()
             val failed = ArrayList<MomentsExportFailure>()
@@ -106,14 +108,14 @@ internal object MomentsExporter {
             runCatching { MediaScannerConnection.scanFile(context, paths.toTypedArray(), null, null) }
             if (failed.isNotEmpty()) {
                 val reason = failed.joinToString("；") { "${it.resource.url.take(100)}：${it.reason}" }
-                MoodLog.i("MOMENTS_EXPORT_ITEM snsId=${moment.snsId} ok=0 media=${saved.size} fail=${failed.size} text=1 dir=${postDir.absolutePath}")
+                MoodLog.i("MOMENTS_EXPORT_ITEM snsId=${moment.snsId} canonical=$identity ok=0 media=${saved.size} fail=${failed.size} text=1 dir=${postDir.absolutePath}")
                 return MomentsExportResult(moment, MomentsExportStatus.FAILED, saved.size, postDir.absolutePath,
                     message = "${failed.size} 个媒体下载失败：${failed.first().reason}", failureReason = reason)
             }
-            MoodLog.i("MOMENTS_EXPORT_ITEM snsId=${moment.snsId} ok=1 media=${saved.size} text=1 markdown=1 dir=${postDir.absolutePath}")
+            MoodLog.i("MOMENTS_EXPORT_ITEM snsId=${moment.snsId} canonical=$identity ok=1 media=${saved.size} text=1 markdown=1 dir=${postDir.absolutePath}")
             MomentsExportResult(moment, MomentsExportStatus.SUCCESS, saved.size, postDir.absolutePath, "已保存")
         } catch (error: Throwable) {
-            MoodLog.e("MOMENTS_EXPORT_ITEM snsId=${moment.snsId} ok=0 media=0 text=0 dir=$ROOT", error)
+            MoodLog.e("MOMENTS_EXPORT_ITEM snsId=${moment.snsId} canonical=$identity ok=0 media=0 text=0 dir=$ROOT", error)
             MoodLog.e("MOMENTS_EXPORT_ITEM_FAIL snsId=${moment.snsId}", error)
             if (error.message == CANCELLED_MESSAGE || cancelled()) {
                 MomentsExportResult(moment, MomentsExportStatus.CANCELLED, directory = ROOT)
@@ -124,34 +126,9 @@ internal object MomentsExporter {
         }
     }
 
-    private fun resources(moment: SavedMoment): List<MomentsExportResource> {
-        val commentUrls = moment.comments.flatMap(MomentsExportNaming::extractUrls)
-            .filter { MomentsExportNaming.mediaKind(it) == MediaKind.IMAGE }.toSet()
-        val primary = MomentsMediaUrlCandidates.groupVariants((moment.mediaUrls + MomentsExportNaming.extractUrls(moment.body))
-            .distinct().filterNot(commentUrls::contains))
-            .mapNotNull { variants ->
-                val url = variants.firstOrNull() ?: return@mapNotNull null
-                val kind = MomentsExportNaming.mediaKind(url) ?: return@mapNotNull null
-                variants to kind
-            }
-            .mapIndexed { index, (variants, kind) ->
-                MomentsExportResource(variants.first(), kind, "%02d".format(Locale.ROOT, index + 1),
-                    urlVariants = variants.drop(1))
-            }
-        var commentNumber = 0
-        val comments = moment.comments.flatMapIndexed { commentIndex, comment ->
-            val urls = MomentsExportNaming.extractUrls(comment)
-                .filter { MomentsExportNaming.mediaKind(it) == MediaKind.IMAGE }
-            MomentsMediaUrlCandidates.groupVariants(urls).mapNotNull { variants ->
-                val url = variants.firstOrNull() ?: return@mapNotNull null
-                if (MomentsExportNaming.mediaKind(url) != MediaKind.IMAGE) null else {
-                    commentNumber++
-                    MomentsExportResource(url, MediaKind.IMAGE, "comment_%02d".format(Locale.ROOT, commentNumber),
-                        commentIndex, commentNumber, variants.drop(1))
-                }
-            }
-        }
-        return primary + comments
+    private fun resources(moment: SavedMoment, selectedImageIds: Set<String>?): List<MomentsExportResource> {
+        val content = MomentsDatabaseHistory.loadSnsContentBySnsId(MomentsSnsId.canonical(moment.snsId))
+        return MomentsExportResources.forMoment(moment, MomentsContentDecoder.decodeMedia(content), selectedImageIds)
     }
 
     private fun safeRecordedDirectory(root: File, path: String): File? = runCatching {
@@ -166,21 +143,22 @@ internal object MomentsExporter {
     }
 
     private fun hasSnsId(directory: File, snsId: String): Boolean {
-        if (snsId.isBlank()) return false
-        return storedIdentity(directory) == snsId
+        val identity = MomentsSnsId.canonical(snsId)
+        if (identity.isBlank()) return false
+        return storedIdentity(directory) == identity
     }
 
-    private fun storedIdentity(directory: File): String? = listOf(
-        File(directory, "snsId.txt"), File(directory, "朋友圈.txt"),
-    ).firstNotNullOfOrNull { file ->
+    private fun storedIdentity(directory: File): String? = listOf("snsId.txt", "朋友圈.txt").firstNotNullOfOrNull { name ->
+        val file = File(directory, name)
         runCatching {
             if (!file.isFile) null else file.useLines { lines ->
                 lines.take(2).firstNotNullOfOrNull { line ->
                     when {
-                        line.startsWith("snsId：") -> line.removePrefix("snsId：").takeIf(String::isNotBlank)
-                        line.startsWith("导出标识：") -> line.removePrefix("导出标识：").takeIf(String::isNotBlank)
+                        line.startsWith("snsId：") -> line.removePrefix("snsId：")
+                        line.startsWith("导出标识：") -> line.removePrefix("导出标识：")
+                        name == "snsId.txt" -> line
                         else -> null
-                    }
+                    }?.let(MomentsSnsId::canonical)?.takeIf(String::isNotBlank)
                 }
             }
         }.getOrNull()
@@ -197,7 +175,7 @@ internal object MomentsExporter {
                 while (cursor.moveToNext()) {
                     val uri = ContentUris.withAppendedId(collection, cursor.getLong(0))
                     val value = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    if (value == snsId) return@runCatching true
+                    if (value != null && MomentsSnsId.canonical(value) == MomentsSnsId.canonical(snsId)) return@runCatching true
                 }
                 false
             } ?: false
@@ -293,6 +271,14 @@ internal object MomentsExporter {
         resource: MomentsExportResource,
         cancelled: () -> Boolean,
     ): MediaFile {
+        resource.mediaId?.let { id ->
+            MomentsSnsMediaCache.find(context, id)?.let { file ->
+                copyCachedMedia(context, file, resource.kind, cancelled)?.let { media ->
+                    MoodLog.i("MOMENTS_EXPORT_MEDIA_SOURCE source=cache id=$id kind=${resource.kind}")
+                    return media
+                }
+            }
+        }
         var lastFailure: Exception? = null
         var placeholderSeen = false
         for (url in resource.allUrls()) {
@@ -309,6 +295,40 @@ internal object MomentsExporter {
         }
         if (placeholderSeen) throw IOException(MomentsMediaValidation.PLACEHOLDER_120)
         throw IOException(lastFailure?.message?.takeIf(String::isNotBlank) ?: "媒体地址均不可用")
+    }
+
+    private fun copyCachedMedia(context: Context, file: File, expectedKind: MediaKind, cancelled: () -> Boolean): MediaFile? {
+        var copy: File? = null
+        return try {
+            if (cancelled()) throw IOException(CANCELLED_MESSAGE)
+            if (file.length() !in 1..MAX_MEDIA_BYTES) return null
+            val probe = readProbe(file)
+            if (mediaFailure(probe, file.length(), expectedKind) != null) return null
+            val extension = MomentsExportNaming.mediaExtension(probe) ?: return null
+            val temporary = File.createTempFile("yanwai-sns-", ".$extension", context.cacheDir)
+            copy = temporary
+            file.inputStream().use { input -> temporary.outputStream().use { output ->
+                val buffer = ByteArray(32 * 1024)
+                var total = 0L
+                while (true) {
+                    if (cancelled()) throw IOException(CANCELLED_MESSAGE)
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > MAX_MEDIA_BYTES) throw IOException("媒体超过 100 MB")
+                    output.write(buffer, 0, count)
+                }
+            } }
+            // The cache can be replaced by WeChat while being read; validate the completed copy too.
+            if (mediaFailure(readProbe(temporary), temporary.length(), expectedKind) != null) {
+                temporary.delete()
+                null
+            } else MediaFile(temporary, extension, expectedKind)
+        } catch (error: Exception) {
+            copy?.delete()
+            if (error.message == CANCELLED_MESSAGE || cancelled()) throw error
+            null
+        }
     }
 
     private fun writeFile(

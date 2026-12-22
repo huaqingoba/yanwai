@@ -16,12 +16,16 @@ internal class MomentsExportHistory(
     }
 
     fun get(snsId: String): MomentsExportHistoryEntry? {
-        if (snsId.isBlank()) return null
-        return runCatching {
-            val value = store.get(snsId) ?: return null
-            val json = JSONObject(value)
-            MomentsExportHistoryEntry(json.getLong("lastExportedAt"), json.getString("directory"), json.getInt("mediaCount").coerceAtLeast(0))
-        }.getOrNull()
+        val key = MomentsSnsId.canonical(snsId)
+        if (key.isBlank()) return null
+        // Both caller forms must still find entries written before canonical IDs were introduced.
+        return listOf(key, snsId.trim(), "sns_table_$key").distinct().firstNotNullOfOrNull { candidate ->
+            runCatching {
+                val value = store.get(candidate) ?: return@runCatching null
+                val json = JSONObject(value)
+                MomentsExportHistoryEntry(json.getLong("lastExportedAt"), json.getString("directory"), json.getInt("mediaCount").coerceAtLeast(0))
+            }.getOrNull()
+        }
     }
 
     fun isExported(snsId: String): Boolean = get(snsId) != null
@@ -29,10 +33,11 @@ internal class MomentsExportHistory(
     fun unexported(moments: Collection<SavedMoment>): List<SavedMoment> = moments.filterNot { isExported(it) }
 
     fun record(snsId: String, directory: String, mediaCount: Int, exportedAt: Long = now()): Boolean {
-        if (snsId.isBlank() || directory.isBlank()) return false
+        val key = MomentsSnsId.canonical(snsId)
+        if (key.isBlank() || directory.isBlank()) return false
         val value = JSONObject().put("lastExportedAt", exportedAt).put("directory", directory)
             .put("mediaCount", mediaCount.coerceAtLeast(0)).toString()
-        store.put(snsId, value)
+        store.put(key, value)
         return true
     }
 

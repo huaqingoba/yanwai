@@ -7,6 +7,26 @@ import org.junit.Test
 import java.time.Instant
 
 class MomentsExportNamingTest {
+    @Test fun canonicalSnsIdsRemoveOnlyTheExactPrefixAndWhitespace() {
+        assertEquals("-3384687620587965896", MomentsSnsId.canonical("  sns_table_-3384687620587965896 \n"))
+        assertEquals("42", MomentsSnsId.canonical("42"))
+        assertEquals("other_42", MomentsSnsId.canonical(" other_42 "))
+        assertEquals("SNS_TABLE_42", MomentsSnsId.canonical("SNS_TABLE_42"))
+        assertEquals("sns_table_42", MomentsSnsId.canonical("sns_table_sns_table_42"))
+        assertEquals("", MomentsSnsId.canonical(" sns_table_  "))
+    }
+
+    @Test fun canonicalIdentityAndDirectoryAreStableAcrossLoadedAndIndexedIds() {
+        val moment = SavedMoment("-3384687620587965896", MomentsAuthor("wxid_123", "小王"), 1234L, "正文", false)
+        val prefixed = moment.copy(snsId = " sns_table_${moment.snsId} ")
+        assertEquals(moment.snsId, MomentsExportNaming.exportIdentity(prefixed))
+        assertEquals(MomentsExportNaming.exportIdentity(moment), MomentsExportNaming.exportIdentity(prefixed))
+        assertEquals(MomentsExportNaming.stableMomentId(moment), MomentsExportNaming.stableMomentId(prefixed))
+        assertEquals(MomentsExportNaming.momentDirectoryName(moment), MomentsExportNaming.momentDirectoryName(prefixed))
+        assertEquals(MomentsExportNaming.exportIdentity(moment.copy(snsId = "")),
+            MomentsExportNaming.exportIdentity(moment.copy(snsId = " sns_table_ ")))
+    }
+
     @Test fun sanitizesChineseNamesAndKeepsDirectorySegmentsBounded() {
         val name = MomentsExportNaming.safeSegment("张三/韩梅?*\n朋友圈", 80)
         assertEquals("张三韩梅朋友圈", name)

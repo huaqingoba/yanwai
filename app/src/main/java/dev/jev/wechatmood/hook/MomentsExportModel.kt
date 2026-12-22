@@ -51,12 +51,16 @@ internal object MomentsLinkExtractor {
 
     fun fromText(s: String): List<MomentsMediaRef> = urls(s).map { MomentsMediaRef(it, classify(it)) }
 
-    private fun classify(url: String): MediaKind {
+    fun classify(url: String): MediaKind {
         val value = url.lowercase(Locale.ROOT)
+        val host = runCatching { URI(value).host }.getOrNull().orEmpty()
+        val cover = host == "vweixinthumb.tc.qq.com" || host.endsWith(".vweixinthumb.tc.qq.com")
+        val qpic = host == "qpic.cn" || host.endsWith(".qpic.cn")
         return when {
-            "mpvideo" in value || "/video/" in value ||
-                listOf(".mp4", ".mov", ".m4v", ".3gp", ".webm").any(value::contains) -> MediaKind.VIDEO
-            "mmsns.qpic.cn" in value || "sns" in value ||
+            !cover && (host == "video.qq.com" || host.endsWith(".video.qq.com") ||
+                (!qpic && "snsvideodownload" in value) || "mpvideo" in value || "/video/" in value ||
+                listOf(".mp4", ".mov", ".m4v", ".3gp", ".webm").any(value::contains)) -> MediaKind.VIDEO
+            cover || qpic || "sns" in value ||
                 listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".heic").any(value::contains) -> MediaKind.IMAGE
             else -> MediaKind.UNKNOWN
         }
@@ -157,8 +161,9 @@ internal object MomentsExportNaming {
     ): String {
         val date = format(dateTimePattern, dateMillis, zone)
         val authorName = authorDir(author)
-        val stableId = sanitizeFileName(snsId, 80).takeLastCodePoints(12)
-            .takeIf { snsId.isNotBlank() && it != "未命名" }
+        val canonicalId = MomentsSnsId.canonical(snsId)
+        val stableId = sanitizeFileName(canonicalId, 80).takeLastCodePoints(12)
+            .takeIf { canonicalId.isNotBlank() && it != "未命名" }
         return listOfNotNull(date, authorName, stableId).joinToString("_")
     }
 
@@ -198,12 +203,13 @@ internal object MomentsExportNaming {
     fun mediaExtension(header: ByteArray): String? = MomentsMediaKindDetector.extensionFor(header)
 
     fun stableMomentId(moment: SavedMoment): String {
-        val value = moment.snsId.ifBlank { "${moment.author.id}:${moment.createdAt}:${moment.body}" }
+        val value = MomentsSnsId.canonical(moment.snsId).ifBlank { "${moment.author.id}:${moment.createdAt}:${moment.body}" }
         return sanitizeFileName(value, 80).takeLastCodePoints(12).ifBlank { "post" }
     }
 
     fun exportIdentity(moment: SavedMoment): String {
-        if (moment.snsId.isNotBlank()) return moment.snsId
+        val snsId = MomentsSnsId.canonical(moment.snsId)
+        if (snsId.isNotBlank()) return snsId
         val source = "${moment.author.id}\u0000${moment.createdAt}\u0000${moment.body}"
         val hash = MessageDigest.getInstance("SHA-256").digest(source.toByteArray(Charsets.UTF_8))
             .take(16).joinToString("") { byte -> "%02x".format(Locale.ROOT, byte) }

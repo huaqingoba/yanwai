@@ -164,7 +164,7 @@ internal object MomentsFilterLogic {
         if (selectAll) authors.map { it.id }.filter(String::isNotBlank).toSet() else emptySet()
 }
 
-/** Combines the database index with richer currently loaded timeline rows, preferring loaded rows per SNS ID. */
+/** Merge complementary database/contact and live timeline fields before applying the current filter. */
 internal object MomentsExportMomentCollection {
     fun mergeAndFilter(
         indexed: Collection<SavedMoment>,
@@ -173,12 +173,35 @@ internal object MomentsExportMomentCollection {
         contactLabels: MomentsContactLabelSnapshot = MomentsContactLabelSnapshot.EMPTY,
     ): List<SavedMoment> {
         val merged = LinkedHashMap<String, SavedMoment>()
-        loaded.forEach { moment -> merged[MomentsExportNaming.exportIdentity(moment)] = moment }
+        loaded.forEach { moment ->
+            val identity = MomentsExportNaming.exportIdentity(moment)
+            merged[identity] = merged[identity]?.let { merge(moment, it) } ?: moment
+        }
         indexed.forEach { moment ->
             val identity = MomentsExportNaming.exportIdentity(moment)
-            if (identity !in merged) merged[identity] = moment
+            merged[identity] = merged[identity]?.let { merge(moment, it) } ?: moment
         }
         return MomentsFilterLogic.filterMoments(merged.values, criteria, contactLabels)
+    }
+
+    private fun merge(indexed: SavedMoment, loaded: SavedMoment): SavedMoment {
+        val authorId = indexed.author.id.takeIf(String::isNotBlank) ?: loaded.author.id
+        fun validName(author: MomentsAuthor): String? = author.name.trim()
+            .takeIf { it.isNotBlank() && it != author.id.trim() && it != authorId.trim() }
+        val authorName = validName(loaded.author) ?: validName(indexed.author) ?: authorId
+        return indexed.copy(
+            snsId = MomentsSnsId.canonical(indexed.snsId).ifBlank { MomentsSnsId.canonical(loaded.snsId) },
+            author = MomentsAuthor(authorId, authorName, maxOf(indexed.author.postCount, loaded.author.postCount)),
+            createdAt = indexed.createdAt.takeIf { it > 0L } ?: loaded.createdAt,
+            body = listOf(loaded.body, indexed.body).filter(String::isNotBlank).maxByOrNull(String::length).orEmpty(),
+            intercepted = indexed.intercepted || loaded.intercepted || indexed.sourceType == 0 || loaded.sourceType == 0,
+            sourceType = indexed.sourceType ?: loaded.sourceType,
+            type = indexed.type ?: loaded.type,
+            attrBuf = indexed.attrBuf ?: loaded.attrBuf,
+            postBuf = indexed.postBuf ?: loaded.postBuf,
+            mediaUrls = (loaded.mediaUrls + indexed.mediaUrls).distinct(),
+            comments = (loaded.comments + indexed.comments).distinct(),
+        )
     }
 }
 
@@ -195,6 +218,8 @@ internal object MomentsContentDecoder {
         val text = value?.toString()?.takeIf(String::isNotBlank)
         return format(text, isIntercepted(value))
     }
+
+    fun decodeMedia(value: Any?): List<MomentsSnsMedia> = MomentsSnsMediaDecoder.decode(value)
 
     fun isIntercepted(value: Any?): Boolean = when (value) {
         is ByteArray -> containsMarker(value)

@@ -88,6 +88,30 @@ object MomentsDatabaseHistory {
 
     internal fun isModuleQuery(): Boolean = moduleQuery.get() == true
 
+    /** On-demand, worker-thread access. Blobs are not retained in the full-library index or a global cache. */
+    internal fun loadSnsContentBySnsId(snsId: String): ByteArray? {
+        val id = MomentsSnsId.canonical(snsId).toLongOrNull() ?: return null
+        val databases = synchronized(this) {
+            handles.mapNotNull { it.get() }.distinct().filter { database -> runCatching {
+                database.javaClass.getMethod("isOpen").invoke(database) == true
+            }.getOrDefault(false) }
+        }
+        for (database in databases) {
+            val content = runCatching {
+                // query() protects this exact lookup from the active timeline SQL rewrite hooks.
+                query(database, "SELECT content FROM $TABLE WHERE snsId = ? LIMIT 1", arrayOf(id.toString())).use { cursor ->
+                    if (!cursor.moveToFirst()) null else when (val value = cursor.valueOrNull(0)) {
+                        is ByteArray -> value
+                        is String -> value.toByteArray(Charsets.UTF_8)
+                        else -> null
+                    }
+                }
+            }.getOrNull()
+            if (content != null) return content
+        }
+        return null
+    }
+
     internal fun loadFilterIndex(cancelled: () -> Boolean = { false }): MomentsDbIndex {
         check(Thread.currentThread().name == "yanwai-moments-db-index") { "Index loading requires its worker" }
         val startedAt = SystemClock.elapsedRealtime()

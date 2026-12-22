@@ -20,6 +20,7 @@ internal data class MomentsExportResource(
     val commentIndex: Int? = null,
     val commentNumber: Int? = null,
     val urlVariants: List<String> = emptyList(),
+    val mediaId: String? = null,
 ) {
     fun allUrls(): List<String> = (listOf(url) + urlVariants).distinct()
 }

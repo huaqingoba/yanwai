@@ -32,6 +32,35 @@ class MomentsExportHistoryTest {
         assertEquals("yanwai_export_history", MomentsExportHistory.PREFERENCES_NAME)
     }
 
+    @Test fun canonicalWritesAreReadableFromBothSnsIdForms() {
+        val store = MemoryStore()
+        val history = MomentsExportHistory(store) { 123L }
+        assertTrue(history.record(" sns_table_-42 ", "/export/42", 3))
+        assertEquals(setOf("-42"), store.values.keys)
+        assertEquals(history.get("-42"), history.get("sns_table_-42"))
+        assertTrue(history.isExported(moment("sns_table_-42")))
+        assertTrue(history.unexported(listOf(moment("-42"), moment("sns_table_-42"))).isEmpty())
+        assertFalse(history.record("sns_table_", "/export/blank", 0))
+        assertNull(history.get(" sns_table_ "))
+    }
+
+    @Test fun legacyPrefixedKeysRemainReadableAndCanonicalEntriesTakePrecedence() {
+        val store = MemoryStore()
+        val history = MomentsExportHistory(store) { 123L }
+        store.put("sns_table_-42", """{"lastExportedAt":1,"directory":"/legacy","mediaCount":2}""")
+        assertEquals("/legacy", history.get("-42")?.directory)
+        assertEquals("/legacy", history.get("sns_table_-42")?.directory)
+        history.record("-42", "/canonical", 3)
+        assertEquals("/canonical", history.get("sns_table_-42")?.directory)
+    }
+
+    @Test fun corruptCanonicalEntryCanFallBackToLegacyMetadata() {
+        val store = MemoryStore()
+        store.put("42", "invalid json")
+        store.put("sns_table_42", """{"lastExportedAt":1,"directory":"/legacy","mediaCount":2}""")
+        assertEquals("/legacy", MomentsExportHistory(store).get("42")?.directory)
+    }
+
     private fun moment(snsId: String) = SavedMoment(snsId, MomentsAuthor("wxid", "昵称"), 1L, "正文", false)
 
     private class MemoryStore : MomentsExportHistory.Store {
