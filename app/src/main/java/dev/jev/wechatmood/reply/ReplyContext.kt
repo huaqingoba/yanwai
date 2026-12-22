@@ -56,7 +56,9 @@ data class ReplyContext(val talker: String, val messages: List<ReplyMessage>, va
     val momentsVisibleComments: List<String> = emptyList(), val momentsTargetComment: String? = null,
     val momentsCommentEntries: List<MomentsCommentEntry> = emptyList(),
     val momentsPostImageCount: Int = momentsImageCount, val momentsAuthor: String = "", val momentsPostText: String = "",
-    val focusWindow: ReplyFocusWindow? = null, val focusAnchor: ReplyHistoryAnchor? = null) {
+    val focusWindow: ReplyFocusWindow? = null, val focusAnchor: ReplyHistoryAnchor? = null,
+    val momentsLikes: List<String> = emptyList(), val momentsVisibility: String? = null,
+    val momentsLikeCount: Int? = null) {
     val fingerprint: String get() {
         val text = messages.joinToString("\u0000") { "${it.id}:${it.speaker.length}:${it.speaker}:${it.time}:${it.text.length}:${it.text}:${it.voice?.key.orEmpty()}:${it.voiceState}" }
         val focus = focusWindow?.let { "|focus:${it.focusMessageId}:${it.beforeCount}:${it.afterCount}" }.orEmpty()

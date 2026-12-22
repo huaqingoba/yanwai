@@ -71,20 +71,39 @@ internal data class MomentsAnalysisScope(
 }
 
 internal fun momentsEvidenceText(author: String, postText: String, comments: List<String>, includePostText: Boolean,
-    commentImageCount: Int = 0, includeLocation: Boolean = true): String {
+    commentImageCount: Int = 0, includeLocation: Boolean = true, likes: List<String> = emptyList(),
+    visibility: String? = null, likeCount: Int? = null): String {
     val singleLine: (String) -> String = { it.trim().replace('\r', ' ').replace('\n', ' ') }
     val visiblePostText = if (includeLocation) postText else postText.lineSequence()
         .filterNot { it.trimStart().startsWith("[位置]") }.joinToString("\n").trim()
-    val lines = buildList {
-        add("朋友圈 · 作者：${author.ifBlank { "未知" }}")
-        if (includePostText && visiblePostText.isNotBlank()) add("正文：${singleLine(visiblePostText)}")
-        val selectedComments = comments.map(singleLine).filter(String::isNotBlank)
-        if (selectedComments.isNotEmpty()) {
-            add("评论：")
-            selectedComments.forEachIndexed { index, comment -> add("${index + 1}. $comment") }
+    val lines = mutableListOf("朋友圈 · 作者：${author.ifBlank { "未知" }}")
+    if (includePostText && visiblePostText.isNotBlank()) lines += "正文：${singleLine(visiblePostText)}"
+    val selectedComments = comments.map(singleLine).filter(String::isNotBlank)
+    val annotation = "（含评论图片 $commentImageCount 张）".takeIf { commentImageCount > 0 }
+    val annotationPoints = annotation?.let { 1 + it.codePointCount(0, it.length) } ?: 0
+    val prefixPoints = lines.sumOf { it.codePointCount(0, it.length) } + lines.size - 1
+    val firstCommentPoints = selectedComments.firstOrNull()?.let {
+        "\n评论：\n1. $it".let { line -> line.codePointCount(0, line.length) }
+    } ?: 0
+    // Keep the existing whole-line body/comment policy. Supplementary lines are capped, and cannot
+    // evict the first comment when that comment would have fitted without the new metadata.
+    val available = MAX_MOMENTS_EVIDENCE_CODEPOINTS - prefixPoints - annotationPoints
+    val reservedComment = firstCommentPoints.takeIf { it <= available } ?: 0
+    var interactionBudget = (available - reservedComment).coerceIn(0, 180)
+    visibility?.let(singleLine)?.takeIf(String::isNotBlank)?.let { label ->
+        val line = "可见范围：$label"
+        val points = 1 + line.codePointCount(0, line.length)
+        if (points <= interactionBudget) {
+            lines += line
+            interactionBudget -= points
         }
     }
-    val annotation = "（含评论图片 $commentImageCount 张）".takeIf { commentImageCount > 0 }
+    momentsLikeLine(likes.map(singleLine).filter(String::isNotBlank), likeCount,
+        minOf(160, interactionBudget - 1))?.let(lines::add)
+    if (selectedComments.isNotEmpty()) {
+        lines += "评论："
+        selectedComments.forEachIndexed { index, comment -> lines += "${index + 1}. $comment" }
+    }
     val result = mutableListOf<String>()
     var codePoints = 0
     var commentHeaderCodePoints = 0
@@ -106,6 +125,34 @@ internal fun momentsEvidenceText(author: String, postText: String, comments: Lis
     if (annotation != null && codePoints + 1 + annotation.codePointCount(0, annotation.length) <=
         MAX_MOMENTS_EVIDENCE_CODEPOINTS) result += annotation
     return result.joinToString("\n")
+}
+
+private fun momentsLikeLine(likes: List<String>, likeCount: Int?, budget: Int): String? {
+    val prefix = "点赞："
+    val total = maxOf(likes.size, likeCount ?: 0)
+    if (total <= 0 || budget <= 0) return null
+    if (likes.isEmpty()) return "${prefix}共 $total 人".takeIf {
+        it.codePointCount(0, it.length) <= budget
+    }
+    if (likes.size <= 12 && total == likes.size) {
+        val full = prefix + likes.joinToString("、")
+        if (full.codePointCount(0, full.length) <= budget) return full
+    }
+    val suffix = "…等 $total 人"
+    var remaining = budget - prefix.length - suffix.codePointCount(0, suffix.length)
+    if (remaining <= 0) return null
+    val shown = ArrayList<String>()
+    for (name in likes.take(12)) {
+        val points = name.codePointCount(0, name.length)
+        val separator = if (shown.isEmpty()) 0 else 1
+        if (points + separator > remaining) {
+            if (shown.isEmpty()) shown += name.substring(0, name.offsetByCodePoints(0, remaining))
+            break
+        }
+        shown += name
+        remaining -= points + separator
+    }
+    return prefix + shown.joinToString("、") + suffix
 }
 
 /** Pure candidate rules keep avatars, emoji and action icons out of the post's photo count. */
@@ -247,6 +294,7 @@ internal data class MomentsContext(
     val commentEntries: List<MomentsCommentEntry> = comments.mapIndexed { index, comment ->
         MomentsCommentEntry("comment-$index-text", MomentsCommentKind.TEXT, comment, commentIndex = index)
     },
+    val interactions: MomentsInteractions = MomentsInteractions(),
 ) {
     /** A real contact id makes profile/style lookup identical to the chat drawer. */
     val talker: String = authorUsername.ifBlank { "moments:${AnalysisCacheKey.digest(snsId).take(32)}" }
@@ -263,7 +311,8 @@ internal data class MomentsContext(
         val commentImageCount = scope.selectedCommentImageCount(totalImageCount, commentEntries)
         if (!scope.text && selectedComments.isEmpty() && commentImageCount == 0) return ""
         return momentsEvidenceText(author, text, selectedComments, scope.text, commentImageCount,
-            includeLocation = includeLocation)
+            includeLocation = includeLocation, likes = interactions.likeLabels,
+            visibility = interactions.visibility?.label, likeCount = interactions.likeCount)
     }
 
     fun analysisInput(imageDataUri: String? = null, imageUnavailable: Boolean = false,
@@ -301,6 +350,8 @@ internal data class MomentsContext(
             momentsImageUnavailable = totalImageCount > 0 && (imageDataUris.size < totalImageCount ||
                 imageDataUris.take(totalImageCount).any { it.isNullOrBlank() }),
             momentsVisibleComments = comments.toList(), momentsCommentEntries = commentEntries,
-            momentsPostImageCount = imageCount, momentsAuthor = author, momentsPostText = text)
+            momentsPostImageCount = imageCount, momentsAuthor = author, momentsPostText = text,
+            momentsLikes = interactions.likeLabels, momentsVisibility = interactions.visibility?.label,
+            momentsLikeCount = interactions.likeCount)
     }
 }

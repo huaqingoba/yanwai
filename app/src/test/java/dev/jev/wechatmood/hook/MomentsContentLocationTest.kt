@@ -46,6 +46,12 @@ class MomentsContentLocationTest {
         assertTrue(evidence.contains("评论内容"))
         assertTrue(evidence.contains("评论图片 2 张"))
         assertFalse(evidence.contains("北京市"))
+
+        val combined = momentsEvidenceText("Alice", "正文\n[位置] 北京市 · 公园", listOf("评论内容"),
+            includePostText = true, includeLocation = true, likes = listOf("甲"), visibility = "不给谁看")
+        assertTrue(combined.contains("正文：正文 [位置] 北京市 · 公园"))
+        assertTrue(combined.contains("可见范围：不给谁看"))
+        assertTrue(combined.contains("点赞：甲"))
     }
 
     @Test fun reflectionAppendsDecodedLocationAfterExistingDescription() {

@@ -23,10 +23,11 @@ internal object MomentsReplyScope {
             context.targetImages.getOrNull(index)
         }
         val legacyContext = context.momentsCommentEntries.isEmpty() && context.momentsAuthor.isBlank() &&
-            context.momentsPostText.isBlank()
+            context.momentsPostText.isBlank() && context.momentsLikes.isEmpty() && context.momentsVisibility.isNullOrBlank()
         val evidence = if (legacyContext) null else if (!scope.text && selectedComments.isEmpty() &&
             selectedCommentImageCount == 0) "" else momentsEvidenceText(context.momentsAuthor, context.momentsPostText,
-            selectedComments, scope.text, selectedCommentImageCount, includeLocation = includeLocation)
+            selectedComments, scope.text, selectedCommentImageCount, includeLocation = includeLocation,
+            likes = context.momentsLikes, visibility = context.momentsVisibility, likeCount = context.momentsLikeCount)
         val messages = if (legacyContext) {
             if (scope.text) context.messages else context.messages.map { it.copy(text = "") }
         } else context.messages.map { it.copy(text = evidence.orEmpty()) }
