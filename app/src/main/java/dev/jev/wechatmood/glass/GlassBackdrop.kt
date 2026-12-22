@@ -108,7 +108,17 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
 
         /** UI thread only: record target + bleed, never the full decor, and never its own glass. */
         fun snapshot(source: View, target: View, excludeTarget: Boolean = false): Capture? {
-            if (!GlassMaterial.supportsBlur(Build.VERSION.SDK_INT) || source.width <= 0 || source.height <= 0 ||
+            return snapshot(source, target, excludeTarget, allowUnsupportedApi = false)
+        }
+
+        /** Separate-window CPU fallback is required below API 31 when system window blur is absent. */
+        fun snapshotForLiveFallback(source: View, target: View, excludeTarget: Boolean = false): Capture? =
+            snapshot(source, target, excludeTarget, allowUnsupportedApi = true)
+
+        private fun snapshot(source: View, target: View, excludeTarget: Boolean,
+            allowUnsupportedApi: Boolean): Capture? {
+            if (!allowUnsupportedApi && !GlassMaterial.supportsBlur(Build.VERSION.SDK_INT)) return null
+            if (source.width <= 0 || source.height <= 0 ||
                 target.width <= 0 || target.height <= 0 || !target.isAttachedToWindow) return null
             var ancestor: View? = target
             var targetInsideSource = false

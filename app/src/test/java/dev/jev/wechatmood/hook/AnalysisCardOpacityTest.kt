@@ -40,7 +40,7 @@ class AnalysisCardOpacityTest {
         }
         assertTrue(surface.updateOpacity(-1))
         assertEquals(88, surface.opacity)
-        assertTrue(refresh.complete(ticket))
+        assertTrue(refresh.complete(ticket, 1))
     }
 
     @Test fun `slider pushes alpha to visible cards without rendering content or requesting a new frame`() {

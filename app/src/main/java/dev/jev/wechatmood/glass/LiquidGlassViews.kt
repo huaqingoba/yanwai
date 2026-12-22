@@ -230,8 +230,8 @@ internal object LiquidGlass {
 
     /** A separate-window surface tracks the host while attached and visible, with one frame in flight. */
     fun liveBackdrop(target: View, source: View, drawable: LiquidGlassDrawable,
-        intervalMs: Long = 120L): LiveGlassBackdropBinding? {
-        if (!GlassMaterial.supportsBlur(Build.VERSION.SDK_INT)) return null
+        intervalMs: Long = 300L): LiveGlassBackdropBinding? {
+        // Snapshot + software blur also provide the fallback on Android 28-30.
         return LiveGlassBackdropBinding(target, source, drawable, intervalMs)
     }
 

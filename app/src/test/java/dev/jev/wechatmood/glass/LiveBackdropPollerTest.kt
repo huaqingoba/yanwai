@@ -6,8 +6,8 @@ import java.io.File
 
 class LiveBackdropPollerTest {
     @Test fun startStopAndVisibilityUpdatesAreIdempotent() {
-        val poller = LiveBackdropPoller(120)
-        assertEquals(120L, poller.intervalMs)
+        val poller = LiveBackdropPoller()
+        assertEquals(300L, poller.intervalMs)
         assertFalse(poller.running)
         assertTrue(poller.start())
         assertFalse(poller.start())
@@ -20,22 +20,22 @@ class LiveBackdropPollerTest {
     }
 
     @Test fun cadenceSkipsInFlightAndWaitsAtLeastOneIntervalBetweenFrames() {
-        val poller = LiveBackdropPoller(120)
+        val poller = LiveBackdropPoller()
         poller.start()
         assertEquals(0L, poller.delay(1))
         val first = requireNotNull(poller.begin(1))
         assertNull(poller.delay(2))
         assertNull(poller.begin(1000))
         assertTrue(poller.complete(first))
-        assertEquals(119L, poller.delay(2))
-        assertNull(poller.begin(120))
-        assertEquals(0L, poller.delay(121))
-        val second = requireNotNull(poller.begin(121))
+        assertEquals(299L, poller.delay(2))
+        assertNull(poller.begin(300))
+        assertEquals(0L, poller.delay(301))
+        val second = requireNotNull(poller.begin(301))
         assertTrue(poller.complete(second))
     }
 
     @Test fun stopAndReopenCannotPublishAnOldFrameAndReleaseInFlightOwnership() {
-        val poller = LiveBackdropPoller(120)
+        val poller = LiveBackdropPoller()
         poller.start()
         val old = requireNotNull(poller.begin(5))
         assertTrue(poller.stop())
@@ -51,7 +51,7 @@ class LiveBackdropPollerTest {
     }
 
     @Test fun visibilityRequiresAttachShownAndVisibleWindowAtEveryTransition() {
-        val poller = LiveBackdropPoller(120)
+        val poller = LiveBackdropPoller()
         val states = listOf(
             Triple(false, true, true), Triple(true, false, true), Triple(true, true, false),
         )
@@ -72,6 +72,37 @@ class LiveBackdropPollerTest {
         assertTrue(source.contains("override fun onViewDetachedFromWindow(v: View)"))
         assertTrue(source.contains("handler.removeCallbacks(capture)"))
         assertTrue(source.contains("removeOnGlobalLayoutListener(layoutListener)"))
+    }
+
+    @Test fun suspensionReleasesOldWorkAndReopeningWaitsForItsOwnershipBeforeCapturing() {
+        val poller = LiveBackdropPoller()
+        poller.start()
+        val old = requireNotNull(poller.begin(10))
+        poller.stop()
+        repeat(3) { assertFalse(poller.updateVisibility(false, true, true)) }
+        assertFalse(poller.complete(old))
+        assertNull(poller.begin(500))
+        assertTrue(poller.updateVisibility(true, true, true))
+        val fresh = requireNotNull(poller.begin(501))
+        assertTrue(poller.complete(fresh))
+
+        val source = File("src/main/java/dev/jev/wechatmood/glass/LiveGlassBackdropBinding.kt").readText()
+        val suspend = source.substringAfter("fun setSuspended(suspended: Boolean)")
+            .substringBefore("fun updateVisibility()")
+        assertTrue(suspend.contains("this.suspended = suspended"))
+        assertTrue(suspend.contains("stop()"))
+        assertTrue(suspend.contains("drawableReference.get()?.setBackdrop(null)"))
+        assertTrue(suspend.contains("else updateVisibility()"))
+        val visibility = source.substringAfter("fun updateVisibility()").substringBefore("private fun schedule()")
+        assertTrue(visibility.indexOf("if (suspended)") in 0 until visibility.indexOf("poller.updateVisibility"))
+        assertTrue(visibility.substringBefore("val target =").contains("stop()"))
+        assertTrue(visibility.substringBefore("val target =").contains("return"))
+        val stop = source.substringAfter("private fun stop()").substringBefore("private fun unlisten()")
+        assertTrue(stop.contains("poller.stop()"))
+        assertTrue(stop.contains("handler.removeCallbacks(capture)"))
+        assertTrue(stop.contains("worker?.shutdown()"))
+        assertTrue(stop.contains("worker = null"))
+        assertTrue(source.contains("reference.get()?.accept(ticket, frame) ?: frame?.recycle()"))
     }
 
     @Test fun firstPublishedFrameLogsActualBlurRadiusAndNullSnapshotsAreThrottled() {

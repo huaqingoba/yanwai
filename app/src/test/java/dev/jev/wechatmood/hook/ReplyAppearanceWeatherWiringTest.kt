@@ -74,4 +74,37 @@ class ReplyAppearanceWeatherWiringTest {
         assertTrue(controller.contains("applyCardOpacity(value, preview = true)"))
         assertTrue(controller.contains("MomentsInlineAnalysisCard.refreshVisibleOpacity(percent, palette, preview)"))
     }
+
+    @Test fun replyDrawerUsesSystemWindowBlurAndKeepsTheGlassDecorationAndCpuFallback() {
+        val controller = source("hook/ReplyDrawerController.kt")
+        val view = source("hook/ReplyDrawerView.kt")
+        val drawable = source("glass/LiquidGlassDrawable.kt")
+        val binding = source("glass/LiveGlassBackdropBinding.kt")
+        for (api in listOf("setBackgroundBlurRadius", "FLAG_BLUR_BEHIND", "isCrossWindowBlurEnabled",
+            "setBlurBehindRadius", "addCrossWindowBlurEnabledListener", "removeCrossWindowBlurEnabledListener",
+            "GLASS_SYSTEM_BLUR")) {
+            assertTrue("Controller should wire $api", controller.contains(api))
+        }
+        assertTrue(controller.contains("30f * activity.resources.displayMetrics.density"))
+        assertTrue(controller.contains("else if (active) 0.18f else 0.32f"))
+        assertTrue(controller.contains("ContextThemeWrapper(activity"))
+        assertTrue(controller.contains("Theme_Material_Panel"))
+        assertTrue(controller.contains("Theme_Material_Light_Panel"))
+        assertTrue(controller.contains("applyWindowBlur(currentWindowBlurEnabled(), first = true)"))
+        assertTrue(view.contains("liquidLens = true"))
+        assertTrue(view.contains("fun setSystemBlurActive(active: Boolean)"))
+        assertTrue(view.contains("bodyBackdrop?.setSuspended(active)"))
+        assertTrue(drawable.contains("if (systemBlurActive) return null"))
+        assertTrue(drawable.contains("hasBackdrop || systemBlurActive"))
+        assertTrue(binding.contains("fun setSuspended(suspended: Boolean)"))
+        assertTrue(binding.contains("drawableReference.get()?.setBackdrop(null)"))
+        assertTrue(binding.contains("worker?.shutdown()"))
+
+        val listenerStart = controller.indexOf("private fun startWindowBlurListener()")
+        val listenerEnd = controller.indexOf("private fun stopWindowBlurListener()", listenerStart)
+        val listener = controller.substring(listenerStart, listenerEnd)
+        assertTrue(listener.contains("addCrossWindowBlurEnabledListener(listener)"))
+        assertTrue(listener.contains("window.isShowing"))
+        assertTrue(controller.contains("stopWindowBlurListener()"))
+    }
 }

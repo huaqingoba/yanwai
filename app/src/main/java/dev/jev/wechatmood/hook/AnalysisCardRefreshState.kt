@@ -3,8 +3,10 @@ package dev.jev.wechatmood.hook
 import dev.jev.wechatmood.glass.LiveBackdropPoller
 
 /** Main-thread, Android-free cadence and generation policy for a card's local backdrop. */
-internal class AnalysisCardRefreshState(val intervalMs: Long = 200L) {
+internal class AnalysisCardRefreshState(val intervalMs: Long = 500L) {
     private val poller = LiveBackdropPoller(intervalMs)
+    private var gate = ScrollIdleGate()
+    private var scrollAtCapture: Long? = null
     val running get() = poller.running
     val inFlight get() = poller.inFlight
 
@@ -12,9 +14,19 @@ internal class AnalysisCardRefreshState(val intervalMs: Long = 200L) {
         poller.updateVisibility(attached, shown, windowVisible)
 
     fun stop() = poller.stop()
-    fun delay(now: Long): Long? = poller.delay(now)
-    fun begin(now: Long): Long? = poller.begin(now)
-    fun complete(ticket: Long): Boolean = poller.complete(ticket)
+
+    internal fun attachScrollGate(value: ScrollIdleGate) { gate = value }
+
+    fun delay(now: Long): Long? = poller.delay(now)?.let { maxOf(it, gate.remaining(now)) }
+
+    fun begin(now: Long): Long? {
+        if (!gate.isIdle(now)) return null
+        return poller.begin(now)?.also { scrollAtCapture = gate.lastScrollAt }
+    }
+
+    // A worker can finish after the next idle period; its pixels still predate that scroll.
+    fun complete(ticket: Long, now: Long): Boolean =
+        poller.complete(ticket) && gate.isIdle(now) && scrollAtCapture == gate.lastScrollAt
 
     /** Coalesce requests, invalidate old pixels, and wake immediately after any old worker finishes. */
     fun refresh() {

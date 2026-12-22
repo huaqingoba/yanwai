@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.text.InputFilter
 import android.text.InputType
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -62,6 +63,7 @@ import dev.jev.wechatmood.usage.ModelPrice
 import dev.jev.wechatmood.usage.PriceFormatter
 import dev.jev.wechatmood.usage.PricingStorage
 import dev.jev.wechatmood.usage.ReplyUsageEstimator
+import java.util.function.Consumer
 
 /** One mounted drawer owns its request state; the Activity supplies only host boundaries. */
 internal class ReplyDrawerController(private val activity: Activity, private val scope: CoroutineScope,
@@ -117,10 +119,23 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     // Reopening saved content must not depend on scrolling to the latest message or text input mode.
     private val captured = remembered?.context ?: live
     private val style = AppDialog(activity)
+    private val blurWindowManager = if (Build.VERSION.SDK_INT >= 31)
+        runCatching { activity.getSystemService(WindowManager::class.java) }.getOrNull() else null
+    private var windowBlurListener: Consumer<Boolean>? = null
+    private var lastWindowBlurEnabled: Boolean? = null
     private var pageBack: () -> Boolean = { false }
-    private val window = object : Dialog(activity, style.platformTheme) {
+    // Window background blur requires a translucent window, not just a transparent Drawable.
+    // The alert overlay keeps the floating dialog styling without resetting windowIsTranslucent.
+    private val windowContext = if (Build.VERSION.SDK_INT >= 31) ContextThemeWrapper(activity,
+        if (style.theme.dark) android.R.style.Theme_Material_Panel else android.R.style.Theme_Material_Light_Panel)
+        else activity
+    private val window = object : Dialog(windowContext, style.platformTheme) {
         @Deprecated("Handled by the drawer's page navigation")
         override fun onBackPressed() { if (!pageBack()) super.onBackPressed() }
+        override fun onDetachedFromWindow() {
+            stopWindowBlurListener()
+            super.onDetachedFromWindow()
+        }
     }.apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
     private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
     private val tasks = ReplyDrawerTasks(scope)
@@ -414,6 +429,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             policy.enter(dark = drawer.reportUsesDarkBackground)
             policy.bindBack { drawer.reportFullscreen.onBackPressed() }
         } else policy.restore()
+        applyWindowBlur(currentWindowBlurEnabled(), first = true)
         if (!preparingPageFit) requestWindowFit(reason = ReplyDrawerHeightReason.OTHER)
         ViewCompat.requestApplyInsets(drawer.body)
     }
@@ -1904,6 +1920,68 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
         }
     }
+    private fun currentWindowBlurEnabled(): Boolean = if (Build.VERSION.SDK_INT >= 31)
+        runCatching { blurWindowManager?.isCrossWindowBlurEnabled == true }.getOrDefault(false) else false
+
+    /** Reapply after show/restore, while repeated callbacks and renders keep a stable state. */
+    private fun applyWindowBlur(enabled: Boolean, first: Boolean = false) {
+        if (tasks.closed || activity.isFinishing || activity.isDestroyed) return
+        val panelWindow = window.window ?: return
+        val fullscreen = drawer.reportFullscreen.isFullscreen
+        val requested = enabled && Build.VERSION.SDK_INT >= 31 && !fullscreen
+        if (!first && lastWindowBlurEnabled == requested) return
+        val radiusPx = (30f * activity.resources.displayMetrics.density + .5f).toInt()
+        runCatching {
+            fun configure(active: Boolean): Boolean {
+                panelWindow.apply {
+                    if (fullscreen) clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                    else addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                    if (active) addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    else clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    setDimAmount(if (fullscreen) 0f else if (active) 0.18f else 0.32f)
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        setBackgroundBlurRadius(if (active) radiusPx else 0)
+                        attributes = attributes.apply { setBlurBehindRadius(if (active) radiusPx else 0) }
+                    }
+                }
+                return active
+            }
+            // ROM/window teardown failures leave the readable CPU fallback available.
+            val active = runCatching { configure(requested) }.getOrElse {
+                runCatching { configure(false) }
+                false
+            }
+            drawer.setSystemBlurActive(active)
+            if (lastWindowBlurEnabled != active) {
+                MoodLog.i("GLASS_SYSTEM_BLUR enabled=$active radiusPx=$radiusPx api=${Build.VERSION.SDK_INT} dim=${window.window?.attributes?.dimAmount}")
+            }
+            lastWindowBlurEnabled = active
+        }
+    }
+
+    private fun startWindowBlurListener() {
+        if (Build.VERSION.SDK_INT < 31 || tasks.closed || !window.isShowing || windowBlurListener != null) return
+        val wm = blurWindowManager ?: return
+        val listener = object : Consumer<Boolean> {
+            override fun accept(enabled: Boolean) {
+                activity.runOnUiThread {
+                    if (windowBlurListener === this && !tasks.closed && window.isShowing) applyWindowBlur(enabled)
+                }
+            }
+        }
+        windowBlurListener = listener
+        runCatching { wm.addCrossWindowBlurEnabledListener(listener) }
+            .onFailure { stopWindowBlurListener() }
+    }
+
+    private fun stopWindowBlurListener() {
+        val listener = windowBlurListener ?: return
+        windowBlurListener = null // Invalidate queued callbacks before removing the framework listener.
+        if (Build.VERSION.SDK_INT >= 31) runCatching {
+            blurWindowManager?.removeCrossWindowBlurEnabledListener(listener)
+        }
+    }
+
     fun open(): Boolean {
         if (captured.talker != selectedTalker) return false
         val initialEditor = editor()
@@ -2226,6 +2304,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); setDimAmount(0.32f)
             }
+            window.window?.let { applyWindowBlur(currentWindowBlurEnabled(), first = true) }
             ViewCompat.setOnApplyWindowInsetsListener(body) { _, insets ->
                 val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
                 val reason = if (lastImeVisible != null && lastImeVisible != imeVisible) ReplyDrawerHeightReason.IME
@@ -2247,6 +2326,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             if (openFit != null) pendingOpenFitDiagnostic = PendingOpenFitDiagnostic(attrsBeforeOpen, openFit)
             openingFit.begin(SystemClock.uptimeMillis())
             window.show()
+            window.window?.let { applyWindowBlur(currentWindowBlurEnabled(), first = true) }
+            startWindowBlurListener()
             openingPreDraw = androidx.core.view.OneShotPreDrawListener.add(drawer.body) {
                 openingPreDraw = null
                 openingFit.firstLayout()
@@ -2259,7 +2340,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         }
         return true
     }
-    fun dismiss() { if (window.isShowing) window.dismiss() else close() }
+    fun dismiss() {
+        stopWindowBlurListener()
+        if (window.isShowing) window.dismiss() else close()
+    }
     private fun canGenerate() = ModulePrefs.canGenerateReply
     private fun searchMessages(form: SearchForm, cursor: SearchCursor?) {
         if (!ownsDrawer()) { window.dismiss(); return }
@@ -2402,6 +2486,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
 
     private fun toast(message: String) = Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
     private fun close() = with(drawer) {
+        stopWindowBlurListener()
         if (tasks.closed) return
         openingFit.end()
         openingPreDraw?.removeListener()

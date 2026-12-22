@@ -21,6 +21,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     private val poller = LiveBackdropPoller(intervalMs)
     private var observer: ViewTreeObserver? = null
     private var worker: ThreadPoolExecutor? = null
+    private var suspended = false
     private var frameLogged = false
     private var lastSnapshotNullLogAt = -SNAPSHOT_NULL_LOG_INTERVAL_MS
     private val capture = Runnable { captureFrame() }
@@ -43,8 +44,21 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
         drawableReference.get()?.setBackdrop(null)
     }
 
+    /** System window blur owns the live background; do not retain or prepare CPU textures. */
+    fun setSuspended(suspended: Boolean) {
+        this.suspended = suspended
+        if (suspended) {
+            stop()
+            drawableReference.get()?.setBackdrop(null)
+        } else updateVisibility()
+    }
+
     /** The drawer forwards visibility callbacks too, including Android 31-33 window hiding. */
     fun updateVisibility() {
+        if (suspended) {
+            stop()
+            return
+        }
         val target = targetReference.get()
         val source = sourceReference.get()
         val ready = target != null && source != null && target.width > 0 && target.height > 0 &&
@@ -81,7 +95,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
         // The target is a child of decorView. Omit the complete drawer subtree while rendering
         // this one UI-thread frame, then restore its alpha before the window continues drawing.
         val image = if (source != null && target != null)
-            GlassBackdrop.snapshot(source, target, excludeTarget = true) else null
+            GlassBackdrop.snapshotForLiveFallback(source, target, excludeTarget = true) else null
         if (image == null) {
             val now = SystemClock.uptimeMillis()
             if (now - lastSnapshotNullLogAt >= SNAPSHOT_NULL_LOG_INTERVAL_MS) {
@@ -103,7 +117,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
                 val frame = try { image.use { it.prepare() } }
                     catch (_: Exception) { null }
                     catch (_: OutOfMemoryError) { null }
-                main.post { reference.get()?.accept(ticket, frame) }
+                main.post { reference.get()?.accept(ticket, frame) ?: frame?.recycle() }
             }
         } catch (_: Exception) {
             image.close()

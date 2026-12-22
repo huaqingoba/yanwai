@@ -20,6 +20,8 @@ class AnalysisCardBackdropTest {
     @Test fun captureIsCardLocalHighResolutionAndBlurPreparationRunsOnlyOnTheWorker() {
         val capture = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
         assertTrue(capture.contains("fun snapshot(source: View, target: View, excludeTarget: Boolean = false)"))
+        assertTrue(capture.contains("fun snapshotForLiveFallback(source: View, target: View, excludeTarget: Boolean = false)"))
+        assertTrue(capture.contains("allowUnsupportedApi: Boolean"))
         assertTrue(capture.contains("GlassMaterial.SAMPLE_BLEED_DP"))
         assertTrue(capture.contains("area.offset(-x, -y)"))
         assertTrue(capture.contains("target.alpha = 0f"))

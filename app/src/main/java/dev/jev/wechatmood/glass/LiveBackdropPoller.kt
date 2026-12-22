@@ -1,7 +1,7 @@
 package dev.jev.wechatmood.glass
 
 /** Main-thread policy only. A stopped generation can finish, but can never publish or overlap a new one. */
-internal class LiveBackdropPoller(val intervalMs: Long = 120L) {
+internal class LiveBackdropPoller(val intervalMs: Long = 300L) {
     init { require(intervalMs > 0) }
 
     var running = false

@@ -91,6 +91,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
     }
     private var bodyBackdrop: LiveGlassBackdropBinding? = null
+    private var systemBlurActive = false
     val body = object : LinearLayout(activity) {
         override fun onVisibilityChanged(changedView: View, visibility: Int) {
             super.onVisibilityChanged(changedView, visibility)
@@ -127,6 +128,14 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         clipToOutline = true
         elevation = dp(12).toFloat()
         isFocusableInTouchMode = true
+    }
+
+    fun setSystemBlurActive(active: Boolean) {
+        systemBlurActive = active
+        (body.background as? dev.jev.wechatmood.glass.LiquidGlassDrawable)?.setSystemBlurActive(active)
+        bodyBackdrop?.setSuspended(active)
+        if (reportFullscreen.isFullscreen) bodyBackdrop?.setSuspended(true)
+        body.invalidate()
     }
 
     fun applyPanelOpacity(percent: Int) {
@@ -301,6 +310,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     fun setReportFullscreenContent(fullscreen: Boolean) {
         if (fullscreen) fullscreenContent.enter(reportBackground) else fullscreenContent.restore()
+        // Fullscreen temporarily replaces the glass Drawable. Synchronize it again on restore.
+        if (!fullscreen) setSystemBlurActive(systemBlurActive)
     }
     fun setWindowHeightLimit(height: Int) {
         if (windowHeightLimit == height) return

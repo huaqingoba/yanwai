@@ -50,6 +50,7 @@ internal class LiquidGlassDrawable(
     private var gradient: Shader? = null
     private var lastColor = 0
     private var lastHasBackdrop = false
+    private var systemBlurActive = false
     private var lastX = Float.NaN
     private var lastY = Float.NaN
     private var opacity = 255
@@ -60,7 +61,25 @@ internal class LiquidGlassDrawable(
         if (frozen === value) return
         val previous = frozen
         frozen = value
+        if (value == null) {
+            // Dropping the CPU backdrop must also release shader references to its pixels.
+            frame = null
+            texture = null
+            lens?.release()
+            if (refraction != null) {
+                refraction = null
+                shaderAttempted = false
+            }
+        }
         previous?.recycle()
+        invalidateSelf()
+    }
+
+    fun setSystemBlurActive(active: Boolean) {
+        if (systemBlurActive == active) return
+        systemBlurActive = active
+        gradient = null
+        lastHasBackdrop = false
         invalidateSelf()
     }
 
@@ -106,9 +125,11 @@ internal class LiquidGlassDrawable(
     }
 
     private fun sample(): Shader? {
-        if (decorationOnly || !GlassMaterial.supportsBlur(Build.VERSION.SDK_INT)) return null
+        if (systemBlurActive) return null
+        if (decorationOnly) return null
         val view = owner
         var source = frozen
+        if (source == null && !GlassMaterial.supportsBlur(Build.VERSION.SDK_INT)) return null
         var x = 0f; var y = 0f
         if (source == null && view != null) {
             var parent = view.parent
@@ -163,19 +184,20 @@ internal class LiquidGlassDrawable(
         paint.alpha = opacity
         val sampled = sample()
         val hasBackdrop = sampled != null
+        val hasGlassBackdrop = hasBackdrop || systemBlurActive
         if (sampled != null && lens?.draw(canvas, box, paint, sampled, radius, density) != true) {
             paint.shader = sampled
             canvas.drawRect(box, paint)
         }
         val color = fills.getColorForState(state, fills.defaultColor)
         if (!decorationOnly && Color.alpha(color) > 0) {
-            if (gradient == null || color != lastColor || hasBackdrop != lastHasBackdrop) {
-                lastColor = color; lastHasBackdrop = hasBackdrop
-                val alpha = if (hasBackdrop) tintAlpha else maxOf(tintAlpha, .94f)
-                val topWhite = if (hasBackdrop && liquidLens) { if (dark) .08f else .18f }
-                    else if (hasBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f }
-                val bottomWhite = if (hasBackdrop && liquidLens) { if (dark) .03f else .06f }
-                    else if (hasBackdrop) { if (dark) .08f else .30f } else 0f
+            if (gradient == null || color != lastColor || hasGlassBackdrop != lastHasBackdrop) {
+                lastColor = color; lastHasBackdrop = hasGlassBackdrop
+                val alpha = if (hasGlassBackdrop) tintAlpha else maxOf(tintAlpha, .94f)
+                val topWhite = if (hasGlassBackdrop && liquidLens) { if (dark) .08f else .18f }
+                    else if (hasGlassBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f }
+                val bottomWhite = if (hasGlassBackdrop && liquidLens) { if (dark) .03f else .06f }
+                    else if (hasGlassBackdrop) { if (dark) .08f else .30f } else 0f
                 val top = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, topWhite), alpha)
                 val bottom = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, bottomWhite), alpha)
                 gradient = LinearGradient(0f, 0f, box.width() * .3f, box.height(), top, bottom, Shader.TileMode.CLAMP)
@@ -184,7 +206,7 @@ internal class LiquidGlassDrawable(
             paint.alpha = opacity
             canvas.drawRect(box, paint)
         }
-        if (hasBackdrop && liquidLens) drawInnerShadow(canvas)
+        if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas)
         paint.shader = null
         val edgeAlpha = if (decorationOnly || liquidLens) 1f else tintAlpha
         val strokeColor = border

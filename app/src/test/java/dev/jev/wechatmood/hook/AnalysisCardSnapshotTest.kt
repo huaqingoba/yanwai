@@ -5,20 +5,20 @@ import org.junit.Test
 import java.io.File
 
 class AnalysisCardSnapshotTest {
-    @Test fun attachedVisibleCardsCaptureImmediatelyThenRespectThe200msCadence() {
+    @Test fun attachedVisibleCardsCaptureImmediatelyThenRespectThe500msCadence() {
         val state = AnalysisCardRefreshState()
-        assertEquals(200L, state.intervalMs)
+        assertEquals(500L, state.intervalMs)
         assertFalse(state.running)
         assertTrue(state.updateVisibility(attached = true, shown = true, windowVisible = true))
         assertEquals(0L, state.delay(10))
         val first = requireNotNull(state.begin(10))
         assertNull(state.delay(11))
-        assertTrue(state.complete(first))
-        assertEquals(199L, state.delay(11))
-        assertNull(state.begin(209))
-        assertEquals(0L, state.delay(210))
-        val second = requireNotNull(state.begin(210))
-        assertTrue(state.complete(second))
+        assertTrue(state.complete(first, 10))
+        assertEquals(499L, state.delay(11))
+        assertNull(state.begin(509))
+        assertEquals(0L, state.delay(510))
+        val second = requireNotNull(state.begin(510))
+        assertTrue(state.complete(second, 510))
     }
 
     @Test fun hiddenDetachedAndWindowHiddenCardsStopAndRejectLateResults() {
@@ -34,10 +34,10 @@ class AnalysisCardSnapshotTest {
         state.updateVisibility(true, true, true)
         val obsolete = requireNotNull(state.begin(1))
         assertTrue(state.updateVisibility(true, false, true))
-        assertFalse(state.complete(obsolete))
+        assertFalse(state.complete(obsolete, 2))
         assertFalse(state.running)
         assertTrue(state.updateVisibility(true, true, true))
-        assertFalse(state.complete(obsolete))
+        assertFalse(state.complete(obsolete, 3))
         assertTrue(state.running)
     }
 
@@ -48,10 +48,10 @@ class AnalysisCardSnapshotTest {
         state.refresh()
         assertTrue(state.running)
         assertTrue(state.inFlight)
-        assertFalse(state.complete(old))
+        assertFalse(state.complete(old, 5))
         assertEquals(0L, state.delay(5))
         val current = requireNotNull(state.begin(5))
-        assertTrue(state.complete(current))
+        assertTrue(state.complete(current, 5))
     }
 
     @Test fun failedCapturesDoNotClearThePublishedFrameAndWorkerNeverOwnsViews() {
@@ -83,5 +83,46 @@ class AnalysisCardSnapshotTest {
         assertTrue(accept.contains("value.image.height"))
         assertTrue(accept.contains("value.area.width()"))
         assertTrue(accept.indexOf("snapshot = Snapshot(") < accept.indexOf("ANALYSIS_CARD_BACKDROP"))
+    }
+
+    @Test fun scrollGateIsCheckedBeforeCaptureAndPublicationAndListenerClosesWithItsOwner() {
+        val source = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
+        assertTrue(source.contains("AnalysisCardRefreshState(intervalMs = 500L)"))
+        assertTrue(source.contains("scrollGates.getOrPut(root) { ScrollIdleGate() }"))
+        assertTrue(source.contains("ViewTreeObserver.OnScrollChangedListener"))
+        assertTrue(source.contains("gate.onScroll(SystemClock.uptimeMillis())"))
+        assertTrue(source.contains("root.viewTreeObserver.addOnScrollChangedListener(scrollListener)"))
+        assertTrue(source.contains("WeakReference<ViewTreeObserver>"))
+        assertTrue(source.contains("maxOf(state.delay(now) ?: return, gate.remaining(now))"))
+        val capture = source.substringAfter("private fun captureFrame()").substringBefore("private fun accept(")
+        assertTrue(capture.indexOf("if (!gate.isIdle(now))") in 0 until capture.indexOf("state.begin(now)"))
+        assertTrue(capture.substringAfter("if (!gate.isIdle(now))").substringBefore("val ticket").contains("schedule()"))
+        val accept = source.substringAfter("private fun accept(").substringBefore("fun stopForTrim()")
+        val idle = accept.indexOf("if (!gate.isIdle(now))")
+        assertTrue(accept.indexOf("state.complete(ticket, now)") in 0 until idle)
+        assertTrue(idle in 0 until accept.indexOf("card.acceptBackdrop(frame)"))
+        val discard = accept.substringAfter("if (!gate.isIdle(now))").substringBefore("val card =")
+        assertTrue(discard.contains("frame?.recycle()"))
+        assertTrue(discard.contains("schedule()"))
+        assertTrue(discard.contains("return"))
+        val close = source.substringAfter("fun close()")
+        assertTrue(close.contains("unlistenForScroll()"))
+        val unlisten = source.substringAfter("private fun unlistenForScroll()").substringBefore("fun updateVisibility()")
+        assertTrue(unlisten.contains("registered?.takeIf { it.isAlive }?.removeOnScrollChangedListener(scrollListener)"))
+        assertTrue(unlisten.contains("rootReference.get()?.viewTreeObserver"))
+        assertTrue(unlisten.contains("current.removeOnScrollChangedListener(scrollListener)"))
+    }
+
+    @Test fun aScrollBlocksCaptureAndInvalidatesAFrameThatStartedBeforeTheScroll() {
+        val gate = ScrollIdleGate()
+        val state = AnalysisCardRefreshState(intervalMs = 500L).also { it.attachScrollGate(gate) }
+        state.updateVisibility(attached = true, shown = true, windowVisible = true)
+        gate.onScroll(100)
+        assertNull(state.begin(100))
+        assertEquals(0L, state.delay(450))
+        val ticket = requireNotNull(state.begin(450))
+        gate.onScroll(500)
+        assertFalse(state.complete(ticket, 850))
+        assertTrue(state.running)
     }
 }

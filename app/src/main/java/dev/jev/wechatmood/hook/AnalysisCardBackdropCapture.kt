@@ -4,8 +4,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewTreeObserver
 import dev.jev.wechatmood.glass.GlassBackdrop
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -14,13 +16,18 @@ import java.util.concurrent.TimeUnit
 internal class AnalysisCardBackdropCapture(target: View, root: View) {
     private val cardReference = WeakReference(target)
     private val rootReference = WeakReference(root)
-    private val state = AnalysisCardRefreshState(intervalMs = 200L)
+    private val gate = scrollGates.getOrPut(root) { ScrollIdleGate() }
+    private val state = AnalysisCardRefreshState(intervalMs = 500L).also { it.attachScrollGate(gate) }
+    private var scrollObserver: WeakReference<ViewTreeObserver>? = null
     // Android's local unit-test stubs have no Looper. Production always has a main Looper;
     // a missing Handler simply leaves the existing palette fallback available in JVM tests.
     private val handler = runCatching { Handler(Looper.getMainLooper()) }.getOrNull()
     private var worker: ThreadPoolExecutor? = null
     private var closed = false
     private var memoryTrimmed = false
+    private val scrollListener = ViewTreeObserver.OnScrollChangedListener {
+        if (!closed) gate.onScroll(SystemClock.uptimeMillis())
+    }
     private val capture = Runnable { captureFrame() }
     private val resumeAfterTrim = Runnable {
         if (!closed) {
@@ -29,10 +36,37 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
         }
     }
 
-    init { FrostedAnalysisView.registerCapture(this) }
+    init {
+        FrostedAnalysisView.registerCapture(this)
+        listenForScroll()
+    }
+
+    private fun listenForScroll() {
+        val root = rootReference.get() ?: return
+        val current = root.viewTreeObserver
+        if (!current.isAlive || scrollObserver?.get() === current) return
+        unlistenForScroll()
+        root.viewTreeObserver.addOnScrollChangedListener(scrollListener)
+        scrollObserver = WeakReference(current)
+    }
+
+    private fun unlistenForScroll() {
+        val registered = scrollObserver?.get()
+        registered?.takeIf { it.isAlive }?.removeOnScrollChangedListener(scrollListener)
+        // Android may merge/replace a pre-attach observer. Remove from the live root as well.
+        val current = rootReference.get()?.viewTreeObserver
+        if (current !== registered && current?.isAlive == true) current.removeOnScrollChangedListener(scrollListener)
+        scrollObserver = null
+    }
 
     fun updateVisibility() {
+        updateCaptureState()
+        schedule()
+    }
+
+    private fun updateCaptureState() {
         if (closed || memoryTrimmed) return
+        listenForScroll()
         val card = cardReference.get()
         val root = rootReference.get()
         val attached = handler != null && card != null && root != null && card.isAttachedToWindow &&
@@ -40,8 +74,7 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
         val shown = card?.isShown == true && root?.isShown == true
         val visible = card?.windowVisibility == View.VISIBLE && root?.windowVisibility == View.VISIBLE
         val changed = state.updateVisibility(attached, shown, visible)
-        if (state.running) schedule()
-        else if (changed) {
+        if (changed && !state.running) {
             handler?.removeCallbacks(capture)
             shutdownWorker()
             (card as? FrostedAnalysisView)?.releaseBackdropForTrim()
@@ -53,21 +86,25 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
         state.refresh()
         handler?.removeCallbacks(capture)
         updateVisibility()
-        schedule()
     }
 
     private fun schedule() {
         val main = handler ?: return
-        state.delay(SystemClock.uptimeMillis())?.let { delay ->
-            main.removeCallbacks(capture)
-            main.postDelayed(capture, delay)
-        }
+        val now = SystemClock.uptimeMillis()
+        val delay = maxOf(state.delay(now) ?: return, gate.remaining(now))
+        main.removeCallbacks(capture)
+        main.postDelayed(capture, delay)
     }
 
     private fun captureFrame() {
         if (closed) return
-        updateVisibility()
-        val ticket = state.begin(SystemClock.uptimeMillis()) ?: return
+        updateCaptureState()
+        val now = SystemClock.uptimeMillis()
+        if (!gate.isIdle(now)) {
+            schedule()
+            return
+        }
+        val ticket = state.begin(now) ?: return
         handler?.removeCallbacks(capture)
         val card = cardReference.get() as? FrostedAnalysisView
         val root = rootReference.get()
@@ -109,10 +146,16 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     }
 
     private fun accept(ticket: Long, frame: GlassBackdrop?) {
-        val current = state.complete(ticket)
-        updateVisibility()
+        updateCaptureState()
+        val now = SystemClock.uptimeMillis()
+        val current = state.complete(ticket, now)
+        if (!gate.isIdle(now)) {
+            frame?.recycle()
+            schedule()
+            return
+        }
         val card = cardReference.get() as? FrostedAnalysisView
-        if (current && state.running && card != null && frame != null) card.acceptBackdrop(frame)
+        if (current && card != null && frame != null) card.acceptBackdrop(frame)
         else frame?.recycle()
         schedule()
     }
@@ -138,10 +181,17 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     fun close() {
         if (closed) return
         closed = true
+        unlistenForScroll()
         state.stop()
         handler?.removeCallbacks(capture)
         handler?.removeCallbacks(resumeAfterTrim)
         shutdownWorker()
         FrostedAnalysisView.unregisterCapture(this)
+    }
+
+    private companion object {
+        // Main-thread only. Recycled rows inherit the window's recent scroll history; values
+        // hold no Views, and each card still unregisters its own observer on close.
+        val scrollGates = WeakHashMap<View, ScrollIdleGate>()
     }
 }
