@@ -5,7 +5,7 @@ import org.junit.Test
 
 class PanelOpacityTest {
     @Test fun normalizesToNearestFiveAndClampsRange() {
-        assertEquals(80, PanelOpacity.DEFAULT)
+        assertEquals(45, PanelOpacity.DEFAULT)
         assertEquals(0, PanelOpacity.MIN)
         assertEquals(100, PanelOpacity.MAX)
         assertEquals(5, PanelOpacity.STEP)
@@ -30,6 +30,7 @@ class PanelOpacityTest {
         assertEquals(0f, PanelOpacity.fraction(Int.MIN_VALUE), 0f)
         assertEquals(.4f, PanelOpacity.fraction(40), 0f)
         assertEquals(.8f, PanelOpacity.fraction(80), 0f)
+        assertEquals(.45f, PanelOpacity.fraction(PanelOpacity.DEFAULT), 0f)
         assertEquals(1f, PanelOpacity.fraction(102), 0f)
         assertEquals(.45f, PanelOpacity.fraction(43), 0f)
     }

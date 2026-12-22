@@ -1,47 +1,40 @@
 package dev.jev.wechatmood.hook
 
+import dev.jev.wechatmood.glass.GlassMaterial
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 
 class AnalysisCardBackdropTest {
-    @Test fun `blur suppresses fine text strokes in both directions`() {
-        val width = 63; val height = 63
-        for (vertical in listOf(false, true)) {
-            val pixels = IntArray(width * height) { index ->
-                val coordinate = if (vertical) index % width else index / width
-                if (coordinate % 2 == 0) -1 else 0xFF000000.toInt()
-            }
-            AnalysisCardBackdrop.soften(pixels, width, height)
-            val interior = (12 until height - 12).flatMap { y ->
-                (12 until width - 12).map { x -> pixels[y * width + x] and 255 }
-            }
-            assertTrue("Fine strokes must lose at least 95% of their contrast",
-                interior.max() - interior.min() <= 12)
-            assertTrue(pixels.all { it ushr 24 == 255 })
-        }
+    @Test fun localCaptureMappingPreservesBleedAndDoesNotCenterCropCardPixels() {
+        val mapping = requireNotNull(AnalysisCardBackdrop.mapping(240, 160, -24f, -24f, 360f, 240f))
+        assertEquals(1.5f, mapping.scaleX, 0f)
+        assertEquals(1.5f, mapping.scaleY, 0f)
+        assertEquals(-24f, mapping.translateX, 0f)
+        assertEquals(-24f, mapping.translateY, 0f)
+        assertEquals(24, GlassMaterial.SAMPLE_BLEED_DP)
+        assertNull(AnalysisCardBackdrop.mapping(0, 160, 0f, 0f, 300f, 180f))
+        assertNull(AnalysisCardBackdrop.mapping(240, 160, Float.NaN, 0f, 300f, 180f))
     }
 
-    @Test fun `blur preserves broad color blocks for the glass texture`() {
-        val width = 63; val height = 31
-        val red = 0xFFC06040.toInt(); val blue = 0xFF4060C0.toInt()
-        val pixels = IntArray(width * height) { if (it % width < width / 2) red else blue }
-        AnalysisCardBackdrop.soften(pixels, width, height)
-        assertEquals(red, pixels[15 * width + 10])
-        assertEquals(blue, pixels[15 * width + 50])
-        val edge = pixels[15 * width + 31]
-        assertTrue((edge and 255) in 65..191)
-        assertTrue(((edge ushr 16) and 255) in 65..191)
+    @Test fun captureIsCardLocalHighResolutionAndBlurPreparationRunsOnlyOnTheWorker() {
+        val capture = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
+        assertTrue(capture.contains("fun snapshot(source: View, target: View, excludeTarget: Boolean = false)"))
+        assertTrue(capture.contains("GlassMaterial.SAMPLE_BLEED_DP"))
+        assertTrue(capture.contains("area.offset(-x, -y)"))
+        assertTrue(capture.contains("target.alpha = 0f"))
+        assertTrue(capture.contains("fun prepare(): GlassBackdrop"))
+        assertTrue(capture.contains("GlassBlur.pyramid(pixels"))
+        assertTrue(File("src/main/java/dev/jev/wechatmood/glass/GlassMaterial.kt").readText()
+            .contains("const val CAPTURE_EDGE = 480"))
+        assertTrue(capture.contains("image.use { it.prepare() }" ).not()) // worker boundary is in the view owner.
+        val binding = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
+        assertTrue(binding.contains("image.use { it.prepare() }"))
+        assertTrue(binding.indexOf("executor.execute") < binding.indexOf("image.use { it.prepare() }"))
+        assertFalse(binding.contains("GlassBlur.pyramid"))
     }
 
-    @Test fun `tiny downsampled images are safe and uniform colors remain uniform`() {
-        for ((width, height) in listOf(1 to 1, 1 to 7, 7 to 1)) {
-            val pixels = IntArray(width * height) { 0xE62B2D34.toInt() }
-            AnalysisCardBackdrop.soften(pixels, width, height)
-            assertTrue(pixels.all { it == 0xE62B2D34.toInt() })
-        }
-    }
-
-    @Test fun `Moments glass contrast is stronger while the shared chat palette remains unchanged`() {
+    @Test fun momentsCardsKeepTheirGradientPathAndChatCardsRetainTheirOpacityPalette() {
         assertEquals(AnalysisCardBackdrop.topColor(true, 88, true), AnalysisCardBackdrop.colors(true, 88, true).first)
         assertNotEquals(AnalysisCardBackdrop.topColor(true, 88, true),
             AnalysisCardBackdrop.momentsTopColor(true, 88, true))
@@ -49,12 +42,8 @@ class AnalysisCardBackdropTest {
             AnalysisCardBackdrop.momentsBottomColor(true, 88, false))
         assertTrue(AnalysisCardBackdrop.momentsStrokeColor(true) ushr 24 > 0x32)
         assertTrue(AnalysisCardBackdrop.momentsStrokeColor(false) ushr 24 > 0x32)
-    }
-
-    @Test fun `Moments second glass row enters with a short height and alpha transition`() {
-        assertEquals(180L, MomentsGlassBarMotion.DURATION_MS)
-        assertEquals(0, MomentsGlassBarMotion.heightAt(0, 44, 0f))
-        assertEquals(22, MomentsGlassBarMotion.heightAt(0, 44, 0.5f))
-        assertEquals(44, MomentsGlassBarMotion.heightAt(0, 44, 1f))
+        val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
+        assertTrue(view.contains("if (momentsSurface) return"))
+        assertTrue(view.contains(".takeUnless { momentsSurface }"))
     }
 }

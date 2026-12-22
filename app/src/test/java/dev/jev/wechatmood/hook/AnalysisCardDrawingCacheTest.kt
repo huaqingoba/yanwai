@@ -5,14 +5,12 @@ import org.junit.Test
 import java.io.File
 
 class AnalysisCardDrawingCacheTest {
-    @Test fun fortyEqualSizeDrawsCreateOneGradientAndOneCrop() {
+    @Test fun fortyEqualSizeDrawsCreateOneGradient() {
         var gradients = 0
         val cache = AnalysisCardDrawingCache { _: Float, _: Int, _: Int -> gradients++; Any() }
         val gradient = cache.gradient(80f, true, 88, true)
-        val crop = cache.crop(100, 200, 300f, 80f)
         repeat(39) {
             assertSame(gradient, cache.gradient(80f, true, 88, true))
-            assertSame(crop, cache.crop(100, 200, 300f, 80f))
         }
         assertEquals(1, gradients)
     }
@@ -27,30 +25,15 @@ class AnalysisCardDrawingCacheTest {
         cache.gradient(81f, true, 88, true)
         cache.gradient(81f, true, 88, false)
         assertEquals(4, gradients)
-        val crop = cache.crop(100, 200, 300f, 80f)
-        assertNotSame(crop, cache.crop(100, 200, 300f, 81f))
-        assertNotSame(crop, cache.crop(101, 200, 300f, 80f))
-        assertNull(cache.crop(0, 200, 300f, 80f))
-    }
-
-    @Test fun zeroSizeRequestsSleepUntilLayoutAndReattachWake() {
-        val state = AnalysisCardCaptureSchedule()
-        repeat(40) { assertFalse(state.request(false)) }
-        assertTrue(state.request(true))
-        assertFalse(state.request(true))
-        state.frame()
-        repeat(40) { assertFalse(state.request(false)) }
-        assertTrue(state.request(true))
-        state.stop()
-        assertTrue(state.request(true))
     }
 
     @Test fun rendererUsesCachesAndRingDrawingHasNoObjectOrStringConstruction() {
         fun source(name: String) = File("src/main/java/dev/jev/wechatmood/$name.kt").readText()
         val draw = source("hook/FrostedAnalysisView").substringAfter("override fun draw(canvas: Canvas)")
-            .substringBefore("private fun acceptSnapshot(")
+            .substringBefore("private data class Snapshot")
         assertTrue(draw.contains("drawing.gradient("))
-        assertTrue(draw.contains("drawing.crop("))
+        assertTrue(draw.contains("BitmapShader(current.image"))
+        assertTrue(draw.contains("lensShader.draw("))
         for (construction in listOf("LinearGradient(", "RectF(", "Paint(", "Path(", "Matrix(")) {
             val constructor = Regex("\\b" + Regex.escape(construction))
             assertFalse(construction, constructor.containsMatchIn(draw))
@@ -64,6 +47,8 @@ class AnalysisCardDrawingCacheTest {
         }
         assertFalse(source("hook/EmotionRingSpan").substringAfter("private fun prepare(").contains(".fontMetrics"))
         assertTrue(source("core/EmotionIndicator").contains("val percent: String ="))
-        assertTrue(source("hook/FrostedAnalysisView").contains("if (snapshotState.needsCapture) backdrop?.request(this)"))
+        val renderer = source("hook/FrostedAnalysisView")
+        assertTrue(renderer.contains("backdropCapture?.updateVisibility()"))
+        assertTrue(renderer.contains("backdropCapture?.refresh()"))
     }
 }

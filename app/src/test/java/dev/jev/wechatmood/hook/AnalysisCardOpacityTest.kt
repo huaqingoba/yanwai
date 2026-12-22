@@ -18,31 +18,29 @@ class AnalysisCardOpacityTest {
             assertEquals(fallback.second and 0xFFFFFF, colors.second and 0xFFFFFF)
         }
         val draw = source("hook/FrostedAnalysisView").substringAfter("override fun draw(canvas: Canvas)")
-            .substringBefore("private fun acceptSnapshot(")
+            .substringBefore("private data class Snapshot")
         val backdrop = draw.substringAfter("if (AnalysisCardBackdrop.drawsBackdrop(").substringBefore("paint.shader = drawing.gradient(")
-        assertTrue(backdrop.contains("canvas.drawBitmap("))
+        assertTrue(backdrop.contains("paint.shader = texture"))
+        assertTrue(backdrop.contains("lensShader.draw("))
         assertFalse(draw.contains("drawColor("))
         assertTrue(draw.indexOf("canvas.drawRoundRect(") > draw.indexOf("paint.shader = drawing.gradient("))
     }
 
-    @Test fun `dragging updates tint while preserving the consumed snapshot request`() {
+    @Test fun `dragging updates tint without resetting live capture cadence`() {
         val surface = AnalysisCardSurfaceState()
-        val snapshot = surface.snapshotState
-        snapshot.attach()
-        assertTrue(snapshot.consume())
+        val refresh = AnalysisCardRefreshState()
+        refresh.updateVisibility(true, true, true)
+        val ticket = requireNotNull(refresh.begin(1))
         for (opacity in (0..100) + (100 downTo 0)) {
             val changed = surface.opacity != opacity
             assertEquals(changed, surface.updateOpacity(opacity))
             assertEquals(opacity, surface.opacity)
-            assertSame(snapshot, surface.snapshotState)
-            assertFalse(snapshot.needsCapture)
-            assertFalse(snapshot.consume())
+            assertTrue(refresh.running)
+            assertTrue(refresh.inFlight)
         }
         assertTrue(surface.updateOpacity(-1))
         assertEquals(88, surface.opacity)
-        assertFalse(snapshot.needsCapture)
-        snapshot.detach(); snapshot.attach()
-        assertFalse(snapshot.consume())
+        assertTrue(refresh.complete(ticket))
     }
 
     @Test fun `slider pushes alpha to visible cards without rendering content or requesting a new frame`() {

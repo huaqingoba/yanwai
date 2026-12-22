@@ -29,6 +29,7 @@ internal class LiquidGlassDrawable(
     private var tintAlpha: Float = .84f,
     private var border: Int? = null,
     private val decorationOnly: Boolean = false,
+    private val liquidLens: Boolean = false,
 ) : Drawable() {
     var owner: View? = null
     private val path = Path()
@@ -43,6 +44,9 @@ internal class LiquidGlassDrawable(
     private var texture: BitmapShader? = null
     private var refraction: GlassRefraction? = null
     private var shaderAttempted = false
+    private val lens = if (liquidLens) GlassLensShader() else null
+    private var innerShadow: Shader? = null
+    private var shadowHeight = 0f
     private var gradient: Shader? = null
     private var lastColor = 0
     private var lastHasBackdrop = false
@@ -53,14 +57,19 @@ internal class LiquidGlassDrawable(
     internal val hasBackdrop get() = frozen != null
 
     fun setBackdrop(value: GlassBackdrop?) {
+        if (frozen === value) return
+        val previous = frozen
         frozen = value
+        previous?.recycle()
         invalidateSelf()
     }
 
     fun setRadius(value: Float): Boolean {
         if (radius == value) return false
         radius = value
+        GlassShape.build(path, box, radius)
         gradient = null
+        innerShadow = null
         invalidateSelf()
         return true
     }
@@ -84,6 +93,7 @@ internal class LiquidGlassDrawable(
         box.set(0f, 0f, bounds.width().toFloat(), bounds.height().toFloat())
         GlassShape.build(path, box, radius)
         gradient = null
+        innerShadow = null
         lastX = Float.NaN
     }
 
@@ -124,9 +134,12 @@ internal class LiquidGlassDrawable(
             matrix.setScale(source.area.width() / source.image.width, source.area.height() / source.image.height)
             matrix.postTranslate(source.area.left - x, source.area.top - y)
             texture?.setLocalMatrix(matrix)
+            lens?.invalidateInput()
             lastX = x; lastY = y
         }
-        if (GlassMaterial.supportsRefraction(Build.VERSION.SDK_INT)) {
+        // Ordinary app cards/buttons retain their p102 material. Only opted-in large surfaces
+        // use the rounded-rect 24dp lens, vibrancy, clear tint and inner shadow.
+        if (!liquidLens && GlassMaterial.supportsRefraction(Build.VERSION.SDK_INT)) {
             if (!shaderAttempted) {
                 shaderAttempted = true
                 refraction = runCatching { GlassRefraction() }.getOrNull()
@@ -148,16 +161,21 @@ internal class LiquidGlassDrawable(
         canvas.clipPath(path)
         paint.style = Paint.Style.FILL
         paint.alpha = opacity
-        paint.shader = sample()
-        val hasBackdrop = paint.shader != null
-        if (hasBackdrop) canvas.drawRect(box, paint)
+        val sampled = sample()
+        val hasBackdrop = sampled != null
+        if (sampled != null && lens?.draw(canvas, box, paint, sampled, radius, density) != true) {
+            paint.shader = sampled
+            canvas.drawRect(box, paint)
+        }
         val color = fills.getColorForState(state, fills.defaultColor)
         if (!decorationOnly && Color.alpha(color) > 0) {
             if (gradient == null || color != lastColor || hasBackdrop != lastHasBackdrop) {
                 lastColor = color; lastHasBackdrop = hasBackdrop
                 val alpha = if (hasBackdrop) tintAlpha else maxOf(tintAlpha, .94f)
-                val topWhite = if (hasBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f }
-                val bottomWhite = if (hasBackdrop) { if (dark) .08f else .30f } else 0f
+                val topWhite = if (hasBackdrop && liquidLens) { if (dark) .08f else .18f }
+                    else if (hasBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f }
+                val bottomWhite = if (hasBackdrop && liquidLens) { if (dark) .03f else .06f }
+                    else if (hasBackdrop) { if (dark) .08f else .30f } else 0f
                 val top = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, topWhite), alpha)
                 val bottom = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, bottomWhite), alpha)
                 gradient = LinearGradient(0f, 0f, box.width() * .3f, box.height(), top, bottom, Shader.TileMode.CLAMP)
@@ -166,6 +184,7 @@ internal class LiquidGlassDrawable(
             paint.alpha = opacity
             canvas.drawRect(box, paint)
         }
+        if (hasBackdrop && liquidLens) drawInnerShadow(canvas)
         paint.shader = null
         val edgeAlpha = if (decorationOnly) 1f else tintAlpha
         val strokeColor = border
@@ -179,6 +198,20 @@ internal class LiquidGlassDrawable(
         // Edges are part of the background, so neither text nor icons are blurred/refracted.
         edges.draw(canvas, box.width(), box.height(), radius, density, dark, edgeAlpha * opacity / 255f)
         canvas.restoreToCount(checkpoint)
+    }
+
+    /** Cached top-edge approximation to WeKit's clipped, downward-offset blurred inner shadow. */
+    private fun drawInnerShadow(canvas: Canvas) {
+        if (innerShadow == null) {
+            shadowHeight = minOf(24f * density, box.height() / 4f)
+            innerShadow = LinearGradient(0f, 0f, 0f, shadowHeight,
+                0x1A000000, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        }
+        paint.style = Paint.Style.FILL
+        paint.shader = innerShadow
+        paint.alpha = (opacity * tintAlpha + .5f).toInt()
+        // draw() already clips the complete material to the same rounded-rectangle path.
+        canvas.drawRect(0f, 0f, box.width(), shadowHeight, paint)
     }
 
     override fun getOutline(outline: Outline) {

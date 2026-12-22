@@ -1,0 +1,149 @@
+// Rounded-rect SDF/refraction adapted from WeKit's liquid/Lens.kt and Vibrancy.kt,
+// compose-miuix-ui contributors / Kyant0/AndroidLiquidGlass (Apache-2.0).
+package dev.jev.wechatmood.glass
+
+import android.annotation.TargetApi
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.os.Build
+
+/** One lazy, cached program per liquid surface. Older hosts never construct the API 33 class. */
+internal class GlassLensShader {
+    private var program: Api33? = null
+    private var failed = false
+
+    fun shader(texture: Shader, w: Float, h: Float, radius: Float, density: Float): Shader? {
+        if (failed || !GlassMaterial.supportsRefraction(Build.VERSION.SDK_INT) ||
+            !w.isFinite() || !h.isFinite() || w <= 0f || h <= 0f ||
+            !radius.isFinite() || !density.isFinite() || density <= 0f) return null
+        return runCatching {
+            val cached = program ?: Api33().also { program = it }
+            cached.shader(texture, w, h, GlassMaterial.radius(w, h, radius), density)
+        }.getOrElse { disable(); null }
+    }
+
+    /** A BitmapShader local-matrix change also changes its native input, even at the same identity. */
+    fun invalidateInput() { program?.input = null }
+
+    /** Never retry a rejected program on every host frame. The caller retains its bitmap fallback. */
+    fun disable() { failed = true; program = null }
+
+    fun release() { program = null }
+
+    /** Software canvases/GPU driver failures may reject a valid shader only at draw time. */
+    fun draw(canvas: Canvas, bounds: RectF, paint: Paint, texture: Shader,
+        radius: Float, density: Float): Boolean {
+        val effect = shader(texture, bounds.width(), bounds.height(), radius, density) ?: return false
+        return try {
+            paint.shader = effect
+            canvas.drawRect(bounds, paint)
+            true
+        } catch (_: Exception) { disable(); false }
+        catch (_: LinkageError) { disable(); false }
+        catch (_: OutOfMemoryError) { disable(); false }
+        finally { paint.shader = null }
+    }
+
+    @TargetApi(33)
+    private class Api33 {
+        private val shader = RuntimeShader(SOURCE)
+        var input: Shader? = null
+        private var width = Float.NaN
+        private var height = Float.NaN
+        private var lastRadius = Float.NaN
+        private var lastDensity = Float.NaN
+
+        init {
+            shader.setFloatUniform("offset", 0f, 0f)
+            shader.setFloatUniform("depthEffect", 0f)
+        }
+
+        fun shader(texture: Shader, w: Float, h: Float, radius: Float, density: Float): Shader {
+            if (input !== texture) { shader.setInputShader("content", texture); input = texture }
+            if (w != width || h != height) {
+                shader.setFloatUniform("size", w, h)
+                width = w; height = h
+            }
+            if (radius != lastRadius) {
+                shader.setFloatUniform("cornerRadii", radius, radius, radius, radius)
+                lastRadius = radius
+            }
+            if (density != lastDensity) {
+                shader.setFloatUniform("refractionHeight", 24f * density)
+                // WeKit's lens caller negates the pixel amount: bend inward at the rim.
+                shader.setFloatUniform("refractionAmount", -24f * density)
+                lastDensity = density
+            }
+            return shader
+        }
+    }
+
+    companion object {
+        internal const val SOURCE = """
+uniform shader content;
+uniform float2 size;
+uniform float2 offset;
+uniform float4 cornerRadii;
+uniform float refractionHeight;
+uniform float refractionAmount;
+uniform float depthEffect;
+
+float radiusAt(float2 coord, float4 radii) {
+    if (coord.x >= 0.0) {
+        if (coord.y <= 0.0) return radii.y;
+        else return radii.z;
+    } else {
+        if (coord.y <= 0.0) return radii.x;
+        else return radii.w;
+    }
+}
+
+float sdRoundedRect(float2 coord, float2 halfSize, float radius) {
+    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
+    float outside = length(max(cornerCoord, 0.0)) - radius;
+    float inside = min(max(cornerCoord.x, cornerCoord.y), 0.0);
+    return outside + inside;
+}
+
+float2 gradSdRoundedRect(float2 coord, float2 halfSize, float radius) {
+    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
+    if (cornerCoord.x >= 0.0 || cornerCoord.y >= 0.0) {
+        float2 normal = max(cornerCoord, 0.0);
+        return sign(coord) * normal / max(length(normal), 0.0001);
+    } else {
+        float gradX = step(cornerCoord.y, cornerCoord.x);
+        return sign(coord) * float2(gradX, 1.0 - gradX);
+    }
+}
+
+float circleMap(float x) {
+    return 1.0 - sqrt(max(1.0 - x * x, 0.0));
+}
+
+half4 vibrant(half4 color) {
+    float3 rgb = float3(color.rgb);
+    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    rgb = clamp(mix(float3(luma), rgb, 1.5), 0.0, 1.0);
+    return half4(half3(rgb), color.a);
+}
+
+half4 main(float2 coord) {
+    float2 halfSize = size * 0.5;
+    float2 centeredCoord = (coord + offset) - halfSize;
+    float radius = radiusAt(centeredCoord, cornerRadii);
+    float sd = sdRoundedRect(centeredCoord, halfSize, radius);
+    if (-sd >= refractionHeight) return vibrant(content.eval(coord));
+    sd = min(sd, 0.0);
+    float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;
+    float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
+    float2 normal = gradSdRoundedRect(centeredCoord, halfSize, gradRadius)
+        + depthEffect * centeredCoord / max(length(centeredCoord), 0.0001);
+    float2 grad = normal / max(length(normal), 0.0001);
+    return vibrant(content.eval(coord + d * grad));
+}
+"""
+    }
+}

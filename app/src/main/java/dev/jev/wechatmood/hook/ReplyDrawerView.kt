@@ -120,7 +120,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         orientation = LinearLayout.VERTICAL
         style.padContent(this)
         val glass = LiquidGlass.surface(this, radiusDp = 24f, fill = theme.dialogSurface,
-            tintAlpha = PanelOpacity.fraction(ModulePrefs.panelOpacity), border = theme.border)
+            tintAlpha = PanelOpacity.fraction(ModulePrefs.panelOpacity), border = theme.border, liquidLens = true)
         background = glass
         bodyBackdrop = LiquidGlass.liveBackdrop(this, activity.window.decorView, glass)
         outlineProvider = homeViewportOutlineProvider

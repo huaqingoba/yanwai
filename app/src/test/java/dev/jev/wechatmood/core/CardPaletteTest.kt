@@ -27,8 +27,6 @@ class CardPaletteTest {
         var resets = 0
         var updates = 0
         val card = AnalysisCardSurfaceState()
-        card.snapshotState.attach()
-        assertTrue(card.snapshotState.consume())
         val session = SettingsSession { resets++ }
         session.onCardOpacityChanged = {
             val current = requireNotNull(session.current)
@@ -47,7 +45,6 @@ class CardPaletteTest {
             assertEquals(appearance.first, card.opacity)
             assertEquals(appearance.second, card.palette)
             assertEquals(before.analysisFingerprint(), next.analysisFingerprint())
-            assertFalse(card.snapshotState.needsCapture)
         }
         assertEquals(5, updates)
         assertEquals(1, resets)

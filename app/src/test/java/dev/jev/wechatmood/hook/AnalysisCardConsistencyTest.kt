@@ -32,7 +32,6 @@ class AnalysisCardConsistencyTest {
         cards[0].updateOpacity(60)
         cards[1].updateOpacity(100)
         cards[1].updatePalette(CardPalette.LIGHT)
-        cards.forEach { it.snapshotState.attach(); assertTrue(it.snapshotState.consume()) }
         val changes = listOf(75 to CardPalette.DARK, 75 to CardPalette.LIGHT,
             100 to CardPalette.LIGHT, 60 to CardPalette.AUTO)
         changes.forEachIndexed { index, (opacity, palette) ->
@@ -41,7 +40,6 @@ class AnalysisCardConsistencyTest {
                 card.readSettings(session.current)
                 assertEquals(opacity, card.opacity)
                 assertEquals(palette, card.palette)
-                assertFalse(card.snapshotState.needsCapture)
             }
             posted.toList().forEach { it() }; posted.clear()
             assertArrayEquals(intArrayOf(index + 1, index + 1), invalidations)
@@ -62,7 +60,7 @@ class AnalysisCardConsistencyTest {
 
     @Test fun `renderer reads the shared settings once before any palette or fill is used`() {
         val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
-        val draw = view.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private fun acceptSnapshot(")
+        val draw = view.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private data class Snapshot")
         val read = draw.indexOf("surface.readSettings(ModulePrefs.analysisSettings())")
         assertTrue(read >= 0)
         assertTrue(draw.indexOf("updateTextPalette()") > read)

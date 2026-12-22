@@ -66,6 +66,13 @@ class RendererHarness(dark: Boolean = true, fontScale: Float = 1f,
     fun finish() { type.getMethod("finishAnimations").invokeChecked(view) }
     fun close(after: () -> Unit) { type.getMethod("close", Function0::class.java).invokeChecked(view, after) }
     fun draw() = RenderCanvas().also(view::draw)
+    fun backdrop(image: RenderBitmap, area: RenderRect) {
+        val snapshot = type.declaredClasses.single { it.simpleName == "Snapshot" }
+        val constructor = snapshot.declaredConstructors.single()
+        constructor.isAccessible = true
+        val frame = constructor.newInstance(image, area, null)
+        type.getDeclaredField("snapshot").apply { isAccessible = true }.set(view, frame)
+    }
     fun captureFrame(frame: Long) {
         RenderChoreographer.shared.frame(frame)
         view.rootView.viewTreeObserver.preDraw()
@@ -124,6 +131,9 @@ private class RendererLoader(parent: ClassLoader) : ClassLoader(parent) {
         "android/graphics/Color" to RenderColor::class.java,
         "android/graphics/Canvas" to RenderCanvas::class.java,
         "android/graphics/Bitmap" to RenderBitmap::class.java,
+        "android/graphics/BitmapShader" to RenderBitmapShader::class.java,
+        "dev/jev/wechatmood/glass/GlassLensShader" to RenderGlassLens::class.java,
+        "dev/jev/wechatmood/hook/AnalysisCardBackdropCapture" to RenderBackdropCapture::class.java,
         "android/graphics/Bitmap\$Config" to RenderBitmap.Config::class.java,
         "android/text/Spanned" to RenderSpanned::class.java,
         "dev/jev/wechatmood/hook/AnalysisCardText" to RenderText::class.java,
@@ -348,6 +358,21 @@ class RenderMatrix {
     fun postTranslate(x: Float, y: Float): Boolean { tx += x; ty += y; return true }
 }
 open class RenderShader { enum class TileMode { CLAMP } }
+class RenderBitmapShader(val image: RenderBitmap, x: RenderShader.TileMode, y: RenderShader.TileMode) : RenderShader() {
+    var matrix: RenderMatrix? = null
+    fun setLocalMatrix(value: RenderMatrix) { matrix = value }
+}
+class RenderGlassLens {
+    fun draw(canvas: RenderCanvas, bounds: RenderRect, paint: RenderPaint, texture: RenderShader,
+        radius: Float, density: Float) = false
+    fun release() {}
+}
+class RenderBackdropCapture(root: RenderView, card: RenderView) {
+    fun updateVisibility() {}
+    fun refresh() {}
+    fun stopForTrim() {}
+    fun close() {}
+}
 class RenderGradient(val x0: Float, val y0: Float, val x1: Float, val y1: Float,
     val top: Int, val bottom: Int, val tileMode: RenderShader.TileMode) : RenderShader() {
     constructor(x0: Float, y0: Float, x1: Float, y1: Float, colors: IntArray, positions: FloatArray?, tileMode: RenderShader.TileMode) :

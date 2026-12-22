@@ -12,6 +12,7 @@ class ReplyAppearanceWeatherWiringTest {
         val controller = source("hook/ReplyDrawerController.kt")
         val drawable = source("glass/LiquidGlassDrawable.kt")
         assertTrue(view.contains("tintAlpha = PanelOpacity.fraction(ModulePrefs.panelOpacity)"))
+        assertTrue(view.contains("border = theme.border, liquidLens = true"))
         assertTrue(view.contains("fun applyPanelOpacity(percent: Int)"))
         assertTrue(view.contains("tag = \"more_panel_opacity\""))
         assertTrue(view.contains("min = PanelOpacity.MIN"))

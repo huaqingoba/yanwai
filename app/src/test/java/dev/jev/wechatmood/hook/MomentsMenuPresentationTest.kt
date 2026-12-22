@@ -216,7 +216,8 @@ class MomentsMenuPresentationTest {
         assertTrue(backdropBinding.contains("target.addOnLayoutChangeListener(layoutListener)"))
         val frosted = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
         assertTrue(frosted.contains("if (momentsSurface) return"))
-        assertTrue(frosted.contains("if (snapshotState.needsCapture) backdrop?.request(this)"))
+        assertTrue(frosted.contains("backdropCapture = AnalysisCardBackdropCapture(this, root)"))
+        assertTrue(frosted.contains("if (momentsSurface) return"))
         assertTrue(frosted.contains("?.takeUnless { momentsSurface }"))
     }
 

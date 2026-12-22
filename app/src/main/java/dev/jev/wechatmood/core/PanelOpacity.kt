@@ -6,7 +6,7 @@ internal object PanelOpacity {
     const val MIN = 0
     const val MAX = 100
     const val STEP = 5
-    const val DEFAULT = 80
+    const val DEFAULT = 45
 
     fun normalize(value: Int): Int = ((value.toLong() + STEP / 2) / STEP * STEP)
         .coerceIn(MIN.toLong(), MAX.toLong()).toInt()
