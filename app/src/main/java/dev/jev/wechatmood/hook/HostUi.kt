@@ -2,9 +2,7 @@ package dev.jev.wechatmood.hook
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.res.ColorStateList
 import android.view.View
-import android.widget.Switch
 import android.widget.Toast
 
 import dev.jev.wechatmood.analysis.SignalAnalyzer
@@ -27,7 +25,7 @@ import kotlinx.coroutines.withContext
 /** Owns chat actions; the analysis switch is mounted only in the expanded plus row. */
 class HostUi(private val activity: Activity) {
     private val replyUi = ReplyHostUi(activity) { createAnalysisControl() }
-    private var control: Switch? = null
+    private var control: ReplySwitch? = null
     private var syncing = false
     private var status = ""
     private var messages = emptyList<AnalysisInput>()
@@ -59,15 +57,7 @@ class HostUi(private val activity: Activity) {
     private fun createAnalysisControl(): View {
         removeControl()
         val theme = ReplyTheme(activity)
-        val toggle = Switch(activity).apply {
-            text = "分析"
-            textSize = 14f
-            setTextColor(theme.ink)
-            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-            thumbTintList = ColorStateList(states, intArrayOf(theme.accent, theme.muted))
-            trackTintList = ColorStateList(states, intArrayOf(theme.soft, theme.border))
-            switchPadding = dp(3)
-            minHeight = dp(48)
+        val toggle = ReplySwitch(activity, theme, "分析").apply {
             setPadding(dp(4), 0, dp(4), 0)
             setOnCheckedChangeListener { _, checked ->
                 if (!syncing) {

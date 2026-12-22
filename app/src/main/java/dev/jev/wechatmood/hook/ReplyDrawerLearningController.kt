@@ -150,7 +150,7 @@ internal class ReplyDrawerLearningController(private val activity: Activity, pri
         request(null)
     }
     private fun ReplyDrawerView.bindUsage(track: LearningTrack, container: ViewGroup,
-        toggles: Map<ReplyContextScope, Switch>) {
+        toggles: Map<ReplyContextScope, ReplySwitch>) {
         val field = if (track == LearningTrack.STYLE) "style" else "profile"
         val default = if (track == LearningTrack.STYLE) ReplyContextSwitches.DEFAULT_STYLE
             else ReplyContextSwitches.DEFAULT_PROFILE

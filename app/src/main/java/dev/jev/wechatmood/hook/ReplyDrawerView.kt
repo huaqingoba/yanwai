@@ -2,7 +2,6 @@ package dev.jev.wechatmood.hook
 
 import android.app.Activity
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Outline
 import android.graphics.Typeface
 import android.text.InputFilter
@@ -669,17 +668,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         setPadding(dp(3), 0, dp(3), 0)
         contentDescription = "设置${label}的自动整理条数"
     }
-    private fun analysisSwitch(label: String, tagValue: String) = Switch(activity).apply {
-        text = label
+    private fun analysisSwitch(label: String, tagValue: String) = ReplySwitch(activity, theme, label).apply {
         tag = tagValue
-        textSize = 14f
-        setTextColor(theme.ink)
-        minHeight = dp(46)
-        setPadding(dp(4), 0, dp(4), 0)
-        showText = false
-        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        thumbTintList = ColorStateList(states, intArrayOf(theme.accent, theme.muted))
-        trackTintList = ColorStateList(states, intArrayOf(theme.soft, theme.border))
         contentDescription = label
     }
     val analysisImageSwitch = analysisSwitch("分析图片", "analysis_image_enabled")
@@ -709,69 +699,51 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val exportDiagnosticsButton = action("导出运行日志", quiet = true)
     val styleThreshold = thresholdButton("口吻")
     val profileThreshold = thresholdButton("档案")
-    private data class UsageSwitchSet(val container: LinearLayout, val switches: Map<ReplyContextScope, Switch>)
-    private fun usageSwitches(trackKey: String, trackLabel: String, accent: Int, soft: Int, card: Int): UsageSwitchSet {
-        val switches = linkedMapOf<ReplyContextScope, Switch>()
+    private data class UsageSwitchSet(val container: LinearLayout, val switches: Map<ReplyContextScope, ReplySwitch>)
+    private fun usageSwitches(trackKey: String, trackLabel: String, card: Int): UsageSwitchSet {
+        val switches = linkedMapOf<ReplyContextScope, ReplySwitch>()
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             tag = "reply_${trackKey}_usage"
         }
         ReplyContextScope.entries.chunked(2).forEach { scopes ->
-            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            scopes.forEach { scope ->
-                val toggle = Switch(activity).apply {
-                    text = scope.label
-                    textSize = 11f
-                    setTextColor(theme.ink)
-                    minHeight = dp(38)
-                    setPadding(dp(2), 0, dp(2), 0)
-                    showText = false
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
+            scopes.forEachIndexed { index, scope ->
+                val toggle = ReplySwitch(activity, theme, scope.label, compact = true).apply {
                     isEnabled = false
                     tag = "reply_${trackKey}_scope_${scope.wire}"
                     contentDescription = "${trackLabel}用于${scope.label}"
-                    val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-                    thumbTintList = ColorStateList(states, intArrayOf(accent, theme.muted))
-                    trackTintList = ColorStateList(states, intArrayOf(soft, theme.border))
                 }
                 switches[scope] = toggle
-                row.addView(toggle, LinearLayout.LayoutParams(0, dp(38), 1f))
+                row.addView(toggle, LinearLayout.LayoutParams(0, dp(40), 1f).apply { if (index > 0) marginStart = dp(4) })
             }
-            if (scopes.size == 1) row.addView(View(activity), LinearLayout.LayoutParams(0, dp(38), 1f))
-            container.addView(row, LinearLayout.LayoutParams(-1, dp(38)))
+            if (scopes.size == 1) row.addView(View(activity), LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginStart = dp(4) })
+            container.addView(row, LinearLayout.LayoutParams(-1, dp(40)).apply { if (container.childCount > 0) topMargin = dp(4) })
         }
         // Captured by the cell backgrounds to keep each independent switch visibly tappable.
         switches.values.forEach { it.background = theme.shape(card, 10, theme.border) }
         return UsageSwitchSet(container, switches)
     }
     private fun moreUsageSwitches(trackKey: String, scopes: List<ReplyContextScope>): UsageSwitchSet {
-        val switches = linkedMapOf<ReplyContextScope, Switch>()
+        val switches = linkedMapOf<ReplyContextScope, ReplySwitch>()
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             tag = "more_${trackKey}_usage"
         }
         scopes.chunked(2).forEach { rowScopes ->
-            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-            rowScopes.forEach { scope ->
-                val toggle = Switch(activity).apply {
-                    text = scope.label
-                    textSize = 11f
-                    setTextColor(theme.ink)
-                    minHeight = dp(38)
-                    setPadding(dp(2), 0, dp(2), 0)
-                    showText = false
+            val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
+            rowScopes.forEachIndexed { index, scope ->
+                val toggle = ReplySwitch(activity, theme, scope.label, compact = true).apply {
                     isEnabled = false
                     tag = "more_${trackKey}_usage_${scope.wire}"
                     contentDescription = "${if (trackKey == "style") "口吻" else "档案"}用于${scope.label}"
-                    val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-                    thumbTintList = ColorStateList(states, intArrayOf(theme.accent, theme.muted))
-                    trackTintList = ColorStateList(states, intArrayOf(theme.soft, theme.border))
                     background = theme.shape(theme.card, 10, theme.border)
                 }
                 switches[scope] = toggle
-                row.addView(toggle, LinearLayout.LayoutParams(0, dp(38), 1f))
+                row.addView(toggle, LinearLayout.LayoutParams(0, dp(40), 1f).apply { if (index > 0) marginStart = dp(4) })
             }
-            if (rowScopes.size == 1) row.addView(View(activity), LinearLayout.LayoutParams(0, dp(38), 1f))
-            container.addView(row, LinearLayout.LayoutParams(-1, dp(38)))
+            if (rowScopes.size == 1) row.addView(View(activity), LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginStart = dp(4) })
+            container.addView(row, LinearLayout.LayoutParams(-1, dp(40)).apply { if (container.childCount > 0) topMargin = dp(4) })
         }
         return UsageSwitchSet(container, switches)
     }
@@ -783,8 +755,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val moreStyleUsageSwitches = moreStyleUsageViews.switches
     val moreProfileUsage = moreProfileUsageViews.container
     val moreProfileUsageSwitches = moreProfileUsageViews.switches
-    private val styleUsageViews = usageSwitches("style", "口吻", theme.accent, theme.soft, theme.card)
-    private val profileUsageViews = usageSwitches("profile", "档案", theme.accent, theme.soft, theme.card)
+    private val styleUsageViews = usageSwitches("style", "口吻", theme.card)
+    private val profileUsageViews = usageSwitches("profile", "档案", theme.card)
     val styleUsage = styleUsageViews.container
     val styleUsageSwitches = styleUsageViews.switches
     val profileUsage = profileUsageViews.container

@@ -13,7 +13,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Space
-import android.widget.Switch
 import android.widget.TextView
 import android.text.InputFilter
 import android.text.InputType
@@ -165,10 +164,7 @@ internal object MomentsScopeDialog {
             }
         }
 
-        val textToggle = Switch(activity).apply {
-            text = "正文"
-            textSize = 13f
-            setTextColor(style.theme.ink)
+        val textToggle = ReplySwitch(activity, style.theme, "正文").apply {
             isChecked = draft.text
         }
         content.addView(textToggle, LinearLayout.LayoutParams(-1, style.theme.dp(48)))
