@@ -236,6 +236,9 @@ internal object MomentsMenuPopup {
                 runCatching { resizePopupDecor(decor, size, windowLeft, popupTop) }
                     .onFailure { MoodLog.w("MOMENTS_POPUP_WINDOWMANAGER_RESIZE_FAILED ${it.javaClass.simpleName}") }
             }
+            // PopupWindow.update can replace the decor params. Re-merge blur flags and radius
+            // from that latest copy before the next frame, without changing its new geometry.
+            card.applyPopupWindowBlur()
             decor.postOnAnimation {
                 if (!MomentsMenu.isAttached(menu, card) || !card.isPopupResizeReady() || !card.isPopupExpansionCurrent(request))
                     return@postOnAnimation
@@ -248,6 +251,7 @@ internal object MomentsMenuPopup {
                     // attached window using the click-time screen target on every invalid frame.
                     runCatching { resizePopupDecor(decor, size, windowLeft, popupTop) }
                         .onFailure { MoodLog.w("MOMENTS_POPUP_GEOMETRY_CORRECTION_FAILED ${it.javaClass.simpleName}") }
+                    card.applyPopupWindowBlur()
                 }
                 if (card.popupExpansionNeedsRetry(request, attempt, hostHeight, barInPopup)) {
                     decor.postOnAnimation { runAttempt(attempt + 1) }

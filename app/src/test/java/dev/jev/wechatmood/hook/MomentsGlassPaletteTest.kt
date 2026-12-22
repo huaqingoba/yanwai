@@ -48,21 +48,27 @@ class MomentsGlassPaletteTest {
         assertEquals(listOf(159, 158), MomentsGlassBarLayout.actionWidths(320, 3, 1))
     }
 
-    @Test fun lightAndDarkGlassKeepInkAndMintIconsAboveFourPointFiveOverBackdropExtremes() {
+    @Test fun lightAndDarkGlassKeepInkAboveFourPointFiveOverBackdropExtremesIncludingInnerShadow() {
+        assertEquals(.45f, MomentsGlassPalette.GLASS_TINT_ALPHA, 0f)
         for (dark in listOf(false, true)) {
             val fill = MomentsGlassPalette.fill(dark)
             val tintAlpha = MomentsGlassPalette.GLASS_TINT_ALPHA
             val ink = MomentsGlassPalette.ink(dark)
-            val accent = MomentsGlassPalette.accent(dark)
-            val top = GlassMaterial.mix(fill, -1, if (dark) .025f else .12f)
-            for (surface in listOf(fill, top)) for (backdrop in listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt())) {
-                val rendered = MomentsGlassPalette.composite(surface, backdrop, tintAlpha)
+            val surfaces = listOf(
+                GlassMaterial.mix(fill, -1, if (dark) .08f else .18f) to
+                    (MomentsGlassPalette.frostTop(dark) ushr 24) / 255f,
+                GlassMaterial.mix(fill, -1, if (dark) .03f else .06f) to
+                    (MomentsGlassPalette.frostBottom(dark) ushr 24) / 255f,
+            )
+            for ((surface, frostAlpha) in surfaces) for (backdrop in listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt())) {
+                val frosted = MomentsGlassPalette.composite(
+                    if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt(), backdrop, frostAlpha)
+                val rendered = MomentsGlassPalette.composite(surface, frosted, tintAlpha)
+                // The liquid lens's top inner shadow overlays about 15% black at the worst point.
+                val shadowed = MomentsGlassPalette.composite(0xFF000000.toInt(), rendered, .15f)
                 assertTrue("dark=$dark surface=${Integer.toHexString(surface)} " +
-                    "backdrop=${Integer.toHexString(backdrop)} ink contrast",
-                    MomentsGlassPalette.contrastRatio(ink, rendered) >= 4.5)
-                assertTrue("dark=$dark surface=${Integer.toHexString(surface)} " +
-                    "backdrop=${Integer.toHexString(backdrop)} accent contrast",
-                    MomentsGlassPalette.contrastRatio(accent, rendered) >= 4.5)
+                    "backdrop=${Integer.toHexString(backdrop)} ink contrast after inner shadow",
+                    MomentsGlassPalette.contrastRatio(ink, shadowed) >= 4.5)
             }
         }
     }

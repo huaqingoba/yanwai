@@ -11,6 +11,10 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MenuItem
 import android.view.View
@@ -30,6 +34,7 @@ import dev.jev.wechatmood.memory.HostMemory
 import dev.jev.wechatmood.memory.HostVoiceStyle
 import dev.jev.wechatmood.glass.LiquidGlass
 import dev.jev.wechatmood.glass.LiquidGlassDrawable
+import dev.jev.wechatmood.glass.LiveGlassBackdropBinding
 import kotlinx.coroutines.*
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
@@ -70,7 +75,25 @@ internal class MomentsActionCard(
     private val originalPopupDecorElevation = popupDecor.elevation
     private var installedPopupDecorBackground: MomentsMenuGlassDrawable? = null
     private var glassDrawable: LiquidGlassDrawable? = null
-    private var glassBackdropBinding: MomentsGlassBackdropBinding? = null
+    private var glassBackdropBinding: LiveGlassBackdropBinding? = null
+    private var popupSystemBlurRequested = false
+    private var popupSystemBlurFailed = false
+    private var lastSystemBlurActive: Boolean? = null
+    private val popupWindowManager = runCatching {
+        popupDecor.context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    }.getOrNull()
+    private var clickEnteredAt = SystemClock.uptimeMillis()
+    private var nativeVisibility: MomentsNativeMenuVisibility? = null
+    private var popupRevealObserver: ViewTreeObserver? = null
+    private var popupRevealListener: ViewTreeObserver.OnPreDrawListener? = null
+    private var measuredPopupSize: MomentsPopupLayout.Size? = null
+    private val popupRevealHandler = Handler(Looper.getMainLooper())
+    private val popupRevealWatchdog = Runnable {
+        if (nativeVisibility != null) {
+            MoodLog.w("MOMENTS_POPUP_REVEAL_TIMEOUT kind=IMPROVE timeoutMs=$POPUP_REVEAL_TIMEOUT_MS")
+            restoreNativePopupVisibility("timeout")
+        }
+    }
     private var foregroundAdapter: MomentsNativeForeground? = null
     private val nativeRowHeight = MomentsPopupNativeRowHeight()
     private var currentExpansion = MomentsPopupExpansion()
@@ -128,7 +151,10 @@ internal class MomentsActionCard(
             } else finishDismiss("detached")
         }
     }
-    private val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionExtension() }
+    private val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        positionExtension()
+        applyPopupWindowBlur()
+    }
     private var detailFirstDrawPositionListener: ViewTreeObserver.OnPreDrawListener? = null
     private var detailInitiallyPositioned = false
     private val detailVisibilityListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
@@ -179,9 +205,62 @@ internal class MomentsActionCard(
         { ModulePrefs.saveEffort(ModulePrefs.EffortScope.MEMORY, it) },
         effortOf = { it?.memoryEffort ?: ThinkingEffort.MINIMAL }, labelPrefix = "整理思考")
 
+    internal fun prepareShow(enteredAt: Long, hidden: MomentsNativeMenuVisibility? = null) {
+        restoreNativePopupVisibility("reused")
+        clickEnteredAt = enteredAt
+        if (!improvePopup || hidden == null) return
+        nativeVisibility = hidden
+        hidden.hide(popupRoot, "after")
+        hidden.hide(popupDecor, "decor") // PopupWindow's own background must not draw ahead of its content.
+        val observer = popupDecor.viewTreeObserver
+        if (observer.isAlive) {
+            val listener = ViewTreeObserver.OnPreDrawListener {
+                try {
+                    val size = measuredPopupSize
+                    val bar = extensionRow
+                    val ready = !dismissed && !dismissRequested && size != null && bar != null &&
+                        !popupDecor.isLayoutRequested && !menuRoot.isLayoutRequested && !bar.isLayoutRequested &&
+                        popupDecor.isLaidOut && menuRoot.isLaidOut && bar.isLaidOut &&
+                        isGlassBarInPopup(size)
+                    if (ready) {
+                        applyPopupWindowBlur()
+                        restoreNativePopupVisibility("ready")
+                    }
+                    ready // Cancel a native-only first draw while the synchronous resize is laying out.
+                } catch (error: Throwable) {
+                    restoreNativePopupVisibility("preDrawFailure")
+                    MoodLog.w("MOMENTS_POPUP_REVEAL_FAILED kind=IMPROVE ${error.javaClass.simpleName}")
+                    true
+                }
+            }
+            popupRevealObserver = observer
+            popupRevealListener = listener
+            observer.addOnPreDrawListener(listener)
+        }
+        popupRevealHandler.removeCallbacks(popupRevealWatchdog)
+        popupRevealHandler.postDelayed(popupRevealWatchdog, POPUP_REVEAL_TIMEOUT_MS)
+    }
+
+    internal fun restoreNativePopupVisibility(reason: String) {
+        popupRevealHandler.removeCallbacks(popupRevealWatchdog)
+        popupRevealListener?.let { listener ->
+            popupRevealObserver?.takeIf { it.isAlive }?.removeOnPreDrawListener(listener)
+        }
+        popupRevealListener = null
+        popupRevealObserver = null
+        nativeVisibility?.restore(reason)
+        nativeVisibility = null
+    }
+
     fun show() {
         dismissed = false
         dismissRequested = false
+        glassBackdropBinding?.close()
+        glassBackdropBinding = null
+        popupSystemBlurFailed = false
+        popupSystemBlurRequested = Build.VERSION.SDK_INT >= 31 &&
+            popupDecor !== activity.window.decorView &&
+            runCatching { popupWindowManager?.isCrossWindowBlurEnabled == true }.getOrDefault(false)
         if (detailPopup) activity.window.decorView.viewTreeObserver
             .takeIf { it.isAlive }?.addOnGlobalLayoutListener(detailVisibilityListener)
         val commentCell = nativeActions.commentCell
@@ -197,7 +276,8 @@ internal class MomentsActionCard(
         }
         foregroundAdapter?.apply(style)
         applyPopupGlass(style)
-        glassBackdropBinding?.request()
+        MoodLog.i("MOMENTS_GLASS_APPLIED kind=${menuKind()} ms=${SystemClock.uptimeMillis() - clickEnteredAt} " +
+            "tintAlpha=${MomentsGlassPalette.GLASS_TINT_ALPHA} liquidLens=true")
         currentNativeStyle = style
         val height = commentCell?.height?.takeIf { it > 0 }
             ?: commentCell?.measuredHeight?.takeIf { it > 0 }
@@ -347,6 +427,11 @@ internal class MomentsActionCard(
 
     private fun applyPopupGlass(style: MomentsNativeMenuStyle) {
         if (installedPopupDecorBackground == null || popupDecor.background !== installedPopupDecorBackground) {
+            glassBackdropBinding?.close()
+            glassBackdropBinding = null
+            glassDrawable?.setSystemBlurActive(false)
+            glassDrawable?.setBackdropExpected(false)
+            glassDrawable?.setBackdrop(null)
             originalPopupDecorBackground = popupDecor.background
             installedPopupDecorBackground = null
             glassDrawable = null
@@ -357,10 +442,10 @@ internal class MomentsActionCard(
             fill = MomentsGlassPalette.fill(dark),
             tintAlpha = MomentsGlassPalette.GLASS_TINT_ALPHA,
             border = MomentsGlassPalette.border(dark),
+            liquidLens = true,
         ).also { created ->
             glassDrawable = created
-            glassBackdropBinding?.close()
-            glassBackdropBinding = MomentsGlassBackdropBinding(popupDecor, activity.window.decorView, created)
+            created.setBackdropFrost(MomentsGlassPalette.frostTop(dark), MomentsGlassPalette.frostBottom(dark))
         }
         val installed = installedPopupDecorBackground ?: MomentsMenuGlassDrawable(
             glass = glass,
@@ -376,10 +461,75 @@ internal class MomentsActionCard(
         popupDecor.clipToOutline = false
         popupDecor.elevation = if (detailPopup) originalPopupDecorElevation
             else maxOf(popupDecor.elevation, dp(4).toFloat())
+        applyPopupWindowBlur()
         popupDecor.invalidate()
     }
 
+    /** PopupWindow.update can recreate flags; merge against the latest geometry after each resize. */
+    internal fun applyPopupWindowBlur() {
+        if (dismissed) return
+        val glass = glassDrawable ?: return
+        val radiusPx = (MomentsGlassPalette.WINDOW_BLUR_RADIUS_DP * density + .5f).toInt()
+        var active = false
+        if (Build.VERSION.SDK_INT >= 31 && popupDecor !== activity.window.decorView &&
+            popupDecor.isAttachedToWindow && popupDecor.layoutParams is WindowManager.LayoutParams) {
+            val requested = popupSystemBlurRequested && !popupSystemBlurFailed
+            active = runCatching {
+                updatePopupBlurParams(requested, radiusPx)
+                requested
+            }.getOrElse { error ->
+                popupSystemBlurFailed = true // Retry on the next show, never on every failed layout.
+                runCatching { updatePopupBlurParams(false, 0) }
+                MoodLog.w("MOMENTS_GLASS_SYSTEM_BLUR_FAILED kind=${menuKind()} ${error.javaClass.simpleName}")
+                false
+            }
+        }
+        if (active) {
+            glass.setSystemBlurActive(true)
+            glass.setBackdropExpected(false)
+            glassBackdropBinding?.close()
+            glassBackdropBinding = null
+            glass.setBackdrop(null)
+        } else {
+            glass.setSystemBlurActive(false)
+            glass.setBackdropExpected(true)
+            if (glassBackdropBinding == null) glassBackdropBinding = LiquidGlass.liveBackdrop(
+                popupDecor, activity.window.decorView, glass, MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS)
+            glassBackdropBinding?.updateVisibility()
+        }
+        logSystemBlur(active, if (active) radiusPx else 0)
+    }
+
+    private fun updatePopupBlurParams(active: Boolean, radiusPx: Int) {
+        if (Build.VERSION.SDK_INT < 31) return
+        val previous = popupDecor.layoutParams as? WindowManager.LayoutParams ?: return
+        val flags = if (active) previous.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            else previous.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+        val radius = if (active) radiusPx else 0
+        if (previous.flags == flags && previous.blurBehindRadius == radius) return
+        val params = WindowManager.LayoutParams().apply {
+            copyFrom(previous)
+            this.flags = flags
+            blurBehindRadius = radius
+        }
+        requireNotNull(popupWindowManager).updateViewLayout(popupDecor, params)
+    }
+
+    private fun logSystemBlur(active: Boolean, radiusPx: Int) {
+        if (lastSystemBlurActive == active) return
+        lastSystemBlurActive = active
+        MoodLog.i("MOMENTS_GLASS_SYSTEM_BLUR enabled=$active radiusPx=$radiusPx kind=${menuKind()}")
+    }
+
+    private fun menuKind() = if (detailPopup) MomentsMenu.HookKind.DETAIL
+        else if (improvePopup) MomentsMenu.HookKind.IMPROVE else MomentsMenu.HookKind.LEGACY
+
     private fun restorePopupGlass() {
+        restoreNativePopupVisibility("restorePopupGlass")
+        runCatching { updatePopupBlurParams(false, 0) }
+        glassDrawable?.setSystemBlurActive(false)
+        glassDrawable?.setBackdropExpected(false)
+        logSystemBlur(false, 0)
         val installed = installedPopupDecorBackground
         if (installed != null && popupDecor.background === installed)
             popupDecor.background = originalPopupDecorBackground
@@ -511,6 +661,7 @@ internal class MomentsActionCard(
     }
 
     fun dismiss() {
+        restoreNativePopupVisibility("dismiss")
         if (dismissed || dismissRequested) return
         if (hasVisibleNativeSurface()) {
             dismissRequested = true
@@ -535,6 +686,7 @@ internal class MomentsActionCard(
         menuRoot.isAttachedToWindow && menuRoot.isShown
 
     private fun finishDismiss(source: String) {
+        restoreNativePopupVisibility(source)
         if (dismissed) return
         dismissed = true
         dismissRequested = false
@@ -595,7 +747,7 @@ internal class MomentsActionCard(
             gap = dp(MomentsGlassBarLayout.ROW_GAP_DP),
             contentHeight = contentHeight,
             contentWidth = contentWidth,
-        )
+        ).also { measuredPopupSize = it }
     }
 
     private fun pinNativeMenuHeight(measuredHeight: Int) {
@@ -1093,5 +1245,8 @@ internal class MomentsActionCard(
     private fun variantCount() = ReplySettings.variantsOf(prefs.getInt(ReplySettings.KEY_VARIANT_COUNT, ReplySettings.DEFAULT_VARIANTS))
     private fun dp(value: Int) = (value * density).toInt()
 
-    private companion object { const val DETAIL_DETACH_GRACE_MS = 32L }
+    private companion object {
+        const val DETAIL_DETACH_GRACE_MS = 32L
+        const val POPUP_REVEAL_TIMEOUT_MS = 500L
+    }
 }

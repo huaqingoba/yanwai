@@ -7,9 +7,7 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
-import android.view.View
 import dev.jev.wechatmood.glass.LiquidGlassDrawable
-import dev.jev.wechatmood.glass.GlassBackdrop
 
 /** One full-size glass surface and its continuous cross divider behind both menu rows. */
 internal class MomentsMenuGlassDrawable(
@@ -18,18 +16,19 @@ internal class MomentsMenuGlassDrawable(
     private val radiusPx: Float,
     private val dividerColor: Int,
     private val geometry: () -> Geometry,
-) : Drawable() {
+) : Drawable(), Drawable.Callback {
     data class Geometry(val centerX: Float, val seamY: Float)
 
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private var alpha = 255
 
-    val hasBackdrop: Boolean get() = glass.hasBackdrop
+    init { glass.callback = this }
 
-    fun setBackdrop(backdrop: dev.jev.wechatmood.glass.GlassBackdrop?) {
-        glass.setBackdrop(backdrop)
-        invalidateSelf()
-    }
+    override fun invalidateDrawable(who: Drawable) = invalidateSelf()
+    override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) = scheduleSelf(what, `when`)
+    override fun unscheduleDrawable(who: Drawable, what: Runnable) = unscheduleSelf(what)
+
+    val hasBackdrop: Boolean get() = glass.hasBackdrop
 
     override fun onBoundsChange(bounds: Rect) {
         glass.setBounds(bounds)
@@ -90,58 +89,4 @@ internal class MomentsMenuGlassDrawable(
 
     @Deprecated("Deprecated in Android")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
-}
-
-/** Removable frozen-snapshot binding for a popup-owned surface (unlike Activity-local scene views). */
-internal class MomentsGlassBackdropBinding(
-    private val target: View,
-    private val source: View,
-    private val drawable: LiquidGlassDrawable,
-) : AutoCloseable {
-    private var closed = false
-    private var captureAttempts = 0
-    private val capture: Runnable = Runnable {
-        if (!closed && target.isAttachedToWindow && target.isShown) {
-            val captured = GlassBackdrop.capture(source, target, excludeTarget = true)
-            drawable.setBackdrop(captured)
-            if (captured == null && (target.width <= 0 || target.height <= 0) &&
-                captureAttempts++ < MAX_LAYOUT_RETRIES) {
-                target.postOnAnimation(capture)
-            } else captureAttempts = 0
-        }
-    }
-    private val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom,
-        oldLeft, oldTop, oldRight, oldBottom ->
-        if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) request()
-    }
-    private val listener = object : View.OnAttachStateChangeListener {
-        override fun onViewAttachedToWindow(view: View) = request()
-        override fun onViewDetachedFromWindow(view: View) {
-            target.removeCallbacks(capture)
-            drawable.setBackdrop(null)
-        }
-    }
-
-    init {
-        target.addOnAttachStateChangeListener(listener)
-        target.addOnLayoutChangeListener(layoutListener)
-        request()
-    }
-
-    fun request() {
-        if (closed) return
-        target.removeCallbacks(capture)
-        target.postOnAnimation(capture)
-    }
-
-    override fun close() {
-        if (closed) return
-        closed = true
-        target.removeCallbacks(capture)
-        target.removeOnAttachStateChangeListener(listener)
-        target.removeOnLayoutChangeListener(layoutListener)
-        drawable.setBackdrop(null)
-    }
-
-    private companion object { const val MAX_LAYOUT_RETRIES = 8 }
 }

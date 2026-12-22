@@ -19,6 +19,7 @@ import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.animation.ScaleAnimation
 import android.graphics.Rect
+import android.os.SystemClock
 import android.widget.*
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -50,6 +51,8 @@ internal object MomentsMenu {
     private const val TARGET_EXTRA = "dev.jev.wechatmood.moments.target"
     private const val CLOSE_EXTRA = "dev.jev.wechatmood.moments.close"
     private const val CLOSE_ANCHOR_EXTRA = "dev.jev.wechatmood.moments.close.anchor"
+    private const val CLICK_ENTER_TIME_EXTRA = "dev.jev.wechatmood.moments.click.enterTime"
+    private const val HIDDEN_NATIVE_MENU_EXTRA = "dev.jev.wechatmood.moments.hiddenNativeMenu"
     internal const val DETAIL_CLICK_CLASS_NAME = "com.tencent.mm.plugin.sns.ui.SnsCommentDetailUI\$64"
     internal const val DETAIL_MENU_FIELD_NAME = "t"
     private const val DETAIL_OVERLAY_TAG = MomentsDetailOverlay.DETAIL_OVERLAY_TAG
@@ -190,6 +193,8 @@ internal object MomentsMenu {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         try {
                             MoodLog.i("MOMENTS_CLICK_ENTER kind=${point.kind} owner=${method.declaringClass.name}")
+                            val clickEnteredAt = SystemClock.uptimeMillis()
+                            param.setObjectExtra(CLICK_ENTER_TIME_EXTRA, clickEnteredAt)
                             val clickedView = param.args.firstOrNull() as? View
                             if (clickedView == null) {
                                 MoodLog.w("MOMENTS_ANCHOR_UNRESOLVED kind=${point.kind} expected=View")
@@ -224,6 +229,13 @@ internal object MomentsMenu {
                                 param.setObjectExtra(CLOSE_ANCHOR_EXTRA, anchor)
                                 MoodLog.i("MOMENTS_DETAIL_DISMISS_REQUEST kind=DETAIL anchor=${anchor.javaClass.name}")
                                 return
+                            }
+                            if (point.kind == HookKind.IMPROVE) {
+                                // PopupWindow recycles its content view. Make its old native surface
+                                // transparent before showAsDropDown(), if the view already exists.
+                                val hidden = MomentsNativeMenuVisibility()
+                                hidden.hide(currentPopup?.contentView, "before")
+                                param.setObjectExtra(HIDDEN_NATIVE_MENU_EXTRA, hidden)
                             }
                             val snsActivity = activity.javaClass.name.contains("plugin.sns.ui")
                             MoodLog.i("MOMENTS_ACTIVITY kind=${point.kind} class=${activity.javaClass.name} pluginSnsUi=$snsActivity")
@@ -261,6 +273,10 @@ internal object MomentsMenu {
                     }
 
                     override fun afterHookedMethod(param: MethodHookParam) {
+                        var visibilityTransferred = false
+                        val hidden = param.getObjectExtra(HIDDEN_NATIVE_MENU_EXTRA) as? MomentsNativeMenuVisibility
+                        val clickEnteredAt = (param.getObjectExtra(CLICK_ENTER_TIME_EXTRA) as? Long)
+                            ?: SystemClock.uptimeMillis()
                         try {
                             if (param.throwable != null) {
                                 MoodLog.w("MOMENTS_AFTER_THROWABLE kind=${point.kind} ${param.throwable.javaClass.simpleName}")
@@ -322,6 +338,8 @@ internal object MomentsMenu {
                             attached[menu]?.let { existing ->
                                 if (existing.postId == bound.post.snsId && existing.isAttached()) {
                                     existing.refresh(bound)
+                                    existing.prepareShow(clickEnteredAt, hidden)
+                                    visibilityTransferred = hidden != null
                                     existing.show() // Recheck/reposition on every host show, even for a reused root.
                                     if (point.kind == HookKind.IMPROVE) runCatching {
                                         resizeImprovePanel(requireNotNull(panel), bound.anchor, menu, existing)
@@ -357,6 +375,8 @@ internal object MomentsMenu {
                                 } else null,
                             )
                             attached[menu] = card
+                            card.prepareShow(clickEnteredAt, hidden)
+                            visibilityTransferred = hidden != null
                             runCatching { card.show() }.onFailure {
                                 card.dismissImmediately()
                                 MoodLog.e("MOMENTS_CARD_FAILED kind=${point.kind} 原生赞/评论背板扩展失败，原生选项未拦截", it)
@@ -376,6 +396,8 @@ internal object MomentsMenu {
                             }
                         } catch (error: Throwable) {
                             runCatching { MoodLog.e("MOMENTS_HOOK_CALLBACK_FAILED_AFTER kind=${point.kind} 已保留微信原生赞/评论", error) }
+                        } finally {
+                            if (!visibilityTransferred) hidden?.restore("afterHook")
                         }
                     }
                 })

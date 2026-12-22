@@ -51,6 +51,9 @@ internal class LiquidGlassDrawable(
     private var lastColor = 0
     private var lastHasBackdrop = false
     private var systemBlurActive = false
+    private var backdropExpected = false
+    private var backdropFrostColors: IntArray? = null
+    private var backdropFrost: Shader? = null
     private var lastX = Float.NaN
     private var lastY = Float.NaN
     private var opacity = 255
@@ -80,6 +83,24 @@ internal class LiquidGlassDrawable(
         systemBlurActive = active
         gradient = null
         lastHasBackdrop = false
+        invalidateSelf()
+    }
+
+    /** A live CPU sample may not have arrived when the popup draws its first frame. */
+    fun setBackdropExpected(expected: Boolean) {
+        if (backdropExpected == expected) return
+        backdropExpected = expected
+        gradient = null
+        lastHasBackdrop = false
+        invalidateSelf()
+    }
+
+    /** Optional contrast floor underneath tint, shadow and rims; ordinary surfaces stay unchanged. */
+    fun setBackdropFrost(top: Int, bottom: Int) {
+        val colors = backdropFrostColors
+        if (colors != null && colors[0] == top && colors[1] == bottom) return
+        backdropFrostColors = intArrayOf(top, bottom)
+        backdropFrost = null
         invalidateSelf()
     }
 
@@ -113,6 +134,7 @@ internal class LiquidGlassDrawable(
         GlassShape.build(path, box, radius)
         gradient = null
         innerShadow = null
+        backdropFrost = null
         lastX = Float.NaN
     }
 
@@ -184,9 +206,16 @@ internal class LiquidGlassDrawable(
         paint.alpha = opacity
         val sampled = sample()
         val hasBackdrop = sampled != null
-        val hasGlassBackdrop = hasBackdrop || systemBlurActive
+        val hasGlassBackdrop = hasBackdrop || systemBlurActive || backdropExpected
         if (sampled != null && lens?.draw(canvas, box, paint, sampled, radius, density) != true) {
             paint.shader = sampled
+            canvas.drawRect(box, paint)
+        }
+        if (hasGlassBackdrop) backdropFrostColors?.let { colors ->
+            if (backdropFrost == null) backdropFrost = LinearGradient(0f, 0f, 0f, box.height(),
+                colors[0], colors[1], Shader.TileMode.CLAMP)
+            paint.shader = backdropFrost
+            paint.alpha = opacity
             canvas.drawRect(box, paint)
         }
         val color = fills.getColorForState(state, fills.defaultColor)

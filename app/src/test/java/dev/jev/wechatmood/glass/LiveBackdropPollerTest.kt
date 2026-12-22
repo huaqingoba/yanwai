@@ -105,6 +105,21 @@ class LiveBackdropPollerTest {
         assertTrue(source.contains("reference.get()?.accept(ticket, frame) ?: frame?.recycle()"))
     }
 
+    @Test fun popupCloseDetachesTheLiveBindingAndDiscardsLateFrames() {
+        val source = File("src/main/java/dev/jev/wechatmood/glass/LiveGlassBackdropBinding.kt").readText()
+        val close = source.substringAfter("override fun close()")
+            .substringBefore("private fun captureFrame()")
+        val accept = source.substringAfter("private fun accept(")
+        assertTrue(close.contains("if (closed) return"))
+        assertTrue(close.contains("closed = true"))
+        assertTrue(close.contains("stop()"))
+        assertTrue(close.contains("unlisten()"))
+        assertTrue(close.contains("removeOnAttachStateChangeListener(this)"))
+        assertTrue(close.contains("drawableReference.get()?.setBackdrop(null)"))
+        assertTrue(accept.contains("if (closed)"))
+        assertTrue(accept.contains("frame?.recycle()"))
+    }
+
     @Test fun firstPublishedFrameLogsActualBlurRadiusAndNullSnapshotsAreThrottled() {
         val source = File("src/main/java/dev/jev/wechatmood/glass/LiveGlassBackdropBinding.kt").readText()
         val accept = source.substringAfter("private fun accept(")

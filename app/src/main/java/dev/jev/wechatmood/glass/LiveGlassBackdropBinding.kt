@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 /** Owned by the target's attach listener, never a global View/Activity registry. */
 internal class LiveGlassBackdropBinding(target: View, source: View, drawable: LiquidGlassDrawable,
-    intervalMs: Long) : View.OnAttachStateChangeListener {
+    intervalMs: Long) : View.OnAttachStateChangeListener, AutoCloseable {
     private val targetReference = WeakReference(target)
     private val sourceReference = WeakReference(source)
     private val drawableReference = WeakReference(drawable)
@@ -22,6 +22,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     private var observer: ViewTreeObserver? = null
     private var worker: ThreadPoolExecutor? = null
     private var suspended = false
+    private var closed = false
     private var frameLogged = false
     private var lastSnapshotNullLogAt = -SNAPSHOT_NULL_LOG_INTERVAL_MS
     private val capture = Runnable { captureFrame() }
@@ -33,6 +34,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     }
 
     override fun onViewAttachedToWindow(v: View) {
+        if (closed) return
         unlisten()
         observer = v.viewTreeObserver.also { it.addOnGlobalLayoutListener(layoutListener) }
         updateVisibility()
@@ -46,6 +48,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
 
     /** System window blur owns the live background; do not retain or prepare CPU textures. */
     fun setSuspended(suspended: Boolean) {
+        if (closed) return
         this.suspended = suspended
         if (suspended) {
             stop()
@@ -59,6 +62,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
             stop()
             return
         }
+        if (closed) return
         val target = targetReference.get()
         val source = sourceReference.get()
         val ready = target != null && source != null && target.width > 0 && target.height > 0 &&
@@ -84,6 +88,19 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     private fun unlisten() {
         observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
         observer = null
+    }
+
+    /** Popup owners can end the binding while their reused decor is still attached. */
+    override fun close() {
+        if (closed) return
+        closed = true // Late bitmap work must never restart the poller or publish into a reused popup.
+        stop()
+        unlisten()
+        targetReference.get()?.removeOnAttachStateChangeListener(this)
+        drawableReference.get()?.setBackdrop(null)
+        targetReference.clear()
+        sourceReference.clear()
+        drawableReference.clear()
     }
 
     private fun captureFrame() {
@@ -130,6 +147,10 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
 
     private fun accept(ticket: Long, frame: GlassBackdrop?) {
         val current = poller.complete(ticket)
+        if (closed) {
+            frame?.recycle()
+            return
+        }
         updateVisibility()
         val drawable = drawableReference.get()
         if (current && poller.running && frame != null && drawable != null) {
