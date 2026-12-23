@@ -258,6 +258,17 @@ class MainActivity : AppCompatActivity() {
         binding.switchChatAntiRecallOutgoing.setOnCheckedChangeListener { _, value ->
             if (!syncingSwitches) save(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, value)
         }
+        binding.switchChatInputGlass.isChecked = ModulePrefs.chatInputGlassEnabled
+        binding.switchChatInputGlass.setOnCheckedChangeListener { _, value ->
+            if (!syncingSwitches && value != ModulePrefs.chatInputGlassEnabled) {
+                if (!SettingsProvider.save(this) { putBoolean(ModulePrefs.KEY_CHAT_INPUT_GLASS_ENABLED, value) }) {
+                    syncingSwitches = true
+                    binding.switchChatInputGlass.isChecked = ModulePrefs.chatInputGlassEnabled
+                    syncingSwitches = false
+                    Toast.makeText(this, "液态玻璃输入框开关保存失败，请重试", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         binding.chatAntiRecallBadgeGroup.addOnButtonCheckedListener { _, id, checked ->
             if (checked && !syncingSwitches) save(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE,
                 if (id == R.id.chatAntiRecallBadgeText) "text" else "icon")
@@ -501,6 +512,7 @@ class MainActivity : AppCompatActivity() {
         binding.switchExplore.isChecked = prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false)
         binding.switchMomentsAntiDelete.isChecked = prefs.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false)
         renderChatAntiRecallSettings(prefs)
+        binding.switchChatInputGlass.isChecked = ModulePrefs.chatInputGlassEnabled
         renderAnalysisSettings(prefs)
         syncingSwitches = false
         val wechat = runCatching {

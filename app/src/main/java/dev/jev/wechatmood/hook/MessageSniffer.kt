@@ -145,6 +145,7 @@ object MessageSniffer {
                     DexKitBridge.create(path).use { bridge ->
                         NativeVoiceBridge.install(bridge, loader)
                         ChatAntiRecall.install(context, bridge, loader)
+                        ChatInputGlassHooks.install(bridge, loader)
                         HostSettingsEntry.locate(bridge, loader)?.let(settingsPoints::add)
                         menuPoints += MessageMenu.locate(bridge, loader)
                         momentsPoints += MomentsMenu.locate(bridge, loader)

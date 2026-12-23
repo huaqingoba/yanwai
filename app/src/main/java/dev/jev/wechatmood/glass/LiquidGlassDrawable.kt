@@ -31,7 +31,7 @@ internal class LiquidGlassDrawable(
     private val decorationOnly: Boolean = false,
     private val liquidLens: Boolean = false,
     private val minimumTintAlpha: Float = 0f,
-) : Drawable() {
+) : Drawable(), LiveBackdropDrawable {
     var owner: View? = null
     private val path = Path()
     private val box = RectF()
@@ -100,7 +100,9 @@ internal class LiquidGlassDrawable(
         owner?.invalidate()
     }
 
-    internal fun setLiveMaterialRefresh(refresh: (() -> Unit)?) { liveMaterialRefresh = refresh }
+    override fun setLiveMaterialRefresh(refresh: (() -> Unit)?) { liveMaterialRefresh = refresh }
+    override fun liveBlurSigmaDp(): Float? = null
+    override fun liveCaptureBleedDp(): Float? = null
 
     private fun invalidateMaterialCaches() {
         gradient = null
@@ -109,7 +111,7 @@ internal class LiquidGlassDrawable(
         materialCache.invalidate()
     }
 
-    fun setBackdrop(value: GlassBackdrop?) {
+    override fun setBackdrop(value: GlassBackdrop?) {
         if (frozen === value) return
         val previous = frozen
         frozen = value

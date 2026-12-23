@@ -15,6 +15,7 @@ object ModulePrefs {
     const val KEY_CHAT_ANTI_RECALL = "chat_anti_recall"
     const val KEY_CHAT_ANTI_RECALL_OUTGOING = "chat_anti_recall_outgoing"
     const val KEY_CHAT_ANTI_RECALL_BADGE = "chat_anti_recall_badge"
+    const val KEY_CHAT_INPUT_GLASS_ENABLED = "chat_input_glass_enabled"
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     const val KEY_WEATHER_REFRESH_MINUTES = WeatherRefresh.KEY
     @Volatile private var context: Context? = null
@@ -56,6 +57,11 @@ object ModulePrefs {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 dev.jev.wechatmood.glass.LiquidGlass.refreshAll()
                 dev.jev.wechatmood.hook.FrostedAnalysisView.refreshAttachedMaterials()
+            }
+        }
+        onChatInputGlassChanged = {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                dev.jev.wechatmood.hook.ChatInputGlassHooks.refreshAttached()
             }
         }
     }
@@ -250,6 +256,7 @@ object ModulePrefs {
     val analysisLocationEnabled get() = session.current?.analysisLocationEnabled ?: AnalysisSettings.DEFAULT_LOCATION_ENABLED
     val weatherRefreshMinutes get() = WeatherRefresh.normalize(session.current?.weatherRefreshMinutes ?: WeatherRefresh.DEFAULT)
     val glassMaterial get() = session.current?.glassMaterial ?: GlassMaterialSettings.DEFAULT
+    val chatInputGlassEnabled get() = session.current?.chatInputGlassEnabled ?: false
     val momentsLocationEnabled get() = session.current?.momentsLocationEnabled ?: AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED
     val analysisContextBefore get() = (session.current?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
         .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)

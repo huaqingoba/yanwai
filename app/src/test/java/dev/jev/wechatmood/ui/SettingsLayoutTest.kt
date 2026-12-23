@@ -90,6 +90,12 @@ class SettingsLayoutTest {
 
     @Test fun chatAntiRecallControlsLiveOnTheMorePage() {
         val more = SettingsResources("activity_main", "aboutPanel")
+        val glass = more.node("switchChatInputGlass")
+        assertEquals("液态玻璃输入框", glass.label)
+        assertEquals("false", glass.attributes["android:checked"])
+        assertTrue(glass.minimumHeight >= 48)
+        assertFalse(glass.savesState)
+        assertTrue(more.explanationAfter("switchChatInputGlass").contains("朋友圈评论输入栏"))
         listOf("switchChatAntiRecall", "switchChatAntiRecallOutgoing").forEach { id ->
             assertTrue(more.node(id).minimumHeight >= 48)
             assertFalse(more.node(id).savesState)
