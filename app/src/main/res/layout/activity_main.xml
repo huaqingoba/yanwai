@@ -180,7 +180,8 @@
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="材质参数调整" />
                         <TextView style="@style/Yanwai.Body" android:text="对齐 AuraPlayer 的外观材质，拖动时即时预览，松手后保存。" />
-                        <dev.jev.wechatmood.glass.GlassMaterialPreviewView android:id="@+id/glassMaterialPreview" android:layout_width="match_parent" android:layout_height="164dp" android:layout_marginTop="16dp" />
+                        <dev.jev.wechatmood.glass.GlassMaterialPreviewView android:id="@+id/glassMaterialPreview" android:layout_width="match_parent" android:layout_height="220dp" android:layout_marginTop="16dp" />
+                        <TextView android:id="@+id/glassMaterialPreviewSource" style="@style/Yanwai.Caption" android:layout_marginTop="6dp" android:text="去微信打开一个聊天，聊天背景会自动同步到这里" android:accessibilityLiveRegion="polite" />
                         <TextView android:id="@+id/glassMaterialTransparencyValue" style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="通透度：82 >" />
                         <SeekBar android:id="@+id/glassMaterialTransparency" android:layout_width="match_parent" android:layout_height="48dp" android:max="100" android:contentDescription="通透度" android:saveEnabled="false" />
                         <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/glassMaterialAdvanced" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:text="高级参数模式" android:saveEnabled="false" />

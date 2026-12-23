@@ -470,6 +470,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         MoodLog.syncLevel(this)
+        binding.glassMaterialPreview.refreshBackgroundFromDisk()
+        binding.glassMaterialPreviewSource.text = binding.glassMaterialPreview.backgroundSourceLabel()
         refresh()
         if (currentPage == R.id.tabReply) roleManagerUi?.onShown()
         if (currentPage == R.id.tabArchive) { archiveContactsUi?.onShown(); voiceProfileUi?.onShown() }

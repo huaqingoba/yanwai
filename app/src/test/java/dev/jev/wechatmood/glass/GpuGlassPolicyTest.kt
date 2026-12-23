@@ -29,6 +29,23 @@ class GpuGlassPolicyTest {
         assertTrue(uniforms.highlightStrength > 0f)
     }
 
+    @Test fun previewMaterialValuesUseTheSameGpuBlurLensAndPressedConversions() {
+        val material = dev.jev.wechatmood.core.GlassMaterialSettings(
+            transparency = 50, blur = 120, backgroundOpacity = 175, refraction = 60,
+            thickness = 80, highlight = 150, press = 30, dispersion = true,
+        )
+        val region = GpuGlassGeometry.Rect(0f, 0f, 300f, 180f)
+        val uniforms = GpuGlassGeometry.uniforms(300, 180,
+            GpuGlassGeometry.Geometry(0f, 0f, region, 0f, 0f), 24f, 3f,
+            material = material, pressed = true)
+        assertEquals(36f, uniforms.blurRadius, 0f) // blur / 10 dp * density
+        assertEquals(24f, uniforms.refractionHeight, 0f)
+        assertEquals(-27f, uniforms.refractionAmount, 0f) // (refraction + press) / 10 dp * density
+        assertEquals(0.6f, uniforms.chromaticAberration, 0f)
+        assertEquals(1.5f, uniforms.highlightStrength, 0f)
+        assertEquals(0.5f, uniforms.transparency, 0f)
+    }
+
     @Test fun renderNodeUsesTheSingleSharedLensSourceAndRequiredChainOrder() {
         val source = java.io.File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
         assertTrue(source.contains("GlassLensShader.SOURCE"))

@@ -9,6 +9,15 @@ import org.junit.Test
 
 /** Semantic resource contracts, independent of source wording and container nesting. */
 class SettingsLayoutTest {
+    @Test fun materialPreviewProvidesRoomForTheRealChatBackdropAndSourceStatus() {
+        val page = SettingsResources("activity_main", "aboutPanel")
+        val preview = page.node("glassMaterialPreview")
+        assertEquals("220dp", preview.attributes["android:layout_height"])
+        val source = page.node("glassMaterialPreviewSource")
+        assertTrue(source.label.contains("去微信打开一个聊天"))
+        assertTrue(source.label.contains("聊天背景会自动同步到这里"))
+    }
+
     @Test fun analysisChoicesExposeLabelledNonEditableControls() {
         val page = SettingsResources("intent_settings")
         assertNotNull(page.node("thinkingEffort"))

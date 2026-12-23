@@ -9,12 +9,15 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import dev.jev.wechatmood.reply.ReplyKnowledgeMode
 import dev.jev.wechatmood.report.ReportBridge
 import dev.jev.wechatmood.report.ReportJobBridge
 import dev.jev.wechatmood.report.ReportHistoryBridge
 import java.util.UUID
 import dev.jev.wechatmood.timeline.TimelineStore
+import java.io.File
+import java.io.FileOutputStream
 
 /** Settings bridge restricted to this app and WeChat, where the model requests run. */
 class SettingsProvider : ContentProvider() {
@@ -41,6 +44,7 @@ class SettingsProvider : ContentProvider() {
                 "panel_opacity_put" -> saveAppearanceSetting(ctx, extras, PanelOpacity.KEY,
                     PanelOpacity::normalize)
                 "glass_material_put" -> saveGlassMaterialSetting(ctx, requireNotNull(extras))
+                "glass_preview_bg_put" -> saveGlassPreviewBackdrop(ctx, requireNotNull(extras))
                 REPLY_WEATHER -> Bundle().apply {
                     val enabled = ModulePrefs.localWeatherEnabled(ctx)
                     putBoolean(ModulePrefs.KEY_WEATHER_ENABLED, enabled)
@@ -173,6 +177,14 @@ class SettingsProvider : ContentProvider() {
         internal const val MEMORY_EFFORT_PUT = "memory_effort_put"
         /** 对话记忆学习的总开关；默认关闭（只有 opt-in 后 since>0 才算开启）。 */
         const val CONVERSATION_LEARNING = "conversation_learning"
+        private var lastGlassPreviewLogAt = -60_000L
+
+        @Synchronized private fun logGlassPreviewFailure(stage: String, error: Throwable) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastGlassPreviewLogAt < 60_000L) return
+            lastGlassPreviewLogAt = now
+            MoodLog.w("GLASS_PREVIEW_BG_${stage} reason=${error.javaClass.simpleName}")
+        }
 
         /** This operation changes one shared field, never writes back a host's entire snapshot. */
         @Synchronized private fun saveEffort(context: Context, key: String, value: String, generation: String): Bundle {
@@ -438,6 +450,43 @@ class SettingsProvider : ContentProvider() {
             return Bundle().apply {
                 putBoolean("saved", saved)
                 putBundle("config", snapshot(context))
+            }
+        }
+
+        private fun saveGlassPreviewBackdrop(context: Context, extras: Bundle): Bundle {
+            var temp: File? = null
+            return try {
+                val payload = GlassPreviewBackdropPayload(
+                    jpeg = requireNotNull(extras.getByteArray(GlassPreviewBackdrop.KEY_JPEG)),
+                    at = extras.getLong(GlassPreviewBackdrop.KEY_AT, 0L),
+                    width = extras.getInt(GlassPreviewBackdrop.KEY_WIDTH, 0),
+                    height = extras.getInt(GlassPreviewBackdrop.KEY_HEIGHT, 0),
+                )
+                require(payload.isValid()) { "Invalid chat preview image" }
+                val target = File(context.filesDir, GlassPreviewBackdrop.FILE_NAME)
+                val writing = File(context.filesDir, GlassPreviewBackdrop.TEMP_FILE_NAME)
+                temp = writing
+                FileOutputStream(writing).use { stream ->
+                    stream.write(payload.jpeg)
+                    stream.fd.sync()
+                }
+                check(writing.renameTo(target)) { "Could not replace chat preview image" }
+                val metadataSaved = context.getSharedPreferences(GlassPreviewBackdrop.METADATA_PREFS, 0).edit()
+                    .putLong(GlassPreviewBackdrop.KEY_AT, payload.at)
+                    .putInt(GlassPreviewBackdrop.KEY_WIDTH, payload.width)
+                    .putInt(GlassPreviewBackdrop.KEY_HEIGHT, payload.height)
+                    .commit()
+                if (!metadataSaved) logGlassPreviewFailure("META_WRITE_FAILED", IllegalStateException())
+                Bundle().apply {
+                    putBoolean("saved", true)
+                    putLong(GlassPreviewBackdrop.KEY_AT, payload.at)
+                    putInt(GlassPreviewBackdrop.KEY_WIDTH, payload.width)
+                    putInt(GlassPreviewBackdrop.KEY_HEIGHT, payload.height)
+                }
+            } catch (error: Throwable) {
+                runCatching { temp?.delete() }
+                logGlassPreviewFailure("SAVE_FAILED", error)
+                Bundle().apply { putBoolean("saved", false) }
             }
         }
 

@@ -327,6 +327,7 @@ object MessageSniffer {
 
     fun pause(activity: Activity) {
         if (active.get() !== activity) return
+        ChatPreviewBackdrop.onActivityPaused(activity)
         clearScanCache()
         ReplyDatabaseHistory.resetAccountScope()
         main.removeCallbacks(tick)
@@ -439,6 +440,13 @@ object MessageSniffer {
         val activity = active.get() ?: return null
         val scope = chatNodes(activity.window.decorView)
         return if (scope.isEmpty()) null else conversation(activity, scope, records(scope))
+    }
+
+    /** Delayed screenshot work must still belong to the live chat Activity and current talker. */
+    internal fun isCurrentChat(activity: Activity, talker: String): Boolean {
+        if (active.get() !== activity || activity.isFinishing || activity.isDestroyed) return false
+        val scope = chatNodes(activity.window.decorView)
+        return scope.isNotEmpty() && conversation(activity, scope, records(scope)) == talker
     }
 
     fun replyContext(requireBottom: Boolean = true, targetImage: ReplyImage? = null): ReplyContext =
@@ -774,6 +782,7 @@ object MessageSniffer {
         }
         val chat = chatScope.isNotEmpty()
         if (!settings && !chat) {
+            ChatPreviewBackdrop.onNoVisibleChat(activity)
             SignalAnalyzer.cancelAll()
             clearPendingCards()
             BubbleDecorator.clearAll()
@@ -784,6 +793,7 @@ object MessageSniffer {
         }
         val panel = ui ?: HostUi(activity).also { ui = it }
         if (settings) {
+            ChatPreviewBackdrop.onNoVisibleChat(activity)
             SignalAnalyzer.cancelAll()
             clearPendingCards()
             BubbleDecorator.clearAll()
@@ -795,6 +805,7 @@ object MessageSniffer {
         }
         val records = records(chatScope).distinctBy { it.first }
         val talker = conversation(activity, chatScope, records)
+        ChatPreviewBackdrop.observe(activity, talker)
         if (displayedTalker != talker) {
             ReplyDatabaseHistory.resetAccountScope()
             clearPendingCards()
