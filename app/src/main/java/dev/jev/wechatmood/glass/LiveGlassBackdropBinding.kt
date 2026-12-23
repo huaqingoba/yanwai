@@ -27,6 +27,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     private var lastSnapshotNullLogAt = -SNAPSHOT_NULL_LOG_INTERVAL_MS
     private val capture = Runnable { captureFrame() }
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { updateVisibility() }
+    private val scrollListener = ViewTreeObserver.OnScrollChangedListener { updateVisibility() }
 
     init {
         target.addOnAttachStateChangeListener(this)
@@ -36,7 +37,10 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     override fun onViewAttachedToWindow(v: View) {
         if (closed) return
         unlisten()
-        observer = v.viewTreeObserver.also { it.addOnGlobalLayoutListener(layoutListener) }
+        observer = v.viewTreeObserver.also {
+            it.addOnGlobalLayoutListener(layoutListener)
+            it.addOnScrollChangedListener(scrollListener)
+        }
         updateVisibility()
     }
 
@@ -86,7 +90,10 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     }
 
     private fun unlisten() {
-        observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layoutListener)
+        observer?.takeIf { it.isAlive }?.let {
+            it.removeOnGlobalLayoutListener(layoutListener)
+            it.removeOnScrollChangedListener(scrollListener)
+        }
         observer = null
     }
 

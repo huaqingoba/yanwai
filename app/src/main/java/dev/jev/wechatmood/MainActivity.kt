@@ -198,7 +198,12 @@ class MainActivity : AppCompatActivity() {
         }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            view.setPadding(bars.left, bars.top, bars.right, 0)
+            binding.navigation.updateSystemBottomInset(bars.bottom)
+            binding.pageScroll.setPadding(binding.pageScroll.paddingLeft, binding.pageScroll.paddingTop,
+                binding.pageScroll.paddingRight,
+                dev.jev.wechatmood.glass.FloatingNavigationGeometry.contentBottomPaddingPx(
+                    resources.displayMetrics.density, bars.bottom))
             WindowInsetsCompat.CONSUMED
         }
         ViewCompat.requestApplyInsets(binding.root)
@@ -795,6 +800,7 @@ class MainActivity : AppCompatActivity() {
         fun render(value: GlassMaterialSettings) {
             syncing = true
             binding.glassMaterialPreview.setMaterial(value)
+            binding.navigation.setMaterial(value)
             label(binding.glassMaterialTransparencyValue, "通透度", value.transparency)
             label(binding.glassMaterialBlurValue, "模糊度", value.blur)
             label(binding.glassMaterialOpacityValue, "背景不透明度", value.backgroundOpacity)

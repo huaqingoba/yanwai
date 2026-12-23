@@ -1,0 +1,33 @@
+package dev.jev.wechatmood.glass
+
+internal object NavigationIndicatorMotion {
+    const val DURATION_MS = 220L
+    const val WIDTH_DP = 58f
+    const val HEIGHT_DP = 34f
+    const val CORNER_RADIUS_DP = 17f
+
+    fun interpolate(start: Float, end: Float, fraction: Float): Float {
+        val clamped = fraction.coerceIn(0f, 1f)
+        val eased = clamped * clamped * (3f - 2f * clamped)
+        return start + (end - start) * eased
+    }
+}
+
+internal object FloatingNavigationGeometry {
+    const val HORIZONTAL_MARGIN_DP = 16
+    const val BOTTOM_MARGIN_DP = 16
+    const val BAR_HEIGHT_DP = 72
+    const val CONTENT_BOTTOM_PADDING_DP = 108
+    const val CORNER_RADIUS_DP = 34
+    const val ELEVATION_DP = 4
+
+    fun bottomMarginPx(density: Float, bottomInsetPx: Int): Int {
+        require(density.isFinite() && density > 0f)
+        return (BOTTOM_MARGIN_DP * density + .5f).toInt() + bottomInsetPx.coerceAtLeast(0)
+    }
+
+    fun contentBottomPaddingPx(density: Float, bottomInsetPx: Int): Int {
+        require(density.isFinite() && density > 0f)
+        return (CONTENT_BOTTOM_PADDING_DP * density + .5f).toInt() + bottomInsetPx.coerceAtLeast(0)
+    }
+}
