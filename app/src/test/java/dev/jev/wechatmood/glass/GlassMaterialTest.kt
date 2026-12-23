@@ -24,13 +24,13 @@ class GlassMaterialTest {
 
     @Test fun captureResolutionHasSeparateWidthAndHeightLimitsWithoutUpscaling() {
         assertEquals(384, GlassMaterial.SCENE_EDGE)
-        assertEquals(720, GlassMaterial.CAPTURE_WIDTH)
-        assertEquals(1400, GlassMaterial.CAPTURE_HEIGHT)
-        assertEquals(720 to 360, GlassMaterial.captureSize(960f, 480f)?.let { it.width to it.height })
-        assertEquals(720 to 720, GlassMaterial.captureSize(1440f, 1440f)?.let { it.width to it.height })
-        assertEquals(720 to 1400, GlassMaterial.captureSize(1440f, 2800f)?.let { it.width to it.height })
-        assertEquals(637 to 1400, GlassMaterial.captureSize(1440f, 3168f)?.let { it.width to it.height })
-        assertEquals(360 to 1400, GlassMaterial.captureSize(720f, 2800f)?.let { it.width to it.height })
+        assertEquals(480, GlassMaterial.CAPTURE_WIDTH)
+        assertEquals(960, GlassMaterial.CAPTURE_HEIGHT)
+        assertEquals(480 to 240, GlassMaterial.captureSize(960f, 480f)?.let { it.width to it.height })
+        assertEquals(480 to 480, GlassMaterial.captureSize(1440f, 1440f)?.let { it.width to it.height })
+        assertEquals(480 to 934, GlassMaterial.captureSize(1440f, 2800f)?.let { it.width to it.height })
+        assertEquals(437 to 960, GlassMaterial.captureSize(1440f, 3168f)?.let { it.width to it.height })
+        assertEquals(247 to 960, GlassMaterial.captureSize(720f, 2800f)?.let { it.width to it.height })
         assertEquals(320 to 180, GlassMaterial.captureSize(320f, 180f)?.let { it.width to it.height })
         assertEquals(2 to 1, GlassMaterial.captureSize(2f, 1f)?.let { it.width to it.height })
         assertEquals(null, GlassMaterial.captureSize(0f, 200f))
@@ -194,7 +194,7 @@ class GlassMaterialTest {
         assertTrue(binding.contains("fun setSuspended(suspended: Boolean)"))
         val drawer = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
         assertTrue(drawer.contains("fun refreshBackdropVisibility()"))
-        assertTrue(drawer.contains("cpuBackdrop = LiquidGlass.liveBackdrop(body, activity.window.decorView, glass, intervalMs = 300L)"))
+        assertTrue(drawer.contains("cpuBackdrop = LiquidGlass.liveBackdrop(body, activity.window.decorView, glass, intervalMs = 600L)"))
     }
 
     @Test fun materialCacheKeyTracksOpacityAndRefreshClearsEveryDependentShader() {
@@ -241,6 +241,10 @@ class GlassMaterialTest {
         val backdrop = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
         assertTrue(backdrop.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int)"))
         assertTrue(backdrop.contains("canvas.scale(width / area.width(), height / area.height())"))
+        assertTrue(backdrop.contains("val rasterWidth = size.width"))
+        assertTrue(backdrop.contains("val rasterHeight = size.height"))
+        assertFalse(backdrop.contains("size.width * 2"))
+        assertFalse(backdrop.contains("size.height * 2"))
         assertTrue(backdrop.contains("Bitmap.createScaledBitmap(bitmap, width, height, true)"))
         assertTrue(backdrop.contains("Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)"))
         assertTrue(backdrop.contains("fun prepare(): GlassBackdrop"))
@@ -258,6 +262,7 @@ class GlassMaterialTest {
         assertTrue(binding.contains("handler.removeCallbacks(capture)"))
         assertTrue(binding.contains("removeOnGlobalLayoutListener(layoutListener)"))
         assertTrue(binding.contains("image.use { it.prepare() }"))
+        assertTrue(binding.contains("CPU_SCROLL_IDLE_MS = 250L"))
         assertFalse(binding.contains("private val target: View"))
         assertFalse(binding.contains("private val source: View"))
         val views = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassViews.kt").readText()
@@ -265,7 +270,7 @@ class GlassMaterialTest {
         assertFalse(views.contains("private val liveBinding"))
         assertFalse(views.contains("private val liveTarget"))
         val drawer = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
-        assertTrue(drawer.contains("LiquidGlass.liveBackdrop(body, activity.window.decorView, glass, intervalMs = 300L)"))
+        assertTrue(drawer.contains("LiquidGlass.liveBackdrop(body, activity.window.decorView, glass, intervalMs = 600L)"))
         assertTrue(drawer.contains("override fun onWindowVisibilityChanged(visibility: Int)"))
     }
 

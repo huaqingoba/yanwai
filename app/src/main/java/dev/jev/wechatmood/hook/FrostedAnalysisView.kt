@@ -491,6 +491,8 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
                 }
             }
             val originalVisibility = cards.associateWith { it.visibility }
+            val previousCapturing = capturing
+            capturing = true
             excludingGpuCapture = true
             try {
                 cards.forEach { it.visibility = View.INVISIBLE }
@@ -498,6 +500,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             } finally {
                 cards.forEach { card -> originalVisibility[card]?.let { card.visibility = it } }
                 excludingGpuCapture = false
+                capturing = previousCapturing
             }
         }
 

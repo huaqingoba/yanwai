@@ -32,9 +32,9 @@ internal class GlassLensShader {
     private var cpuMaterial: GlassMaterialSettings? = null
     private var cpuBitmap: Bitmap? = null
 
-    fun shader(texture: Shader, w: Float, h: Float, radius: Float, density: Float,
+    fun shader(canvas: Canvas, texture: Shader, w: Float, h: Float, radius: Float, density: Float,
         material: GlassMaterialSettings = GlassMaterialSettings.DEFAULT, pressProgress: Float = 0f): Shader? {
-        if (failed || !GlassMaterial.supportsRefraction(Build.VERSION.SDK_INT) ||
+        if (!canvas.isHardwareAccelerated || failed || !GlassMaterial.supportsRefraction(Build.VERSION.SDK_INT) ||
             !w.isFinite() || !h.isFinite() || w <= 0f || h <= 0f ||
             !radius.isFinite() || !density.isFinite() || density <= 0f) return null
         return runCatching {
@@ -62,8 +62,8 @@ internal class GlassLensShader {
         material: GlassMaterialSettings = GlassMaterialSettings.DEFAULT, pressProgress: Float = 0f): Boolean {
         if (source.isRecycled || source.width <= 0 || source.height <= 0 || bounds.width() <= 0f ||
             bounds.height() <= 0f || !density.isFinite() || density <= 0f) return false
-        if (GlassMaterial.supportsRefraction(Build.VERSION.SDK_INT)) {
-            val effect = shader(texture, bounds.width(), bounds.height(), radius, density, material, pressProgress)
+        if (canvas.isHardwareAccelerated && GlassMaterial.supportsRefraction(Build.VERSION.SDK_INT)) {
+            val effect = shader(canvas, texture, bounds.width(), bounds.height(), radius, density, material, pressProgress)
             if (effect != null) {
                 try {
                     paint.shader = effect
@@ -76,7 +76,12 @@ internal class GlassLensShader {
                 catch (error: OutOfMemoryError) { disable(error) }
             }
         }
-        return drawCpu(canvas, bounds, paint, source, sourceArea, radius, density, material, pressProgress)
+        // Software Canvas is allowed to show the prepared, already-blurred backdrop, but it
+        // must never compile RuntimeShader or run the seven-sample CPU lens on the UI thread.
+        paint.shader = texture
+        canvas.drawRect(bounds, paint)
+        paint.shader = null
+        return true
     }
 
     private fun drawCpu(canvas: Canvas, bounds: RectF, paint: Paint, source: Bitmap,

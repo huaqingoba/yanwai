@@ -249,7 +249,7 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
         gpuBackdrop = null
         glass.setGpuBackdrop(null)
         if (cpuBackdrop == null) {
-            source?.let { cpuBackdrop = LiquidGlass.liveBackdrop(this, it, glass, intervalMs = 120L) }
+            source?.let { cpuBackdrop = LiquidGlass.liveBackdrop(this, it, glass, intervalMs = 800L) }
         }
         cpuBackdrop?.updateVisibility()
         invalidate()
@@ -431,7 +431,7 @@ internal object LiquidGlass {
 
     /** A separate-window surface tracks the host while attached and visible, with one frame in flight. */
     fun liveBackdrop(target: View, source: View, drawable: LiquidGlassDrawable,
-        intervalMs: Long = 300L): LiveGlassBackdropBinding? {
+        intervalMs: Long = 600L): LiveGlassBackdropBinding? {
         // Snapshot + software blur also provide the fallback on Android 28-30.
         return LiveGlassBackdropBinding(target, source, drawable, intervalMs)
     }

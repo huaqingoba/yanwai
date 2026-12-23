@@ -159,7 +159,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             target = body,
             source = activity.window.decorView,
             drawable = glass,
-            intervalMs = 300L,
+            intervalMs = 600L,
             onFallback = { reason ->
                 fallbackPending = reason
                 if (gpuBackdrop != null) switchBodyToCpu(reason)
@@ -177,7 +177,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         gpuBackdrop = null
         glass.setGpuBackdrop(null)
         if (cpuBackdrop == null) {
-            cpuBackdrop = LiquidGlass.liveBackdrop(body, activity.window.decorView, glass, intervalMs = 300L)
+            cpuBackdrop = LiquidGlass.liveBackdrop(body, activity.window.decorView, glass, intervalMs = 600L)
         }
         cpuBackdrop?.updateVisibility()
         body.invalidate()

@@ -6,8 +6,8 @@ import kotlin.math.sqrt
 /** Resource/Android-free material policy. No preference, content or interaction state lives here. */
 internal object GlassMaterial {
     const val SCENE_EDGE = 384
-    const val CAPTURE_WIDTH = 720
-    const val CAPTURE_HEIGHT = 1400
+    const val CAPTURE_WIDTH = 480
+    const val CAPTURE_HEIGHT = 960
     const val BLUR_SIGMA_DP = 3f
     const val SETTLE_MS = 140L
     const val SAMPLE_BLEED_DP = 24
@@ -122,6 +122,14 @@ internal object GlassBlur {
             levels += blurred
         }
         return levels
+    }
+
+    /** One-level worker primitive for previews; avoids allocating unused pyramid levels. */
+    fun single(pixels: IntArray, width: Int, height: Int, radius: Int): Level {
+        require(width > 0 && height > 0 && pixels.size == width * height)
+        val result = pixels.copyOf()
+        radius.coerceIn(0, 48).takeIf { it > 0 }?.let { soften(result, width, height, it) }
+        return Level(width, height, result)
     }
 
     /** Ceil dimensions include the last row/column of odd-size inputs; edges are clamped. */

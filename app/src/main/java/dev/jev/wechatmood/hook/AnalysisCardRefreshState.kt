@@ -1,38 +1,67 @@
 package dev.jev.wechatmood.hook
 
-import dev.jev.wechatmood.glass.LiveBackdropPoller
-
-/** Main-thread, Android-free cadence and generation policy for a card's local backdrop. */
-internal class AnalysisCardRefreshState(val intervalMs: Long = AnalysisCardBackdrop.REFRESH_INTERVAL_MS) {
-    private val poller = LiveBackdropPoller(intervalMs)
+/** Main-thread, Android-free event policy; idle cards never have a periodic capture deadline. */
+internal class AnalysisCardRefreshState {
     private var gate = ScrollIdleGate()
     private var scrollAtCapture: Long? = null
-    val running get() = poller.running
-    val inFlight get() = poller.inFlight
+    private var lastCapturedScroll: Long? = null
+    private var generation = 0L
+    private var serial = 0L
+    private var request: Long? = null
+    private var requestGeneration = 0L
+    private var dirty = true
+    var running = false
+        private set
+    val inFlight get() = request != null
 
-    fun updateVisibility(attached: Boolean, shown: Boolean, windowVisible: Boolean): Boolean =
-        poller.updateVisibility(attached, shown, windowVisible)
+    fun updateVisibility(attached: Boolean, shown: Boolean, windowVisible: Boolean): Boolean {
+        val visible = attached && shown && windowVisible
+        if (visible == running) return false
+        running = visible
+        generation++
+        if (visible) dirty = true
+        return true
+    }
 
-    fun stop() = poller.stop()
+    fun stop(): Boolean {
+        if (!running) return false
+        running = false
+        generation++
+        dirty = true
+        return true
+    }
 
     internal fun attachScrollGate(value: ScrollIdleGate) { gate = value }
 
-    fun delay(now: Long): Long? = poller.delay(now)?.let { maxOf(it, gate.remaining(now)) }
-
-    fun begin(now: Long): Long? {
-        if (!gate.isIdle(now)) return null
-        return poller.begin(now)?.also { scrollAtCapture = gate.lastScrollAt }
+    fun delay(now: Long): Long? {
+        if (!running || inFlight || (!dirty && gate.lastScrollAt == lastCapturedScroll)) return null
+        return gate.remaining(now)
     }
 
-    // A worker can finish after the next idle period; its pixels still predate that scroll.
-    fun complete(ticket: Long, now: Long): Boolean =
-        poller.complete(ticket) && gate.isIdle(now) && scrollAtCapture == gate.lastScrollAt
+    fun begin(now: Long): Long? {
+        if (delay(now) != 0L) return null
+        val ticket = ++serial
+        request = ticket
+        requestGeneration = generation
+        dirty = false
+        scrollAtCapture = gate.lastScrollAt
+        return ticket
+    }
 
-    /** Coalesce requests, invalidate old pixels, and wake immediately after any old worker finishes. */
+    // A worker can finish after another event; obsolete pixels never replace the current frame.
+    fun complete(ticket: Long, now: Long): Boolean {
+        if (request != ticket) return false
+        request = null
+        val current = running && generation == requestGeneration && gate.isIdle(now) &&
+            scrollAtCapture == gate.lastScrollAt
+        if (current) lastCapturedScroll = scrollAtCapture else if (running) dirty = true
+        return current
+    }
+
+    /** Coalesce material, layout and data requests into one capture after in-flight work releases. */
     fun refresh() {
-        if (poller.running) {
-            poller.stop()
-            poller.start()
-        }
+        if (!running) return
+        generation++
+        dirty = true
     }
 }

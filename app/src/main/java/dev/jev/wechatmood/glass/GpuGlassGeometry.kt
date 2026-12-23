@@ -138,3 +138,13 @@ internal object GpuGlassGeometry {
         )
     }
 }
+
+/** RenderNode effect topology is independent from mutable RuntimeShader uniforms. */
+internal class GpuRenderEffectInstallPolicy {
+    data class Key(val blurRadius: Float, val lensEnabled: Boolean)
+    private var installed: Key? = null
+
+    fun shouldInstall(key: Key): Boolean = key != installed
+    fun markInstalled(key: Key) { installed = key }
+    fun clear() { installed = null }
+}

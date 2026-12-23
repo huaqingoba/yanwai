@@ -5,21 +5,21 @@ import org.junit.Test
 import java.io.File
 
 class AnalysisCardSnapshotTest {
-    @Test fun visibleCardsCaptureImmediatelyThenRespectTheNineHundredMillisecondCadence() {
+    @Test fun visibleCardsCaptureOnDemandAndRemainQuietUntilAnotherEvent() {
         val state = AnalysisCardRefreshState()
-        assertEquals(900L, state.intervalMs)
-        assertEquals(200L, AnalysisCardBackdrop.SCROLL_IDLE_MS)
+        assertEquals(250L, AnalysisCardBackdrop.SCROLL_IDLE_MS)
         assertFalse(state.running)
         assertTrue(state.updateVisibility(attached = true, shown = true, windowVisible = true))
         assertEquals(0L, state.delay(10))
         val first = requireNotNull(state.begin(10))
         assertNull(state.delay(11))
         assertTrue(state.complete(first, 10))
-        assertEquals(899L, state.delay(11))
-        assertNull(state.begin(909))
-        assertEquals(0L, state.delay(910))
-        val second = requireNotNull(state.begin(910))
-        assertTrue(state.complete(second, 910))
+        assertNull("a quiet visible card has no timer", state.delay(60_000))
+        state.refresh()
+        assertEquals(0L, state.delay(60_001))
+        val second = requireNotNull(state.begin(60_001))
+        assertTrue(state.complete(second, 60_001))
+        assertNull(state.delay(120_000))
     }
 
     @Test fun scrollGateBlocksCaptureAndDiscardsAnOlderInFlightFrame() {
@@ -28,11 +28,16 @@ class AnalysisCardSnapshotTest {
         state.updateVisibility(true, true, true)
         gate.onScroll(100)
         assertNull(state.begin(100))
-        assertEquals(1L, state.delay(299))
-        val ticket = requireNotNull(state.begin(300))
+        assertEquals(51L, state.delay(299))
+        assertNull(state.begin(300))
+        val ticket = requireNotNull(state.begin(350))
         gate.onScroll(350)
         assertFalse(state.complete(ticket, 500))
-        assertEquals(50L, gate.remaining(500))
+        assertEquals(100L, gate.remaining(500))
+        assertEquals(100L, state.delay(500))
+        val afterScroll = requireNotNull(state.begin(600))
+        assertTrue(state.complete(afterScroll, 600))
+        assertNull(state.delay(700))
     }
 
     @Test fun offscreenDetachAndHiddenWindowStopAndRejectLateRootFrames() {
@@ -93,5 +98,23 @@ class AnalysisCardSnapshotTest {
         val backdrop = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
         assertTrue(backdrop.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int)"))
         assertTrue(backdrop.contains("source.draw(canvas)"))
+        assertTrue(backdrop.contains("FrostedAnalysisView.withGpuCaptureExcluded(source)"))
+    }
+
+    @Test fun coordinatorIsEventDrivenAndItsScrollListenerDoesNotTraverseCardVisibility() {
+        val source = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
+        val scroll = source.substringAfter("private val scrollListener =")
+            .substringBefore("private val layoutListener")
+        assertTrue(scroll.contains("gate.onScroll(SystemClock.uptimeMillis())"))
+        assertTrue(scroll.contains("schedule()"))
+        assertFalse(scroll.contains("updateVisibility()"))
+        assertFalse(source.contains("REFRESH_INTERVAL_MS"))
+        val state = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardRefreshState.kt").readText()
+        assertFalse(state.contains("LiveBackdropPoller"))
+        assertFalse(state.contains("intervalMs"))
+        assertTrue(state.contains("if (!running || inFlight || (!dirty && gate.lastScrollAt == lastCapturedScroll)) return null"))
+        assertTrue(source.contains("private val targetLayoutListener"))
+        assertTrue(source.contains("if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)"))
+        assertTrue(source.contains("fun layoutChanged()"))
     }
 }

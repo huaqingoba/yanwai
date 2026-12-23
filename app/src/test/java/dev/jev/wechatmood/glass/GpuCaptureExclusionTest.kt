@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.glass
 
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,5 +24,16 @@ class GpuCaptureExclusionTest {
         assertTrue(source.contains("it.windowToken === sourceWindow"))
         assertTrue(source.contains("withGpuCaptureExcluded"))
         assertTrue(source.contains("if (!excludingGpuCapture) backdropCapture?.updateVisibility()"))
+    }
+
+    @Test fun everySoftwareHostViewCaptureSkipsAnalysisCards() {
+        val backdrop = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
+        assertEquals(2, Regex("FrostedAnalysisView\\.withGpuCaptureExcluded\\(source\\)")
+            .findAll(backdrop).count())
+        val chat = File("src/main/java/dev/jev/wechatmood/hook/ChatPreviewBackdrop.kt").readText()
+        assertTrue(chat.contains("FrostedAnalysisView.withGpuCaptureExcluded(root) { root.draw(canvas) }"))
+        val media = File("src/main/java/dev/jev/wechatmood/hook/MediaImage.kt").readText()
+        assertEquals(2, Regex("FrostedAnalysisView\\.withGpuCaptureExcluded\\(source\\)")
+            .findAll(media).count())
     }
 }

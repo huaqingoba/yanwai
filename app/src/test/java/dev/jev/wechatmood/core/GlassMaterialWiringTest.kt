@@ -37,7 +37,15 @@ class GlassMaterialWiringTest {
         assertTrue(preview.contains("material = GlassMaterialPreviewPolicy.gpuMaterial(material)"))
         assertTrue(preview.contains("node.draw(canvas)"))
         assertTrue(preview.contains("AuraColorMatrix.applyInPlace(pixels)"))
-        assertTrue(preview.contains("RenderEffect.createChainEffect(lens, matrixAndBlur)"))
+        assertTrue(preview.contains("recording.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), colorMatrixPaint)"))
+        assertTrue(preview.contains("RenderEffect.createChainEffect(lensEffect, blurEffect)"))
+        val softwareBlur = preview.substringAfter("private fun blurredBackdrop()")
+            .substringBefore("private fun drawTintAndRim")
+        assertTrue(softwareBlur.indexOf("executor.execute {") < softwareBlur.indexOf("GlassBlur.single("))
+        assertTrue(softwareBlur.indexOf("executor.execute {") < softwareBlur.indexOf("Bitmap.createScaledBitmap(source"))
+        assertFalse(softwareBlur.contains("drawBackdrop(sampleCanvas)"))
+        assertFalse(softwareBlur.contains("GlassBlur.pyramid("))
+        assertTrue(softwareBlur.contains("return null"))
         assertFalse(preview.contains("saveLayerAlpha(card,"))
         for (name in listOf("Transparency", "Blur", "Opacity", "Refraction", "Thickness", "Highlight", "Press")) {
             val field = "binding.glassMaterial$name.progress = value."

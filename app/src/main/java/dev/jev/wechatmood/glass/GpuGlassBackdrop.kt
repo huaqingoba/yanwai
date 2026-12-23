@@ -3,6 +3,7 @@ package dev.jev.wechatmood.glass
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -55,6 +56,10 @@ internal class GpuGlassBackdrop(
     private var targetObserver: ViewTreeObserver? = null
     private var attached = false
     private var geometryDirty = true
+    private var sourceNeedsRecord = true
+    private var sourceDirtyLatched = false
+    private var lastRecordAt = -RECORD_THROTTLE_MS
+    private var recordCount = 0L
     private var recording = false
     private var closed = false
     private var fallbackNotified = false
@@ -63,24 +68,32 @@ internal class GpuGlassBackdrop(
     private var lastFailureLogAt = -FAILURE_LOG_INTERVAL_MS
     private var lastFallbackLogAt = -FAILURE_LOG_INTERVAL_MS
     private var pressProgress = 0f
+    private var pendingRecordReason = "attach"
+    private var lastRecordLogAt = -RECORD_LOG_INTERVAL_MS
 
-    private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
-        onPreDraw()
+    private val sourcePreDrawListener = ViewTreeObserver.OnPreDrawListener {
+        onPreDraw(sourceFrame = true)
         true
     }
-    private val scrollListener = ViewTreeObserver.OnScrollChangedListener { requestRecord() }
+    private val targetPreDrawListener = ViewTreeObserver.OnPreDrawListener {
+        onPreDraw(sourceFrame = false)
+        true
+    }
+    private val sourceScrollListener = ViewTreeObserver.OnScrollChangedListener { requestRecord("source-scroll") }
     private val targetLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         geometryDirty = true
         targetReference.get()?.invalidate()
     }
     private val sourceLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         geometryDirty = true
+        sourceNeedsRecord = true
+        pendingRecordReason = "source-layout"
         targetReference.get()?.invalidate()
     }
     private val targetAttachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
             updateVisibility()
-            requestRecord()
+            requestRecord("attach")
         }
 
         override fun onViewDetachedFromWindow(v: View) {
@@ -90,7 +103,7 @@ internal class GpuGlassBackdrop(
     private val sourceAttachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
             updateVisibility()
-            requestRecord()
+            requestRecord("attach")
         }
 
         override fun onViewDetachedFromWindow(v: View) {
@@ -149,13 +162,15 @@ internal class GpuGlassBackdrop(
         sourceReference.clear()
     }
 
-    fun requestRecord() {
+    fun requestRecord(reason: String = "explicit") {
         if (closed) return
         if (isTargetInSource()) {
             disableForFallback("target-in-source")
             return
         }
         geometryDirty = true
+        sourceNeedsRecord = true
+        pendingRecordReason = reason
         if (isVisibleReady()) registerObservers()
         targetReference.get()?.invalidate()
     }
@@ -286,7 +301,7 @@ internal class GpuGlassBackdrop(
         }
     }
 
-    private fun onPreDraw() {
+    private fun onPreDraw(sourceFrame: Boolean) {
         if (closed || recording) {
             if (recording) geometryDirty = true
             return
@@ -298,6 +313,15 @@ internal class GpuGlassBackdrop(
             return
         }
         registerObservers()
+        if (sourceFrame) {
+            if (source.isDirty) {
+                if (!sourceDirtyLatched) {
+                    sourceNeedsRecord = true
+                    pendingRecordReason = "source-dirty"
+                }
+                sourceDirtyLatched = true
+            } else sourceDirtyLatched = false
+        }
         val geometry = try { geometry(source, target) }
         catch (error: OutOfMemoryError) {
             logFailure("geometry", error)
@@ -308,17 +332,63 @@ internal class GpuGlassBackdrop(
             notifyFallback("geometry-error")
             return
         } ?: return
-        val changed = geometryChanged(geometry, target)
-        if (!geometryDirty && !changed && !source.isDirty) return
-        if (recordSource(source, target, geometry)) {
+        val recordedRegion = lastRecordedRegion
+        val canReuse = recordedRegion != null && coversTarget(geometry, target, recordedRegion)
+        val drawGeometry = if (canReuse) geometry.copy(
+            region = requireNotNull(recordedRegion),
+            drawX = recordedRegion.left - geometry.targetLeftInSource,
+            drawY = recordedRegion.top - geometry.targetTopInSource,
+        ) else geometry
+        val changed = geometryChanged(drawGeometry, target)
+        if (!canReuse && recordedRegion != null) {
+            sourceNeedsRecord = true
+            pendingRecordReason = "target-outside-capture"
+        }
+        if (sourceNeedsRecord) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastRecordAt >= RECORD_THROTTLE_MS &&
+                recordSource(source, target, geometry, pendingRecordReason)) {
+                sourceNeedsRecord = false
+                geometryDirty = false
+                lastRecordAt = now
+                val installedRegion = geometry.region
+                lastRecordedRegion = installedRegion
+                lastGeometry = geometry.copy(
+                    drawX = installedRegion.left - geometry.targetLeftInSource,
+                    drawY = installedRegion.top - geometry.targetTopInSource,
+                )
+                lastTargetWidth = target.width
+                lastTargetHeight = target.height
+                target.invalidate()
+                logReady(requireNotNull(lastGeometry), target)
+                logRecord(installedRegion, pendingRecordReason, source.isDirty)
+            }
+        } else if (changed || geometryDirty) {
+            val next = if (coversTarget(geometry, target, requireNotNull(recordedRegion))) drawGeometry else return
+            try {
+                backend?.updateEffect(GpuGlassGeometry.uniforms(
+                    target.width, target.height, next, radiusPx, density, scaleFactor,
+                    materialProvider(), pressProgress,
+                )) ?: return
+            } catch (error: OutOfMemoryError) {
+                logFailure("effect", error)
+                notifyFallback("oom")
+                return
+            } catch (error: Throwable) {
+                logFailure("effect", error)
+                notifyFallback("effect-error")
+                return
+            }
             geometryDirty = false
-            lastGeometry = geometry
+            lastGeometry = next
+            lastTargetWidth = target.width
+            lastTargetHeight = target.height
             target.invalidate()
-            logReady(geometry, target)
         }
     }
 
-    private fun recordSource(source: View, target: View, geometry: GpuGlassGeometry.Geometry): Boolean {
+    private fun recordSource(source: View, target: View, geometry: GpuGlassGeometry.Geometry,
+        reason: String): Boolean {
         val backend = backend ?: return false
         if (isDescendant(target, source)) {
             disableForFallback("target-in-source")
@@ -351,7 +421,12 @@ internal class GpuGlassBackdrop(
             recordingCanvas.scale(scaleFactor, scaleFactor)
             recordingCanvas.translate(-geometry.region.left, -geometry.region.top)
             withTargetExcluded(source, target) {
-                FrostedAnalysisView.withGpuCaptureExcluded(source) { source.draw(recordingCanvas) }
+                val region = geometry.region
+                val layer = recordingCanvas.saveLayer(region.left, region.top, region.right, region.bottom,
+                    backend.colorMatrixPaint)
+                try {
+                    FrostedAnalysisView.withGpuCaptureExcluded(source) { source.draw(recordingCanvas) }
+                } finally { recordingCanvas.restoreToCount(layer) }
             }
         } catch (error: Throwable) {
             failure = error
@@ -375,8 +450,6 @@ internal class GpuGlassBackdrop(
             }
             return false
         }
-        lastTargetWidth = target.width
-        lastTargetHeight = target.height
         return true
     }
 
@@ -422,8 +495,19 @@ internal class GpuGlassBackdrop(
             (targetOrigin[1] - sourceOrigin[1]).toFloat(),
             GpuGlassGeometry.requiredCaptureBleedPx(
                 density, materialProvider(), minimumBleedPx = MIN_CAPTURE_BLEED_DP * density,
-            ),
+            ) + CAPTURE_POSITION_SLACK_DP * density,
         )
+    }
+
+    private fun coversTarget(geometry: GpuGlassGeometry.Geometry, target: View,
+        region: GpuGlassGeometry.Rect): Boolean {
+        val bleed = GpuGlassGeometry.requiredCaptureBleedPx(
+            density, materialProvider(), minimumBleedPx = MIN_CAPTURE_BLEED_DP * density,
+        )
+        return geometry.targetLeftInSource - bleed >= region.left &&
+            geometry.targetTopInSource - bleed >= region.top &&
+            geometry.targetLeftInSource + target.width + bleed <= region.right &&
+            geometry.targetTopInSource + target.height + bleed <= region.bottom
     }
 
     private fun geometryChanged(target: View): Boolean {
@@ -437,6 +521,7 @@ internal class GpuGlassBackdrop(
 
     private var lastTargetWidth = -1
     private var lastTargetHeight = -1
+    private var lastRecordedRegion: GpuGlassGeometry.Rect? = null
 
     private fun isTargetInSource(): Boolean {
         val target = targetReference.get() ?: return false
@@ -459,49 +544,45 @@ internal class GpuGlassBackdrop(
         val targetTree = target.viewTreeObserver.takeIf { it.isAlive }
         if (sourceTree != null && sourceObserver !== sourceTree) {
             sourceObserver?.takeIf { it.isAlive }?.let {
-                it.removeOnPreDrawListener(preDrawListener)
-                it.removeOnScrollChangedListener(scrollListener)
+                it.removeOnPreDrawListener(sourcePreDrawListener)
+                it.removeOnPreDrawListener(targetPreDrawListener)
+                it.removeOnScrollChangedListener(sourceScrollListener)
             }
-            sourceTree.addOnPreDrawListener(preDrawListener)
-            sourceTree.addOnScrollChangedListener(scrollListener)
+            sourceTree.addOnPreDrawListener(sourcePreDrawListener)
+            sourceTree.addOnScrollChangedListener(sourceScrollListener)
             sourceObserver = sourceTree
         }
         if (targetTree == null || targetTree === sourceTree) {
             targetObserver?.takeIf { it.isAlive }?.let {
-                it.removeOnPreDrawListener(preDrawListener)
-                it.removeOnScrollChangedListener(scrollListener)
+                it.removeOnPreDrawListener(targetPreDrawListener)
             }
             targetObserver = null
         }
         if (targetTree != null && targetTree !== sourceTree && targetObserver !== targetTree) {
             targetObserver?.takeIf { it.isAlive }?.let {
-                it.removeOnPreDrawListener(preDrawListener)
-                it.removeOnScrollChangedListener(scrollListener)
+                it.removeOnPreDrawListener(targetPreDrawListener)
             }
-            targetTree.addOnPreDrawListener(preDrawListener)
-            targetTree.addOnScrollChangedListener(scrollListener)
+            targetTree.addOnPreDrawListener(targetPreDrawListener)
             targetObserver = targetTree
         }
     }
 
     private fun unregisterObservers() {
         sourceObserver?.takeIf { it.isAlive }?.let {
-            it.removeOnPreDrawListener(preDrawListener)
-            it.removeOnScrollChangedListener(scrollListener)
+            it.removeOnPreDrawListener(sourcePreDrawListener)
+            it.removeOnScrollChangedListener(sourceScrollListener)
         }
         targetObserver?.takeIf { it.isAlive }?.let {
-            it.removeOnPreDrawListener(preDrawListener)
-            it.removeOnScrollChangedListener(scrollListener)
+            it.removeOnPreDrawListener(targetPreDrawListener)
         }
         val source = sourceReference.get()
         val target = targetReference.get()
         source?.viewTreeObserver?.takeIf { it.isAlive }?.let {
-            it.removeOnPreDrawListener(preDrawListener)
-            it.removeOnScrollChangedListener(scrollListener)
+            it.removeOnPreDrawListener(sourcePreDrawListener)
+            it.removeOnScrollChangedListener(sourceScrollListener)
         }
         target?.viewTreeObserver?.takeIf { it.isAlive && it !== source?.viewTreeObserver }?.let {
-            it.removeOnPreDrawListener(preDrawListener)
-            it.removeOnScrollChangedListener(scrollListener)
+            it.removeOnPreDrawListener(targetPreDrawListener)
         }
         sourceObserver = null
         targetObserver = null
@@ -519,11 +600,21 @@ internal class GpuGlassBackdrop(
         )
     }
 
+    private fun logRecord(region: GpuGlassGeometry.Rect, reason: String, sourceDirtyAfter: Boolean) {
+        recordCount++
+        val now = SystemClock.uptimeMillis()
+        if (now - lastRecordLogAt < RECORD_LOG_INTERVAL_MS) return
+        lastRecordLogAt = now
+        MoodLog.i("GLASS_GPU_RECORD count=$recordCount reason=$reason region=${region.width}x${region.height} " +
+            "sourceDirtyAfterDraw=$sourceDirtyAfter")
+    }
+
     private fun logFailure(stage: String, error: Throwable) {
         val now = SystemClock.uptimeMillis()
         if (now - lastFailureLogAt < FAILURE_LOG_INTERVAL_MS) return
         lastFailureLogAt = now
-        MoodLog.w("GLASS_GPU_RECORD_FAILED stage=$stage reason=${error.javaClass.simpleName}")
+        MoodLog.w("GLASS_GPU_RECORD_FAILED stage=$stage reason=${error.javaClass.simpleName}: ${error.message}\n" +
+            error.stackTraceToString())
     }
 
     private fun notifyFallback(reason: String) {
@@ -540,36 +631,47 @@ internal class GpuGlassBackdrop(
     @RequiresApi(31)
     private class Api31Backend(private val density: Float, private val scaleFactor: Float) {
         val node = RenderNode("YanwaiGpuGlass")
-        private val colorMatrix = RenderEffect.createColorFilterEffect(
-            ColorMatrixColorFilter(ColorMatrix(AuraColorMatrix.values)),
-        )
+        val colorMatrixPaint = Paint().apply {
+            colorFilter = ColorMatrixColorFilter(ColorMatrix(AuraColorMatrix.values))
+        }
+        private val effectInstallPolicy = GpuRenderEffectInstallPolicy()
         private var blur: RenderEffect? = null
         private var lens: Api33Lens? = null
-        private var lastBlurRadius = Float.NaN
-        private var lastLensBlurRadius = Float.NaN
+        private var blurRadius = Float.NaN
+        private var lastEffectLogAt = -FAILURE_LOG_INTERVAL_MS
+
+        private fun diagnoseEffect(branch: String, effect: RenderEffect): Boolean {
+            val changed = node.setRenderEffect(effect)
+            val now = SystemClock.uptimeMillis()
+            if (now - lastEffectLogAt >= EFFECT_LOG_INTERVAL_MS) {
+                lastEffectLogAt = now
+                MoodLog.i("GLASS_GPU_EFFECT branch=$branch setRenderEffect=$changed " +
+                    "effect=${System.identityHashCode(effect)}")
+            }
+            return changed
+        }
 
         fun updateEffect(uniforms: GpuGlassGeometry.Uniforms) {
-            if (Build.VERSION.SDK_INT >= 33) {
-                if (uniforms.refractionHeight <= 0f || uniforms.refractionAmount == 0f) {
-                    val blurEffect = if (uniforms.blurRadius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
-                        else RenderEffect.createBlurEffect(uniforms.blurRadius, uniforms.blurRadius,
-                            Shader.TileMode.CLAMP)
-                    check(node.setRenderEffect(RenderEffect.createChainEffect(blurEffect, colorMatrix)))
-                    lastBlurRadius = uniforms.blurRadius
-                    return
-                }
-                val current = if (lens == null || uniforms.blurRadius != lastLensBlurRadius) {
-                    Api33Lens(uniforms.blurRadius, colorMatrix).also {
-                        lens = it; lastLensBlurRadius = uniforms.blurRadius
-                    }
-                } else requireNotNull(lens)
-                current.update(uniforms)
-                check(node.setRenderEffect(current.effect))
-            } else {
-                val current = if (blur == null || uniforms.blurRadius != lastBlurRadius) blurEffect(uniforms.blurRadius)
-                    .also { blur = it; lastBlurRadius = uniforms.blurRadius } else requireNotNull(blur)
-                check(node.setRenderEffect(RenderEffect.createChainEffect(current, colorMatrix)))
+            val lensEnabled = Build.VERSION.SDK_INT >= 33 && uniforms.refractionHeight > 0f &&
+                uniforms.refractionAmount != 0f
+            if (lensEnabled) (lens ?: Api33Lens().also { lens = it }).update(uniforms)
+            val key = GpuRenderEffectInstallPolicy.Key(uniforms.blurRadius, lensEnabled)
+            if (!effectInstallPolicy.shouldInstall(key)) return // Uniform changes never replace the installed effect.
+            val blurEffect = if (blur == null || blurRadius != uniforms.blurRadius) {
+                blurEffect(uniforms.blurRadius).also { blur = it; blurRadius = uniforms.blurRadius }
+            } else requireNotNull(blur)
+            val nextEffect = if (lensEnabled)
+                RenderEffect.createChainEffect(requireNotNull(lens).effect, blurEffect)
+            else blurEffect
+            val branch = when {
+                lensEnabled -> "lens-blur"
+                Build.VERSION.SDK_INT >= 33 -> "blur-only"
+                else -> "api31-blur-only"
             }
+            // A false return reports that the RenderNode value did not change. It is not
+            // an exception; the same effect object stays installed and no CPU fallback starts.
+            diagnoseEffect(branch, nextEffect)
+            effectInstallPolicy.markInstalled(key)
         }
 
         fun close() {
@@ -577,24 +679,16 @@ internal class GpuGlassBackdrop(
             runCatching { node.discardDisplayList() }
             lens = null
             blur = null
-            lastBlurRadius = Float.NaN
-            lastLensBlurRadius = Float.NaN
+            effectInstallPolicy.clear()
+            blurRadius = Float.NaN
         }
 
         @RequiresApi(33)
-        private class Api33Lens(blurRadius: Float, colorMatrix: RenderEffect) {
+        private class Api33Lens {
             private val shader = android.graphics.RuntimeShader(GlassLensShader.SOURCE)
-            private val blur = if (blurRadius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
-                else RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
-            val effect: RenderEffect
+            val effect = RenderEffect.createRuntimeShaderEffect(shader, "content")
             private var last = FloatArray(0)
             private var lastUniformLogAt = -500L
-
-            init {
-                val lensEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
-                val matrixAndBlur = RenderEffect.createChainEffect(blur, colorMatrix)
-                effect = RenderEffect.createChainEffect(lensEffect, matrixAndBlur)
-            }
 
             fun update(uniforms: GpuGlassGeometry.Uniforms) {
                 val values = floatArrayOf(
@@ -632,7 +726,11 @@ internal class GpuGlassBackdrop(
 
     private companion object {
         const val MIN_CAPTURE_BLEED_DP = 24f
+        const val CAPTURE_POSITION_SLACK_DP = 160f
+        const val RECORD_THROTTLE_MS = 150L
+        const val RECORD_LOG_INTERVAL_MS = 5_000L
         const val UNIFORM_LOG_INTERVAL_MS = 500L
+        const val EFFECT_LOG_INTERVAL_MS = 5_000L
         const val READY_LOG_INTERVAL_MS = 10_000L
         const val FAILURE_LOG_INTERVAL_MS = 10_000L
     }

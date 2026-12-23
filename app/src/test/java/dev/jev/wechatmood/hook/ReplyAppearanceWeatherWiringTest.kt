@@ -92,7 +92,7 @@ class ReplyAppearanceWeatherWiringTest {
         assertTrue(controller.contains("Theme_Material_Light_Panel"))
         assertTrue(view.contains("liquidLens = true"))
         assertTrue(view.contains("LiquidGlass.gpuBackdrop("))
-        assertTrue(view.contains("intervalMs = 300L"))
+        assertTrue(view.contains("intervalMs = 600L"))
         assertTrue(view.contains("fun refreshBackdropVisibility()"))
         assertTrue(drawable.contains("if (gpuBackdrop != null) return null"))
         assertTrue(drawable.contains("hasBackdrop || gpuBackdrop != null"))

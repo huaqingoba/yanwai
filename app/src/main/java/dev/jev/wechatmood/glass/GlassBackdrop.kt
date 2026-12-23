@@ -34,7 +34,6 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
             var filtered: Bitmap? = null
             try {
                 val input = if (bitmap.width == width && bitmap.height == height) bitmap else {
-                    // The view was rasterized at up to 2x this size to suppress fine-line aliasing.
                     val scaled = try {
                         Bitmap.createScaledBitmap(bitmap, width, height, true)
                     } catch (_: Exception) {
@@ -119,7 +118,8 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
 
         /** Shared, low-resolution full-root capture for analysis cards; no supersampling. */
         fun snapshotAnalysisRoot(source: View, width: Int, height: Int): Capture? {
-            if (source.width <= 0 || source.height <= 0 || !source.isAttachedToWindow ||
+            if (source.width <= 0 || source.height <= 0 || !source.isAttachedToWindow || !source.isShown ||
+                source.windowVisibility != View.VISIBLE ||
                 width <= 0 || height <= 0 || width > source.width || height > source.height) return null
             return try {
                 val area = RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
@@ -128,7 +128,9 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
                     bitmap.eraseColor(if (source.context.glassDark()) 0xFF15251F.toInt() else 0xFFF0F6F3.toInt())
                     val canvas = Canvas(bitmap)
                     canvas.scale(width / area.width(), height / area.height())
-                    source.draw(canvas)
+                    dev.jev.wechatmood.hook.FrostedAnalysisView.withGpuCaptureExcluded(source) {
+                        source.draw(canvas)
+                    }
                 } catch (error: Throwable) {
                     bitmap.recycle()
                     throw error
@@ -147,8 +149,9 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
         private fun snapshot(source: View, target: View, excludeTarget: Boolean,
             allowUnsupportedApi: Boolean): Capture? {
             if (!allowUnsupportedApi && !GlassMaterial.supportsBlur(Build.VERSION.SDK_INT)) return null
-            if (source.width <= 0 || source.height <= 0 ||
-                target.width <= 0 || target.height <= 0 || !target.isAttachedToWindow) return null
+            if (source.width <= 0 || source.height <= 0 || !source.isAttachedToWindow || !source.isShown ||
+                source.windowVisibility != View.VISIBLE || target.width <= 0 || target.height <= 0 ||
+                !target.isAttachedToWindow || !target.isShown || target.windowVisibility != View.VISIBLE) return null
             var ancestor: View? = target
             var targetInsideSource = false
             while (ancestor != null) {
@@ -176,8 +179,8 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
                 // clamps its actual edge pixels; no transparent/black padding enters the blur.
                 if (!area.intersect(0f, 0f, source.width.toFloat(), source.height.toFloat())) return null
                 val size = GlassMaterial.captureSize(area.width(), area.height()) ?: return null
-                val rasterWidth = minOf(ceil(area.width()).toInt(), size.width * 2)
-                val rasterHeight = minOf(ceil(area.height()).toInt(), size.height * 2)
+                val rasterWidth = size.width
+                val rasterHeight = size.height
                 val omitTarget = excludeTarget && targetInsideSource
                 val bitmap = render(source, target, area, rasterWidth, rasterHeight, omitTarget)
                     ?: if (rasterWidth != size.width || rasterHeight != size.height)
@@ -207,7 +210,9 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
                 val originalAlpha = target.alpha
                 try {
                     if (omitTarget) target.alpha = 0f
-                    source.draw(canvas)
+                    dev.jev.wechatmood.hook.FrostedAnalysisView.withGpuCaptureExcluded(source) {
+                        source.draw(canvas)
+                    }
                 } finally {
                     if (omitTarget) target.alpha = originalAlpha
                 }

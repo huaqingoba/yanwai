@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.hook.ScrollIdleGate
 import java.lang.ref.WeakReference
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -19,6 +20,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     private val drawableReference = WeakReference(drawable)
     private val handler = Handler(Looper.getMainLooper())
     private val poller = LiveBackdropPoller(intervalMs)
+    private val scrollGate = ScrollIdleGate(CPU_SCROLL_IDLE_MS)
     private var observer: ViewTreeObserver? = null
     private var worker: ThreadPoolExecutor? = null
     private var suspended = false
@@ -28,7 +30,11 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     private var lastSnapshotNullLogAt = -SNAPSHOT_NULL_LOG_INTERVAL_MS
     private val capture = Runnable { captureFrame() }
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { updateVisibility() }
-    private val scrollListener = ViewTreeObserver.OnScrollChangedListener { updateVisibility() }
+    private val scrollListener = ViewTreeObserver.OnScrollChangedListener {
+        scrollGate.onScroll(SystemClock.uptimeMillis())
+        if (poller.inFlight) refreshAfterCurrent = true else poller.refresh()
+        schedule()
+    }
 
     init {
         drawable.setLiveMaterialRefresh(::refresh)
@@ -88,7 +94,9 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
 
     private fun schedule() {
         handler.removeCallbacks(capture)
-        poller.delay(SystemClock.uptimeMillis())?.let { handler.postDelayed(capture, it) }
+        poller.delay(SystemClock.uptimeMillis())?.let { delay ->
+            handler.postDelayed(capture, maxOf(delay, scrollGate.remaining(SystemClock.uptimeMillis())))
+        }
     }
 
     private fun stop() {
@@ -122,7 +130,12 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
 
     private fun captureFrame() {
         updateVisibility()
-        val ticket = poller.begin(SystemClock.uptimeMillis()) ?: return
+        val now = SystemClock.uptimeMillis()
+        if (!scrollGate.isIdle(now)) {
+            schedule()
+            return
+        }
+        val ticket = poller.begin(now) ?: return
         handler.removeCallbacks(capture)
         val source = sourceReference.get()
         val target = targetReference.get()
@@ -170,8 +183,9 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
             return
         }
         updateVisibility()
+        val scrollIdle = scrollGate.isIdle(SystemClock.uptimeMillis())
         val drawable = drawableReference.get()
-        if (current && poller.running && frame != null && drawable != null) {
+        if (current && scrollIdle && poller.running && frame != null && drawable != null) {
             drawable.setBackdrop(frame)
             if (!frameLogged) {
                 frameLogged = true
@@ -189,5 +203,6 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
 
     companion object {
         private const val SNAPSHOT_NULL_LOG_INTERVAL_MS = 10_000L
+        private const val CPU_SCROLL_IDLE_MS = 250L
     }
 }

@@ -28,6 +28,10 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     private var closed = false
     private var memoryTrimmed = false
     private var cpuCaptureStarted = false
+    private val targetLayoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom,
+        oldLeft, oldTop, oldRight, oldBottom ->
+        if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) coordinator?.layoutChanged()
+    }
     private val handler = runCatching { Handler(Looper.getMainLooper()) }.getOrNull()
     private val resumeAfterTrim = Runnable {
         if (!closed) {
@@ -37,6 +41,7 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     }
 
     init {
+        target.addOnLayoutChangeListener(targetLayoutListener)
         if (gpuBackdrop == null) startCpuCapture()
     }
 
@@ -161,6 +166,7 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     fun close() {
         if (closed) return
         closed = true
+        cardReference.get()?.removeOnLayoutChangeListener(targetLayoutListener)
         gpuBackdrop?.close()
         gpuBackdrop = null
         handler?.removeCallbacks(resumeAfterTrim)
@@ -198,7 +204,7 @@ private class RootBackdropCoordinator(root: View) {
     private val rootReference = WeakReference(root)
     private val members = WeakHashMap<AnalysisCardBackdropCapture, Boolean>()
     private val gate = ScrollIdleGate(AnalysisCardBackdrop.SCROLL_IDLE_MS)
-    private val state = AnalysisCardRefreshState(AnalysisCardBackdrop.REFRESH_INTERVAL_MS).also {
+    private val state = AnalysisCardRefreshState().also {
         it.attachScrollGate(gate)
     }
     private val handler = runCatching { Handler(Looper.getMainLooper()) }.getOrNull()
@@ -209,13 +215,18 @@ private class RootBackdropCoordinator(root: View) {
     private val capture = Runnable { captureFrame() }
     private val scrollListener = ViewTreeObserver.OnScrollChangedListener {
         gate.onScroll(SystemClock.uptimeMillis())
-        updateVisibility()
+        schedule()
     }
-    private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { updateVisibility() }
+    private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+        gate.onScroll(SystemClock.uptimeMillis())
+        state.refresh()
+        schedule()
+    }
 
     fun join(member: AnalysisCardBackdropCapture) {
         if (closed) return
         members[member] = true
+        state.refresh()
         updateVisibility()
     }
 
@@ -243,6 +254,12 @@ private class RootBackdropCoordinator(root: View) {
         if (closed) return
         state.refresh()
         schedule()
+    }
+
+    fun layoutChanged() {
+        if (closed) return
+        gate.onScroll(SystemClock.uptimeMillis())
+        refresh()
     }
 
     fun trimMemory() {
@@ -293,9 +310,7 @@ private class RootBackdropCoordinator(root: View) {
         handler?.removeCallbacks(capture)
         val size = AnalysisCardBackdrop.captureSize(root.width, root.height)
         val image = if (size != null) {
-            FrostedAnalysisView.capturing = true
-            try { GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height) }
-            finally { FrostedAnalysisView.capturing = false }
+            GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height)
         } else null
         if (image == null) {
             val time = SystemClock.uptimeMillis()

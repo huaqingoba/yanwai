@@ -19,7 +19,7 @@ internal object MomentsGlassPalette {
     const val PANEL_RADIUS_DP = 18f
     const val TEXT_SIZE_SP = MomentsGlassBarLayout.TEXT_SIZE_SP
     const val GLASS_TINT_ALPHA = .45f
-    const val LIVE_BACKDROP_INTERVAL_MS = 150L
+    const val LIVE_BACKDROP_INTERVAL_MS = 600L
 
     // Independent frost under the tint keeps ink readable over either backdrop extreme,
     // including the lens's 15% inner shadow. At least 27% of the scene remains visible.

@@ -422,6 +422,7 @@ class RenderCanvas(private val bitmap: RenderBitmap? = null) {
     data class Image(val image: RenderBitmap, val sx: Float, val sy: Float, val tx: Float, val ty: Float) : Event
     data class Text(val text: String, val alpha: Int) : Event
     val events = mutableListOf<Event>()
+    val isHardwareAccelerated = false
     var layerAlpha = 255
     fun save() = 1
     fun restoreToCount(value: Int) { layerAlpha = 255 }

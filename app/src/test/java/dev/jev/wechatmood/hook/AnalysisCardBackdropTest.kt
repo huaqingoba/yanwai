@@ -7,12 +7,12 @@ import java.io.File
 
 class AnalysisCardBackdropTest {
     @Test fun sharedRootRasterIsCappedAtFourHundredPixelsWithoutUpscaling() {
-        assertEquals(AnalysisCardBackdrop.PixelSize(182, 400), AnalysisCardBackdrop.captureSize(1440, 3168))
-        assertEquals(AnalysisCardBackdrop.PixelSize(400, 225), AnalysisCardBackdrop.captureSize(1920, 1080))
+        assertEquals(AnalysisCardBackdrop.PixelSize(164, 360), AnalysisCardBackdrop.captureSize(1440, 3168))
+        assertEquals(AnalysisCardBackdrop.PixelSize(360, 203), AnalysisCardBackdrop.captureSize(1920, 1080))
         assertEquals(AnalysisCardBackdrop.PixelSize(320, 180), AnalysisCardBackdrop.captureSize(320, 180))
         assertNull(AnalysisCardBackdrop.captureSize(0, 180))
         assertNull(AnalysisCardBackdrop.captureSize(320, 0))
-        assertEquals(400, AnalysisCardBackdrop.MAX_CAPTURE_EDGE)
+        assertEquals(360, AnalysisCardBackdrop.MAX_CAPTURE_EDGE)
         assertEquals(24, GlassMaterial.SAMPLE_BLEED_DP)
     }
 

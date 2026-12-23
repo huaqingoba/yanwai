@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.glass
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -51,13 +52,15 @@ class GpuGlassPolicyTest {
     @Test fun renderNodeUsesTheSingleSharedLensSourceAndRequiredChainOrder() {
         val source = java.io.File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
         assertTrue(source.contains("GlassLensShader.SOURCE"))
-        assertTrue(source.contains("RenderEffect.createChainEffect(blur, colorMatrix)"))
-        assertTrue(source.contains("RenderEffect.createChainEffect(lensEffect, matrixAndBlur)"))
+        assertTrue(source.contains("RenderEffect.createChainEffect(requireNotNull(lens).effect, blurEffect)"))
+        assertTrue(source.contains("colorMatrixPaint"))
+        assertTrue(source.contains("saveLayer(region.left, region.top, region.right, region.bottom"))
+        assertFalse(source.contains("RenderEffect.createColorFilterEffect"))
+        assertFalse(source.contains("check(diagnoseEffect"))
         assertTrue(source.contains("setFloatUniform(\"offset\", uniforms.offsetX, uniforms.offsetY)"))
         assertTrue(source.contains("setFloatUniform(\"refractionAmount\", uniforms.refractionAmount)"))
         assertTrue(source.contains("@RequiresApi(33)"))
-        val update = source.substringAfter("private class Api33Lens(blurRadius: Float)")
-            .substringBefore("private fun blurEffect")
+        val update = source.substringAfter("private class Api33Lens {").substringBefore("private fun blurEffect")
         for (uniform in listOf("sizeWidth", "sizeHeight", "offsetX", "offsetY", "cornerRadius",
             "refractionHeight", "refractionAmount", "depthEffect", "chromaticAberration", "density")) {
             assertTrue("GPU uniform cache includes $uniform", update.contains("uniforms.$uniform"))
@@ -65,5 +68,34 @@ class GpuGlassPolicyTest {
         assertTrue(update.contains("if (!values.contentEquals(last))"))
         assertTrue(update.contains("MoodLog.d(\"GLASS_LENS_UNIFORMS h="))
         assertTrue(source.contains("UNIFORM_LOG_INTERVAL_MS = 500L"))
+        assertTrue(source.contains("if (!effectInstallPolicy.shouldInstall(key)) return"))
+        assertTrue(source.contains("sourceScrollListener"))
+        assertFalse(source.contains("targetScrollListener"))
+        assertFalse(source.contains("targetTree.addOnScrollChangedListener"))
+        assertTrue(source.contains("CAPTURE_POSITION_SLACK_DP"))
+        assertTrue(source.contains("sourceDirtyLatched"))
+    }
+
+    @Test fun renderEffectIsSetOnlyForTopologyOrBlurChanges() {
+        val policy = GpuRenderEffectInstallPolicy()
+        var setCalls = 0
+        var installed = GpuRenderEffectInstallPolicy.Key(3f, lensEnabled = true)
+        fun update(key: GpuRenderEffectInstallPolicy.Key) {
+            if (!policy.shouldInstall(key)) return
+            // Mock RenderNode.setRenderEffect: a matching installed effect returns false.
+            val setRenderEffect = key != installed
+            setCalls++
+            if (setRenderEffect) installed = key
+            policy.markInstalled(key)
+        }
+        update(GpuRenderEffectInstallPolicy.Key(3f, lensEnabled = true))
+        repeat(10) { update(GpuRenderEffectInstallPolicy.Key(3f, lensEnabled = true)) }
+        assertEquals(1, setCalls)
+        update(GpuRenderEffectInstallPolicy.Key(6f, lensEnabled = true))
+        update(GpuRenderEffectInstallPolicy.Key(6f, lensEnabled = false))
+        assertEquals(3, setCalls)
+        policy.clear()
+        update(GpuRenderEffectInstallPolicy.Key(6f, lensEnabled = false))
+        assertEquals(4, setCalls)
     }
 }

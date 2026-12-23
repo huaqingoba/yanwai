@@ -209,7 +209,7 @@ internal object MediaImage {
         try {
             val canvas = Canvas(bitmap)
             canvas.scale(width.toFloat() / source.width, height.toFloat() / source.height)
-            source.draw(canvas)
+            FrostedAnalysisView.withGpuCaptureExcluded(source) { source.draw(canvas) }
             bitmap
         } catch (error: Throwable) {
             bitmap.recycle()
@@ -292,7 +292,7 @@ internal object MediaImage {
             val canvas = Canvas(bitmap)
             canvas.drawColor(Color.WHITE)
             canvas.scale(w.toFloat() / width, h.toFloat() / height)
-            source.draw(canvas)
+            FrostedAnalysisView.withGpuCaptureExcluded(source) { source.draw(canvas) }
             return bitmap
         } catch (error: Throwable) {
             bitmap.recycle()

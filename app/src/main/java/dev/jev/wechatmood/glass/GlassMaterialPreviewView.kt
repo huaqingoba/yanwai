@@ -29,6 +29,10 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.lang.ref.WeakReference
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -48,6 +52,10 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
     private var backgroundRevision = 0
     private var blurredBackground: Bitmap? = null
     private var blurredKey: BlurKey? = null
+    private var pendingBlurKey: BlurKey? = null
+    private var blurWorker: ThreadPoolExecutor? = null
+    private var blurTasks = 0
+    private val retiredBlurSources = mutableListOf<Bitmap>()
     private var gpuPreview: Api31Preview? = null
     private var nodeWidth = 0
     private var nodeHeight = 0
@@ -99,7 +107,7 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
 
     private fun replaceBackground(value: Bitmap?, capturedAt: Long) {
         val previous = background
-        if (previous !== value) previous?.takeUnless { it.isRecycled }?.recycle()
+        if (previous !== value) retireBlurSource(previous)
         background = value?.takeUnless { it.isRecycled }
         backgroundAt = capturedAt
         backgroundRevision++
@@ -112,6 +120,7 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
         blurredBackground?.takeUnless { it.isRecycled }?.recycle()
         blurredBackground = null
         blurredKey = null
+        pendingBlurKey = null
     }
 
     override fun onAttachedToWindow() {
@@ -120,12 +129,27 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
-        background?.takeUnless { it.isRecycled }?.recycle()
+        releaseRenderNode()
+        retireBlurSource(background)
         background = null
         backgroundAt = 0L
         clearBlurCache()
-        releaseRenderNode()
+        blurWorker?.shutdown()
+        blurWorker = null
         super.onDetachedFromWindow()
+    }
+
+    private fun retireBlurSource(bitmap: Bitmap?) {
+        val source = bitmap?.takeUnless { it.isRecycled } ?: return
+        if (blurTasks > 0) retiredBlurSources += source else source.recycle()
+    }
+
+    private fun finishBlurTask() {
+        blurTasks = (blurTasks - 1).coerceAtLeast(0)
+        if (blurTasks == 0) {
+            retiredBlurSources.forEach { if (!it.isRecycled) it.recycle() }
+            retiredBlurSources.clear()
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -244,34 +268,72 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
     private fun blurredBackdrop(): Bitmap? {
         val key = BlurKey(width, height, material.blur, backgroundRevision)
         if (blurredKey == key) return blurredBackground
+        if (pendingBlurKey == key) return null
         clearBlurCache()
-        return try {
-            val sampleWidth = minOf(width.coerceAtLeast(1), 600)
-            val sampleHeight = ceil(height.coerceAtLeast(1) * sampleWidth.toFloat() / width.coerceAtLeast(1))
-                .toInt().coerceAtLeast(1)
-            val input = Bitmap.createBitmap(sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888)
-            try {
-                val sampleCanvas = Canvas(input)
-                sampleCanvas.scale(sampleWidth.toFloat() / width.coerceAtLeast(1),
-                    sampleHeight.toFloat() / height.coerceAtLeast(1))
-                drawBackdrop(sampleCanvas)
-                val pixels = IntArray(sampleWidth * sampleHeight)
-                input.getPixels(pixels, 0, sampleWidth, 0, 0, sampleWidth, sampleHeight)
-                AuraColorMatrix.applyInPlace(pixels)
-                val textureScale = sampleWidth.toFloat() / width.coerceAtLeast(1)
-                val radius = GlassBlur.radius(material.blurSigmaDp() * density, textureScale)
-                val blurred = GlassBlur.pyramid(pixels, sampleWidth, sampleHeight, radius).first()
-                Bitmap.createBitmap(blurred.pixels, sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888)
-            } finally {
-                input.recycle()
-            }.also {
-                blurredBackground = it
-                blurredKey = key
+        val source = background?.takeUnless { it.isRecycled } ?: return null
+        val sampleWidth = minOf(width.coerceAtLeast(1), 600)
+        val sampleHeight = ceil(height.coerceAtLeast(1) * sampleWidth.toFloat() / width.coerceAtLeast(1))
+            .toInt().coerceAtLeast(1)
+        var ownsBlurTask = false
+        try {
+            val selectedMaterial = material
+            val selectedDensity = density
+            val reference = WeakReference(this)
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            val executor = blurWorker ?: ThreadPoolExecutor(0, 1, 1L, TimeUnit.SECONDS,
+                ArrayBlockingQueue<Runnable>(1), { task ->
+                    Thread(task, "YanwaiGlassPreviewBlur").apply {
+                        isDaemon = true
+                        priority = Thread.NORM_PRIORITY - 1
+                    }
+                }).also { blurWorker = it }
+            pendingBlurKey = key
+            blurTasks++
+            ownsBlurTask = true
+            executor.execute {
+                var result: Bitmap? = null
+                var failure: Throwable? = null
+                var scaled: Bitmap? = null
+                try {
+                    scaled = Bitmap.createScaledBitmap(source, sampleWidth, sampleHeight, true)
+                    val pixels = IntArray(sampleWidth * sampleHeight)
+                    scaled.getPixels(pixels, 0, sampleWidth, 0, 0, sampleWidth, sampleHeight)
+                    AuraColorMatrix.applyInPlace(pixels)
+                    val textureScale = sampleWidth.toFloat() / key.width.coerceAtLeast(1)
+                    val radius = GlassBlur.radius(selectedMaterial.blurSigmaDp() * selectedDensity, textureScale)
+                    val blurred = GlassBlur.single(pixels, sampleWidth, sampleHeight, radius)
+                    result = Bitmap.createBitmap(blurred.pixels, sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888)
+                } catch (error: Exception) {
+                    failure = error
+                } catch (error: OutOfMemoryError) {
+                    failure = error
+                } finally { if (scaled !== source) scaled?.recycle() }
+                val completed = result
+                val failureReason = failure?.javaClass?.simpleName
+                main.post {
+                    val view = reference.get()
+                    if (view == null) completed?.recycle()
+                    else {
+                        view.finishBlurTask()
+                        if (failureReason != null) view.logRenderFailure(IllegalStateException(failureReason))
+                        if (view.pendingBlurKey == key) view.pendingBlurKey = null
+                        if (completed != null && view.isAttachedToWindow && view.width == key.width &&
+                            view.height == key.height && view.material.blur == key.blur &&
+                            view.backgroundRevision == key.revision) {
+                            view.blurredBackground?.takeUnless { it.isRecycled }?.recycle()
+                            view.blurredBackground = completed
+                            view.blurredKey = key
+                            view.invalidate()
+                        } else completed?.recycle()
+                    }
+                }
             }
         } catch (error: Throwable) {
+            pendingBlurKey = null
+            if (ownsBlurTask) finishBlurTask()
             logRenderFailure(error)
-            null
         }
+        return null
     }
 
     private fun drawTintAndRim(canvas: Canvas, radius: Float, pressed: Boolean) {
@@ -314,23 +376,35 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
     @RequiresApi(31)
     private class Api31Preview {
         private val node = RenderNode("YanwaiGlassMaterialPreview")
+        private val colorMatrixPaint = Paint().apply {
+            colorFilter = ColorMatrixColorFilter(ColorMatrix(AuraColorMatrix.values))
+        }
         private var lastBlurRadius = Float.NaN
         private var runtimePreview: Api33Preview? = null
+        private var installedEffect: RenderEffect? = null
 
         fun record(width: Int, height: Int, drawSource: (Canvas) -> Unit) {
             node.setPosition(0, 0, width, height)
             val recording = node.beginRecording(width, height)
-            try { drawSource(recording) } finally { node.endRecording() }
+            try {
+                val layer = recording.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), colorMatrixPaint)
+                try { drawSource(recording) } finally { recording.restoreToCount(layer) }
+            } finally { node.endRecording() }
         }
 
         fun update(uniforms: GpuGlassGeometry.Uniforms) {
             if (Build.VERSION.SDK_INT >= 33) {
                 val renderer = runtimePreview ?: Api33Preview().also { runtimePreview = it }
-                check(node.setRenderEffect(renderer.update(uniforms)))
+                val effect = renderer.update(uniforms)
+                if (effect !== installedEffect) {
+                    node.setRenderEffect(effect)
+                    installedEffect = effect
+                }
             } else if (lastBlurRadius != uniforms.blurRadius) {
                 val blur = if (uniforms.blurRadius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
                     else RenderEffect.createBlurEffect(uniforms.blurRadius, uniforms.blurRadius, Shader.TileMode.CLAMP)
-                check(node.setRenderEffect(blur))
+                node.setRenderEffect(blur)
+                installedEffect = blur
                 lastBlurRadius = uniforms.blurRadius
             }
         }
@@ -342,42 +416,47 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
             runCatching { node.discardDisplayList() }
             runtimePreview = null
             lastBlurRadius = Float.NaN
+            installedEffect = null
         }
     }
 
     @RequiresApi(33)
     private class Api33Preview {
         private val shader = android.graphics.RuntimeShader(GlassLensShader.SOURCE)
-        private val colorMatrix = RenderEffect.createColorFilterEffect(
-            ColorMatrixColorFilter(ColorMatrix(AuraColorMatrix.values)),
-        )
         private var lastUniforms: GpuGlassGeometry.Uniforms? = null
+        private var lastEffectKey: Pair<Float, Boolean>? = null
         private var lastEffect: RenderEffect? = null
+        private var lastBlurRadius = Float.NaN
+        private var blur: RenderEffect? = null
+        private var lens: RenderEffect? = null
 
         fun update(uniforms: GpuGlassGeometry.Uniforms): RenderEffect {
-            if (lastUniforms == uniforms) return requireNotNull(lastEffect)
-            shader.setFloatUniform("size", uniforms.sizeWidth, uniforms.sizeHeight)
-            shader.setFloatUniform("offset", uniforms.offsetX, uniforms.offsetY)
-            shader.setFloatUniform("cornerRadii", uniforms.cornerRadius, uniforms.cornerRadius,
-                uniforms.cornerRadius, uniforms.cornerRadius)
-            shader.setFloatUniform("refractionHeight", uniforms.refractionHeight)
-            shader.setFloatUniform("refractionAmount", uniforms.refractionAmount)
-            shader.setFloatUniform("depthEffect", uniforms.depthEffect)
-            shader.setFloatUniform("chromaticAberration", uniforms.chromaticAberration)
-            val blur = if (uniforms.blurRadius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
-                else RenderEffect.createBlurEffect(uniforms.blurRadius, uniforms.blurRadius, Shader.TileMode.CLAMP)
-            val matrixAndBlur = RenderEffect.createChainEffect(blur, colorMatrix)
-            if (uniforms.refractionHeight <= 0f || uniforms.refractionAmount == 0f) {
-                return matrixAndBlur.also {
-                    lastUniforms = uniforms
-                    lastEffect = it
-                }
-            }
-            val lens = RenderEffect.createRuntimeShaderEffect(shader, "content")
-            return RenderEffect.createChainEffect(lens, matrixAndBlur).also {
+            if (lastUniforms != uniforms) {
+                shader.setFloatUniform("size", uniforms.sizeWidth, uniforms.sizeHeight)
+                shader.setFloatUniform("offset", uniforms.offsetX, uniforms.offsetY)
+                shader.setFloatUniform("cornerRadii", uniforms.cornerRadius, uniforms.cornerRadius,
+                    uniforms.cornerRadius, uniforms.cornerRadius)
+                shader.setFloatUniform("refractionHeight", uniforms.refractionHeight)
+                shader.setFloatUniform("refractionAmount", uniforms.refractionAmount)
+                shader.setFloatUniform("depthEffect", uniforms.depthEffect)
+                shader.setFloatUniform("chromaticAberration", uniforms.chromaticAberration)
                 lastUniforms = uniforms
-                lastEffect = it
             }
+            val lensEnabled = uniforms.refractionHeight > 0f && uniforms.refractionAmount != 0f
+            val key = uniforms.blurRadius to lensEnabled
+            if (lastEffectKey == key) return requireNotNull(lastEffect)
+            val blurEffect = if (blur == null || lastBlurRadius != uniforms.blurRadius) {
+                (if (uniforms.blurRadius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
+                    else RenderEffect.createBlurEffect(uniforms.blurRadius, uniforms.blurRadius, Shader.TileMode.CLAMP))
+                    .also { blur = it; lastBlurRadius = uniforms.blurRadius }
+            } else requireNotNull(blur)
+            val next = if (lensEnabled) {
+                val lensEffect = lens ?: RenderEffect.createRuntimeShaderEffect(shader, "content").also { lens = it }
+                RenderEffect.createChainEffect(lensEffect, blurEffect)
+            } else blurEffect
+            lastEffectKey = key
+            lastEffect = next
+            return next
         }
     }
 }

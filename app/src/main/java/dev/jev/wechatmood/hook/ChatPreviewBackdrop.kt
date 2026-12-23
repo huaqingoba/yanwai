@@ -105,7 +105,7 @@ internal object ChatPreviewBackdrop {
             Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888).also { image ->
                 val canvas = Canvas(image)
                 canvas.scale(size.width.toFloat() / root.width, size.height.toFloat() / root.height)
-                root.draw(canvas)
+                FrostedAnalysisView.withGpuCaptureExcluded(root) { root.draw(canvas) }
             }
         } catch (error: Throwable) {
             logFailure("CAPTURE_FAILED", error)

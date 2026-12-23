@@ -50,12 +50,14 @@ class GlassLensShaderTest {
         assertTrue(source.contains("setFloatUniform(\"refractionAmount\", -values[1])"))
     }
 
-    @Test fun fixedColorMatrixIsAppliedBeforeBlurAndNotInsideTheLensShader() {
+    @Test fun fixedColorMatrixIsAppliedInGpuCaptureBeforeBlurAndLens() {
         val shader = GlassLensShader.SOURCE
         assertFalse(shader.contains("vibrant"))
         val gpu = File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
-        assertTrue(gpu.contains("RenderEffect.createChainEffect(blur, colorMatrix)"))
-        assertTrue(gpu.contains("RenderEffect.createChainEffect(lensEffect, matrixAndBlur)"))
+        assertTrue(gpu.contains("colorMatrixPaint = Paint().apply"))
+        assertTrue(gpu.contains("saveLayer(region.left, region.top, region.right, region.bottom"))
+        assertTrue(gpu.contains("RenderEffect.createChainEffect(requireNotNull(lens).effect, blurEffect)"))
+        assertFalse(gpu.contains("RenderEffect.createColorFilterEffect"))
         val cpu = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
         assertTrue(cpu.contains("AuraColorMatrix.applyInPlace(pixels)"))
         val matrix = File("src/main/java/dev/jev/wechatmood/glass/AuraColorMatrix.kt").readText()
@@ -73,6 +75,11 @@ class GlassLensShaderTest {
         assertTrue(GlassMaterial.supportsRefraction(33))
         val source = File("src/main/java/dev/jev/wechatmood/glass/GlassLens.kt").readText()
         assertTrue(source.contains("!GlassMaterial.supportsRefraction(Build.VERSION.SDK_INT)"))
+        assertTrue(source.contains("!canvas.isHardwareAccelerated"))
+        val draw = source.substringAfter("fun draw(canvas: Canvas").substringBefore("private fun drawCpu(")
+        assertTrue(draw.contains("if (canvas.isHardwareAccelerated && GlassMaterial.supportsRefraction"))
+        assertTrue(draw.contains("paint.shader = texture"))
+        assertFalse(draw.contains("drawCpu("))
         assertTrue(source.contains("private var program: Api33? = null"))
         assertTrue(source.contains("val cached = program ?: Api33().also { program = it }"))
         assertTrue(source.contains("if (input !== texture)"))
@@ -89,7 +96,7 @@ class GlassLensShaderTest {
         assertTrue(drawable.contains("paint.shader = sampled"))
         val gpu = File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
         assertTrue(gpu.contains("GlassLensShader.SOURCE"))
-        assertTrue(gpu.contains("RenderEffect.createChainEffect(lensEffect, matrixAndBlur)"))
+        assertTrue(gpu.contains("RenderEffect.createChainEffect(requireNotNull(lens).effect, blurEffect)"))
         val reply = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
         assertTrue(reply.contains("border = theme.border, liquidLens = true"))
     }

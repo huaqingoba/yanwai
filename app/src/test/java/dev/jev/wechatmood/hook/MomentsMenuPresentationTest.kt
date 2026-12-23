@@ -248,7 +248,7 @@ class MomentsMenuPresentationTest {
         assertTrue(restore.contains("glassBackdropBinding?.close()"))
         assertTrue(popup.contains("card.applyPopupBackdrop()"))
         assertFalse(card.contains("WINDOW_" + "BLUR_" + "RADIUS_DP"))
-        assertTrue(MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS == 150L)
+        assertTrue(MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS == 600L)
         val forbidden = listOf(
             "applyPopupWindow" + "Blur", "updatePopup" + "BlurParams", "FLAG_" + "BLUR_BEHIND",
             "blurBehind" + "Radius", "MOMENTS_GLASS_" + "SYSTEM_" + "BLUR",

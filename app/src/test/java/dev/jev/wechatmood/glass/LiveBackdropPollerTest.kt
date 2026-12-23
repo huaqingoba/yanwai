@@ -7,7 +7,7 @@ import java.io.File
 class LiveBackdropPollerTest {
     @Test fun startStopAndVisibilityUpdatesAreIdempotent() {
         val poller = LiveBackdropPoller()
-        assertEquals(300L, poller.intervalMs)
+        assertEquals(600L, poller.intervalMs)
         assertFalse(poller.running)
         assertTrue(poller.start())
         assertFalse(poller.start())
@@ -20,7 +20,7 @@ class LiveBackdropPollerTest {
     }
 
     @Test fun cadenceSkipsInFlightAndWaitsAtLeastOneIntervalBetweenFrames() {
-        val poller = LiveBackdropPoller()
+        val poller = LiveBackdropPoller(intervalMs = 300L)
         poller.start()
         assertEquals(0L, poller.delay(1))
         val first = requireNotNull(poller.begin(1))
@@ -72,6 +72,10 @@ class LiveBackdropPollerTest {
         assertTrue(source.contains("override fun onViewDetachedFromWindow(v: View)"))
         assertTrue(source.contains("handler.removeCallbacks(capture)"))
         assertTrue(source.contains("removeOnGlobalLayoutListener(layoutListener)"))
+        assertTrue(source.contains("ScrollIdleGate(CPU_SCROLL_IDLE_MS)"))
+        assertTrue(source.contains("private const val CPU_SCROLL_IDLE_MS = 250L"))
+        assertTrue(source.contains("scrollGate.onScroll(SystemClock.uptimeMillis())"))
+        assertTrue(source.contains("maxOf(delay, scrollGate.remaining"))
     }
 
     @Test fun suspensionReleasesOldWorkAndReopeningWaitsForItsOwnershipBeforeCapturing() {

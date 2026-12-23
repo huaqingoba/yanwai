@@ -68,7 +68,7 @@ class FloatingNavigationTest {
         assertTrue(views.contains("tintAlpha = .40f, liquidLens = true"))
         assertTrue(views.contains("minimumTintAlpha = FloatingNavigationGeometry.MIN_TINT_ALPHA"))
         assertTrue(views.contains("excludeTarget = true"))
-        assertTrue(views.contains("LiquidGlass.liveBackdrop(this, it, glass, intervalMs = 120L)"))
+        assertTrue(views.contains("LiquidGlass.liveBackdrop(this, it, glass, intervalMs = 800L)"))
         assertTrue(views.contains("setItemActiveIndicatorEnabled(false)"))
         assertTrue(views.contains("animateIndicatorTo(item.itemId)"))
         assertTrue(views.contains("glass::currentMaterial"))
