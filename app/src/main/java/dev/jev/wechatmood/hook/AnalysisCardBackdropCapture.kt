@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewTreeObserver
 import dev.jev.wechatmood.glass.GlassBackdrop
 import dev.jev.wechatmood.glass.GpuGlassBackdrop
+import dev.jev.wechatmood.glass.isDescendant
 import dev.jev.wechatmood.core.MoodLog
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -44,10 +45,13 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
 
     init {
         if (gpuBackdrop == null) startCpuCapture()
-        else MoodLog.i("ANALYSIS_CARD_GPU mode=gpu w=${target.width} h=${target.height}")
     }
 
     private fun createGpuBackdrop(target: View, root: View): GpuGlassBackdrop? {
+        if (isDescendant(target, root)) {
+            MoodLog.i("ANALYSIS_CARD_GPU mode=cpu reason=target-in-source w=${target.width} h=${target.height}")
+            return null
+        }
         if (Build.VERSION.SDK_INT < 31) return null
         var fallbackPending: String? = null
         val candidate = try {

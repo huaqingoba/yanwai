@@ -126,16 +126,18 @@ class AnalysisCardSnapshotTest {
         assertTrue(state.running)
     }
 
-    @Test fun hardwareCardsUseGpuWithoutStartingTheCpuCadenceUntilFallback() {
+    @Test fun sameWindowCardsUseCpuCadenceAndNeverAdvertiseAnAnalysisGpuMode() {
         val source = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
         assertTrue(source.contains("GpuGlassBackdrop("))
-        assertTrue(source.contains("excludeTarget = true"))
-        assertTrue(source.contains("gpuBackdrop?.let {"))
-        assertTrue(source.contains("it.requestRecord()"))
+        assertTrue(source.contains("isDescendant(target, root)"))
+        assertTrue(source.contains("ANALYSIS_CARD_GPU mode=cpu reason=target-in-source"))
+        assertFalse(source.contains("ANALYSIS_CARD_GPU mode=gpu"))
         assertTrue(source.contains("private fun startCpuCapture()"))
-        assertTrue(source.contains("onGpuFallback(reason)"))
+        assertTrue(source.contains("if (gpuBackdrop == null) startCpuCapture()"))
         val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
         assertTrue(view.contains("backdropCapture?.drawGpu(canvas)"))
+        assertTrue(view.contains("backdropCapture?.isGpuMode() == true"))
+        assertTrue(view.contains("else if (!gpuMode && AnalysisCardBackdrop.drawsBackdrop"))
         assertTrue(view.contains("if (capturing) return"))
     }
 }

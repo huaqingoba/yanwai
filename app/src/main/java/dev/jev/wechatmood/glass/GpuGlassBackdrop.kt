@@ -15,6 +15,26 @@ import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.hook.FrostedAnalysisView
 import java.lang.ref.WeakReference
 
+/**
+ * Returns true when [target] is [source] itself or is below it in the View parent chain.
+ *
+ * Recording a source that already contains the target would copy the target's cached
+ * RenderNode display list into the backdrop node. The target then draws that node again,
+ * creating a RenderNode cycle in RenderThread. Keep this policy separate from window-token
+ * checks: two views may share a window without one being in the other's subtree.
+ */
+internal fun <T : Any> isInAncestorChain(target: T, source: T, parent: (T) -> T?): Boolean {
+    var ancestor: T? = target
+    while (ancestor != null) {
+        if (ancestor === source) return true
+        ancestor = parent(ancestor)
+    }
+    return false
+}
+
+internal fun isDescendant(target: View, source: View): Boolean =
+    isInAncestorChain(target, source) { it.parent as? View }
+
 /** Local RenderNode backdrop. It never owns a Window, Drawable, Activity or worker thread. */
 internal class GpuGlassBackdrop(
     target: View,
@@ -88,6 +108,10 @@ internal class GpuGlassBackdrop(
         val target = targetReference.get()
         val source = sourceReference.get()
         if (target == null || source == null) return
+        if (isDescendant(target, source)) {
+            disableForFallback("target-in-source")
+            return
+        }
         target.addOnAttachStateChangeListener(targetAttachListener)
         source.addOnAttachStateChangeListener(sourceAttachListener)
         target.addOnLayoutChangeListener(targetLayoutListener)
@@ -125,6 +149,10 @@ internal class GpuGlassBackdrop(
 
     fun requestRecord() {
         if (closed) return
+        if (isTargetInSource()) {
+            disableForFallback("target-in-source")
+            return
+        }
         geometryDirty = true
         if (isVisibleReady()) registerObservers()
         targetReference.get()?.invalidate()
@@ -145,6 +173,10 @@ internal class GpuGlassBackdrop(
         val source = sourceReference.get()
         if (target == null || source == null) {
             unregisterObservers()
+            return
+        }
+        if (isDescendant(target, source)) {
+            disableForFallback("target-in-source")
             return
         }
         if (!target.isAttachedToWindow || !source.isAttachedToWindow ||
@@ -171,6 +203,7 @@ internal class GpuGlassBackdrop(
         if (closed || Build.VERSION.SDK_INT < 31 || backend == null) return false
         val target = targetReference.get() ?: return false
         val source = sourceReference.get() ?: return false
+        if (isDescendant(target, source)) return false
         return target.isAttachedToWindow && source.isAttachedToWindow && target.width > 0 && target.height > 0 &&
             source.width > 0 && source.height > 0 && target.isShown && source.isShown &&
             target.windowVisibility == View.VISIBLE && source.windowVisibility == View.VISIBLE &&
@@ -180,6 +213,7 @@ internal class GpuGlassBackdrop(
     private fun isVisibleReady(): Boolean {
         val target = targetReference.get() ?: return false
         val source = sourceReference.get() ?: return false
+        if (isDescendant(target, source)) return false
         return target.isAttachedToWindow && source.isAttachedToWindow && target.width > 0 && target.height > 0 &&
             source.width > 0 && source.height > 0 && target.isShown && source.isShown &&
             target.windowVisibility == View.VISIBLE && source.windowVisibility == View.VISIBLE
@@ -250,6 +284,10 @@ internal class GpuGlassBackdrop(
 
     private fun recordSource(source: View, target: View, geometry: GpuGlassGeometry.Geometry): Boolean {
         val backend = backend ?: return false
+        if (isDescendant(target, source)) {
+            disableForFallback("target-in-source")
+            return false
+        }
         val nodeSize = GpuGlassGeometry.nodeSize(geometry.region, scaleFactor) ?: return false
         val uniforms = GpuGlassGeometry.uniforms(
             target.width, target.height, geometry, radiusPx, density, scaleFactor,
@@ -336,6 +374,20 @@ internal class GpuGlassBackdrop(
 
     private var lastTargetWidth = -1
     private var lastTargetHeight = -1
+
+    private fun isTargetInSource(): Boolean {
+        val target = targetReference.get() ?: return false
+        val source = sourceReference.get() ?: return false
+        return isDescendant(target, source)
+    }
+
+    private fun disableForFallback(reason: String) {
+        if (closed) return
+        unregisterObservers()
+        backend?.close()
+        backend = null
+        notifyFallback(reason)
+    }
 
     private fun registerObservers() {
         val source = sourceReference.get() ?: return
