@@ -46,7 +46,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
         drawableReference.get()?.setBackdrop(null)
     }
 
-    /** System window blur owns the live background; do not retain or prepare CPU textures. */
+    /** A suspended owner owns the live background; do not retain or prepare CPU textures. */
     fun setSuspended(suspended: Boolean) {
         if (closed) return
         this.suspended = suspended
@@ -109,10 +109,11 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
         handler.removeCallbacks(capture)
         val source = sourceReference.get()
         val target = targetReference.get()
-        // The target is a child of decorView. Omit the complete drawer subtree while rendering
-        // this one UI-thread frame, then restore its alpha before the window continues drawing.
-        val image = if (source != null && target != null)
-            GlassBackdrop.snapshotForLiveFallback(source, target, excludeTarget = true) else null
+        // Exclude the target only when source and target share a window.
+        val image = if (source != null && target != null) {
+            val sameWindow = target.windowToken != null && target.windowToken === source.windowToken
+            GlassBackdrop.snapshotForLiveFallback(source, target, excludeTarget = sameWindow)
+        } else null
         if (image == null) {
             val now = SystemClock.uptimeMillis()
             if (now - lastSnapshotNullLogAt >= SNAPSHOT_NULL_LOG_INTERVAL_MS) {

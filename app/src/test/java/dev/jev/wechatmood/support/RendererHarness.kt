@@ -371,6 +371,8 @@ class RenderBackdropCapture(root: RenderView, card: RenderView) {
     fun updateVisibility() {}
     fun refresh() {}
     fun stopForTrim() {}
+    fun drawGpu(canvas: RenderCanvas): Boolean = false
+    fun isGpuMode(): Boolean = false
     fun close() {}
 }
 class RenderGradient(val x0: Float, val y0: Float, val x1: Float, val y1: Float,

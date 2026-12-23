@@ -26,7 +26,7 @@ internal data class ReportId(val talkerHash: String, val stamp: Long) {
 
     fun file(filesDir: File, extension: String): File {
         val file = File(filesDir.canonicalFile, "reports/$talkerHash/$stamp.$extension")
-        require(file.canonicalFile == file) { "报告路径无效" }
+        require(!Files.isSymbolicLink(file.toPath()) && file.canonicalFile == file) { "报告路径无效" }
         return file
     }
 

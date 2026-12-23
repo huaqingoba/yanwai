@@ -19,9 +19,10 @@ class AnalysisCardOpacityTest {
         }
         val draw = source("hook/FrostedAnalysisView").substringAfter("override fun draw(canvas: Canvas)")
             .substringBefore("private data class Snapshot")
-        val backdrop = draw.substringAfter("if (AnalysisCardBackdrop.drawsBackdrop(").substringBefore("paint.shader = drawing.gradient(")
-        assertTrue(backdrop.contains("paint.shader = texture"))
-        assertTrue(backdrop.contains("lensShader.draw("))
+        assertTrue(draw.contains("backdropCapture?.drawGpu(canvas)"))
+        val cpuBackdrop = draw.substringAfter("else if (!gpuMode && AnalysisCardBackdrop.drawsBackdrop(")
+        assertTrue(cpuBackdrop.contains("paint.shader = texture"))
+        assertTrue(cpuBackdrop.contains("lensShader.draw("))
         assertFalse(draw.contains("drawColor("))
         assertTrue(draw.indexOf("canvas.drawRoundRect(") > draw.indexOf("paint.shader = drawing.gradient("))
     }

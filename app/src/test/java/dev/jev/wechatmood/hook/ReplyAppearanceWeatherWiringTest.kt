@@ -2,6 +2,7 @@ package dev.jev.wechatmood.hook
 
 import dev.jev.wechatmood.core.PanelOpacity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -75,36 +76,34 @@ class ReplyAppearanceWeatherWiringTest {
         assertTrue(controller.contains("MomentsInlineAnalysisCard.refreshVisibleOpacity(percent, palette, preview)"))
     }
 
-    @Test fun replyDrawerUsesSystemWindowBlurAndKeepsTheGlassDecorationAndCpuFallback() {
+    @Test fun replyDrawerUsesLocalGpuGlassAndKeepsTheGlassDecorationAndCpuFallback() {
         val controller = source("hook/ReplyDrawerController.kt")
         val view = source("hook/ReplyDrawerView.kt")
         val drawable = source("glass/LiquidGlassDrawable.kt")
         val binding = source("glass/LiveGlassBackdropBinding.kt")
-        for (api in listOf("setBackgroundBlurRadius", "FLAG_BLUR_BEHIND", "isCrossWindowBlurEnabled",
-            "setBlurBehindRadius", "addCrossWindowBlurEnabledListener", "removeCrossWindowBlurEnabledListener",
-            "GLASS_SYSTEM_BLUR")) {
-            assertTrue("Controller should wire $api", controller.contains(api))
+        val forbidden = listOf(
+            "setBackground" + "BlurRadius", "FLAG_" + "BLUR_BEHIND", "isCrossWindow" + "BlurEnabled",
+            "set" + "BlurBehindRadius", "addCrossWindow" + "BlurEnabledListener",
+            "removeCrossWindow" + "BlurEnabledListener", "GLASS_" + "SYSTEM_" + "BLUR",
+        )
+        forbidden.forEach { token ->
+            assertFalse("Production must not wire $token", listOf(controller, view, drawable, binding).any { it.contains(token) })
         }
-        assertTrue(controller.contains("30f * activity.resources.displayMetrics.density"))
-        assertTrue(controller.contains("else if (active) 0.18f else 0.32f"))
+        assertFalse(controller.contains("0.18f"))
+        assertTrue(controller.contains("setDimAmount(0.32f)"))
         assertTrue(controller.contains("ContextThemeWrapper(activity"))
         assertTrue(controller.contains("Theme_Material_Panel"))
         assertTrue(controller.contains("Theme_Material_Light_Panel"))
-        assertTrue(controller.contains("applyWindowBlur(currentWindowBlurEnabled(), first = true)"))
         assertTrue(view.contains("liquidLens = true"))
-        assertTrue(view.contains("fun setSystemBlurActive(active: Boolean)"))
-        assertTrue(view.contains("bodyBackdrop?.setSuspended(active)"))
-        assertTrue(drawable.contains("if (systemBlurActive) return null"))
-        assertTrue(drawable.contains("hasBackdrop || systemBlurActive"))
+        assertTrue(view.contains("LiquidGlass.gpuBackdrop("))
+        assertTrue(view.contains("intervalMs = 300L"))
+        assertTrue(view.contains("fun refreshBackdropVisibility()"))
+        assertTrue(drawable.contains("if (gpuBackdrop != null) return null"))
+        assertTrue(drawable.contains("hasBackdrop || gpuBackdrop != null"))
         assertTrue(binding.contains("fun setSuspended(suspended: Boolean)"))
         assertTrue(binding.contains("drawableReference.get()?.setBackdrop(null)"))
         assertTrue(binding.contains("worker?.shutdown()"))
 
-        val listenerStart = controller.indexOf("private fun startWindowBlurListener()")
-        val listenerEnd = controller.indexOf("private fun stopWindowBlurListener()", listenerStart)
-        val listener = controller.substring(listenerStart, listenerEnd)
-        assertTrue(listener.contains("addCrossWindowBlurEnabledListener(listener)"))
-        assertTrue(listener.contains("window.isShowing"))
-        assertTrue(controller.contains("stopWindowBlurListener()"))
+        assertTrue(controller.contains("drawer.refreshBackdropVisibility()"))
     }
 }

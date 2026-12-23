@@ -50,6 +50,9 @@ class MomentsGlassPaletteTest {
 
     @Test fun lightAndDarkGlassKeepInkAboveFourPointFiveOverBackdropExtremesIncludingInnerShadow() {
         assertEquals(.45f, MomentsGlassPalette.GLASS_TINT_ALPHA, 0f)
+        assertEquals(150L, MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS)
+        val palette = File("src/main/java/dev/jev/wechatmood/hook/MomentsGlassPalette.kt").readText()
+        assertFalse(palette.contains("WINDOW_" + "BLUR_" + "RADIUS_DP"))
         for (dark in listOf(false, true)) {
             val fill = MomentsGlassPalette.fill(dark)
             val tintAlpha = MomentsGlassPalette.GLASS_TINT_ALPHA

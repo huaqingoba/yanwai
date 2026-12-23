@@ -43,8 +43,11 @@ class GlassLensShaderTest {
         assertTrue(source.contains("catch (error: OutOfMemoryError) { disable(error); false }"))
         val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
         assertTrue(drawable.contains("private val liquidLens: Boolean = false"))
-        assertTrue(drawable.contains("if (!liquidLens && GlassMaterial.supportsRefraction"))
+        assertFalse(drawable.contains("class GlassRefraction"))
         assertTrue(drawable.contains("paint.shader = sampled"))
+        val gpu = File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
+        assertTrue(gpu.contains("GlassLensShader.SOURCE"))
+        assertTrue(gpu.contains("RenderEffect.createChainEffect(lensEffect, blur)"))
         val reply = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
         assertTrue(reply.contains("border = theme.border, liquidLens = true"))
     }

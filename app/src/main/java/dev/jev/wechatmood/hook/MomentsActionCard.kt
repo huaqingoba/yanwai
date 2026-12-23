@@ -11,7 +11,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -20,7 +19,6 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import android.view.WindowManager
 import android.view.animation.ScaleAnimation
 import android.graphics.Rect
 import android.widget.*
@@ -34,6 +32,7 @@ import dev.jev.wechatmood.memory.HostMemory
 import dev.jev.wechatmood.memory.HostVoiceStyle
 import dev.jev.wechatmood.glass.LiquidGlass
 import dev.jev.wechatmood.glass.LiquidGlassDrawable
+import dev.jev.wechatmood.glass.GpuGlassBackdrop
 import dev.jev.wechatmood.glass.LiveGlassBackdropBinding
 import kotlinx.coroutines.*
 import org.luckypray.dexkit.DexKitBridge
@@ -75,13 +74,9 @@ internal class MomentsActionCard(
     private val originalPopupDecorElevation = popupDecor.elevation
     private var installedPopupDecorBackground: MomentsMenuGlassDrawable? = null
     private var glassDrawable: LiquidGlassDrawable? = null
+    private var gpuBackdrop: GpuGlassBackdrop? = null
     private var glassBackdropBinding: LiveGlassBackdropBinding? = null
-    private var popupSystemBlurRequested = false
-    private var popupSystemBlurFailed = false
-    private var lastSystemBlurActive: Boolean? = null
-    private val popupWindowManager = runCatching {
-        popupDecor.context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-    }.getOrNull()
+    private var loggedBackdropMode: String? = null
     private var clickEnteredAt = SystemClock.uptimeMillis()
     private var nativeVisibility: MomentsNativeMenuVisibility? = null
     private var popupRevealObserver: ViewTreeObserver? = null
@@ -153,7 +148,7 @@ internal class MomentsActionCard(
     }
     private val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         positionExtension()
-        applyPopupWindowBlur()
+        applyPopupBackdrop()
     }
     private var detailFirstDrawPositionListener: ViewTreeObserver.OnPreDrawListener? = null
     private var detailInitiallyPositioned = false
@@ -223,7 +218,7 @@ internal class MomentsActionCard(
                         popupDecor.isLaidOut && menuRoot.isLaidOut && bar.isLaidOut &&
                         isGlassBarInPopup(size)
                     if (ready) {
-                        applyPopupWindowBlur()
+                        applyPopupBackdrop()
                         restoreNativePopupVisibility("ready")
                     }
                     ready // Cancel a native-only first draw while the synchronous resize is laying out.
@@ -257,10 +252,6 @@ internal class MomentsActionCard(
         dismissRequested = false
         glassBackdropBinding?.close()
         glassBackdropBinding = null
-        popupSystemBlurFailed = false
-        popupSystemBlurRequested = Build.VERSION.SDK_INT >= 31 &&
-            popupDecor !== activity.window.decorView &&
-            runCatching { popupWindowManager?.isCrossWindowBlurEnabled == true }.getOrDefault(false)
         if (detailPopup) activity.window.decorView.viewTreeObserver
             .takeIf { it.isAlive }?.addOnGlobalLayoutListener(detailVisibilityListener)
         val commentCell = nativeActions.commentCell
@@ -427,9 +418,11 @@ internal class MomentsActionCard(
 
     private fun applyPopupGlass(style: MomentsNativeMenuStyle) {
         if (installedPopupDecorBackground == null || popupDecor.background !== installedPopupDecorBackground) {
+            gpuBackdrop?.close()
+            gpuBackdrop = null
+            glassDrawable?.setGpuBackdrop(null)
             glassBackdropBinding?.close()
             glassBackdropBinding = null
-            glassDrawable?.setSystemBlurActive(false)
             glassDrawable?.setBackdropExpected(false)
             glassDrawable?.setBackdrop(null)
             originalPopupDecorBackground = popupDecor.background
@@ -461,64 +454,57 @@ internal class MomentsActionCard(
         popupDecor.clipToOutline = false
         popupDecor.elevation = if (detailPopup) originalPopupDecorElevation
             else maxOf(popupDecor.elevation, dp(4).toFloat())
-        applyPopupWindowBlur()
+        applyPopupBackdrop()
         popupDecor.invalidate()
     }
 
-    /** PopupWindow.update can recreate flags; merge against the latest geometry after each resize. */
-    internal fun applyPopupWindowBlur() {
+    /** PopupWindow.update can move the local RenderNode region; CPU is created only on GPU failure. */
+    internal fun applyPopupBackdrop() {
         if (dismissed) return
         val glass = glassDrawable ?: return
-        val radiusPx = (MomentsGlassPalette.WINDOW_BLUR_RADIUS_DP * density + .5f).toInt()
-        var active = false
-        if (Build.VERSION.SDK_INT >= 31 && popupDecor !== activity.window.decorView &&
-            popupDecor.isAttachedToWindow && popupDecor.layoutParams is WindowManager.LayoutParams) {
-            val requested = popupSystemBlurRequested && !popupSystemBlurFailed
-            active = runCatching {
-                updatePopupBlurParams(requested, radiusPx)
-                requested
-            }.getOrElse { error ->
-                popupSystemBlurFailed = true // Retry on the next show, never on every failed layout.
-                runCatching { updatePopupBlurParams(false, 0) }
-                MoodLog.w("MOMENTS_GLASS_SYSTEM_BLUR_FAILED kind=${menuKind()} ${error.javaClass.simpleName}")
-                false
-            }
+        glass.setBackdropExpected(true)
+        if (gpuBackdrop == null && glassBackdropBinding == null) {
+            var fallbackPending: String? = null
+            val sameWindow = popupDecor.windowToken != null &&
+                popupDecor.windowToken === activity.window.decorView.windowToken
+            val gpu = LiquidGlass.gpuBackdrop(
+                target = popupDecor,
+                source = activity.window.decorView,
+                drawable = glass,
+                excludeTarget = sameWindow,
+                intervalMs = MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS,
+                onFallback = { reason ->
+                    fallbackPending = reason
+                    if (gpuBackdrop != null) switchPopupToCpu(reason)
+                },
+            )
+            gpuBackdrop = gpu
+            if (gpu == null) switchPopupToCpu(fallbackPending ?: "api31-")
+            else if (fallbackPending != null) switchPopupToCpu(fallbackPending!!)
         }
-        if (active) {
-            glass.setSystemBlurActive(true)
-            glass.setBackdropExpected(false)
-            glassBackdropBinding?.close()
-            glassBackdropBinding = null
-            glass.setBackdrop(null)
-        } else {
-            glass.setSystemBlurActive(false)
-            glass.setBackdropExpected(true)
-            if (glassBackdropBinding == null) glassBackdropBinding = LiquidGlass.liveBackdrop(
-                popupDecor, activity.window.decorView, glass, MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS)
-            glassBackdropBinding?.updateVisibility()
-        }
-        logSystemBlur(active, if (active) radiusPx else 0)
+        gpuBackdrop?.updateVisibility()
+        glassBackdropBinding?.updateVisibility()
+        logBackdropMode(if (gpuBackdrop != null) "gpu" else "cpu", null)
     }
 
-    private fun updatePopupBlurParams(active: Boolean, radiusPx: Int) {
-        if (Build.VERSION.SDK_INT < 31) return
-        val previous = popupDecor.layoutParams as? WindowManager.LayoutParams ?: return
-        val flags = if (active) previous.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-            else previous.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-        val radius = if (active) radiusPx else 0
-        if (previous.flags == flags && previous.blurBehindRadius == radius) return
-        val params = WindowManager.LayoutParams().apply {
-            copyFrom(previous)
-            this.flags = flags
-            blurBehindRadius = radius
-        }
-        requireNotNull(popupWindowManager).updateViewLayout(popupDecor, params)
+    private fun switchPopupToCpu(reason: String) {
+        val glass = glassDrawable ?: return
+        gpuBackdrop?.close()
+        gpuBackdrop = null
+        glass.setGpuBackdrop(null)
+        glass.setBackdropExpected(true)
+        if (glassBackdropBinding == null) glassBackdropBinding = LiquidGlass.liveBackdrop(
+            popupDecor, activity.window.decorView, glass, MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS)
+        glassBackdropBinding?.updateVisibility()
+        logBackdropMode("cpu", reason)
     }
 
-    private fun logSystemBlur(active: Boolean, radiusPx: Int) {
-        if (lastSystemBlurActive == active) return
-        lastSystemBlurActive = active
-        MoodLog.i("MOMENTS_GLASS_SYSTEM_BLUR enabled=$active radiusPx=$radiusPx kind=${menuKind()}")
+    private fun logBackdropMode(mode: String, reason: String?) {
+        val key = "$mode:${reason.orEmpty()}"
+        if (loggedBackdropMode == key) return
+        loggedBackdropMode = key
+        val size = "w=${popupDecor.width} h=${popupDecor.height}"
+        MoodLog.i("MOMENTS_GLASS_GPU mode=$mode reason=${reason ?: "ready"} $size")
     }
 
     private fun menuKind() = if (detailPopup) MomentsMenu.HookKind.DETAIL
@@ -526,10 +512,10 @@ internal class MomentsActionCard(
 
     private fun restorePopupGlass() {
         restoreNativePopupVisibility("restorePopupGlass")
-        runCatching { updatePopupBlurParams(false, 0) }
-        glassDrawable?.setSystemBlurActive(false)
+        gpuBackdrop?.close()
+        gpuBackdrop = null
+        glassDrawable?.setGpuBackdrop(null)
         glassDrawable?.setBackdropExpected(false)
-        logSystemBlur(false, 0)
         val installed = installedPopupDecorBackground
         if (installed != null && popupDecor.background === installed)
             popupDecor.background = originalPopupDecorBackground

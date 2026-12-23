@@ -13,7 +13,6 @@ import android.graphics.Path
 import android.util.AttributeSet
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
@@ -233,6 +232,39 @@ internal object LiquidGlass {
         intervalMs: Long = 300L): LiveGlassBackdropBinding? {
         // Snapshot + software blur also provide the fallback on Android 28-30.
         return LiveGlassBackdropBinding(target, source, drawable, intervalMs)
+    }
+
+    /** Bind the local GPU backend; callers create the CPU binding only when this returns null or falls back. */
+    fun gpuBackdrop(
+        target: View,
+        source: View,
+        drawable: LiquidGlassDrawable,
+        excludeTarget: Boolean = false,
+        intervalMs: Long = 0L,
+        onFallback: ((String) -> Unit)? = null,
+    ): GpuGlassBackdrop? {
+        @Suppress("UNUSED_VARIABLE")
+        val ignoredIntervalMs = intervalMs
+        if (android.os.Build.VERSION.SDK_INT < 31) return null
+        return try {
+            GpuGlassBackdrop(
+                target = target,
+                source = source,
+                radiusPx = drawable.gpuRadiusPx(),
+                density = target.resources.displayMetrics.density,
+                excludeTarget = excludeTarget,
+                onFallback = onFallback,
+            ).also {
+                drawable.setGpuBackdrop(it)
+                it.attach()
+            }
+        } catch (error: OutOfMemoryError) {
+            onFallback?.invoke("oom")
+            null
+        } catch (error: Throwable) {
+            onFallback?.invoke("effect-error")
+            null
+        }
     }
 
     /** Use the Activity image for injected windows; a scene owner already supplies its own sample. */

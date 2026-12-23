@@ -111,7 +111,7 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
             return snapshot(source, target, excludeTarget, allowUnsupportedApi = false)
         }
 
-        /** Separate-window CPU fallback is required below API 31 when system window blur is absent. */
+        /** Separate-window CPU fallback remains available below API 31 when RenderEffect is unavailable. */
         fun snapshotForLiveFallback(source: View, target: View, excludeTarget: Boolean = false): Capture? =
             snapshot(source, target, excludeTarget, allowUnsupportedApi = true)
 

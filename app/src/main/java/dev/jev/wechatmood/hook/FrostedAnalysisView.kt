@@ -401,6 +401,9 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         paint.shader = null
         val loading = rendered?.loading == true || desired?.loading == true
         val frame = snapshot?.takeUnless { it.image.isRecycled }?.takeUnless { momentsSurface }
+        val wantsBackdrop = AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = true, opacity = surface.opacity)
+        val gpuDrawn = !loading && wantsBackdrop && backdropCapture?.drawGpu(canvas) == true
+        val gpuMode = backdropCapture?.isGpuMode() == true
         if (loading) {
             paint.shader = drawing.gradient(bounds.height(), false, surface.opacity, dark, momentsSurface)
             canvas.drawRect(bounds, paint)
@@ -408,7 +411,12 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             paint.color = if (surface.opacity == 0) Color.TRANSPARENT
                 else if (dark) 0x6634403B else 0x66EEF3F0
             canvas.drawRoundRect(bounds, radius, radius, paint)
-        } else if (AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = frame != null, opacity = surface.opacity)) {
+        } else if (gpuDrawn) {
+            paint.shader = drawing.gradient(bounds.height(), true, surface.opacity, dark, momentsSurface)
+            paint.alpha = 255
+            canvas.drawRect(bounds, paint)
+            paint.shader = null
+        } else if (!gpuMode && AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = frame != null, opacity = surface.opacity)) {
             val current = requireNotNull(frame)
             if (shaderBackdrop !== current || backdropShader == null) {
                 val texture = BitmapShader(current.image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)

@@ -23,7 +23,9 @@ import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.PanelOpacity
 import dev.jev.wechatmood.core.ReplyContextScope
 import dev.jev.wechatmood.glass.GlassMaterial
+import dev.jev.wechatmood.glass.GpuGlassBackdrop
 import dev.jev.wechatmood.glass.LiquidGlass
+import dev.jev.wechatmood.glass.LiquidGlassDrawable
 import dev.jev.wechatmood.glass.LiveGlassBackdropBinding
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.reply.*
@@ -90,16 +92,26 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             outline.setRoundRect(0, 0, view.width, clipHeight, dp(24).toFloat())
         }
     }
-    private var bodyBackdrop: LiveGlassBackdropBinding? = null
-    private var systemBlurActive = false
+    private var gpuBackdrop: GpuGlassBackdrop? = null
+    private var cpuBackdrop: LiveGlassBackdropBinding? = null
     val body = object : LinearLayout(activity) {
         override fun onVisibilityChanged(changedView: View, visibility: Int) {
             super.onVisibilityChanged(changedView, visibility)
-            bodyBackdrop?.updateVisibility()
+            gpuBackdrop?.updateVisibility()
+            cpuBackdrop?.updateVisibility()
         }
         override fun onWindowVisibilityChanged(visibility: Int) {
             super.onWindowVisibilityChanged(visibility)
-            bodyBackdrop?.updateVisibility()
+            gpuBackdrop?.updateVisibility()
+            cpuBackdrop?.updateVisibility()
+        }
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            bindBodyBackdrop()
+        }
+        override fun onDetachedFromWindow() {
+            releaseBodyBackdrop()
+            super.onDetachedFromWindow()
         }
         override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
             val clipHeight = homeViewportClipHeight
@@ -123,18 +135,65 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         val glass = LiquidGlass.surface(this, radiusDp = 24f, fill = theme.dialogSurface,
             tintAlpha = PanelOpacity.fraction(ModulePrefs.panelOpacity), border = theme.border, liquidLens = true)
         background = glass
-        bodyBackdrop = LiquidGlass.liveBackdrop(this, activity.window.decorView, glass)
         outlineProvider = homeViewportOutlineProvider
         clipToOutline = true
         elevation = dp(12).toFloat()
         isFocusableInTouchMode = true
     }
 
-    fun setSystemBlurActive(active: Boolean) {
-        systemBlurActive = active
-        (body.background as? dev.jev.wechatmood.glass.LiquidGlassDrawable)?.setSystemBlurActive(active)
-        bodyBackdrop?.setSuspended(active)
-        if (reportFullscreen.isFullscreen) bodyBackdrop?.setSuspended(true)
+    private fun bindBodyBackdrop() {
+        if (!body.isAttachedToWindow || reportFullscreen.isFullscreen) return
+        releaseBodyBackdrop()
+        val glass = body.background as? LiquidGlassDrawable ?: return
+        glass.setBackdropExpected(true)
+        var fallbackPending: String? = null
+        val gpu = LiquidGlass.gpuBackdrop(
+            target = body,
+            source = activity.window.decorView,
+            drawable = glass,
+            intervalMs = 300L,
+            onFallback = { reason ->
+                fallbackPending = reason
+                if (gpuBackdrop != null) switchBodyToCpu(reason)
+            },
+        )
+        gpuBackdrop = gpu
+        if (gpu == null) switchBodyToCpu(fallbackPending ?: "api31-")
+        else if (fallbackPending != null) switchBodyToCpu(fallbackPending!!)
+        else gpu.updateVisibility()
+    }
+
+    private fun switchBodyToCpu(reason: String) {
+        val glass = body.background as? LiquidGlassDrawable ?: return
+        gpuBackdrop?.close()
+        gpuBackdrop = null
+        glass.setGpuBackdrop(null)
+        if (cpuBackdrop == null) {
+            cpuBackdrop = LiquidGlass.liveBackdrop(body, activity.window.decorView, glass, intervalMs = 300L)
+        }
+        cpuBackdrop?.updateVisibility()
+        body.invalidate()
+    }
+
+    private fun releaseBodyBackdrop() {
+        gpuBackdrop?.close()
+        gpuBackdrop = null
+        cpuBackdrop?.close()
+        cpuBackdrop = null
+        val glass = body.background as? LiquidGlassDrawable
+        glass?.setGpuBackdrop(null)
+        glass?.setBackdropExpected(false)
+        glass?.setBackdrop(null)
+    }
+
+    fun refreshBackdropVisibility() {
+        if (reportFullscreen.isFullscreen) {
+            releaseBodyBackdrop()
+            return
+        }
+        if (body.isAttachedToWindow && gpuBackdrop == null && cpuBackdrop == null) bindBodyBackdrop()
+        gpuBackdrop?.updateVisibility()
+        cpuBackdrop?.updateVisibility()
         body.invalidate()
     }
 
@@ -309,9 +368,13 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         if (reportFullscreen.isFullscreen) onReportFullscreen(true)
     }
     fun setReportFullscreenContent(fullscreen: Boolean) {
-        if (fullscreen) fullscreenContent.enter(reportBackground) else fullscreenContent.restore()
-        // Fullscreen temporarily replaces the glass Drawable. Synchronize it again on restore.
-        if (!fullscreen) setSystemBlurActive(systemBlurActive)
+        if (fullscreen) {
+            releaseBodyBackdrop()
+            fullscreenContent.enter(reportBackground)
+        } else {
+            fullscreenContent.restore()
+            bindBodyBackdrop()
+        }
     }
     fun setWindowHeightLimit(height: Int) {
         if (windowHeightLimit == height) return

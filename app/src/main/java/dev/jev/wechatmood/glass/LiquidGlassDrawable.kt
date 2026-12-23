@@ -1,6 +1,5 @@
 package dev.jev.wechatmood.glass
 
-import android.annotation.TargetApi
 import android.content.res.ColorStateList
 import android.graphics.BitmapShader
 import android.graphics.Canvas
@@ -14,7 +13,6 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Build
@@ -42,15 +40,13 @@ internal class LiquidGlassDrawable(
     private var frozen: GlassBackdrop? = null
     private var frame: GlassBackdrop? = null
     private var texture: BitmapShader? = null
-    private var refraction: GlassRefraction? = null
-    private var shaderAttempted = false
     private val lens = if (liquidLens) GlassLensShader() else null
+    private var gpuBackdrop: GpuGlassBackdrop? = null
     private var innerShadow: Shader? = null
     private var shadowHeight = 0f
     private var gradient: Shader? = null
     private var lastColor = 0
     private var lastHasBackdrop = false
-    private var systemBlurActive = false
     private var backdropExpected = false
     private var backdropFrostColors: IntArray? = null
     private var backdropFrost: Shader? = null
@@ -58,7 +54,9 @@ internal class LiquidGlassDrawable(
     private var lastY = Float.NaN
     private var opacity = 255
 
-    internal val hasBackdrop get() = frozen != null
+    internal val hasBackdrop get() = frozen != null || gpuBackdrop != null
+
+    internal fun gpuRadiusPx(): Float = radius
 
     fun setBackdrop(value: GlassBackdrop?) {
         if (frozen === value) return
@@ -69,18 +67,17 @@ internal class LiquidGlassDrawable(
             frame = null
             texture = null
             lens?.release()
-            if (refraction != null) {
-                refraction = null
-                shaderAttempted = false
-            }
         }
         previous?.recycle()
         invalidateSelf()
     }
 
-    fun setSystemBlurActive(active: Boolean) {
-        if (systemBlurActive == active) return
-        systemBlurActive = active
+    fun setGpuBackdrop(value: GpuGlassBackdrop?) {
+        if (gpuBackdrop === value) return
+        val previous = gpuBackdrop
+        gpuBackdrop = value
+        if (value != null && frozen != null) setBackdrop(null)
+        previous?.takeUnless { it === value }?.close()
         gradient = null
         lastHasBackdrop = false
         invalidateSelf()
@@ -147,7 +144,7 @@ internal class LiquidGlassDrawable(
     }
 
     private fun sample(): Shader? {
-        if (systemBlurActive) return null
+        if (gpuBackdrop != null) return null
         if (decorationOnly) return null
         val view = owner
         var source = frozen
@@ -180,19 +177,6 @@ internal class LiquidGlassDrawable(
             lens?.invalidateInput()
             lastX = x; lastY = y
         }
-        // Ordinary app cards/buttons retain their p102 material. Only opted-in large surfaces
-        // use the rounded-rect 24dp lens, vibrancy, clear tint and inner shadow.
-        if (!liquidLens && GlassMaterial.supportsRefraction(Build.VERSION.SDK_INT)) {
-            if (!shaderAttempted) {
-                shaderAttempted = true
-                refraction = runCatching { GlassRefraction() }.getOrNull()
-            }
-            refraction?.let { effect ->
-                val result = runCatching { effect.shader(requireNotNull(texture), box.width(), box.height(), density) }
-                result.getOrNull()?.let { return it }
-                refraction = null // Per-surface failure cannot poison another panel or the host.
-            }
-        }
         return texture
     }
 
@@ -204,9 +188,10 @@ internal class LiquidGlassDrawable(
         canvas.clipPath(path)
         paint.style = Paint.Style.FILL
         paint.alpha = opacity
-        val sampled = sample()
-        val hasBackdrop = sampled != null
-        val hasGlassBackdrop = hasBackdrop || systemBlurActive || backdropExpected
+        val gpuDrawn = gpuBackdrop?.draw(canvas) == true
+        val sampled = if (gpuDrawn) null else sample()
+        val hasBackdrop = sampled != null || gpuDrawn
+        val hasGlassBackdrop = hasBackdrop || gpuBackdrop != null || backdropExpected
         if (sampled != null && lens?.draw(canvas, box, paint, sampled, radius, density) != true) {
             paint.shader = sampled
             canvas.drawRect(box, paint)
@@ -277,30 +262,4 @@ internal class LiquidGlassDrawable(
     override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter; invalidateSelf() }
     @Deprecated("Deprecated in Android")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
-}
-
-/** Stable program per surface, geometry uniforms shared with its clip bounds. No time uniform. */
-@TargetApi(33)
-private class GlassRefraction {
-    private val program = RuntimeShader("""
-        uniform shader backdrop;
-        uniform float2 size;
-        uniform float lens;
-        half4 main(float2 coord) {
-            float2 unit = (coord / max(size, float2(1.0))) * 2.0 - 1.0;
-            float2 edge = pow(abs(unit), float2(8.0));
-            float2 offset = unit * edge * lens;
-            return backdrop.eval(coord - offset);
-        }
-    """.trimIndent())
-    private var width = -1f
-    private var height = -1f
-    private var lastDensity = -1f
-    private var input: Shader? = null
-    fun shader(texture: Shader, w: Float, h: Float, density: Float): Shader {
-        if (input !== texture) { program.setInputShader("backdrop", texture); input = texture }
-        if (w != width || h != height) { program.setFloatUniform("size", w, h); width = w; height = h }
-        if (density != lastDensity) { program.setFloatUniform("lens", density * 2.4f); lastDensity = density }
-        return program
-    }
 }

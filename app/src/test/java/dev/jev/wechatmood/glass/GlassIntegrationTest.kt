@@ -60,6 +60,19 @@ class GlassIntegrationTest {
         assertTrue(fields.contains("background = glass"))
     }
 
+    @Test fun gpuFactoryIsTheOnlyNewGlassBindingAndKeepsTheCpuFactoryAvailable() {
+        val views = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassViews.kt").readText()
+        val backdrop = File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
+        assertTrue(views.contains("fun gpuBackdrop("))
+        assertTrue(views.contains("GpuGlassBackdrop("))
+        assertTrue(views.contains("if (android.os.Build.VERSION.SDK_INT < 31) return null"))
+        assertTrue(backdrop.contains("BLEED_DP = 24f"))
+        assertTrue(backdrop.contains("source.draw(recordingCanvas)"))
+        assertTrue(backdrop.contains("source.isDirty"))
+        assertTrue(backdrop.contains("targetTree.addOnPreDrawListener(preDrawListener)"))
+        assertTrue(views.contains("fun liveBackdrop("))
+    }
+
     @Test fun appCardsAndMaterialDialogsDoNotFallBackToOpaqueStockComponents() {
         val sources = File("src/main/java").walkTopDown().filter { it.extension == "kt" }.toList()
         val code = sources.associateWith { it.readText() }
@@ -68,7 +81,7 @@ class GlassIntegrationTest {
         assertFalse(code.filterKeys { it != dialogBuilder }.values.any {
             it.contains("import com.google.android.material.dialog.MaterialAlertDialogBuilder")
         })
-        val dialogCallSites = code.filterKeys { it.path.contains("/ui/") }.values.joinToString("\n")
+        val dialogCallSites = code.filterKeys { it.path.replace('\\', '/').contains("/ui/") }.values.joinToString("\n")
         assertTrue(dialogCallSites.contains("LiquidGlassDialogBuilder"))
         val builder = code.getValue(dialogBuilder)
         assertTrue(builder.contains("GlassMaterial.DIALOG_TINT_ALPHA"))

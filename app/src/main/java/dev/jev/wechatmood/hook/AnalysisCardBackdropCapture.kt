@@ -3,9 +3,13 @@ package dev.jev.wechatmood.hook
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.os.Build
+import android.graphics.Canvas
 import android.view.View
 import android.view.ViewTreeObserver
 import dev.jev.wechatmood.glass.GlassBackdrop
+import dev.jev.wechatmood.glass.GpuGlassBackdrop
+import dev.jev.wechatmood.core.MoodLog
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.ArrayBlockingQueue
@@ -18,6 +22,7 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     private val rootReference = WeakReference(root)
     private val gate = scrollGates.getOrPut(root) { ScrollIdleGate() }
     private val state = AnalysisCardRefreshState(intervalMs = 500L).also { it.attachScrollGate(gate) }
+    private var gpuBackdrop: GpuGlassBackdrop? = createGpuBackdrop(target, root)
     private var scrollObserver: WeakReference<ViewTreeObserver>? = null
     // Android's local unit-test stubs have no Looper. Production always has a main Looper;
     // a missing Handler simply leaves the existing palette fallback available in JVM tests.
@@ -25,6 +30,7 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     private var worker: ThreadPoolExecutor? = null
     private var closed = false
     private var memoryTrimmed = false
+    private var cpuCaptureStarted = false
     private val scrollListener = ViewTreeObserver.OnScrollChangedListener {
         if (!closed) gate.onScroll(SystemClock.uptimeMillis())
     }
@@ -37,8 +43,54 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     }
 
     init {
+        if (gpuBackdrop == null) startCpuCapture()
+        else MoodLog.i("ANALYSIS_CARD_GPU mode=gpu w=${target.width} h=${target.height}")
+    }
+
+    private fun createGpuBackdrop(target: View, root: View): GpuGlassBackdrop? {
+        if (Build.VERSION.SDK_INT < 31) return null
+        var fallbackPending: String? = null
+        val candidate = try {
+            GpuGlassBackdrop(
+                target = target,
+                source = root,
+                radiusPx = 18f * target.resources.displayMetrics.density,
+                density = target.resources.displayMetrics.density,
+                excludeTarget = true,
+                onFallback = { reason ->
+                    fallbackPending = reason
+                    if (gpuBackdrop != null) onGpuFallback(reason)
+                },
+            ).also { it.attach() }
+        } catch (error: OutOfMemoryError) {
+            MoodLog.w("GLASS_GPU_FALLBACK reason=oom")
+            null
+        } catch (error: Throwable) {
+            MoodLog.w("GLASS_GPU_FALLBACK reason=effect-error")
+            null
+        }
+        if (fallbackPending != null) {
+            candidate?.close()
+            onGpuFallback(fallbackPending!!)
+            return null
+        }
+        return candidate
+    }
+
+    private fun startCpuCapture() {
+        if (cpuCaptureStarted || closed) return
+        cpuCaptureStarted = true
         FrostedAnalysisView.registerCapture(this)
         listenForScroll()
+    }
+
+    private fun onGpuFallback(reason: String) {
+        gpuBackdrop?.close()
+        gpuBackdrop = null
+        MoodLog.i("ANALYSIS_CARD_GPU mode=cpu reason=$reason w=${cardReference.get()?.width ?: 0} " +
+            "h=${cardReference.get()?.height ?: 0}")
+        startCpuCapture()
+        updateVisibility()
     }
 
     private fun listenForScroll() {
@@ -60,6 +112,11 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     }
 
     fun updateVisibility() {
+        gpuBackdrop?.let {
+            it.updateVisibility()
+            return
+        }
+        startCpuCapture()
         updateCaptureState()
         schedule()
     }
@@ -83,6 +140,10 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
 
     fun refresh() {
         if (closed) return
+        gpuBackdrop?.let {
+            it.requestRecord()
+            return
+        }
         state.refresh()
         handler?.removeCallbacks(capture)
         updateVisibility()
@@ -162,6 +223,10 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
 
     fun stopForTrim() {
         if (closed) return
+        gpuBackdrop?.let {
+            it.updateVisibility()
+            return
+        }
         memoryTrimmed = true
         state.stop()
         handler?.removeCallbacks(capture)
@@ -178,9 +243,15 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
 
     fun trimMemory() = stopForTrim()
 
+    fun drawGpu(canvas: Canvas): Boolean = gpuBackdrop?.draw(canvas) == true
+
+    fun isGpuMode(): Boolean = gpuBackdrop != null
+
     fun close() {
         if (closed) return
         closed = true
+        gpuBackdrop?.close()
+        gpuBackdrop = null
         unlistenForScroll()
         state.stop()
         handler?.removeCallbacks(capture)

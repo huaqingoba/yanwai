@@ -225,33 +225,35 @@ class MomentsMenuPresentationTest {
         assertTrue(frosted.contains("?.takeUnless { momentsSurface }"))
     }
 
-    @Test fun improvePopupUsesSystemBlurOrLiveSamplingAndRestoresItsNativeWindowBeforeShowing() {
+    @Test fun improvePopupUsesLocalGpuGlassOrCpuFallbackAndRestoresItsNativeWindowBeforeShowing() {
         val card = MomentsMenuTestSource.read("MomentsActionCard.kt")
         val popup = MomentsMenuTestSource.read("MomentsMenuPopup.kt")
         val menu = MomentsMenuTestSource.read("MomentsMenu.kt")
         val glass = card.substringAfter("private fun applyPopupGlass(")
-            .substringBefore("internal fun applyPopupWindowBlur()")
-        val systemBlur = card.substringAfter("internal fun applyPopupWindowBlur()")
-            .substringBefore("private fun logSystemBlur(")
+            .substringBefore("internal fun applyPopupBackdrop()")
+        val backdrop = card.substringAfter("internal fun applyPopupBackdrop()")
+            .substringBefore("private fun switchPopupToCpu(")
         val restore = card.substringAfter("private fun restorePopupGlass()")
             .substringBefore("private fun ensureDetailPopupInitialSize")
         assertTrue(glass.contains("liquidLens = true"))
-        assertTrue(systemBlur.contains("FLAG_BLUR_BEHIND"))
-        assertTrue(systemBlur.contains("blurBehindRadius = radius"))
-        assertTrue(systemBlur.contains("glass.setSystemBlurActive(true)"))
-        assertTrue(systemBlur.contains("glass.setBackdropExpected(true)"))
-        assertTrue(systemBlur.contains("LiquidGlass.liveBackdrop("))
-        assertTrue(systemBlur.contains("MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS"))
-        assertTrue(systemBlur.contains("glassBackdropBinding?.close()"))
-        assertTrue(restore.contains("updatePopupBlurParams(false, 0)"))
-        assertTrue(restore.contains("glassDrawable?.setSystemBlurActive(false)"))
+        assertTrue(backdrop.contains("LiquidGlass.gpuBackdrop("))
+        assertTrue(backdrop.contains("excludeTarget = sameWindow"))
+        assertTrue(backdrop.contains("glass.setBackdropExpected(true)"))
+        assertTrue(backdrop.contains("MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS"))
+        assertTrue(backdrop.contains("glassBackdropBinding?.updateVisibility()"))
+        assertTrue(card.contains("LiquidGlass.liveBackdrop("))
+        assertTrue(restore.contains("gpuBackdrop?.close()"))
+        assertTrue(restore.contains("glassDrawable?.setGpuBackdrop(null)"))
         assertTrue(restore.contains("glassDrawable?.setBackdropExpected(false)"))
         assertTrue(restore.contains("glassBackdropBinding?.close()"))
-        assertTrue(popup.contains("copyFrom(previous)"))
-        assertTrue(popup.contains("card.applyPopupWindowBlur()"))
-        assertTrue(card.contains("MomentsGlassPalette.WINDOW_BLUR_RADIUS_DP * density"))
-        assertTrue(MomentsGlassPalette.WINDOW_BLUR_RADIUS_DP == 24f)
+        assertTrue(popup.contains("card.applyPopupBackdrop()"))
+        assertFalse(card.contains("WINDOW_" + "BLUR_" + "RADIUS_DP"))
         assertTrue(MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS == 150L)
+        val forbidden = listOf(
+            "applyPopupWindow" + "Blur", "updatePopup" + "BlurParams", "FLAG_" + "BLUR_BEHIND",
+            "blurBehind" + "Radius", "MOMENTS_GLASS_" + "SYSTEM_" + "BLUR",
+        )
+        forbidden.forEach { token -> assertFalse("stale token $token", card.contains(token) || popup.contains(token)) }
 
         val before = menu.substringAfter("override fun beforeHookedMethod")
             .substringBefore("override fun afterHookedMethod")
@@ -275,7 +277,7 @@ class MomentsMenuPresentationTest {
         assertTrue(visibility.contains("MOMENTS_NATIVE_HIDDEN"))
         assertTrue(visibility.contains("MOMENTS_NATIVE_SHOWN"))
         assertTrue(card.contains("MOMENTS_GLASS_APPLIED kind=${'$'}{menuKind()} ms="))
-        assertTrue(card.contains("MOMENTS_GLASS_SYSTEM_BLUR enabled=${'$'}active radiusPx=${'$'}radiusPx"))
+        assertTrue(card.contains("MOMENTS_GLASS_GPU mode=${'$'}mode reason="))
     }
 
     @Test fun improvePopupPlacesTheExtensionInItsWindowAndResizesFreshAndReusedCards() {
@@ -444,7 +446,8 @@ class MomentsMenuPresentationTest {
         assertFalse(source.contains("analysisDialog"))
         assertFalse(source.contains("import android.app.Dialog"))
         assertFalse(source.contains("FLAG_DIM_BEHIND"))
-        assertFalse(MomentsMenuTestSource.read("MomentsScopeDialog.kt").contains("FLAG_BLUR_BEHIND"))
+        assertFalse(MomentsMenuTestSource.read("MomentsScopeDialog.kt")
+            .contains("FLAG_" + "BLUR_BEHIND"))
         assertFalse(source.contains("WindowCompat"))
     }
 }
