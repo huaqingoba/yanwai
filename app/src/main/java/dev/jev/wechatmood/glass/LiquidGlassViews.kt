@@ -5,24 +5,32 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
 import android.content.res.ColorStateList
+import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
 import android.util.AttributeSet
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.GradientDrawable
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
-import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Spinner
+import androidx.core.content.ContextCompat
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.textfield.TextInputLayout
+import dev.jev.wechatmood.R
+import dev.jev.wechatmood.core.GlassMaterialSettings
+import dev.jev.wechatmood.core.ModulePrefs
 
 internal interface GlassSceneOwner { val glassScene: GlassScene }
 
@@ -149,56 +157,219 @@ internal class LiquidGlassCardView @JvmOverloads constructor(context: Context, a
     }
 }
 
-/** Real bounded backdrop capture on attach/layout and after scrolling settles, never per draw. */
+/** Floating navigation surface with real-time GPU capture and a bounded CPU fallback. */
 internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null,
     defStyleAttr: Int = com.google.android.material.R.attr.bottomNavigationStyle) : BottomNavigationView(context, attrs, defStyleAttr) {
-    private val glass = LiquidGlass.surface(this, radiusDp = 28f, tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA)
+    private val density = resources.displayMetrics.density
+    private val glass = LiquidGlass.surface(this, radiusDp = FloatingNavigationGeometry.CORNER_RADIUS_DP.toFloat(),
+        tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA, liquidLens = true)
     private var source: View? = null
-    private var observer: ViewTreeObserver? = null
-    private val capture = Runnable {
-        if (isAttachedToWindow && isShown) source?.let { glass.setBackdrop(GlassBackdrop.capture(it, this)) }
+    private var gpuBackdrop: GpuGlassBackdrop? = null
+    private var cpuBackdrop: LiveGlassBackdropBinding? = null
+    private var bottomInset = 0
+    private var indicatorPosition = 0f
+    private var indicatorAnimator: ValueAnimator? = null
+    private val indicatorFill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val indicatorRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density
     }
-    private val scrollListener = ViewTreeObserver.OnScrollChangedListener { refreshBackdrop() }
-    private val layoutListener = OnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
-        if (l != ol || t != ot || r != or || b != ob) refreshBackdrop()
+    private val indicatorHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density
     }
-    private val globalLayoutListener = ViewTreeObserver.OnGlobalLayoutListener { refreshBackdrop() }
 
     init {
+        setWillNotDraw(false)
         backgroundTintList = null
         background = glass
-        elevation = resources.displayMetrics.density * 8f
+        elevation = density * FloatingNavigationGeometry.ELEVATION_DP
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) = glass.getOutline(outline)
+        }
         clipToOutline = true
+        setItemActiveIndicatorEnabled(false)
+        glass.setMaterial(readMaterial(context))
+        indicatorRim.color = if (context.glassDark()) 0x66FFFFFF else 0x6680B5A3
+        indicatorHighlight.color = if (context.glassDark()) 0x80FFFFFF.toInt() else 0xB3FFFFFF.toInt()
     }
+
     fun bindBackdrop(content: View) {
-        unlisten()
-        source = content
-        if (isAttachedToWindow) listen()
+        releaseBackdrop()
+        source = sceneSource(content)
+        glass.setBackdropExpected(true)
+        if (isAttachedToWindow) bindBackdropBackend()
     }
+
+    fun setMaterial(value: GlassMaterialSettings) = glass.setMaterial(value)
+
+    fun updateSystemBottomInset(inset: Int) {
+        val normalized = inset.coerceAtLeast(0)
+        if (bottomInset == normalized) return
+        bottomInset = normalized
+        val params = layoutParams as? FrameLayout.LayoutParams ?: return
+        val desired = FloatingNavigationGeometry.bottomMarginPx(density, normalized)
+        if (params.bottomMargin != desired) {
+            params.bottomMargin = desired
+            layoutParams = params
+        }
+    }
+
     fun refreshBackdrop() {
-        removeCallbacks(capture)
-        if (isAttachedToWindow && isShown) postDelayed(capture, GlassMaterial.SETTLE_MS)
+        gpuBackdrop?.requestRecord()
+        cpuBackdrop?.updateVisibility()
     }
-    private fun listen() {
+
+    private fun bindBackdropBackend() {
         val content = source ?: return
-        observer = content.viewTreeObserver.also {
-            it.addOnScrollChangedListener(scrollListener)
-            it.addOnGlobalLayoutListener(globalLayoutListener)
-        }
-        addOnLayoutChangeListener(layoutListener)
-        refreshBackdrop()
+        releaseBackdrop()
+        var fallbackPending: String? = null
+        val gpu = LiquidGlass.gpuBackdrop(
+            target = this,
+            source = content,
+            drawable = glass,
+            excludeTarget = true,
+            materialProvider = glass::currentMaterial,
+            onFallback = { reason ->
+                fallbackPending = reason
+                if (gpuBackdrop != null) switchToCpuBackdrop()
+            },
+        )
+        gpuBackdrop = gpu
+        if (gpu == null || fallbackPending != null) switchToCpuBackdrop()
+        else gpu.updateVisibility()
     }
-    private fun unlisten() {
-        removeCallbacks(capture)
-        observer?.takeIf { it.isAlive }?.let {
-            it.removeOnScrollChangedListener(scrollListener)
-            it.removeOnGlobalLayoutListener(globalLayoutListener)
+
+    private fun switchToCpuBackdrop() {
+        gpuBackdrop?.close()
+        gpuBackdrop = null
+        glass.setGpuBackdrop(null)
+        if (cpuBackdrop == null) {
+            source?.let { cpuBackdrop = LiquidGlass.liveBackdrop(this, it, glass, intervalMs = 120L) }
         }
-        observer = null
-        removeOnLayoutChangeListener(layoutListener)
+        cpuBackdrop?.updateVisibility()
+        invalidate()
     }
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); listen() }
-    override fun onDetachedFromWindow() { unlisten(); glass.setBackdrop(null); super.onDetachedFromWindow() }
+
+    private fun releaseBackdrop() {
+        gpuBackdrop?.close()
+        gpuBackdrop = null
+        cpuBackdrop?.close()
+        cpuBackdrop = null
+        glass.setGpuBackdrop(null)
+        glass.setBackdrop(null)
+    }
+
+    private fun sceneSource(content: View): View {
+        var current: View? = content
+        while (current != null) {
+            if (current is GlassSceneOwner) return current
+            current = current.parent as? View
+        }
+        return content
+    }
+
+    private fun readMaterial(context: Context): GlassMaterialSettings {
+        val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
+        return GlassMaterialSettings.read { prefs.all[it] }
+    }
+
+    override fun setOnItemSelectedListener(listener: com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener?) {
+        if (listener == null) {
+            super.setOnItemSelectedListener(null)
+            return
+        }
+        super.setOnItemSelectedListener(com.google.android.material.navigation.NavigationBarView.OnItemSelectedListener { item ->
+            val accepted = listener.onNavigationItemSelected(item)
+            if (accepted) animateIndicatorTo(item.itemId)
+            accepted
+        })
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        drawIndicator(canvas)
+    }
+
+    private fun drawIndicator(canvas: Canvas) {
+        if (childCount == 0 || width <= 0 || height <= 0) return
+        val position = indicatorPosition.coerceIn(0f, (childCount - 1).toFloat())
+        val lower = position.toInt().coerceIn(0, childCount - 1)
+        val upper = (lower + 1).coerceAtMost(childCount - 1)
+        val lowerChild = getChildAt(lower)
+        val upperChild = getChildAt(upper)
+        val lowerCenter = lowerChild.left + lowerChild.width / 2f
+        val upperCenter = upperChild.left + upperChild.width / 2f
+        val centerX = lowerCenter + (upperCenter - lowerCenter) * (position - lower)
+        val indicatorWidth = dp(NavigationIndicatorMotion.WIDTH_DP)
+            .coerceAtMost((lowerChild.width - dp(8f)).coerceAtLeast(dp(32f)))
+        val indicatorHeight = dp(NavigationIndicatorMotion.HEIGHT_DP)
+        val centerY = dp(22f)
+        val bounds = RectF(centerX - indicatorWidth / 2f, centerY - indicatorHeight / 2f,
+            centerX + indicatorWidth / 2f, centerY + indicatorHeight / 2f)
+        val radius = dp(NavigationIndicatorMotion.CORNER_RADIUS_DP)
+        val brand = ContextCompat.getColor(context, R.color.brand_primary)
+        indicatorFill.shader = LinearGradient(bounds.left, bounds.top, bounds.left, bounds.bottom,
+            GlassMaterial.alpha(GlassMaterial.mix(brand, Color.WHITE, .34f), if (context.glassDark()) .42f else .48f),
+            GlassMaterial.alpha(GlassMaterial.mix(brand, Color.WHITE, .06f), if (context.glassDark()) .28f else .34f),
+            Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(bounds, radius.toFloat(), radius.toFloat(), indicatorFill)
+        indicatorFill.shader = null
+        canvas.drawRoundRect(bounds, radius.toFloat(), radius.toFloat(), indicatorRim)
+        val highlight = RectF(bounds.left + density, bounds.top + density,
+            bounds.right - density, bounds.bottom - density)
+        canvas.drawRoundRect(highlight, radius - density, radius - density, indicatorHighlight)
+    }
+
+    private fun animateIndicatorTo(itemId: Int) {
+        val target = itemIndex(itemId) ?: return
+        if (!isLaidOut || childCount == 0) {
+            indicatorAnimator?.cancel()
+            indicatorPosition = target.toFloat()
+            invalidate()
+            return
+        }
+        val start = indicatorPosition
+        indicatorAnimator?.cancel()
+        indicatorAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = NavigationIndicatorMotion.DURATION_MS
+            addUpdateListener { animation ->
+                indicatorPosition = NavigationIndicatorMotion.interpolate(start, target.toFloat(),
+                    animation.animatedValue as Float)
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun itemIndex(itemId: Int): Int? {
+        for (index in 0 until menu.size()) if (menu.getItem(index).itemId == itemId) return index
+        return null
+    }
+
+    private fun dp(value: Float) = (value * density + .5f).toInt()
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> glass.setPressed(true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> glass.setPressed(false)
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+        itemIndex(selectedItemId)?.let { indicatorPosition = it.toFloat() }
+        invalidateOutline()
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); bindBackdropBackend() }
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        gpuBackdrop?.updateVisibility()
+        cpuBackdrop?.updateVisibility()
+    }
+    override fun onDetachedFromWindow() { releaseBackdrop(); super.onDetachedFromWindow() }
 }
 
 /** Factory shared by app pages and host-injected native controls. */
@@ -253,6 +424,7 @@ internal object LiquidGlass {
         excludeTarget: Boolean = false,
         intervalMs: Long = 0L,
         onFallback: ((String) -> Unit)? = null,
+        materialProvider: () -> GlassMaterialSettings = { ModulePrefs.glassMaterial },
     ): GpuGlassBackdrop? {
         @Suppress("UNUSED_VARIABLE")
         val ignoredIntervalMs = intervalMs
@@ -264,6 +436,7 @@ internal object LiquidGlass {
                 radiusPx = drawable.gpuRadiusPx(),
                 density = target.resources.displayMetrics.density,
                 excludeTarget = excludeTarget,
+                materialProvider = materialProvider,
                 onFallback = onFallback,
             ).also {
                 drawable.setGpuBackdrop(it)

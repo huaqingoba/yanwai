@@ -276,7 +276,9 @@ internal class GpuGlassBackdrop(
             began = true
             recordingCanvas.scale(scaleFactor, scaleFactor)
             recordingCanvas.translate(-geometry.region.left, -geometry.region.top)
-            FrostedAnalysisView.withGpuCaptureExcluded(source) { source.draw(recordingCanvas) }
+            withTargetExcluded(source, target) {
+                FrostedAnalysisView.withGpuCaptureExcluded(source) { source.draw(recordingCanvas) }
+            }
         } catch (error: Throwable) {
             failure = error
         } finally {
@@ -302,6 +304,29 @@ internal class GpuGlassBackdrop(
         lastTargetWidth = target.width
         lastTargetHeight = target.height
         return true
+    }
+
+    private fun withTargetExcluded(source: View, target: View, block: () -> Unit) {
+        if (!excludeTarget || source === target || !isDescendantOf(target, source)) {
+            block()
+            return
+        }
+        val originalAlpha = target.alpha
+        try {
+            target.alpha = 0f
+            block()
+        } finally {
+            target.alpha = originalAlpha
+        }
+    }
+
+    private fun isDescendantOf(view: View, ancestor: View): Boolean {
+        var current: View? = view
+        while (current != null) {
+            if (current === ancestor) return true
+            current = current.parent as? View
+        }
+        return false
     }
 
     private fun geometry(source: View, target: View): GpuGlassGeometry.Geometry? {

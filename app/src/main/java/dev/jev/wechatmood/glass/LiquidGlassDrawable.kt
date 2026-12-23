@@ -62,6 +62,8 @@ internal class LiquidGlassDrawable(
 
     internal fun gpuRadiusPx(): Float = radius
 
+    internal fun currentMaterial(): GlassMaterialSettings = material()
+
     private fun material(): GlassMaterialSettings = materialOverride ?:
         if (owner?.context?.packageName == "com.tencent.mm") ModulePrefs.glassMaterial
         else GlassMaterialSettings.DEFAULT

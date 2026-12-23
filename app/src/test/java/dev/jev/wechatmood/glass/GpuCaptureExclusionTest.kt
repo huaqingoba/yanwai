@@ -11,7 +11,7 @@ class GpuCaptureExclusionTest {
         val record = source.substringAfter("private fun recordSource(").substringBefore("private fun geometry(")
         assertTrue(record.contains("FrostedAnalysisView.withGpuCaptureExcluded"))
         assertFalse(record.contains("FrostedAnalysisView.capturing ="))
-        assertFalse(record.contains("target.alpha = 0f"))
+        assertTrue(record.contains("target.alpha = 0f"))
     }
 
     @Test fun registryCoversAllCardsAndAvoidsVisibilityCallbackReentrancy() {
