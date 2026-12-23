@@ -77,7 +77,7 @@ internal class GlassEdges {
             inset.inset(density * 1.4f, density * 1.4f)
             GlassShape.build(inner, inset, (radius - density * 1.4f).coerceAtLeast(0f))
             highlight = LinearGradient(0f, 0f, width * .4f, height,
-                if (liquid) intArrayOf(0xD9FFFFFF.toInt(), 0x40FFFFFF, 0x73FFFFFF) else
+                if (liquid) intArrayOf(0x78FFFFFF, 0x20FFFFFF, 0x42FFFFFF) else
                     intArrayOf(if (dark) 0x83FFFFFF.toInt() else 0xE6FFFFFF.toInt(),
                     if (dark) 0x16D7FFF1 else 0x29698480, if (dark) 0x43CBF1E7 else 0x83FFFFFF.toInt()),
                 floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP)

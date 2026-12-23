@@ -3,6 +3,7 @@ package dev.jev.wechatmood.hook
 import android.content.res.Configuration
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.GlassMaterialSettings
+import dev.jev.wechatmood.glass.GlassTintPolicy
 import dev.jev.wechatmood.support.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -19,20 +20,26 @@ class AnalysisCardSurfaceTest {
         backdrop(RenderBitmap(240, 160), RenderRect(-24f, -24f, 336f, 216f))
     }
 
-    @Test fun defaultMaterialMapsDirectlyToAnEightyPercentCardTintInEitherTheme() {
+    @Test fun defaultMaterialKeepsAReadableTranslucentCardTintInEitherTheme() {
         assertEquals(80, GlassMaterialSettings.DEFAULT.backgroundOpacityPercent())
+        val defaultSurfaceOpacity = (80 * GlassTintPolicy.glassVeilScale(
+            GlassMaterialSettings.DEFAULT.transparencyAmount())).toInt()
+        assertEquals(47, defaultSurfaceOpacity)
         for (dark in listOf(false, true)) RendererHarness(dark).use { h ->
             val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
             h.material(GlassMaterialSettings.DEFAULT, palette)
             h.show(content, cached = true); h.attach(); h.sample()
             val gradient = h.draw().gradient()
-            assertEquals(204, gradient.top ushr 24)
-            assertEquals(204, gradient.bottom ushr 24)
-            assertEquals(AnalysisCardBackdrop.colors(true, 80, dark), gradient.top to gradient.bottom)
+            assertEquals(120, gradient.top ushr 24)
+            assertEquals(120, gradient.bottom ushr 24)
+            assertEquals(AnalysisCardBackdrop.colors(true, defaultSurfaceOpacity, dark), gradient.top to gradient.bottom)
             for (opacity in 0..250 step 5) {
-                h.material(GlassMaterialSettings(backgroundOpacity = opacity), palette)
+                val material = GlassMaterialSettings(backgroundOpacity = opacity)
+                h.material(material, palette)
                 val next = h.draw().gradient()
-                val expectedAlpha = GlassMaterialSettings(backgroundOpacity = opacity).backgroundOpacityPercent()
+                val basePercent = material.backgroundOpacityPercent()
+                val surfacePercent = (basePercent * GlassTintPolicy.glassVeilScale(material.transparencyAmount())).toInt()
+                val expectedAlpha = surfacePercent
                     .let { (it * 255 + 50) / 100 }
                 assertEquals(expectedAlpha, next.top ushr 24)
                 assertNotEquals(0xFFFFFF, next.top and 0xFFFFFF)
@@ -49,7 +56,8 @@ class AnalysisCardSurfaceTest {
                 val material = GlassMaterialSettings(backgroundOpacity = opacity)
                 h.material(material, palette)
                 val canvas = h.draw()
-                val percent = material.backgroundOpacityPercent()
+                val percent = (material.backgroundOpacityPercent() *
+                    GlassTintPolicy.glassVeilScale(material.transparencyAmount())).toInt()
                 assertEquals(AnalysisCardBackdrop.colors(false, percent, dark),
                     canvas.gradient().let { it.top to it.bottom })
                 assertEquals(if (percent == 0) 0 else 255, canvas.gradient().top ushr 24)
@@ -77,7 +85,7 @@ class AnalysisCardSurfaceTest {
                 assertNotNull(canvas.sampled())
                 assertEquals("呈现内容", canvas.events.filterIsInstance<RenderCanvas.Text>().single().text)
             }
-            h.material(GlassMaterialSettings(backgroundOpacity = 250), palette)
+            h.material(GlassMaterialSettings(backgroundOpacity = 250, transparency = 0), palette)
             val opaque = h.draw()
             assertNull(opaque.sampled())
             assertEquals(255, opaque.gradient().top ushr 24)

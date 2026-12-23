@@ -175,7 +175,7 @@
                 <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="24dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="材质参数调整" />
-                        <TextView style="@style/Yanwai.Body" android:text="对齐 AuraPlayer 的外观材质，拖动时即时预览，松手后保存。" />
+                        <TextView style="@style/Yanwai.Body" android:text="按 AuraPlayer 标定，100 为基准：模糊 8dp、折射厚度 24dp、位移 32dp。背景不透明度按表面基础染色乘以数值/100 计算，250 时封顶。拖动会实时预览，松手后保存。" />
                         <dev.jev.wechatmood.glass.GlassMaterialPreviewView android:id="@+id/glassMaterialPreview" android:layout_width="match_parent" android:layout_height="220dp" android:layout_marginTop="16dp" />
                         <TextView android:id="@+id/glassMaterialPreviewSource" style="@style/Yanwai.Caption" android:layout_marginTop="6dp" android:text="去微信打开一个聊天，聊天背景会自动同步到这里" android:accessibilityLiveRegion="polite" />
                         <TextView android:id="@+id/glassMaterialTransparencyValue" style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="通透度：82 >" />
@@ -183,17 +183,17 @@
                         <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/glassMaterialAdvanced" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:text="高级参数模式" android:saveEnabled="false" />
                         <LinearLayout android:id="@+id/glassMaterialAdvancedGroup" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                             <TextView style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="折射、模糊与高光参数" />
-                            <TextView android:id="@+id/glassMaterialBlurValue" style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="模糊度：80 >" />
+                            <TextView android:id="@+id/glassMaterialBlurValue" style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="模糊度：100 >" />
                             <SeekBar android:id="@+id/glassMaterialBlur" android:layout_width="match_parent" android:layout_height="48dp" android:max="300" android:contentDescription="模糊度" android:saveEnabled="false" />
-                            <TextView android:id="@+id/glassMaterialOpacityValue" style="@style/Yanwai.Body" android:text="背景不透明度：200 >" />
+                            <TextView android:id="@+id/glassMaterialOpacityValue" style="@style/Yanwai.Body" android:text="背景不透明度：100 >" />
                             <SeekBar android:id="@+id/glassMaterialOpacity" android:layout_width="match_parent" android:layout_height="48dp" android:max="250" android:contentDescription="背景不透明度" android:saveEnabled="false" />
-                            <TextView android:id="@+id/glassMaterialRefractionValue" style="@style/Yanwai.Body" android:text="折射强度：120 >" />
+                            <TextView android:id="@+id/glassMaterialRefractionValue" style="@style/Yanwai.Body" android:text="折射强度：100 >" />
                             <SeekBar android:id="@+id/glassMaterialRefraction" android:layout_width="match_parent" android:layout_height="48dp" android:max="200" android:contentDescription="折射强度" android:saveEnabled="false" />
-                            <TextView android:id="@+id/glassMaterialThicknessValue" style="@style/Yanwai.Body" android:text="折射厚度：80 >" />
+                            <TextView android:id="@+id/glassMaterialThicknessValue" style="@style/Yanwai.Body" android:text="折射厚度：100 >" />
                             <SeekBar android:id="@+id/glassMaterialThickness" android:layout_width="match_parent" android:layout_height="48dp" android:max="200" android:contentDescription="折射厚度" android:saveEnabled="false" />
-                            <TextView android:id="@+id/glassMaterialHighlightValue" style="@style/Yanwai.Body" android:text="高光强度：72 >" />
+                            <TextView android:id="@+id/glassMaterialHighlightValue" style="@style/Yanwai.Body" android:text="高光强度：100 >" />
                             <SeekBar android:id="@+id/glassMaterialHighlight" android:layout_width="match_parent" android:layout_height="48dp" android:max="200" android:contentDescription="高光强度" android:saveEnabled="false" />
-                            <TextView android:id="@+id/glassMaterialPressValue" style="@style/Yanwai.Body" android:text="按压折射增强：48 >" />
+                            <TextView android:id="@+id/glassMaterialPressValue" style="@style/Yanwai.Body" android:text="按压折射增强：100 >" />
                             <SeekBar android:id="@+id/glassMaterialPress" android:layout_width="match_parent" android:layout_height="48dp" android:max="200" android:contentDescription="按压折射增强" android:saveEnabled="false" />
                             <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/glassMaterialDispersion" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:text="色散" android:saveEnabled="false" />
                         </LinearLayout>

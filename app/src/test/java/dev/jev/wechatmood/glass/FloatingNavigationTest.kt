@@ -59,7 +59,7 @@ class FloatingNavigationTest {
             assertFalse(dev.jev.wechatmood.MainPageNavigationPolicy.isPrimaryTab(child, primary))
         assertEquals(.62f, FloatingNavigationGeometry.tintAlpha(.92f, 0), 0f)
         assertEquals(.62f, FloatingNavigationGeometry.tintAlpha(.68f, 19), 0f)
-        assertEquals(.92f, FloatingNavigationGeometry.tintAlpha(.92f, 200), 0f)
+        assertEquals(1f, FloatingNavigationGeometry.tintAlpha(.92f, 200), 0f)
 
         val views = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassViews.kt").readText()
         assertTrue(views.contains("liquidLens = true"))

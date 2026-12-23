@@ -18,6 +18,33 @@ class SettingsLayoutTest {
         assertTrue(source.label.contains("聊天背景会自动同步到这里"))
     }
 
+    @Test fun glassSlidersShowAuraDefaultsAndKeepTheirDocumentedRanges() {
+        val page = SettingsResources("activity_main", "aboutPanel", includeHidden = true)
+        val ranges = mapOf(
+            "glassMaterialBlur" to "300",
+            "glassMaterialOpacity" to "250",
+            "glassMaterialRefraction" to "200",
+            "glassMaterialThickness" to "200",
+            "glassMaterialHighlight" to "200",
+            "glassMaterialPress" to "200",
+        )
+        val labels = mapOf(
+            "glassMaterialBlurValue" to "模糊度：100 >",
+            "glassMaterialOpacityValue" to "背景不透明度：100 >",
+            "glassMaterialRefractionValue" to "折射强度：100 >",
+            "glassMaterialThicknessValue" to "折射厚度：100 >",
+            "glassMaterialHighlightValue" to "高光强度：100 >",
+            "glassMaterialPressValue" to "按压折射增强：100 >",
+        )
+        for ((id, maximum) in ranges) assertEquals("$id range", maximum, page.node(id).attributes["android:max"])
+        for ((id, label) in labels) assertEquals(label, page.node(id).label)
+        val description = page.nodes.first { it.attributes["android:text"].orEmpty().contains("按 AuraPlayer 标定") }
+            .attributes.getValue("android:text")
+        assertTrue(description.contains("24dp"))
+        assertTrue(description.contains("32dp"))
+        assertTrue(description.contains("/100"))
+    }
+
     @Test fun analysisChoicesExposeLabelledNonEditableControls() {
         val page = SettingsResources("intent_settings")
         assertNotNull(page.node("thinkingEffort"))

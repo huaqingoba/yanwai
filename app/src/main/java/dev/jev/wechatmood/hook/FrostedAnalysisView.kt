@@ -19,6 +19,7 @@ import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.glass.GlassEdges
 import dev.jev.wechatmood.glass.GlassMaterial
+import dev.jev.wechatmood.glass.GlassTintPolicy
 import dev.jev.wechatmood.glass.GlassBackdrop
 import dev.jev.wechatmood.glass.GlassLensShader
 import dev.jev.wechatmood.glass.GlassShape
@@ -401,7 +402,10 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     override fun draw(canvas: Canvas) {
         if (capturing) return // Exclude all analysis surfaces AND their text from the host snapshot.
         if (surface.readSettings(ModulePrefs.analysisSettings())) updateTextPalette()
-        val glassBackgroundOpacity = ModulePrefs.glassMaterial.backgroundOpacityPercent()
+        val material = ModulePrefs.glassMaterial
+        val glassBackgroundOpacity = material.backgroundOpacityPercent()
+        val glassVeilScale = GlassTintPolicy.glassVeilScale(material.transparencyAmount())
+        val surfaceOpacity = (glassBackgroundOpacity * glassVeilScale).toInt().coerceIn(0, 100)
         val checkpoint = canvas.save()
         canvas.clipPath(clip)
         paint.style = Paint.Style.FILL
@@ -409,22 +413,22 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         paint.shader = null
         val loading = rendered?.loading == true || desired?.loading == true
         val frame = snapshot?.takeUnless { it.image.isRecycled }?.takeUnless { momentsSurface }
-        val wantsBackdrop = AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = true, opacity = glassBackgroundOpacity)
+        val wantsBackdrop = AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = true, opacity = surfaceOpacity)
         val gpuDrawn = !loading && wantsBackdrop && backdropCapture?.drawGpu(canvas) == true
         val gpuMode = backdropCapture?.isGpuMode() == true
         if (loading) {
-            paint.shader = drawing.gradient(bounds.height(), false, glassBackgroundOpacity, dark, momentsSurface)
+            paint.shader = drawing.gradient(bounds.height(), false, surfaceOpacity, dark, momentsSurface)
             canvas.drawRect(bounds, paint)
             paint.shader = null
-            paint.color = if (glassBackgroundOpacity == 0) Color.TRANSPARENT
+            paint.color = if (surfaceOpacity == 0) Color.TRANSPARENT
                 else if (dark) 0x6634403B else 0x66EEF3F0
             canvas.drawRoundRect(bounds, radius, radius, paint)
         } else if (gpuDrawn) {
-            paint.shader = drawing.gradient(bounds.height(), true, glassBackgroundOpacity, dark, momentsSurface)
+            paint.shader = drawing.gradient(bounds.height(), true, surfaceOpacity, dark, momentsSurface)
             paint.alpha = 255
             canvas.drawRect(bounds, paint)
             paint.shader = null
-        } else if (!gpuMode && AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = frame != null, opacity = glassBackgroundOpacity)) {
+        } else if (!gpuMode && AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = frame != null, opacity = surfaceOpacity)) {
             val current = requireNotNull(frame)
             if (shaderBackdrop !== current || backdropShader == null) {
                 val texture = BitmapShader(current.image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -437,8 +441,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             }
             paint.color = Color.WHITE
             val texture = requireNotNull(backdropShader)
-            if (lensShader.draw(canvas, bounds, paint, texture, radius, resources.displayMetrics.density,
-                    ModulePrefs.glassMaterial)) {
+            if (lensShader.draw(canvas, bounds, paint, texture, radius, resources.displayMetrics.density, material)) {
                 // The shader applied rounded-rect refraction and WeKit vibrancy.
             } else {
                 paint.shader = texture
@@ -446,26 +449,26 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
                 paint.shader = null
             }
             // One palette tint remains independently adjustable above the live sample.
-            paint.shader = drawing.gradient(bounds.height(), true, glassBackgroundOpacity, dark, momentsSurface)
+            paint.shader = drawing.gradient(bounds.height(), true, surfaceOpacity, dark, momentsSurface)
             paint.alpha = 255
             canvas.drawRect(bounds, paint)
             paint.shader = null
         } else {
             // Missing frames and 100% opacity use the readable opaque palette fallback.
-            paint.shader = drawing.gradient(bounds.height(), frame != null, glassBackgroundOpacity, dark, momentsSurface)
+            paint.shader = drawing.gradient(bounds.height(), frame != null, surfaceOpacity, dark, momentsSurface)
             paint.alpha = 255
             canvas.drawRect(bounds, paint)
             paint.shader = null
         }
         paint.color = if (momentsSurface) AnalysisCardBackdrop.momentsStrokeColor(dark)
             else if (dark) 0x32E3E8F0 else 0x322B2D34
-        paint.alpha = ((paint.color ushr 24) * glassBackgroundOpacity / 100f + .5f).toInt()
+        paint.alpha = ((paint.color ushr 24) * surfaceOpacity / 100f + .5f).toInt()
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = resources.displayMetrics.density
         canvas.drawRoundRect(strokeBounds, radius, radius, paint)
         paint.style = Paint.Style.FILL
         glassEdges.draw(canvas, bounds.width(), bounds.height(), radius, resources.displayMetrics.density, dark,
-            glassBackgroundOpacity / 100f)
+            surfaceOpacity / 100f)
         canvas.restoreToCount(checkpoint)
         super.draw(canvas)
     }

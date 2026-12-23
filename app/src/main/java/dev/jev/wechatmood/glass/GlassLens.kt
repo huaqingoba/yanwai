@@ -66,6 +66,7 @@ internal class GlassLensShader {
         private var lastRadius = Float.NaN
         private var lastDensity = Float.NaN
         private var lastMaterial = FloatArray(0)
+        private var lastUniformLogAt = -500L
 
         init {
             shader.setFloatUniform("offset", 0f, 0f)
@@ -97,6 +98,12 @@ internal class GlassLensShader {
                 shader.setFloatUniform("transparency", values[4])
                 lastDensity = density
                 lastMaterial = values
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - lastUniformLogAt >= UNIFORM_LOG_INTERVAL_MS) {
+                    lastUniformLogAt = now
+                    MoodLog.d("GLASS_LENS_UNIFORMS h=${values[0]} a=${-values[1]} " +
+                        "chroma=${values[2]} hl=${values[3]} tr=${values[4]} density=$density")
+                }
             }
             return shader
         }
@@ -104,6 +111,7 @@ internal class GlassLensShader {
 
     companion object {
         @Volatile private var readyLogged = false
+        private const val UNIFORM_LOG_INTERVAL_MS = 500L
 
         @Synchronized private fun logReady() {
             if (readyLogged) return
@@ -168,25 +176,68 @@ half4 main(float2 coord) {
     float radius = radiusAt(centeredCoord, cornerRadii);
     float sd = sdRoundedRect(centeredCoord, halfSize, radius);
     float height = max(refractionHeight, 0.001);
-    if (-sd >= height) return vibrant(content.eval(coord));
-    sd = min(sd, 0.0);
-    float edge = 1.0 - clamp(-sd / height, 0.0, 1.0);
-    float d = circleMap(1.0 - -sd / height) * refractionAmount;
+    float edge = clamp(1.0 - max(-sd, 0.0) / height, 0.0, 1.0);
+    float d = circleMap(edge) * refractionAmount;
     float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
     float2 normal = gradSdRoundedRect(centeredCoord, halfSize, gradRadius)
         + depthEffect * centeredCoord / max(length(centeredCoord), 0.0001);
     float2 grad = normal / max(length(normal), 0.0001);
-    float2 refracted = coord + d * grad;
-    float2 dispersion = d * grad * chromaticAberration *
+    float2 refractedCoord = coord + d * grad;
+    float dispersionIntensity = chromaticAberration *
         ((centeredCoord.x * centeredCoord.y) / max(halfSize.x * halfSize.y, 0.001));
-    half4 center = content.eval(refracted);
-    half4 red = content.eval(refracted + dispersion);
-    half4 blue = content.eval(refracted - dispersion);
-    half4 color = half4(red.r, center.g, blue.b, center.a);
-    color = mix(content.eval(coord), color, clamp(transparency, 0.0, 1.0));
-    float highlight = pow(edge, 1.7) * highlightStrength * (0.45 + 0.55 * abs(grad.y));
-    color.rgb = clamp(color.rgb + half3(highlight, highlight * 0.98, highlight * 0.92), 0.0, 1.0);
-    return vibrant(color);
+    float2 dispersedCoord = d * grad * dispersionIntensity;
+
+    half4 lensColor;
+    if (chromaticAberration <= 0.0) {
+        lensColor = content.eval(refractedCoord);
+    } else {
+        lensColor = half4(0.0);
+
+        half4 red = content.eval(refractedCoord + dispersedCoord);
+        lensColor.r += red.r / 3.5;
+        lensColor.a += red.a / 7.0;
+
+        half4 orange = content.eval(refractedCoord + dispersedCoord * (2.0 / 3.0));
+        lensColor.r += orange.r / 3.5;
+        lensColor.g += orange.g / 7.0;
+        lensColor.a += orange.a / 7.0;
+
+        half4 yellow = content.eval(refractedCoord + dispersedCoord * (1.0 / 3.0));
+        lensColor.r += yellow.r / 3.5;
+        lensColor.g += yellow.g / 3.5;
+        lensColor.a += yellow.a / 7.0;
+
+        half4 green = content.eval(refractedCoord);
+        lensColor.g += green.g / 3.5;
+        lensColor.a += green.a / 7.0;
+
+        half4 cyan = content.eval(refractedCoord - dispersedCoord * (1.0 / 3.0));
+        lensColor.g += cyan.g / 3.5;
+        lensColor.b += cyan.b / 3.0;
+        lensColor.a += cyan.a / 7.0;
+
+        half4 blue = content.eval(refractedCoord - dispersedCoord * (2.0 / 3.0));
+        lensColor.b += blue.b / 3.0;
+        lensColor.a += blue.a / 7.0;
+
+        half4 purple = content.eval(refractedCoord - dispersedCoord);
+        lensColor.r += purple.r / 7.0;
+        lensColor.b += purple.b / 3.0;
+        lensColor.a += purple.a / 7.0;
+    }
+
+    half4 baseColor = vibrant(content.eval(coord));
+    half4 refractedColor = vibrant(lensColor);
+    // A low-strength cool glass response continues across the face, so transparency
+    // affects the whole panel while geometric bending remains confined to the rim.
+    half4 surfaceGlass = half4(clamp(float3(baseColor.rgb) * 0.94 + float3(0.045, 0.05, 0.055),
+        0.0, 1.0), baseColor.a);
+    float rim = smoothstep(0.0, 1.0, edge);
+    half4 glassColor = mix(surfaceGlass, refractedColor, rim);
+    float highlight = pow(edge, 1.6) * highlightStrength *
+        (0.5 + 0.5 * abs(grad.y * grad.y));
+    glassColor.rgb = clamp(glassColor.rgb + half3(highlight), 0.0, 1.0);
+    return mix(baseColor, glassColor, clamp(transparency, 0.0, 1.0));
 }
 """
     }

@@ -11,12 +11,13 @@ class AnalysisCardMaterialTest {
     @Test fun materialTintHasVisibleZeroAndFullEndpointsAndNeverUsesACardOpacityMultiplier() {
         for (opacity in 0..250) {
             val material = GlassMaterialSettings(backgroundOpacity = opacity)
-            assertEquals(opacity * 100 / 250, material.backgroundOpacityPercent())
+            assertEquals(minOf(100, (opacity * GlassMaterialSettings.DEFAULT_TINT_BASE_ALPHA).toInt()),
+                material.backgroundOpacityPercent())
         }
         assertEquals(0f, GlassTintPolicy.alpha(.84f, 0), 0f)
         assertEquals(1f, GlassTintPolicy.alpha(.84f, 250), 0f)
         val view = source("hook/FrostedAnalysisView")
-        assertTrue(view.contains("ModulePrefs.glassMaterial.backgroundOpacityPercent()"))
+        assertTrue(view.contains("material.backgroundOpacityPercent()"))
         assertFalse(view.contains("CardOpacity"))
         assertFalse(view.contains("appearancePreview"))
     }
@@ -35,9 +36,11 @@ class AnalysisCardMaterialTest {
 
         val preview = source("glass/GlassMaterialPreviewView")
         assertTrue(preview.contains(".92f"))
-        assertTrue(preview.contains("saveLayerAlpha(card,"))
+        assertFalse(preview.contains("saveLayerAlpha(card,"))
         assertTrue(preview.contains("GlassMaterialPreviewPolicy.gpuMaterial(material)"))
         assertTrue(preview.contains("GlassMaterialPreviewPolicy.tintAlpha(material)"))
+        assertFalse(preview.contains("* 1.35f"))
+        assertFalse(preview.contains("* 1.7f"))
         assertFalse(preview.contains("drawCardContent"))
         for (decoration in listOf("言外 · Aura 液态玻璃", "拖动下方参数", "在真实聊天背景上预览", "折射 · 色散 · 高光"))
             assertFalse(preview.contains(decoration))

@@ -19,7 +19,24 @@ class GlassLensShaderTest {
         assertTrue(GlassLensShader.SOURCE.contains("chromaticAberration"))
         assertTrue(GlassLensShader.SOURCE.contains("highlightStrength"))
         assertTrue(GlassLensShader.SOURCE.contains("transparency"))
-        assertTrue(GlassLensShader.SOURCE.contains("content.eval(refracted + dispersion)"))
+        val shader = GlassLensShader.SOURCE
+        assertTrue(shader.contains("float dispersionIntensity = chromaticAberration *"))
+        assertTrue(shader.contains("float2 dispersedCoord = d * grad * dispersionIntensity"))
+        assertTrue(shader.contains("content.eval(refractedCoord + dispersedCoord * (2.0 / 3.0))"))
+        assertTrue(shader.contains("content.eval(refractedCoord + dispersedCoord * (1.0 / 3.0))"))
+        assertTrue(shader.contains("content.eval(refractedCoord - dispersedCoord * (1.0 / 3.0))"))
+        assertTrue(shader.contains("content.eval(refractedCoord - dispersedCoord * (2.0 / 3.0))"))
+        for (channel in listOf("red", "orange", "yellow", "green", "cyan", "blue", "purple")) {
+            assertTrue("7-sample dispersion includes $channel", shader.contains("half4 $channel = content.eval("))
+        }
+        assertTrue(shader.contains("lensColor.r += red.r / 3.5"))
+        assertTrue(shader.contains("lensColor.g += orange.g / 7.0"))
+        assertTrue(shader.contains("lensColor.b += cyan.b / 3.0"))
+        assertTrue(shader.contains("lensColor.r += purple.r / 7.0"))
+        assertTrue(shader.contains("half4 surfaceGlass = half4(clamp(float3(baseColor.rgb) * 0.94"))
+        assertTrue(shader.contains("half4 glassColor = mix(surfaceGlass, refractedColor, rim)"))
+        assertTrue(shader.contains("return mix(baseColor, glassColor, clamp(transparency, 0.0, 1.0))"))
+        assertTrue(shader.contains("pow(edge, 1.6) * highlightStrength"))
     }
 
     @Test fun vibrancyUsesWeKitLumaWeightsAndSaturationOnePointFiveWithoutChangingAlpha() {
@@ -28,7 +45,8 @@ class GlassLensShaderTest {
         assertTrue(shader.contains("mix(float3(luma), rgb, 1.5)"))
         assertTrue(shader.contains("clamp(mix(float3(luma), rgb, 1.5), 0.0, 1.0)"))
         assertTrue(shader.contains("half4(half3(rgb), color.a)"))
-        assertTrue(shader.contains("vibrant(color)"))
+        assertTrue(shader.contains("vibrant(content.eval(coord))"))
+        assertTrue(shader.contains("vibrant(lensColor)"))
     }
 
     @Test fun runtimeShaderIsApi33GatedCachedAndUniformsChangeOnlyWithTheirInputs() {
@@ -42,6 +60,9 @@ class GlassLensShaderTest {
         assertTrue(source.contains("if (w != width || h != height)"))
         assertTrue(source.contains("if (radius != lastRadius)"))
         assertTrue(source.contains("if (density != lastDensity ||"))
+        assertTrue(source.contains("private var lastUniformLogAt = -500L"))
+        assertTrue(source.contains("UNIFORM_LOG_INTERVAL_MS = 500L"))
+        assertTrue(source.contains("MoodLog.d(\"GLASS_LENS_UNIFORMS h="))
         assertTrue(source.contains("catch (error: OutOfMemoryError) { disable(error); false }"))
         val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
         assertTrue(drawable.contains("private val liquidLens: Boolean = false"))
@@ -71,5 +92,8 @@ class GlassLensShaderTest {
             assertTrue(source.contains("catch (error: $kind) { disable(error); false }"))
         }
         assertTrue(source.contains("setFloatUniform(\"refractionHeight\", values[0])"))
+        assertTrue(source.contains("values[2]"))
+        assertTrue(source.contains("values[3]"))
+        assertTrue(source.contains("values[4]"))
     }
 }

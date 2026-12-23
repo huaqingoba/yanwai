@@ -55,24 +55,17 @@ internal object GlassMaterial {
         (color and 0xffffff) or (((color ushr 24) * fraction.coerceIn(0f, 1f) + .5f).toInt() shl 24)
 }
 
-/** Preview-specific scaling keeps every material control visible on a real chat background. */
+/** The preview follows the same material mapping as injected surfaces. */
 internal object GlassMaterialPreviewPolicy {
     fun tintAlpha(material: dev.jev.wechatmood.core.GlassMaterialSettings): Float =
-        (.34f * material.normalized.backgroundOpacity /
-            dev.jev.wechatmood.core.GlassMaterialSettings.DEFAULT_BACKGROUND_OPACITY.toFloat())
-            .coerceIn(0f, .44f)
+        GlassTintPolicy.alpha(.34f, material.normalized.backgroundOpacity) *
+            GlassTintPolicy.glassVeilScale(material.normalized.transparencyAmount())
 
     fun glassFraction(material: dev.jev.wechatmood.core.GlassMaterialSettings): Float =
         material.normalized.transparencyAmount()
 
-    fun gpuMaterial(material: dev.jev.wechatmood.core.GlassMaterialSettings): dev.jev.wechatmood.core.GlassMaterialSettings =
-        material.normalized.copy(
-            refraction = (material.normalized.refraction * 1.35f).toInt().coerceAtMost(
-                dev.jev.wechatmood.core.GlassMaterialSettings.REFRACTION_RANGE.last),
-            thickness = (material.normalized.thickness * 1.7f).toInt().coerceAtMost(
-                dev.jev.wechatmood.core.GlassMaterialSettings.THICKNESS_RANGE.last),
-            transparency = 100,
-        )
+    /** The preview and injected surfaces consume the same unmodified material values. */
+    fun gpuMaterial(material: dev.jev.wechatmood.core.GlassMaterialSettings) = material.normalized
 }
 
 /** Drawable shader key; material changes invalidate the key even when the shape stays the same. */
@@ -91,8 +84,10 @@ internal class GlassMaterialCacheState {
 
 internal object GlassTintPolicy {
     fun alpha(base: Float, backgroundOpacity: Int, minimum: Float = 0f): Float =
-        maxOf(base.coerceIn(0f, 1f) * backgroundOpacity.coerceIn(0, 250) / 200f,
+        maxOf(base.coerceIn(0f, 1f) * backgroundOpacity.coerceIn(0, 250) / 100f,
             minimum.coerceIn(0f, 1f)).coerceAtMost(1f)
+
+    fun glassVeilScale(transparency: Float): Float = 1f - transparency.coerceIn(0f, 1f) * .5f
 }
 
 /** A small immutable CPU blur pyramid, shared by every surface in a scene. */

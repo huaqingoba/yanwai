@@ -52,7 +52,7 @@ class AnalysisCardConsistencyTest {
         val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
         val draw = view.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private data class Snapshot")
         assertTrue(draw.contains("surface.readSettings(ModulePrefs.analysisSettings())"))
-        assertTrue(draw.contains("ModulePrefs.glassMaterial.backgroundOpacityPercent()"))
+        assertTrue(draw.contains("material.backgroundOpacityPercent()"))
         assertFalse(draw.contains("CardOpacity"))
         assertFalse(draw.contains("appearancePreview"))
         assertTrue(draw.indexOf("surface.readSettings") < draw.indexOf("canvas.clipPath(clip)"))

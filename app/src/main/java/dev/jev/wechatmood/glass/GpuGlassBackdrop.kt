@@ -558,6 +558,7 @@ internal class GpuGlassBackdrop(
                 else RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
             val effect: RenderEffect
             private var last = FloatArray(0)
+            private var lastUniformLogAt = -500L
 
             init {
                 val lensEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
@@ -569,7 +570,7 @@ internal class GpuGlassBackdrop(
                     uniforms.sizeWidth, uniforms.sizeHeight, uniforms.offsetX, uniforms.offsetY,
                     uniforms.cornerRadius, uniforms.refractionHeight, uniforms.refractionAmount,
                     uniforms.depthEffect, uniforms.chromaticAberration, uniforms.highlightStrength,
-                    uniforms.transparency,
+                    uniforms.transparency, uniforms.density,
                 )
                 if (!values.contentEquals(last)) {
                     shader.setFloatUniform("size", uniforms.sizeWidth, uniforms.sizeHeight)
@@ -585,6 +586,13 @@ internal class GpuGlassBackdrop(
                     shader.setFloatUniform("highlightStrength", uniforms.highlightStrength)
                     shader.setFloatUniform("transparency", uniforms.transparency)
                     last = values
+                    val now = SystemClock.uptimeMillis()
+                    if (now - lastUniformLogAt >= UNIFORM_LOG_INTERVAL_MS) {
+                        lastUniformLogAt = now
+                        MoodLog.d("GLASS_LENS_UNIFORMS h=${uniforms.refractionHeight} " +
+                            "a=${uniforms.refractionAmount} chroma=${uniforms.chromaticAberration} " +
+                            "hl=${uniforms.highlightStrength} tr=${uniforms.transparency} density=${uniforms.density}")
+                    }
                 }
             }
         }
@@ -596,6 +604,7 @@ internal class GpuGlassBackdrop(
 
     private companion object {
         const val BLEED_DP = 24f
+        const val UNIFORM_LOG_INTERVAL_MS = 500L
         const val READY_LOG_INTERVAL_MS = 10_000L
         const val FAILURE_LOG_INTERVAL_MS = 10_000L
     }

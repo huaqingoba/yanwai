@@ -248,6 +248,8 @@ internal class LiquidGlassDrawable(
             paint.shader = sampled
             canvas.drawRect(box, paint)
         }
+        val glassVeilScale = if (hasGlassBackdrop && liquidLens)
+            GlassTintPolicy.glassVeilScale(material.transparencyAmount()) else 1f
         if (hasGlassBackdrop) backdropFrostColors?.let { colors ->
             if (backdropFrost == null) backdropFrost = LinearGradient(0f, 0f, 0f, box.height(),
                 colors[0], colors[1], Shader.TileMode.CLAMP)
@@ -257,17 +259,18 @@ internal class LiquidGlassDrawable(
         }
         val color = fills.getColorForState(state, fills.defaultColor)
         if (!decorationOnly && Color.alpha(color) > 0) {
-            val gradientKey = GlassMaterialCacheState.GradientKey(color, hasGlassBackdrop, materialTintAlpha)
+            val alpha = if (hasGlassBackdrop) materialTintAlpha else maxOf(materialTintAlpha, .94f)
+            val gradientKey = GlassMaterialCacheState.GradientKey(color, hasGlassBackdrop, alpha * glassVeilScale)
             val changedGradientKey = materialCache.needsGradient(gradientKey)
             if (gradient == null || changedGradientKey) {
                 lastColor = color
-            val alpha = if (hasGlassBackdrop) materialTintAlpha else maxOf(materialTintAlpha, .94f)
-                val topWhite = if (hasGlassBackdrop && liquidLens) { if (dark) .08f else .18f }
-                    else if (hasGlassBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f }
-                val bottomWhite = if (hasGlassBackdrop && liquidLens) { if (dark) .03f else .06f }
-                    else if (hasGlassBackdrop) { if (dark) .08f else .30f } else 0f
-                val top = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, topWhite), alpha)
-                val bottom = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, bottomWhite), alpha)
+                val topWhite = (if (hasGlassBackdrop && liquidLens) { if (dark) .08f else .18f }
+                    else if (hasGlassBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f }) *
+                    glassVeilScale
+                val bottomWhite = (if (hasGlassBackdrop && liquidLens) { if (dark) .03f else .06f }
+                    else if (hasGlassBackdrop) { if (dark) .08f else .30f } else 0f) * glassVeilScale
+                val top = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, topWhite), alpha * glassVeilScale)
+                val bottom = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, bottomWhite), alpha * glassVeilScale)
                 gradient = LinearGradient(0f, 0f, box.width() * .3f, box.height(), top, bottom, Shader.TileMode.CLAMP)
             }
             paint.shader = gradient
@@ -296,7 +299,7 @@ internal class LiquidGlassDrawable(
         if (innerShadow == null) {
             shadowHeight = minOf(24f * density, box.height() / 4f)
             innerShadow = LinearGradient(0f, 0f, 0f, shadowHeight,
-                0x26000000, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                0x1C000000, Color.TRANSPARENT, Shader.TileMode.CLAMP)
         }
         paint.style = Paint.Style.FILL
         paint.shader = innerShadow
@@ -305,7 +308,7 @@ internal class LiquidGlassDrawable(
         canvas.drawRect(0f, 0f, box.width(), shadowHeight, paint)
         if (highlight > 0f) {
             paint.shader = LinearGradient(0f, 0f, box.width(), box.height(),
-                Color.argb((highlight * 72f).toInt().coerceIn(0, 255), 255, 255, 255),
+                Color.argb((highlight * 20f).toInt().coerceIn(0, 255), 255, 255, 255),
                 Color.TRANSPARENT, Shader.TileMode.CLAMP)
             paint.alpha = opacity
             canvas.drawRect(0f, 0f, box.width(), box.height(), paint)

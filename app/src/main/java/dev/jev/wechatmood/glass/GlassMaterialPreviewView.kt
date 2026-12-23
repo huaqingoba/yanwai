@@ -205,11 +205,8 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
             node.update(uniforms)
             canvas.save()
             canvas.clipPath(cardPath)
-            val glassLayer = canvas.saveLayerAlpha(card,
-                (GlassMaterialPreviewPolicy.glassFraction(material) * 255f + .5f).toInt())
             canvas.translate(card.left, card.top)
             node.draw(canvas)
-            canvas.restoreToCount(glassLayer)
             canvas.restore()
             true
         } catch (error: Throwable) {
@@ -226,9 +223,7 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
             (card.top * scaleY).toInt().coerceIn(0, blur.height - 1),
             ceil(card.right * scaleX).toInt().coerceIn(1, blur.width),
             ceil(card.bottom * scaleY).toInt().coerceIn(1, blur.height))
-        val layer = canvas.saveLayerAlpha(card, (GlassMaterialPreviewPolicy.glassFraction(material) * 255f + .5f).toInt())
         canvas.drawBitmap(blur, source, card, backgroundPaint)
-        canvas.restoreToCount(layer)
     }
 
     /** The software path blurs a downscaled copy of the same real image, never a substitute chat scene. */
@@ -273,28 +268,13 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
             Color.argb((tintAlpha * .64f).toInt(), 216, 239, 237), Shader.TileMode.CLAMP)
         canvas.drawRoundRect(card, radius, radius, paint)
         paint.shader = LinearGradient(0f, card.top, 0f, card.top + minOf(25f * density, card.height() * .28f),
-            0x2A132A32, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            0x1A132A32, Color.TRANSPARENT, Shader.TileMode.CLAMP)
         canvas.drawRoundRect(card, radius, radius, paint)
         paint.shader = null
 
-        val highlight = (material.highlightAmount() + if (pressed) material.press / 100f else 0f).coerceIn(0f, 2f)
-        val refraction = material.refractionAmountPx(density, pressed) * 1.35f +
-            material.refractionHeightPx(density) * .3f
-        if (material.dispersion && refraction > 0f) {
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = density * (1.2f + highlight * .4f)
-            paint.color = Color.argb((112f + 45f * highlight).toInt().coerceIn(0, 205), 88, 178, 255)
-            canvas.save()
-            canvas.translate(-refraction * .12f, 0f)
-            canvas.drawRoundRect(card, radius, radius, paint)
-            paint.color = Color.argb((112f + 45f * highlight).toInt().coerceIn(0, 205), 255, 140, 207)
-            canvas.translate(refraction * .24f, 0f)
-            canvas.drawRoundRect(card, radius, radius, paint)
-            canvas.restore()
-        }
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = density * (1.7f + highlight * .8f)
-        paint.color = Color.argb((112f + highlight * 78f).toInt().coerceIn(0, 245), 255, 255, 255)
+        paint.strokeWidth = density * 1.2f
+        paint.color = Color.argb(0x70, 255, 255, 255)
         canvas.drawRoundRect(card, radius, radius, paint)
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE

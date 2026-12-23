@@ -23,16 +23,17 @@ data class GlassMaterialSettings(
             press = normalize(press, PRESS_RANGE),
         )
 
-    fun blurSigmaDp(): Float = normalized.blur / 10f
-    /** The 0–250 material range maps directly to a 0–100 tint alpha. */
-    fun backgroundOpacityPercent(): Int =
-        (normalized.backgroundOpacity * 100f / BACKGROUND_OPACITY_RANGE.last).toInt().coerceIn(0, 100)
+    /** AuraPlayer's value 100 means one base blur radius; keep WeKit's 8dp base. */
+    fun blurSigmaDp(): Float = BLUR_BASE_DP * normalized.blur / 100f
+    /** Alpha is the surface's own base tint multiplied by the AuraPlayer 0–250 scale. */
+    fun backgroundOpacityPercent(baseAlpha: Float = DEFAULT_TINT_BASE_ALPHA): Int =
+        (baseAlpha.coerceIn(0f, 1f) * normalized.backgroundOpacity).toInt().coerceIn(0, 100)
     fun refractionAmountPx(density: Float, pressed: Boolean = false): Float {
         val value = normalized.refraction + if (pressed) normalized.press else 0
-        return value / 10f * density
+        return REFRACTION_BASE_DP * value / 100f * density
     }
-    fun refractionHeightPx(density: Float): Float = normalized.thickness / 10f * density
-    fun chromaticAberration(): Float = if (normalized.dispersion) normalized.refraction / 100f else 0f
+    fun refractionHeightPx(density: Float): Float = REFRACTION_HEIGHT_BASE_DP * normalized.thickness / 100f * density
+    fun chromaticAberration(): Float = if (normalized.dispersion) 1f else 0f
     fun highlightAmount(): Float = normalized.highlight / 100f
     fun transparencyAmount(): Float = normalized.transparency / 100f
 
@@ -71,14 +72,18 @@ data class GlassMaterialSettings(
         const val KEY_DISPERSION = "glass_material_dispersion"
         const val KEY_ADVANCED = "glass_material_advanced"
         const val DEFAULT_TRANSPARENCY = 82
-        const val DEFAULT_BLUR = 80
-        const val DEFAULT_BACKGROUND_OPACITY = 200
-        const val DEFAULT_REFRACTION = 120
-        const val DEFAULT_THICKNESS = 80
-        const val DEFAULT_HIGHLIGHT = 72
-        const val DEFAULT_PRESS = 48
+        const val DEFAULT_BLUR = 100
+        const val DEFAULT_BACKGROUND_OPACITY = 100
+        const val DEFAULT_REFRACTION = 100
+        const val DEFAULT_THICKNESS = 100
+        const val DEFAULT_HIGHLIGHT = 100
+        const val DEFAULT_PRESS = 100
         const val DEFAULT_DISPERSION = true
         const val DEFAULT_ADVANCED = false
+        const val BLUR_BASE_DP = 8f
+        const val REFRACTION_HEIGHT_BASE_DP = 24f
+        const val REFRACTION_BASE_DP = 32f
+        const val DEFAULT_TINT_BASE_ALPHA = .8f
         val TRANSPARENCY_RANGE = 0..100
         val BLUR_RANGE = 0..300
         val BACKGROUND_OPACITY_RANGE = 0..250

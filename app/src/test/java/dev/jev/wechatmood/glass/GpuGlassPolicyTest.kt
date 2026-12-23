@@ -21,12 +21,12 @@ class GpuGlassPolicyTest {
         assertEquals(-12f, uniforms.offsetX, 0f)
         assertEquals(-12f, uniforms.offsetY, 0f)
         assertEquals(12f, uniforms.cornerRadius, 0f)
-        assertEquals(8f, uniforms.refractionHeight, 0f)
-        assertEquals(-12f, uniforms.refractionAmount, 0f)
+        assertEquals(24f, uniforms.refractionHeight, 0f)
+        assertEquals(-32f, uniforms.refractionAmount, 0f)
         assertEquals(0f, uniforms.depthEffect, 0f)
         assertEquals(8f, uniforms.blurRadius, 0f)
-        assertTrue(uniforms.chromaticAberration > 0f)
-        assertTrue(uniforms.highlightStrength > 0f)
+        assertEquals(1f, uniforms.chromaticAberration, 0f)
+        assertEquals(1f, uniforms.highlightStrength, 0f)
     }
 
     @Test fun previewMaterialValuesUseTheSameGpuBlurLensAndPressedConversions() {
@@ -38,12 +38,17 @@ class GpuGlassPolicyTest {
         val uniforms = GpuGlassGeometry.uniforms(300, 180,
             GpuGlassGeometry.Geometry(0f, 0f, region, 0f, 0f), 24f, 3f,
             material = material, pressed = true)
-        assertEquals(36f, uniforms.blurRadius, 0f) // blur / 10 dp * density
-        assertEquals(24f, uniforms.refractionHeight, 0f)
-        assertEquals(-27f, uniforms.refractionAmount, 0f) // (refraction + press) / 10 dp * density
-        assertEquals(0.6f, uniforms.chromaticAberration, 0f)
+        assertEquals(28.8f, uniforms.blurRadius, .0001f) // 8dp * blur/100 * density
+        assertEquals(57.6f, uniforms.refractionHeight, .0001f) // 24dp * thickness/100 * density
+        assertEquals(-86.4f, uniforms.refractionAmount, .0001f) // 32dp * (refraction + press)/100 * density
+        assertEquals(1f, uniforms.chromaticAberration, 0f)
         assertEquals(1.5f, uniforms.highlightStrength, 0f)
         assertEquals(0.5f, uniforms.transparency, 0f)
+
+        val noDispersion = GpuGlassGeometry.uniforms(300, 180,
+            GpuGlassGeometry.Geometry(0f, 0f, region, 0f, 0f), 24f, 3f,
+            material = material.copy(dispersion = false))
+        assertEquals(0f, noDispersion.chromaticAberration, 0f)
     }
 
     @Test fun renderNodeUsesTheSingleSharedLensSourceAndRequiredChainOrder() {
@@ -53,5 +58,15 @@ class GpuGlassPolicyTest {
         assertTrue(source.contains("setFloatUniform(\"offset\", uniforms.offsetX, uniforms.offsetY)"))
         assertTrue(source.contains("setFloatUniform(\"refractionAmount\", uniforms.refractionAmount)"))
         assertTrue(source.contains("@RequiresApi(33)"))
+        val update = source.substringAfter("private class Api33Lens(blurRadius: Float)")
+            .substringBefore("private fun blurEffect")
+        for (uniform in listOf("sizeWidth", "sizeHeight", "offsetX", "offsetY", "cornerRadius",
+            "refractionHeight", "refractionAmount", "depthEffect", "chromaticAberration",
+            "highlightStrength", "transparency", "density")) {
+            assertTrue("GPU uniform cache includes $uniform", update.contains("uniforms.$uniform"))
+        }
+        assertTrue(update.contains("if (!values.contentEquals(last))"))
+        assertTrue(update.contains("MoodLog.d(\"GLASS_LENS_UNIFORMS h="))
+        assertTrue(source.contains("UNIFORM_LOG_INTERVAL_MS = 500L"))
     }
 }

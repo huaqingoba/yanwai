@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.core
 
 import java.io.File
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,6 +14,7 @@ class GlassMaterialWiringTest {
         val capture = File("src/main/java/dev/jev/wechatmood/hook/ChatPreviewBackdrop.kt").readText()
         val sniffer = File("src/main/java/dev/jev/wechatmood/hook/MessageSniffer.kt").readText()
         val preview = File("src/main/java/dev/jev/wechatmood/glass/GlassMaterialPreviewView.kt").readText()
+        val activity = File("src/main/java/dev/jev/wechatmood/MainActivity.kt").readText()
         assertTrue(provider.contains("GlassMaterialSettings.read") && provider.contains(".put(this)"))
         assertTrue(provider.contains("\"glass_preview_bg_put\" -> saveGlassPreviewBackdrop"))
         assertTrue(provider.contains("File(context.filesDir, GlassPreviewBackdrop.FILE_NAME)"))
@@ -32,6 +34,13 @@ class GlassMaterialWiringTest {
         assertTrue(preview.contains("RenderEffect.createBlurEffect"))
         assertTrue(preview.contains("RuntimeShader(GlassLensShader.SOURCE)"))
         assertTrue(preview.contains("GpuGlassGeometry.uniforms"))
+        assertTrue(preview.contains("material = GlassMaterialPreviewPolicy.gpuMaterial(material)"))
+        assertTrue(preview.contains("node.draw(canvas)"))
+        assertFalse(preview.contains("saveLayerAlpha(card,"))
+        for (name in listOf("Transparency", "Blur", "Opacity", "Refraction", "Thickness", "Highlight", "Press")) {
+            val field = "binding.glassMaterial$name.progress = value."
+            assertTrue("$name slider follows the shared material", activity.contains(field))
+        }
         assertTrue(preview.contains("private fun drawCanvasBackdrop"))
         assertTrue(preview.contains("去微信打开一个聊天，聊天背景会自动同步到这里"))
     }
