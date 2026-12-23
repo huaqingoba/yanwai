@@ -51,10 +51,10 @@ class GlassMaterialSettingsTest {
         assertFalse(edit.value.refraction == 190)
     }
 
-    @Test fun backgroundOpacityScalesCardTintWithoutChangingTheCardOpacitySetting() {
-        assertEquals(88, GlassMaterialSettings.DEFAULT.backgroundOpacityFor(88))
-        assertEquals(0, GlassMaterialSettings(backgroundOpacity = 0).backgroundOpacityFor(88))
-        assertEquals(100, GlassMaterialSettings(backgroundOpacity = 250).backgroundOpacityFor(88))
-        assertEquals(0, GlassMaterialSettings.DEFAULT.backgroundOpacityFor(-20))
+    @Test fun backgroundOpacityMapsDirectlyToCardTintAndKeepsBothEndpoints() {
+        assertEquals(80, GlassMaterialSettings.DEFAULT.backgroundOpacityPercent())
+        assertEquals(0, GlassMaterialSettings(backgroundOpacity = 0).backgroundOpacityPercent())
+        assertEquals(100, GlassMaterialSettings(backgroundOpacity = 250).backgroundOpacityPercent())
+        assertEquals(100, GlassMaterialSettings(backgroundOpacity = 999).backgroundOpacityPercent())
     }
 }

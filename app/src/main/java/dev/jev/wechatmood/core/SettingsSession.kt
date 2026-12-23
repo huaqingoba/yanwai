@@ -11,7 +11,6 @@ class RuntimeSettings(val revision: Long,
     val intent: IntentSettings = IntentSettings(),
     val cardDisplay: CardDisplaySettings = CardDisplaySettings(),
     val emotion: EmotionSettings = EmotionSettings(), val rolesRevision: Long = 0,
-    cardOpacity: Int = CardOpacity.DEFAULT,
     val cardPalette: CardPalette = CardPalette.DEFAULT,
     /** 「口吻与档案」总开关（MemoryStorage.enabled）；关闭时宿主不采集、不读取口吻。 */
     val conversationLearning: Boolean = false,
@@ -33,13 +32,10 @@ class RuntimeSettings(val revision: Long,
     /** Learned contact-profile destinations; legacy snapshots migrate to all four switches. */
     val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE,
     weatherRefreshMinutes: Int = WeatherRefresh.DEFAULT,
-    panelOpacity: Int = PanelOpacity.DEFAULT,
     glassMaterial: GlassMaterialSettings = GlassMaterialSettings.DEFAULT) {
 
     val weatherRefreshMinutes: Int = WeatherRefresh.normalize(weatherRefreshMinutes)
-    val panelOpacity: Int = PanelOpacity.normalize(panelOpacity)
 
-    val cardOpacity = CardOpacity.normalize(cardOpacity)
     val glassMaterial = glassMaterial.normalized
     val chatAntiRecallBadge = ChatAntiRecallSettings.badge(chatAntiRecallBadge)
     val emotionLlm get() = intent.llm
@@ -53,7 +49,7 @@ class RuntimeSettings(val revision: Long,
         if (normalized == reply.variants) return this
         return RuntimeSettings(revision = revision, exploreMode = exploreMode, generation = generation,
             reply = reply.withVariants(normalized), replyConsent = replyConsent, intent = intent,
-            cardDisplay = cardDisplay, emotion = emotion, rolesRevision = rolesRevision, cardOpacity = cardOpacity,
+            cardDisplay = cardDisplay, emotion = emotion, rolesRevision = rolesRevision,
             cardPalette = cardPalette, conversationLearning = conversationLearning,
             analysisMediaEnabled = analysisMediaEnabled, analysisImageEnabled = analysisImageEnabled,
             analysisEmojiEnabled = analysisEmojiEnabled, analysisContextEnabled = analysisContextEnabled,
@@ -64,7 +60,7 @@ class RuntimeSettings(val revision: Long,
             chatAntiRecall = chatAntiRecall, chatAntiRecallOutgoing = chatAntiRecallOutgoing,
             chatAntiRecallBadge = chatAntiRecallBadge,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage,
-            weatherRefreshMinutes = weatherRefreshMinutes, panelOpacity = panelOpacity,
+            weatherRefreshMinutes = weatherRefreshMinutes,
             glassMaterial = glassMaterial)
     }
     val canAnalyze get() = intent.llm.isConfigured
@@ -106,7 +102,7 @@ class RuntimeSettings(val revision: Long,
 enum class SettingsAcceptance { ADOPTED, IGNORED, NEEDS_VERIFICATION }
 
 class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
-    var onCardOpacityChanged: () -> Unit = {}
+    var onCardPaletteChanged: () -> Unit = {}
     var onGlassMaterialChanged: () -> Unit = {}
     var onChatAntiRecallChanged: () -> Unit = {}
     private val state = MutableStateFlow<RuntimeSettings?>(null)
@@ -141,8 +137,7 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
         pendingVerification = false
         if (snapshot.rolesRevision < (current?.rolesRevision ?: 0L)) return SettingsAcceptance.IGNORED
         if (snapshot.revision >= (current?.revision ?: -1L)) {
-            val appearanceChanged = current?.cardOpacity != snapshot.cardOpacity ||
-                current?.cardPalette != snapshot.cardPalette
+            val paletteChanged = current?.cardPalette != snapshot.cardPalette
             val glassMaterialChanged = current?.glassMaterial != snapshot.glassMaterial
             val recallChanged = current?.chatAntiRecall != snapshot.chatAntiRecall ||
                 current?.chatAntiRecallOutgoing != snapshot.chatAntiRecallOutgoing ||
@@ -154,7 +149,7 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
                 MoodStore.clear()
             }
             current = snapshot
-            if (appearanceChanged) onCardOpacityChanged()
+            if (paletteChanged) onCardPaletteChanged()
             if (glassMaterialChanged) onGlassMaterialChanged()
             if (recallChanged) onChatAntiRecallChanged()
             return SettingsAcceptance.ADOPTED

@@ -24,12 +24,14 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
     private var suspended = false
     private var closed = false
     private var frameLogged = false
+    private var refreshAfterCurrent = false
     private var lastSnapshotNullLogAt = -SNAPSHOT_NULL_LOG_INTERVAL_MS
     private val capture = Runnable { captureFrame() }
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { updateVisibility() }
     private val scrollListener = ViewTreeObserver.OnScrollChangedListener { updateVisibility() }
 
     init {
+        drawable.setLiveMaterialRefresh(::refresh)
         target.addOnAttachStateChangeListener(this)
         if (target.isAttachedToWindow) onViewAttachedToWindow(target)
     }
@@ -58,6 +60,13 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
             stop()
             drawableReference.get()?.setBackdrop(null)
         } else updateVisibility()
+    }
+
+    private fun refresh() {
+        if (closed || suspended || !poller.running) return
+        if (poller.inFlight) refreshAfterCurrent = true
+        else poller.refresh()
+        schedule()
     }
 
     /** The drawer forwards visibility callbacks too, including Android 31-33 window hiding. */
@@ -105,6 +114,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
         unlisten()
         targetReference.get()?.removeOnAttachStateChangeListener(this)
         drawableReference.get()?.setBackdrop(null)
+        drawableReference.get()?.setLiveMaterialRefresh(null)
         targetReference.clear()
         sourceReference.clear()
         drawableReference.clear()
@@ -169,6 +179,11 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
                     "areaW=${frame.area.width()} areaH=${frame.area.height()} radius=${frame.blurRadius}")
             }
         } else frame?.recycle()
+        if (refreshAfterCurrent) {
+            refreshAfterCurrent = false
+            poller.refresh()
+            schedule()
+        }
         // updateVisibility schedules at the next cadence, or sleeps with no callbacks while hidden.
     }
 

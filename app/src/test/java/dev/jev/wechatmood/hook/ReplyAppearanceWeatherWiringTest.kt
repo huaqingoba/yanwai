@@ -1,6 +1,5 @@
 package dev.jev.wechatmood.hook
 
-import dev.jev.wechatmood.core.PanelOpacity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,23 +9,20 @@ import java.io.File
 class ReplyAppearanceWeatherWiringTest {
     private fun source(name: String) = File("src/main/java/dev/jev/wechatmood/$name").readText()
 
-    @Test fun drawerSurfaceAndSliderUsePanelOpacityAndSaveCallbacks() {
-        assertEquals(45, PanelOpacity.DEFAULT)
+    @Test fun drawerSurfaceUsesGlassMaterialAndLegacyOpacitySettingsAreGone() {
         val view = source("hook/ReplyDrawerView.kt")
         val controller = source("hook/ReplyDrawerController.kt")
         val drawable = source("glass/LiquidGlassDrawable.kt")
-        assertTrue(view.contains("tintAlpha = PanelOpacity.fraction(ModulePrefs.panelOpacity)"))
+        val provider = source("core/SettingsProvider.kt")
+        assertTrue(view.contains("tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA"))
         assertTrue(view.contains("border = theme.border, liquidLens = true"))
-        assertTrue(view.contains("fun applyPanelOpacity(percent: Int)"))
-        assertTrue(view.contains("tag = \"more_panel_opacity\""))
-        assertTrue(view.contains("min = PanelOpacity.MIN"))
-        assertTrue(view.contains("max = PanelOpacity.MAX"))
-        assertTrue(view.contains("keyProgressIncrement = PanelOpacity.STEP"))
-        assertTrue(controller.contains("onPanelOpacityPreview"))
-        assertTrue(controller.contains("onPanelOpacityCommit"))
-        assertTrue(controller.contains("SettingsTransport.call(activity, \"panel_opacity_put\""))
-        assertTrue(drawable.contains("fun setTintAlpha(value: Float)"))
-        assertTrue(drawable.contains("gradient = null"))
+        for (code in listOf(view, controller, provider, drawable)) {
+            assertFalse(code.contains("PanelOpacity"))
+            assertFalse(code.contains("panel_opacity_put"))
+            assertFalse(code.contains("panelOpacity"))
+        }
+        assertTrue(drawable.contains("GlassTintPolicy.alpha("))
+        assertTrue(drawable.contains("gpuBackdrop?.refreshMaterial()"))
     }
 
     @Test fun weatherRefreshIsCatalogedAndUsesStatusMinutesAndForcedRefresh() {
@@ -64,16 +60,16 @@ class ReplyAppearanceWeatherWiringTest {
         assertTrue(route.contains("\"chat_anti_recall_put\""))
     }
 
-    @Test fun panelOpacityAndCardOpacityShareTheSameSaveAndPreviewFlow() {
-        val main = source("MainActivity.kt")
-        val provider = source("core/SettingsProvider.kt")
-        val controller = source("hook/ReplyDrawerController.kt")
+    @Test fun cardPaletteRemainsIndependentAndMaterialUpdatesRefreshMountedSurfaces() {
+        val session = source("core/SettingsSession.kt")
         val module = source("core/ModulePrefs.kt")
-        assertTrue(main.contains("putInt(PanelOpacity.KEY, PanelOpacity.normalize(value))"))
-        assertTrue(provider.contains("putInt(CardOpacity.KEY, value)"))
-        assertTrue(module.contains("MomentsInlineAnalysisCard.refreshVisibleOpacity"))
-        assertTrue(controller.contains("applyCardOpacity(value, preview = true)"))
-        assertTrue(controller.contains("MomentsInlineAnalysisCard.refreshVisibleOpacity(percent, palette, preview)"))
+        assertTrue(session.contains("onCardPaletteChanged"))
+        assertFalse(session.contains("cardOpacity"))
+        assertFalse(session.contains("panelOpacity"))
+        assertTrue(module.contains("BubbleDecorator.updatePalette("))
+        assertTrue(module.contains("MomentsInlineAnalysisCard.refreshVisiblePalette("))
+        assertTrue(module.contains("LiquidGlass.refreshAll()"))
+        assertTrue(module.contains("FrostedAnalysisView.refreshAttachedMaterials()"))
     }
 
     @Test fun replyDrawerUsesLocalGpuGlassAndKeepsTheGlassDecorationAndCpuFallback() {

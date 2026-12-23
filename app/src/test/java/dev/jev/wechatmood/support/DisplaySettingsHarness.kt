@@ -2,7 +2,6 @@
 
 package dev.jev.wechatmood.support
 
-import dev.jev.wechatmood.core.CardOpacity
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
@@ -49,7 +48,7 @@ class DisplaySettingsHarness(private val binder: String = "bindDisplaySettings",
                     reader.accept(node, 0)
                     // Keep the entire binder and every compiler-generated callback, not Activity startup.
                     node.methods.removeAll { !it.name.startsWith(binder) && !it.name.startsWith("access\$$binder") }
-                    node.fields.removeAll { it.name !in setOf("binding", "opacityEdit", "syncingSwitches") }
+            node.fields.removeAll { it.name != "binding" }
                     node.interfaces.clear(); node.attrs?.clear()
                     node.visibleAnnotations?.clear(); node.invisibleAnnotations?.clear()
                     node.accept(remapper)
@@ -120,7 +119,7 @@ class DisplaySlider : DisplayNode() {
     }
     var min = 0; var max = 100; var keyProgressIncrement = 10
     private var listener: Listener? = null
-    var progress = CardOpacity.DEFAULT
+    var progress = 0
         set(value) { if (field != value) { field = value; listener?.onProgressChanged(this, value, false) } }
     fun setOnSeekBarChangeListener(value: Listener) { listener = value }
     fun keyStep(direction: Int) { userProgress((progress + direction * keyProgressIncrement).coerceIn(min, max)) }
@@ -138,9 +137,6 @@ open class DisplayCompound : DisplayNode() {
 class DisplaySwitch : DisplayCompound()
 class DisplayBinding {
     @JvmField val analysisMediaEnabled = DisplaySwitch()
-    @JvmField val cardOpacity = DisplaySlider()
-    @JvmField val cardOpacityValue = DisplayText()
-    @JvmField val cardOpacityStatus = DisplayText()
     @JvmField val cardPalette = DisplayDropdown()
     @JvmField val cardPaletteStatus = DisplayText()
     @JvmField val knowledgeMode = DisplayDropdown()

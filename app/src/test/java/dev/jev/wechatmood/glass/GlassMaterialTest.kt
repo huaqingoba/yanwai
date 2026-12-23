@@ -138,12 +138,13 @@ class GlassMaterialTest {
         val backdropFrostCache = draw.substringAfter("if (backdropFrost == null)")
             .substringBefore("paint.shader = backdropFrost")
         assertTrue(backdropFrostCache.contains("LinearGradient("))
-        val gradientCache = draw.substringAfter("if (gradient == null || color != lastColor || hasGlassBackdrop != lastHasBackdrop)")
+        val gradientCache = draw.substringAfter("if (gradient == null || changedGradientKey)")
             .substringBefore("paint.shader = gradient")
         assertTrue(gradientCache.contains("LinearGradient("))
         assertFalse(draw.contains("RuntimeShader("))
         assertFalse(draw.contains("Bitmap.createBitmap") || draw.contains("GlassBlur"))
-        assertTrue(draw.contains("if (gradient == null || color != lastColor || hasGlassBackdrop != lastHasBackdrop)"))
+        assertTrue(draw.contains("materialCache.needsGradient(gradientKey)"))
+        assertTrue(draw.contains("if (gradient == null || changedGradientKey)"))
 
         val bounds = drawable.substringAfter("override fun onBoundsChange(bounds: Rect)").substringBefore("override fun isStateful")
         assertTrue(bounds.contains("GlassShape.build(path, box, radius)"))
@@ -183,6 +184,22 @@ class GlassMaterialTest {
         assertTrue(drawer.contains("cpuBackdrop = LiquidGlass.liveBackdrop(body, activity.window.decorView, glass, intervalMs = 300L)"))
     }
 
+    @Test fun materialCacheKeyTracksOpacityAndRefreshClearsEveryDependentShader() {
+        val cache = GlassMaterialCacheState()
+        val key = GlassMaterialCacheState.GradientKey(0xFFF8FFFC.toInt(), true, .68f)
+        assertTrue(cache.needsGradient(key))
+        assertFalse(cache.needsGradient(key))
+        assertTrue(cache.needsGradient(key.copy(tintAlpha = .24f)))
+        cache.invalidate()
+        assertTrue(cache.needsGradient(key))
+        val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
+        val invalidate = drawable.substringAfter("private fun invalidateMaterialCaches()").substringBefore("fun setBackdrop(")
+        assertTrue(invalidate.contains("gradient = null"))
+        assertTrue(invalidate.contains("backdropFrost = null"))
+        assertTrue(invalidate.contains("innerShadow = null"))
+        assertTrue(drawable.contains("gpuBackdrop?.refreshMaterial()"))
+    }
+
     @Test fun liquidRimAndFifteenPercentShadowStayIndependentOfTintButRespectDrawableAlpha() {
         val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
         val draw = drawable.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private fun drawInnerShadow")
@@ -208,6 +225,8 @@ class GlassMaterialTest {
 
     @Test fun captureRasterIsFilteredBeforeTheWorkerBlurAndLiveBindingIsBounded() {
         val backdrop = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
+        assertTrue(backdrop.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int)"))
+        assertTrue(backdrop.contains("canvas.scale(width / area.width(), height / area.height())"))
         assertTrue(backdrop.contains("Bitmap.createScaledBitmap(bitmap, width, height, true)"))
         assertTrue(backdrop.contains("Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)"))
         assertTrue(backdrop.contains("fun prepare(): GlassBackdrop"))

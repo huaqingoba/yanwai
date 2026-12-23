@@ -14,7 +14,7 @@ class AnalysisCardConfigurationTest {
 
     @Test fun mountedCardFollowsLightDarkLightWithoutLosingContentOrContrast() {
         RendererHarness().use { h ->
-            h.opacity(100, CardPalette.AUTO); h.show(content, cached = true)
+            h.palette(CardPalette.AUTO); h.show(content, cached = true)
             val original = h.view.text
             val inks = mutableListOf<Int>()
             for (dark in listOf(false, true, false)) {

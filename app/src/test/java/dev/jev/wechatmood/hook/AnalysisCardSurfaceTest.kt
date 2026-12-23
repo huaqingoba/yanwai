@@ -1,8 +1,8 @@
 package dev.jev.wechatmood.hook
 
 import android.content.res.Configuration
-import dev.jev.wechatmood.core.CardOpacity
 import dev.jev.wechatmood.core.CardPalette
+import dev.jev.wechatmood.core.GlassMaterialSettings
 import dev.jev.wechatmood.support.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -19,35 +19,40 @@ class AnalysisCardSurfaceTest {
         backdrop(RenderBitmap(240, 160), RenderRect(-24f, -24f, 336f, 216f))
     }
 
-    @Test fun `default chat tint remains 88 percent and light ink contrast survives opacity changes`() {
-        assertEquals(88, CardOpacity.DEFAULT)
+    @Test fun defaultMaterialMapsDirectlyToAnEightyPercentCardTintInEitherTheme() {
+        assertEquals(80, GlassMaterialSettings.DEFAULT.backgroundOpacityPercent())
         for (dark in listOf(false, true)) RendererHarness(dark).use { h ->
             val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
-            h.opacity(CardOpacity.DEFAULT, palette)
+            h.material(GlassMaterialSettings.DEFAULT, palette)
             h.show(content, cached = true); h.attach(); h.sample()
             val gradient = h.draw().gradient()
-            assertEquals(CardOpacity.alpha(88), gradient.top ushr 24)
-            assertEquals(CardOpacity.alpha(88), gradient.bottom ushr 24)
-            assertEquals(AnalysisCardBackdrop.colors(true, 88, dark), gradient.top to gradient.bottom)
-            for (opacity in CardOpacity.MIN..CardOpacity.MAX) {
-                h.opacity(opacity, palette)
+            assertEquals(204, gradient.top ushr 24)
+            assertEquals(204, gradient.bottom ushr 24)
+            assertEquals(AnalysisCardBackdrop.colors(true, 80, dark), gradient.top to gradient.bottom)
+            for (opacity in 0..250 step 5) {
+                h.material(GlassMaterialSettings(backgroundOpacity = opacity), palette)
                 val next = h.draw().gradient()
+                val expectedAlpha = GlassMaterialSettings(backgroundOpacity = opacity).backgroundOpacityPercent()
+                    .let { (it * 255 + 50) / 100 }
+                assertEquals(expectedAlpha, next.top ushr 24)
                 assertNotEquals(0xFFFFFF, next.top and 0xFFFFFF)
                 assertNotEquals(0xFFFFFF, next.bottom and 0xFFFFFF)
             }
         }
     }
 
-    @Test fun `missing or failed capture retains readable fallback and visible content`() {
+    @Test fun missingCaptureKeepsReadableFallbackExceptAtTheExplicitTransparentEndpoint() {
         for (dark in listOf(false, true)) RendererHarness(dark).use { h ->
             val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
-            h.opacity(88, palette); h.show(content, cached = true); h.attach()
-            for (opacity in CardOpacity.MIN..CardOpacity.MAX) {
-                h.opacity(opacity, palette)
+            h.show(content, cached = true)
+            for (opacity in listOf(0, 1, 80, 249, 250)) {
+                val material = GlassMaterialSettings(backgroundOpacity = opacity)
+                h.material(material, palette)
                 val canvas = h.draw()
-                assertEquals(AnalysisCardBackdrop.colors(false, opacity, dark),
+                val percent = material.backgroundOpacityPercent()
+                assertEquals(AnalysisCardBackdrop.colors(false, percent, dark),
                     canvas.gradient().let { it.top to it.bottom })
-                assertEquals(if (opacity == 0) 0 else 255, canvas.gradient().top ushr 24)
+                assertEquals(if (percent == 0) 0 else 255, canvas.gradient().top ushr 24)
                 assertNull(canvas.sampled())
                 assertEquals("呈现内容", canvas.events.filterIsInstance<RenderCanvas.Text>().single().text)
             }
@@ -55,13 +60,14 @@ class AnalysisCardSurfaceTest {
         val capture = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
         assertTrue(capture.contains("catch (_: Exception) { null }"))
         assertTrue(capture.contains("catch (_: OutOfMemoryError) { null }"))
-        assertTrue(capture.contains("else frame?.recycle()"))
+        assertTrue(capture.contains("frame?.recycle()"))
     }
 
-    @Test fun `zero opacity leaves only the live backdrop while 100 percent selects opaque palette`() {
+    @Test fun zeroOpacityShowsTheLiveImageAndFullOpacitySelectsTheSolidPalette() {
         for (dark in listOf(false, true)) RendererHarness(dark).use { h ->
             val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
-            h.opacity(0, palette); h.show(content, cached = true); h.sample()
+            h.material(GlassMaterialSettings(backgroundOpacity = 0), palette)
+            h.show(content, cached = true); h.sample()
             repeat(3) {
                 val canvas = h.draw()
                 assertEquals(0, canvas.gradient().top ushr 24)
@@ -71,22 +77,16 @@ class AnalysisCardSurfaceTest {
                 assertNotNull(canvas.sampled())
                 assertEquals("呈现内容", canvas.events.filterIsInstance<RenderCanvas.Text>().single().text)
             }
-            h.opacity(100, palette)
+            h.material(GlassMaterialSettings(backgroundOpacity = 250), palette)
             val opaque = h.draw()
             assertNull(opaque.sampled())
             assertEquals(255, opaque.gradient().top ushr 24)
         }
-        for (dark in listOf(false, true)) for (moments in listOf(false, true)) {
-            val cache = AnalysisCardDrawingCache { _: Float, top: Int, bottom: Int -> top to bottom }
-            val gradient = cache.gradient(80f, false, 0, dark, moments)
-            assertEquals(0, gradient.first ushr 24)
-            assertEquals(0, gradient.second ushr 24)
-        }
     }
 
-    @Test fun `loading opacity zero clears decoration but keeps the loading label`() {
+    @Test fun loadingOpacityZeroClearsDecorationButKeepsTheLoadingLabel() {
         RendererHarness().use { h ->
-            h.opacity(0)
+            h.material(GlassMaterialSettings(backgroundOpacity = 0))
             h.show(content.copy(loading = true), cached = true)
             val canvas = h.draw()
             assertEquals(0, canvas.gradient().top ushr 24)
@@ -96,7 +96,7 @@ class AnalysisCardSurfaceTest {
         }
     }
 
-    @Test fun `renderer clips the local sampled frame then tints it before rim and text`() {
+    @Test fun rendererClipsTheLocalSharedFrameThenTintsItBeforeRimAndText() {
         RendererHarness().use { h ->
             h.show(content, cached = true); h.attach()
             val image = RenderBitmap(240, 160)
@@ -126,7 +126,7 @@ class AnalysisCardSurfaceTest {
         }
     }
 
-    @Test fun `equal frames reuse the bitmap shader and a ready replacement swaps it atomically`() {
+    @Test fun equalFramesReuseTheBitmapShaderAndReadyReplacementSwapsAtomically() {
         RendererHarness().use { h ->
             h.show(content, cached = true); h.attach()
             val firstImage = RenderBitmap(240, 160)
@@ -142,7 +142,7 @@ class AnalysisCardSurfaceTest {
         }
     }
 
-    @Test fun `drawing and opacity changes do not blur on the UI path or alter Moments rendering`() {
+    @Test fun drawingUsesCachedPreparedFramesAndLeavesMomentsRenderingIndependent() {
         val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
         val draw = view.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private data class Snapshot")
         assertFalse(draw.contains("GlassBlur"))
@@ -153,7 +153,7 @@ class AnalysisCardSurfaceTest {
         assertTrue(view.contains("?.takeUnless { momentsSurface }"))
     }
 
-    @Test fun `entry cancellation and content fade continue to leave surface drawing independent`() {
+    @Test fun entryCancellationAndContentFadeKeepTheSurfaceIndependent() {
         RendererHarness().use { h ->
             h.attach(); h.show(content)
             RenderClock.advance(0.4f)
@@ -174,7 +174,7 @@ class AnalysisCardSurfaceTest {
         }
     }
 
-    @Test fun `reply palette stays opaque in both themes`() {
+    @Test fun replyPaletteStaysOpaqueInBothThemes() {
         for (mode in listOf(Configuration.UI_MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES)) {
             val palette = ReplyPalette(mode)
             listOf(palette.surface, palette.card, palette.soft).forEach { assertEquals(255, it ushr 24) }

@@ -18,8 +18,13 @@ internal object FloatingNavigationGeometry {
     const val BOTTOM_MARGIN_DP = 16
     const val BAR_HEIGHT_DP = 72
     const val CONTENT_BOTTOM_PADDING_DP = 108
+    const val PAGE_BOTTOM_PADDING_DP = 24
     const val CORNER_RADIUS_DP = 34
     const val ELEVATION_DP = 4
+    const val MIN_TINT_ALPHA = .62f
+
+    fun tintAlpha(base: Float, backgroundOpacity: Int): Float =
+        GlassTintPolicy.alpha(base, backgroundOpacity, MIN_TINT_ALPHA)
 
     fun bottomMarginPx(density: Float, bottomInsetPx: Int): Int {
         require(density.isFinite() && density > 0f)
@@ -29,5 +34,10 @@ internal object FloatingNavigationGeometry {
     fun contentBottomPaddingPx(density: Float, bottomInsetPx: Int): Int {
         require(density.isFinite() && density > 0f)
         return (CONTENT_BOTTOM_PADDING_DP * density + .5f).toInt() + bottomInsetPx.coerceAtLeast(0)
+    }
+
+    fun pageBottomPaddingPx(density: Float, bottomInsetPx: Int): Int {
+        require(density.isFinite() && density > 0f)
+        return (PAGE_BOTTOM_PADDING_DP * density + .5f).toInt() + bottomInsetPx.coerceAtLeast(0)
     }
 }

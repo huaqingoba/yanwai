@@ -88,7 +88,6 @@ object SettingsSync {
             intent = IntentSettings.load { key -> if (key == IntentSettings.KEY_THINKING_EFFORT) intentEffort.name else bundle.getString(key) },
             cardDisplay = CardDisplaySettings.load { bundle.getBoolean(it, true) }, emotion = emotion,
             rolesRevision = bundle.getLong(ReplyIdentityProvider.KEY_ROLE_REVISION, 0),
-            cardOpacity = CardOpacity.load { bundle.getInt(it, CardOpacity.DEFAULT) },
             cardPalette = CardPalette.load { bundle.getString(it) },
             conversationLearning = bundle.getBoolean(SettingsProvider.CONVERSATION_LEARNING),
             // Older Moments code uses this field before an AnalysisInput exists to decide whether
@@ -104,7 +103,6 @@ object SettingsSync {
             chatAntiRecallBadge = ChatAntiRecallSettings.badge(bundle.get(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE)),
             memoryEffort = memoryEffort, styleUsage = usages.style, profileUsage = usages.profile,
             weatherRefreshMinutes = WeatherRefresh.normalize(bundle.getInt(WeatherRefresh.KEY, WeatherRefresh.DEFAULT)),
-            panelOpacity = PanelOpacity.normalize(bundle.getInt(PanelOpacity.KEY, PanelOpacity.DEFAULT)),
             glassMaterial = GlassMaterialSettings.read { bundle.get(it) })
     }.getOrNull()
 }

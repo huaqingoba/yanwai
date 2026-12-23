@@ -6,7 +6,7 @@ import org.junit.Test
 class ScrollIdleGateTest {
     @Test fun neverScrolledIsImmediatelyIdle() {
         val gate = ScrollIdleGate()
-        assertEquals(350L, gate.idleMs)
+        assertEquals(200L, gate.idleMs)
         for (now in listOf(Long.MIN_VALUE, 0L, 1_000L, Long.MAX_VALUE)) {
             assertTrue(gate.isIdle(now))
             assertEquals(0L, gate.remaining(now))
@@ -17,12 +17,12 @@ class ScrollIdleGateTest {
         val gate = ScrollIdleGate()
         gate.onScroll(1_000)
         assertFalse(gate.isIdle(1_000))
-        assertEquals(350L, gate.remaining(1_000))
-        assertEquals(225L, gate.remaining(1_125))
-        assertFalse(gate.isIdle(1_349))
-        assertEquals(1L, gate.remaining(1_349))
-        assertTrue(gate.isIdle(1_350))
-        assertEquals(0L, gate.remaining(1_350))
+        assertEquals(200L, gate.remaining(1_000))
+        assertEquals(75L, gate.remaining(1_125))
+        assertFalse(gate.isIdle(1_199))
+        assertEquals(1L, gate.remaining(1_199))
+        assertTrue(gate.isIdle(1_200))
+        assertEquals(0L, gate.remaining(1_200))
         assertTrue(gate.isIdle(20_000))
     }
 
@@ -43,11 +43,11 @@ class ScrollIdleGateTest {
         val gate = ScrollIdleGate()
         gate.onScroll(1_000)
         assertFalse(gate.isIdle(900))
-        assertEquals(350L, gate.remaining(900))
-        assertEquals(350L, gate.remaining(Long.MIN_VALUE))
+        assertEquals(200L, gate.remaining(900))
+        assertEquals(200L, gate.remaining(Long.MIN_VALUE))
         gate.onScroll(900)
-        assertEquals(1L, gate.remaining(1_249))
-        assertTrue(gate.isIdle(1_250))
+        assertEquals(1L, gate.remaining(1_099))
+        assertTrue(gate.isIdle(1_100))
         gate.onScroll(Long.MIN_VALUE)
         assertTrue(gate.isIdle(Long.MAX_VALUE))
         assertEquals(0L, gate.remaining(Long.MAX_VALUE))

@@ -55,6 +55,46 @@ internal object GlassMaterial {
         (color and 0xffffff) or (((color ushr 24) * fraction.coerceIn(0f, 1f) + .5f).toInt() shl 24)
 }
 
+/** Preview-specific scaling keeps every material control visible on a real chat background. */
+internal object GlassMaterialPreviewPolicy {
+    fun tintAlpha(material: dev.jev.wechatmood.core.GlassMaterialSettings): Float =
+        (.34f * material.normalized.backgroundOpacity /
+            dev.jev.wechatmood.core.GlassMaterialSettings.DEFAULT_BACKGROUND_OPACITY.toFloat())
+            .coerceIn(0f, .44f)
+
+    fun glassFraction(material: dev.jev.wechatmood.core.GlassMaterialSettings): Float =
+        material.normalized.transparencyAmount()
+
+    fun gpuMaterial(material: dev.jev.wechatmood.core.GlassMaterialSettings): dev.jev.wechatmood.core.GlassMaterialSettings =
+        material.normalized.copy(
+            refraction = (material.normalized.refraction * 1.35f).toInt().coerceAtMost(
+                dev.jev.wechatmood.core.GlassMaterialSettings.REFRACTION_RANGE.last),
+            thickness = (material.normalized.thickness * 1.7f).toInt().coerceAtMost(
+                dev.jev.wechatmood.core.GlassMaterialSettings.THICKNESS_RANGE.last),
+            transparency = 100,
+        )
+}
+
+/** Drawable shader key; material changes invalidate the key even when the shape stays the same. */
+internal class GlassMaterialCacheState {
+    data class GradientKey(val color: Int, val hasBackdrop: Boolean, val tintAlpha: Float)
+    private var gradientKey: GradientKey? = null
+
+    fun needsGradient(key: GradientKey): Boolean {
+        if (gradientKey == key) return false
+        gradientKey = key
+        return true
+    }
+
+    fun invalidate() { gradientKey = null }
+}
+
+internal object GlassTintPolicy {
+    fun alpha(base: Float, backgroundOpacity: Int, minimum: Float = 0f): Float =
+        maxOf(base.coerceIn(0f, 1f) * backgroundOpacity.coerceIn(0, 250) / 200f,
+            minimum.coerceIn(0f, 1f)).coerceAtMost(1f)
+}
+
 /** A small immutable CPU blur pyramid, shared by every surface in a scene. */
 internal object GlassBlur {
     data class Level(val width: Int, val height: Int, val pixels: IntArray)

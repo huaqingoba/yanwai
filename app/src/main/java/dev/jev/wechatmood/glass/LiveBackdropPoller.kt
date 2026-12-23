@@ -30,6 +30,11 @@ internal class LiveBackdropPoller(val intervalMs: Long = 300L) {
         return true
     }
 
+    /** Clear the cadence deadline without ever starting a second request beside an in-flight one. */
+    fun refresh() {
+        if (running && !inFlight) nextAt = null
+    }
+
     fun updateVisibility(attached: Boolean, shown: Boolean, windowVisible: Boolean): Boolean =
         if (attached && shown && windowVisible) start() else stop()
 

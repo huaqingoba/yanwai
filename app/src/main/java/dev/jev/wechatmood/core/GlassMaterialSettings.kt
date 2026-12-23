@@ -24,9 +24,9 @@ data class GlassMaterialSettings(
         )
 
     fun blurSigmaDp(): Float = normalized.blur / 10f
-    fun backgroundOpacityFor(cardOpacity: Int): Int =
-        (cardOpacity.coerceIn(0, 100) * normalized.backgroundOpacity /
-            DEFAULT_BACKGROUND_OPACITY.toFloat()).toInt().coerceIn(0, 100)
+    /** The 0–250 material range maps directly to a 0–100 tint alpha. */
+    fun backgroundOpacityPercent(): Int =
+        (normalized.backgroundOpacity * 100f / BACKGROUND_OPACITY_RANGE.last).toInt().coerceIn(0, 100)
     fun refractionAmountPx(density: Float, pressed: Boolean = false): Float {
         val value = normalized.refraction + if (pressed) normalized.press else 0
         return value / 10f * density

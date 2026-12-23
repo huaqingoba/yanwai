@@ -137,8 +137,8 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
         drawBackdrop(canvas)
 
         val margin = 18f * density
-        val cardWidth = w * .89f
-        val cardHeight = minOf(h * .62f, cardWidth * .56f).coerceAtLeast(minOf(104f * density, h - margin))
+        val cardWidth = w * .92f
+        val cardHeight = minOf(h * .78f, cardWidth * .56f).coerceAtLeast(minOf(104f * density, h - margin))
         card.set((w - cardWidth) * .5f, (h - cardHeight) * .5f,
             (w + cardWidth) * .5f, (h + cardHeight) * .5f)
         val radius = minOf(24f * density, card.width() * .5f, card.height() * .5f)
@@ -151,7 +151,6 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
         canvas.clipPath(cardPath)
         if (!gpu) drawCanvasBackdrop(canvas)
         drawTintAndRim(canvas, radius, pressed)
-        drawCardContent(canvas)
         canvas.restore()
     }
 
@@ -202,12 +201,15 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
             val rect = GpuGlassGeometry.Rect(0f, 0f, nodeWidth.toFloat(), nodeHeight.toFloat())
             val geometry = GpuGlassGeometry.Geometry(0f, 0f, rect, 0f, 0f)
             val uniforms = GpuGlassGeometry.uniforms(nodeWidth, nodeHeight, geometry, radius, density,
-                material = material, pressed = pressed)
+                material = GlassMaterialPreviewPolicy.gpuMaterial(material), pressed = pressed)
             node.update(uniforms)
             canvas.save()
             canvas.clipPath(cardPath)
+            val glassLayer = canvas.saveLayerAlpha(card,
+                (GlassMaterialPreviewPolicy.glassFraction(material) * 255f + .5f).toInt())
             canvas.translate(card.left, card.top)
             node.draw(canvas)
+            canvas.restoreToCount(glassLayer)
             canvas.restore()
             true
         } catch (error: Throwable) {
@@ -224,7 +226,9 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
             (card.top * scaleY).toInt().coerceIn(0, blur.height - 1),
             ceil(card.right * scaleX).toInt().coerceIn(1, blur.width),
             ceil(card.bottom * scaleY).toInt().coerceIn(1, blur.height))
+        val layer = canvas.saveLayerAlpha(card, (GlassMaterialPreviewPolicy.glassFraction(material) * 255f + .5f).toInt())
         canvas.drawBitmap(blur, source, card, backgroundPaint)
+        canvas.restoreToCount(layer)
     }
 
     /** The software path blurs a downscaled copy of the same real image, never a substitute chat scene. */
@@ -261,8 +265,7 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
     }
 
     private fun drawTintAndRim(canvas: Canvas, radius: Float, pressed: Boolean) {
-        val tint = (0.68f * material.backgroundOpacity /
-            GlassMaterialSettings.DEFAULT_BACKGROUND_OPACITY.toFloat()).coerceIn(0f, 1f)
+        val tint = GlassMaterialPreviewPolicy.tintAlpha(material)
         val tintAlpha = (tint * 255f + .5f).toInt()
         paint.style = Paint.Style.FILL
         paint.shader = LinearGradient(card.left, card.top, card.left + card.width() * .35f, card.bottom,
@@ -275,56 +278,27 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
         paint.shader = null
 
         val highlight = (material.highlightAmount() + if (pressed) material.press / 100f else 0f).coerceIn(0f, 2f)
-        val refraction = material.refractionAmountPx(density, pressed) + material.refractionHeightPx(density) * .18f
+        val refraction = material.refractionAmountPx(density, pressed) * 1.35f +
+            material.refractionHeightPx(density) * .3f
         if (material.dispersion && refraction > 0f) {
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = density * (0.7f + highlight * .3f)
-            paint.color = Color.argb((72f + 42f * highlight).toInt().coerceIn(0, 180), 118, 184, 255)
+            paint.strokeWidth = density * (1.2f + highlight * .4f)
+            paint.color = Color.argb((112f + 45f * highlight).toInt().coerceIn(0, 205), 88, 178, 255)
             canvas.save()
-            canvas.translate(-refraction * .035f, 0f)
+            canvas.translate(-refraction * .12f, 0f)
             canvas.drawRoundRect(card, radius, radius, paint)
-            paint.color = Color.argb((72f + 42f * highlight).toInt().coerceIn(0, 180), 255, 158, 206)
-            canvas.translate(refraction * .07f, 0f)
+            paint.color = Color.argb((112f + 45f * highlight).toInt().coerceIn(0, 205), 255, 140, 207)
+            canvas.translate(refraction * .24f, 0f)
             canvas.drawRoundRect(card, radius, radius, paint)
             canvas.restore()
         }
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = density * (1.2f + highlight * .65f)
-        paint.color = Color.argb((82f + highlight * 76f).toInt().coerceIn(0, 230), 255, 255, 255)
+        paint.strokeWidth = density * (1.7f + highlight * .8f)
+        paint.color = Color.argb((112f + highlight * 78f).toInt().coerceIn(0, 245), 255, 255, 255)
         canvas.drawRoundRect(card, radius, radius, paint)
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE
         paint.shader = null
-    }
-
-    private fun drawCardContent(canvas: Canvas) {
-        val inset = 18f * density
-        paint.style = Paint.Style.FILL
-        paint.shader = null
-        paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        paint.color = 0xE8324652.toInt()
-        paint.textSize = 15f * density
-        canvas.drawText("言外 · Aura 液态玻璃", card.left + inset, card.top + 31f * density, paint)
-        paint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        paint.color = 0xB8324652.toInt()
-        paint.textSize = 11f * density
-        canvas.drawText("拖动下方参数，实时查看材质变化", card.left + inset, card.top + 50f * density, paint)
-
-        val bubbleTop = card.top + 64f * density
-        val bubbleHeight = 25f * density
-        paint.color = 0x35FFFFFF
-        canvas.drawRoundRect(card.left + inset, bubbleTop, card.right - inset, bubbleTop + bubbleHeight,
-            12f * density, 12f * density, paint)
-        paint.color = 0xD82D454F.toInt()
-        paint.textSize = 10f * density
-        canvas.drawText("在真实聊天背景上预览", card.left + inset + 10f * density,
-            bubbleTop + 17f * density, paint)
-        paint.color = 0x2BFFFFFF
-        canvas.drawRoundRect(card.left + card.width() * .36f, bubbleTop + 32f * density,
-            card.right - inset, bubbleTop + 54f * density, 11f * density, 11f * density, paint)
-        paint.color = 0xB82D454F.toInt()
-        canvas.drawText("折射 · 色散 · 高光", card.left + card.width() * .36f + 10f * density,
-            bubbleTop + 47f * density, paint)
     }
 
     private fun logRenderFailure(error: Throwable) {

@@ -155,8 +155,7 @@ class SettingsBridge<T>(
                         previous.chatAntiRecallOutgoing != snapshot.chatAntiRecallOutgoing ||
                         previous.chatAntiRecallBadge != snapshot.chatAntiRecallBadge ||
                         previous.conversationLearning != snapshot.conversationLearning ||
-                        previous.weatherRefreshMinutes != snapshot.weatherRefreshMinutes ||
-                        previous.panelOpacity != snapshot.panelOpacity)) writer?.clear(order())
+                        previous.weatherRefreshMinutes != snapshot.weatherRefreshMinutes)) writer?.clear(order())
                 writer?.save(order(), candidate.raw)
                 onAdopted(snapshot, fromProvider)
             }

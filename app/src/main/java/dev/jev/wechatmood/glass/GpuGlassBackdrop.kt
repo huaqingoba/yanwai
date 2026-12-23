@@ -160,11 +160,34 @@ internal class GpuGlassBackdrop(
 
     fun invalidate() = targetReference.get()?.invalidate()
 
+    /** Update effect uniforms from the installed geometry without recording the source subtree. */
+    fun refreshMaterial(): Boolean {
+        if (closed) return false
+        val target = targetReference.get() ?: return false
+        val geometry = lastGeometry ?: return false
+        if (target.width <= 0 || target.height <= 0) return false
+        return try {
+            backend?.updateEffect(GpuGlassGeometry.uniforms(
+                target.width, target.height, geometry, radiusPx, density, scaleFactor,
+                materialProvider(), pressed,
+            )) ?: return false
+            target.invalidate()
+            true
+        } catch (error: OutOfMemoryError) {
+            logFailure("material", error)
+            notifyFallback("oom")
+            false
+        } catch (error: Throwable) {
+            logFailure("material", error)
+            notifyFallback("effect-error")
+            false
+        }
+    }
+
     fun setPressed(value: Boolean) {
         if (pressed == value || closed) return
         pressed = value
-        geometryDirty = true
-        targetReference.get()?.invalidate()
+        if (!refreshMaterial()) requestRecord()
     }
 
     fun updateVisibility() {

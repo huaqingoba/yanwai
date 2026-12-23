@@ -13,7 +13,6 @@ import android.provider.Settings
 import android.view.View
 import android.widget.Toast
 import android.widget.TextView
-import android.widget.SeekBar
 import android.widget.EditText
 import android.text.InputType
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,9 +30,6 @@ import dev.jev.wechatmood.glass.LiquidGlass
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.ChatAntiRecallSettings
 import dev.jev.wechatmood.core.AnalysisSettings
-import dev.jev.wechatmood.core.CardOpacity
-import dev.jev.wechatmood.core.CardOpacityEdit
-import dev.jev.wechatmood.core.PanelOpacity
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.GlassMaterialSettings
 import dev.jev.wechatmood.core.GlassMaterialEdit
@@ -69,13 +65,13 @@ class MainActivity : AppCompatActivity() {
     private var syncingSwitches = false
     private val pagePositions = mutableMapOf<Int, Int>()
     private var currentPage = R.id.tabHome
+    private var systemBottomInset = 0
     private var modelsReturnPage = R.id.tabEmotion
     private var roleManagerUi: dev.jev.wechatmood.ui.ReplyRoleManagerUi? = null
     private var voiceProfileUi: dev.jev.wechatmood.ui.VoiceProfileUi? = null
     private var archiveContactsUi: dev.jev.wechatmood.ui.ArchiveContactsUi? = null
     private var intentSettingsUi: dev.jev.wechatmood.ui.IntentSettingsUi? = null
     private var usageStatsUi: dev.jev.wechatmood.ui.UsageStatsUi? = null
-    private var opacityEdit: CardOpacityEdit? = null
     private var glassMaterialEdit: GlassMaterialEdit? = null
     private var healthJob: Job? = null
     private val backToHome = object : OnBackPressedCallback(false) {
@@ -200,10 +196,8 @@ class MainActivity : AppCompatActivity() {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, 0)
             binding.navigation.updateSystemBottomInset(bars.bottom)
-            binding.pageScroll.setPadding(binding.pageScroll.paddingLeft, binding.pageScroll.paddingTop,
-                binding.pageScroll.paddingRight,
-                dev.jev.wechatmood.glass.FloatingNavigationGeometry.contentBottomPaddingPx(
-                    resources.displayMetrics.density, bars.bottom))
+            systemBottomInset = bars.bottom
+            updatePageScrollBottomPadding(isPrimaryTab(currentPage))
             WindowInsetsCompat.CONSUMED
         }
         ViewCompat.requestApplyInsets(binding.root)
@@ -489,7 +483,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        opacityEdit?.finish()
         weatherJob?.cancel()
         binding.weatherStatus.removeCallbacks(updateWeatherAge)
         binding.root.removeCallbacks(refreshAfterSettings)
@@ -555,13 +548,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPage(id: Int) {
-        if (currentPage == R.id.tabAbout && id != currentPage) opacityEdit?.finish()
         pagePositions[currentPage] = binding.pageScroll.scrollY
         currentFocus?.clearFocus()
         (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
             .hideSoftInputFromWindow(binding.root.windowToken, 0)
         currentPage = id
-        val fullScreen = id == R.id.modelsPanel || id == R.id.usageStats
+        val primaryTab = MainPageNavigationPolicy.isPrimaryTab(id, setOf(
+            R.id.tabHome, R.id.tabEmotion, R.id.tabReply, R.id.tabArchive, R.id.tabAbout,
+        ))
+        updatePageScrollBottomPadding(primaryTab)
         backToHome.isEnabled = id != R.id.tabHome
         if (id == R.id.tabEmotion) intentSettingsUi?.onShown()
         if (id == R.id.tabReply) roleManagerUi?.onShown()
@@ -573,13 +568,25 @@ class MainActivity : AppCompatActivity() {
         if (id == R.id.tabReply) renderWeather()
         binding.modelsPanel.visibility = if (id == R.id.modelsPanel) View.VISIBLE else View.GONE
         binding.usageStats.root.visibility = if (id == R.id.usageStats) View.VISIBLE else View.GONE
-        binding.navigation.visibility = if (fullScreen) View.GONE else View.VISIBLE
-        binding.toolbar.navigationIcon = if (fullScreen) androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_back) else null
+        binding.navigation.visibility = if (primaryTab) View.VISIBLE else View.GONE
+        binding.toolbar.navigationIcon = if (primaryTab) null else androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_back)
         binding.toolbar.navigationContentDescription = "返回上一页"
         if (id == R.id.modelsPanel) intentSettingsUi?.onShown()
         if (id == R.id.usageStats) usageStatsUi?.onShown()
         binding.aboutPanel.visibility = if (id == R.id.tabAbout) View.VISIBLE else View.GONE
         binding.pageScroll.post { if (currentPage == id) binding.pageScroll.scrollTo(0, pagePositions[id] ?: 0) }
+    }
+
+    private fun isPrimaryTab(id: Int) = MainPageNavigationPolicy.isPrimaryTab(id, setOf(
+        R.id.tabHome, R.id.tabEmotion, R.id.tabReply, R.id.tabArchive, R.id.tabAbout,
+    ))
+
+    private fun updatePageScrollBottomPadding(primaryTab: Boolean) {
+        val geometry = dev.jev.wechatmood.glass.FloatingNavigationGeometry
+        val bottom = if (primaryTab) geometry.contentBottomPaddingPx(resources.displayMetrics.density, systemBottomInset)
+            else geometry.pageBottomPaddingPx(resources.displayMetrics.density, systemBottomInset)
+        binding.pageScroll.setPadding(binding.pageScroll.paddingLeft, binding.pageScroll.paddingTop,
+            binding.pageScroll.paddingRight, bottom)
     }
 
     private fun bindAnalysisMediaSettings() {
@@ -747,39 +754,6 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "知识库档位保存失败，请重试", Toast.LENGTH_SHORT).show()
             }
         }
-        fun showOpacity(value: Int) {
-            binding.cardOpacityValue.text = "卡片不透明度：$value%"
-            ViewCompat.setStateDescription(binding.cardOpacity, "$value%")
-        }
-        binding.cardOpacity.keyProgressIncrement = 1
-        binding.cardOpacity.min = CardOpacity.MIN
-        binding.cardOpacity.max = CardOpacity.MAX
-        binding.cardOpacity.progress = CardOpacity.load { prefs.all[it] }
-        showOpacity(binding.cardOpacity.progress)
-        val edit = CardOpacityEdit(binding.cardOpacity.progress,
-            save = { value -> SettingsProvider.save(this) {
-                putInt(CardOpacity.KEY, value)
-                putInt(PanelOpacity.KEY, PanelOpacity.normalize(value))
-            } },
-            preview = { value ->
-                binding.cardOpacity.progress = value
-                showOpacity(value)
-                binding.cardOpacity.invalidate()
-            }, result = { saved ->
-                SettingsStatus.show(binding.cardOpacityStatus,
-                    if (saved) "已保存，聊天卡片已更新。" else "保存失败，请重试。",
-                    if (saved) R.color.status_success else R.color.status_error)
-            })
-        opacityEdit = edit
-        binding.cardOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
-                showOpacity(progress)
-                if (!fromUser) return
-                edit.change(progress)
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar) = edit.start()
-            override fun onStopTrackingTouch(seekBar: SeekBar) = edit.finish()
-        })
         binding.cardPalette.setSimpleItems(CardPalette.entries.map { it.label }.toTypedArray())
         binding.cardPalette.setText(CardPalette.load { prefs.all[it] }.label, false)
         binding.cardPalette.setOnItemClickListener { _, _, position, _ ->

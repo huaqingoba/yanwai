@@ -217,12 +217,12 @@ class SettingsLayoutTest {
         // 使用指南默认是 gone 折叠的，语义契约仍要能读到（展开态才可见）。
         val nodes = SettingsResources("activity_main", includeHidden = true).nodes
         val home = nodes.single { it.id == "entryDisplay" }
-        assertEquals("卡片显示，固定三段解读 · 配色与不透明度", home.attributes["android:contentDescription"])
-        assertTrue(nodes.any { it.attributes["android:text"] == "固定三段解读 · 配色与不透明度" })
+        assertEquals("卡片显示，固定三段解读 · 配色与材质", home.attributes["android:contentDescription"])
+        assertTrue(nodes.any { it.attributes["android:text"] == "固定三段解读 · 配色与材质" })
         val guide = nodes.first { it.attributes["android:text"].orEmpty().contains("分析卡片固定显示") }
         val text = guide.attributes["android:text"].orEmpty()
         assertTrue(text.contains("意图解析、可能在意、情绪倾向"))
-        assertTrue(text.contains("配色与不透明度可在「更多」中调整"))
+        assertTrue(text.contains("配色与玻璃材质可在「更多」中调整"))
         assertFalse(nodes.any { it.attributes["android:text"].orEmpty().contains("三个显示开关") ||
             it.attributes["android:text"].orEmpty().contains("选择分析卡片上要显示的内容") })
     }
@@ -241,35 +241,14 @@ class SettingsLayoutTest {
         assertFalse(SettingsResources("reply_settings").nodes.any { it.id.startsWith("knowledge") })
     }
 
-    @Test fun opacityRetainsRangeDefaultAccessibleLabelAndOnePercentSaveCallbacks() {
+    @Test fun legacyCardAndPanelOpacityControlsAndSettingsChannelsAreRemoved() {
         val page = SettingsResources("activity_main", "aboutPanel")
-        val slider = page.node("cardOpacity")
-        assertEquals("0", slider.attributes["android:min"])
-        assertEquals("100", slider.attributes["android:max"])
-        assertEquals("88", slider.attributes["android:progress"])
-        assertEquals(0, CardOpacity.MIN); assertEquals(100, CardOpacity.MAX); assertEquals(88, CardOpacity.DEFAULT)
-        assertFalse(slider.savesState)
-        assertTrue(slider.label.isNotBlank())
-        assertTrue(page.explanationAfter("cardOpacity").isNotBlank())
-        assertTrue(page.nodes.any { it.attributes["android:labelFor"] == "@id/cardOpacity" && it.label.isNotBlank() })
-        val live = DisplaySettingsHarness()
-        assertEquals(CardOpacity.MIN, live.binding.cardOpacity.min)
-        assertEquals(CardOpacity.MAX, live.binding.cardOpacity.max)
-        assertEquals(1, live.binding.cardOpacity.keyProgressIncrement)
-        assertEquals(88, live.binding.cardOpacity.progress)
-        for (value in 89..100) live.binding.cardOpacity.keyStep(1)
-        for (value in 99 downTo 0) live.binding.cardOpacity.keyStep(-1)
-        val expected = (89..100).toList() + (99 downTo 0).toList()
-        assertEquals(expected, live.writes.map { it.getValue(CardOpacity.KEY) })
-        assertEquals("0%", live.binding.cardOpacity.stateDescription.toString())
-        assertEquals("卡片不透明度：0%", live.binding.cardOpacityValue.text.toString())
-        assertEquals(0, live.values[CardOpacity.KEY])
-        assertEquals(0, live.values[PanelOpacity.KEY])
-        val unrelated = DisplaySettingsHarness(initialValues = mapOf(CardOpacity.KEY to "bad"))
-        assertEquals(88, unrelated.binding.cardOpacity.progress)
-        val restored = DisplaySettingsHarness(initialValues = live.values)
-        assertEquals(0, restored.binding.cardOpacity.progress)
-        assertEquals("0%", restored.binding.cardOpacity.stateDescription.toString())
+        assertFalse(page.nodes.any { it.id in setOf("cardOpacity", "cardOpacityValue", "cardOpacityStatus") })
+        assertFalse(page.nodes.any { it.attributes.values.any { value -> value.contains("面板透明度") } })
+        val code = java.io.File("src/main/java/dev/jev/wechatmood").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }.joinToString("\n") { it.readText() }
+        for (obsolete in listOf("card_opacity", "reply_panel_opacity", "panel_opacity_put"))
+            assertFalse(code.contains(obsolete))
     }
 
     @Test fun paletteSelectionRoundTripsAndNotifiesTheVisiblePresentationImmediately() {
@@ -279,7 +258,7 @@ class SettingsLayoutTest {
         val live = DisplaySettingsHarness()
         val session = SettingsSession()
         var callbacks = 0
-        session.onCardOpacityChanged = { callbacks++ }
+        session.onCardPaletteChanged = { callbacks++ }
         CardPalette.entries.forEachIndexed { index, palette ->
             live.binding.cardPalette.choose(index)
             assertEquals(palette.id, live.values[CardPalette.KEY])

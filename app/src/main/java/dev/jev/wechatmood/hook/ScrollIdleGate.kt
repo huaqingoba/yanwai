@@ -1,7 +1,7 @@
 package dev.jev.wechatmood.hook
 
 /** Monotonic-time policy only; never retains a View or schedules work itself. */
-internal class ScrollIdleGate(val idleMs: Long = 350L) {
+internal class ScrollIdleGate(val idleMs: Long = AnalysisCardBackdrop.SCROLL_IDLE_MS) {
     init { require(idleMs >= 0L) }
 
     var lastScrollAt: Long? = null

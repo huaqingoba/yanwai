@@ -41,8 +41,6 @@ class SettingsProvider : ContentProvider() {
                 ReplyWeatherBridge.STATUS, ReplyWeatherBridge.REFRESH -> ReplyWeatherBridge.dispatch(ctx, method, arg, extras)
                 "weather_refresh_put" -> saveAppearanceSetting(ctx, extras, WeatherRefresh.KEY,
                     WeatherRefresh::normalize)
-                "panel_opacity_put" -> saveAppearanceSetting(ctx, extras, PanelOpacity.KEY,
-                    PanelOpacity::normalize)
                 "glass_material_put" -> saveGlassMaterialSetting(ctx, requireNotNull(extras))
                 "glass_preview_bg_put" -> saveGlassPreviewBackdrop(ctx, requireNotNull(extras))
                 REPLY_WEATHER -> Bundle().apply {
@@ -244,14 +242,10 @@ class SettingsProvider : ContentProvider() {
                     if (prefs.contains(key)) putBoolean(key, prefs.getBoolean(key, true))
                 }
                 CardDisplaySettings.KEYS.forEach { putBoolean(it, prefs.getBoolean(it, true)) }
-                putInt(CardOpacity.KEY, CardOpacity.load { prefs.all[it] })
                 putString(CardPalette.KEY, CardPalette.load { prefs.all[it] }.id)
                 putInt(WeatherRefresh.KEY, WeatherRefresh.normalize(runCatching {
                     prefs.getInt(WeatherRefresh.KEY, WeatherRefresh.DEFAULT)
                 }.getOrDefault(WeatherRefresh.DEFAULT)))
-                putInt(PanelOpacity.KEY, PanelOpacity.normalize(runCatching {
-                    prefs.getInt(PanelOpacity.KEY, PanelOpacity.DEFAULT)
-                }.getOrDefault(PanelOpacity.DEFAULT)))
                 GlassMaterialSettings.read { key -> prefs.all[key] }.put(this)
                 val styleScopes = contextSwitches(prefs, ReplyContextSwitches.STYLE_KEY,
                     ReplyContextSwitches.LEGACY_STYLE_KEY, ReplyContextSwitches.DEFAULT_STYLE)
@@ -427,13 +421,9 @@ class SettingsProvider : ContentProvider() {
 
         private fun saveAppearanceSetting(context: Context, extras: Bundle?, key: String,
             normalize: (Int) -> Int): Bundle {
-            val value = normalize(requireNotNull(extras).getInt("value", if (key == WeatherRefresh.KEY) -1 else PanelOpacity.DEFAULT))
-            val saved = save(context) {
-                if (key == PanelOpacity.KEY) {
-                    putInt(PanelOpacity.KEY, value)
-                    putInt(CardOpacity.KEY, value)
-                } else putInt(key, value)
-            }
+            require(key == WeatherRefresh.KEY)
+            val value = normalize(requireNotNull(extras).getInt("value", -1))
+            val saved = save(context) { putInt(key, value) }
             return Bundle().apply {
                 putBoolean("saved", saved)
                 putBundle("config", snapshot(context))

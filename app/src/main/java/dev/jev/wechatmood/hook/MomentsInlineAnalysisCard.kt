@@ -135,10 +135,9 @@ internal class MomentsInlineAnalysisCard(
         }
     }
 
-    private fun refreshOpacity(percent: Int, palette: CardPalette, preview: Boolean) {
+    private fun refreshPalette(palette: CardPalette) {
         if (removed) return
-        if (preview) result.updateOpacity(percent, palette, true)
-        else result.updateOpacity(percent, palette)
+        result.updatePalette(palette)
         result.invalidate()
     }
 
@@ -182,8 +181,7 @@ internal class MomentsInlineAnalysisCard(
         imageReadStatus = ""
         imageRetryButton.visibility = View.GONE
         updateExpandButton()
-        result.updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
-            ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
+        result.updatePalette(ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
         result.render(AnalysisCardText.content(Mood("不明确", 0.0, 0, "", ""),
             ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings(), loading = true), AnalysisCardMotion.Change.ENTER)
         scopePicker.text = scopeLabel()
@@ -216,8 +214,7 @@ internal class MomentsInlineAnalysisCard(
     }
     private fun renderMood(mood: Mood, change: AnalysisCardMotion.Change) {
         diagnosticMood = mood
-        result.updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
-            ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
+        result.updatePalette(ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
         result.render(MomentsAnalysisPresentation.content(mood,
             ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings(), expanded, imageReadStatus), change)
         val emotionDescription = mood.distribution.joinToString("，") { "${it.label} ${it.percent}%" }
@@ -390,8 +387,7 @@ internal class MomentsInlineAnalysisCard(
             gravity = Gravity.TOP or Gravity.START
             setLineSpacing(theme.dp(1).toFloat(), 1f)
             setTextIsSelectable(true)
-            updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity ?: CardOpacity.DEFAULT,
-                ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
+            updatePalette(ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
             render(MomentsAnalysisPresentation.content(mood, display, expanded = true, imageStatus),
                 AnalysisCardMotion.Change.DIRECT)
         }
@@ -584,11 +580,11 @@ internal class MomentsInlineAnalysisCard(
         private val visibleCards = Collections.newSetFromMap(WeakHashMap<MomentsInlineAnalysisCard, Boolean>())
 
         /** Update only the surface tint of currently mounted cards; analysis/content stays untouched. */
-        internal fun refreshVisibleOpacity(percent: Int, palette: CardPalette, preview: Boolean = false) {
+        internal fun refreshVisiblePalette(palette: CardPalette) {
             val cards = synchronized(visibleCards) { visibleCards.toList() }
             cards.forEach { card ->
-                if (card.isCurrent()) card.refreshOpacity(percent, palette, preview)
-                else card.remove("opacityStale")
+                if (card.isCurrent()) card.refreshPalette(palette)
+                else card.remove("paletteStale")
             }
         }
     }

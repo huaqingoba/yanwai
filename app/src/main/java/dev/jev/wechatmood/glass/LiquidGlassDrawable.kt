@@ -30,6 +30,7 @@ internal class LiquidGlassDrawable(
     private var border: Int? = null,
     private val decorationOnly: Boolean = false,
     private val liquidLens: Boolean = false,
+    private val minimumTintAlpha: Float = 0f,
 ) : Drawable() {
     var owner: View? = null
     private val path = Path()
@@ -44,11 +45,12 @@ internal class LiquidGlassDrawable(
     private var texture: BitmapShader? = null
     private val lens = if (liquidLens) GlassLensShader() else null
     private var gpuBackdrop: GpuGlassBackdrop? = null
+    private val materialCache = GlassMaterialCacheState()
+    private var liveMaterialRefresh: (() -> Unit)? = null
     private var innerShadow: Shader? = null
     private var shadowHeight = 0f
     private var gradient: Shader? = null
     private var lastColor = 0
-    private var lastHasBackdrop = false
     private var backdropExpected = false
     private var backdropFrostColors: IntArray? = null
     private var backdropFrost: Shader? = null
@@ -69,22 +71,37 @@ internal class LiquidGlassDrawable(
         else GlassMaterialSettings.DEFAULT
 
     fun setMaterial(value: GlassMaterialSettings?) {
-        materialOverride = value?.normalized
-        gpuBackdrop?.requestRecord()
-        invalidateSelf()
+        val next = value?.normalized
+        if (materialOverride == next) return
+        materialOverride = next
+        refreshMaterial()
     }
 
     fun setPressed(value: Boolean) {
         if (pressed == value) return
         pressed = value
         gpuBackdrop?.setPressed(value)
+        invalidateMaterialCaches()
+        liveMaterialRefresh?.invoke()
         invalidateSelf()
+        owner?.invalidate()
     }
 
     internal fun refreshMaterial() {
-        gpuBackdrop?.requestRecord()
+        invalidateMaterialCaches()
+        if (gpuBackdrop?.refreshMaterial() != true) gpuBackdrop?.requestRecord()
+        liveMaterialRefresh?.invoke()
         invalidateSelf()
         owner?.invalidate()
+    }
+
+    internal fun setLiveMaterialRefresh(refresh: (() -> Unit)?) { liveMaterialRefresh = refresh }
+
+    private fun invalidateMaterialCaches() {
+        gradient = null
+        backdropFrost = null
+        innerShadow = null
+        materialCache.invalidate()
     }
 
     fun setBackdrop(value: GlassBackdrop?) {
@@ -107,8 +124,7 @@ internal class LiquidGlassDrawable(
         gpuBackdrop = value
         if (value != null && frozen != null) setBackdrop(null)
         previous?.takeUnless { it === value }?.close()
-        gradient = null
-        lastHasBackdrop = false
+        invalidateMaterialCaches()
         invalidateSelf()
     }
 
@@ -117,7 +133,7 @@ internal class LiquidGlassDrawable(
         if (backdropExpected == expected) return
         backdropExpected = expected
         gradient = null
-        lastHasBackdrop = false
+        materialCache.invalidate()
         invalidateSelf()
     }
 
@@ -136,6 +152,7 @@ internal class LiquidGlassDrawable(
         GlassShape.build(path, box, radius)
         gradient = null
         innerShadow = null
+        materialCache.invalidate()
         invalidateSelf()
         return true
     }
@@ -152,6 +169,7 @@ internal class LiquidGlassDrawable(
         if (next == tintAlpha) return
         tintAlpha = next
         gradient = null
+        materialCache.invalidate()
         invalidateSelf()
     }
 
@@ -161,13 +179,16 @@ internal class LiquidGlassDrawable(
         gradient = null
         innerShadow = null
         backdropFrost = null
+        materialCache.invalidate()
         lastX = Float.NaN
     }
 
     override fun isStateful() = fills.isStateful
     override fun onStateChange(state: IntArray): Boolean {
-        if (fills.getColorForState(state, fills.defaultColor) == lastColor) return false
+        val next = fills.getColorForState(state, fills.defaultColor)
+        if (next == lastColor) return false
         gradient = null
+        materialCache.invalidate()
         invalidateSelf()
         return true
     }
@@ -212,8 +233,7 @@ internal class LiquidGlassDrawable(
     override fun draw(canvas: Canvas) {
         if (box.width() <= 0 || box.height() <= 0 || opacity == 0) return
         val material = material()
-        val materialTintAlpha = (tintAlpha * material.backgroundOpacity /
-            GlassMaterialSettings.DEFAULT_BACKGROUND_OPACITY.toFloat()).coerceIn(0f, 1f)
+        val materialTintAlpha = GlassTintPolicy.alpha(tintAlpha, material.backgroundOpacity, minimumTintAlpha)
         if (!decorationOnly && materialTintAlpha == 0f) return // Includes the sampled texture and every edge.
         val checkpoint = canvas.save()
         canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
@@ -237,8 +257,10 @@ internal class LiquidGlassDrawable(
         }
         val color = fills.getColorForState(state, fills.defaultColor)
         if (!decorationOnly && Color.alpha(color) > 0) {
-            if (gradient == null || color != lastColor || hasGlassBackdrop != lastHasBackdrop) {
-                lastColor = color; lastHasBackdrop = hasGlassBackdrop
+            val gradientKey = GlassMaterialCacheState.GradientKey(color, hasGlassBackdrop, materialTintAlpha)
+            val changedGradientKey = materialCache.needsGradient(gradientKey)
+            if (gradient == null || changedGradientKey) {
+                lastColor = color
             val alpha = if (hasGlassBackdrop) materialTintAlpha else maxOf(materialTintAlpha, .94f)
                 val topWhite = if (hasGlassBackdrop && liquidLens) { if (dark) .08f else .18f }
                     else if (hasGlassBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f }
@@ -294,7 +316,7 @@ internal class LiquidGlassDrawable(
         // Outline paths need drawable-local translation, unlike the canvas clip above.
         if (bounds.left == 0 && bounds.top == 0) outline.setConvexPath(path)
         else outline.setRoundRect(bounds, GlassMaterial.radius(box.width(), box.height(), radius))
-        outline.alpha = .3f
+        outline.alpha = .38f
     }
     override fun setAlpha(alpha: Int) { opacity = alpha.coerceIn(0, 255); invalidateSelf() }
     override fun getAlpha() = opacity

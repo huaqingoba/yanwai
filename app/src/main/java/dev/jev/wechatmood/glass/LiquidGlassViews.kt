@@ -162,7 +162,8 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
     defStyleAttr: Int = com.google.android.material.R.attr.bottomNavigationStyle) : BottomNavigationView(context, attrs, defStyleAttr) {
     private val density = resources.displayMetrics.density
     private val glass = LiquidGlass.surface(this, radiusDp = FloatingNavigationGeometry.CORNER_RADIUS_DP.toFloat(),
-        tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA, liquidLens = true)
+        tintAlpha = .92f, liquidLens = true,
+        minimumTintAlpha = FloatingNavigationGeometry.MIN_TINT_ALPHA)
     private var source: View? = null
     private var gpuBackdrop: GpuGlassBackdrop? = null
     private var cpuBackdrop: LiveGlassBackdropBinding? = null
@@ -184,6 +185,7 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
         backgroundTintList = null
         background = glass
         elevation = density * FloatingNavigationGeometry.ELEVATION_DP
+        translationZ = density * 3f
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) = glass.getOutline(outline)
         }
@@ -386,14 +388,14 @@ internal object LiquidGlass {
     }
 
     fun surface(view: View, radiusDp: Float = 20f, fill: Int? = null, tintAlpha: Float = GlassMaterial.SURFACE_TINT_ALPHA,
-        border: Int? = null, liquidLens: Boolean = false): LiquidGlassDrawable =
-        drawable(view.context, radiusDp, fill, tintAlpha, border, liquidLens).also { it.owner = view }
+        border: Int? = null, liquidLens: Boolean = false, minimumTintAlpha: Float = 0f): LiquidGlassDrawable =
+        drawable(view.context, radiusDp, fill, tintAlpha, border, liquidLens, minimumTintAlpha).also { it.owner = view }
 
     fun drawable(context: Context, radiusDp: Float = 20f, fill: Int? = null, tintAlpha: Float = GlassMaterial.SURFACE_TINT_ALPHA,
-        border: Int? = null, liquidLens: Boolean = false) = LiquidGlassDrawable(context.glassDark(), context.resources.displayMetrics.density,
+        border: Int? = null, liquidLens: Boolean = false, minimumTintAlpha: Float = 0f) = LiquidGlassDrawable(context.glassDark(), context.resources.displayMetrics.density,
         context.resources.displayMetrics.density * radiusDp,
         ColorStateList.valueOf(fill ?: if (context.glassDark()) 0xFF192A24.toInt() else 0xFFF8FFFC.toInt()),
-        tintAlpha, border, liquidLens = liquidLens).also { register(it) }
+        tintAlpha, border, liquidLens = liquidLens, minimumTintAlpha = minimumTintAlpha).also { register(it) }
 
     /** Dialog and Activity use different windows, so this snapshot cannot include its glass. */
     fun frozenBackdrop(target: View, source: View, drawable: LiquidGlassDrawable) {

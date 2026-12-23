@@ -116,6 +116,33 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
         fun snapshotForLiveFallback(source: View, target: View, excludeTarget: Boolean = false): Capture? =
             snapshot(source, target, excludeTarget, allowUnsupportedApi = true)
 
+        /** Shared, low-resolution full-root capture for analysis cards; no supersampling. */
+        fun snapshotAnalysisRoot(source: View, width: Int, height: Int): Capture? {
+            if (source.width <= 0 || source.height <= 0 || !source.isAttachedToWindow ||
+                width <= 0 || height <= 0 || width > source.width || height > source.height) return null
+            return try {
+                val area = RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.eraseColor(if (source.context.glassDark()) 0xFF15251F.toInt() else 0xFFF0F6F3.toInt())
+                    val canvas = Canvas(bitmap)
+                    canvas.scale(width / area.width(), height / area.height())
+                    source.draw(canvas)
+                } catch (error: Throwable) {
+                    bitmap.recycle()
+                    throw error
+                }
+                val sigmaScreenPx = source.resources.displayMetrics.density * ModulePrefs.glassMaterial.blurSigmaDp()
+                Capture(bitmap, area, width, height, sigmaScreenPx)
+            } catch (error: Exception) {
+                logSnapshotFailure("analysis-root", error)
+                null
+            } catch (error: OutOfMemoryError) {
+                logSnapshotFailure("analysis-root", error)
+                null
+            }
+        }
+
         private fun snapshot(source: View, target: View, excludeTarget: Boolean,
             allowUnsupportedApi: Boolean): Capture? {
             if (!allowUnsupportedApi && !GlassMaterial.supportsBlur(Build.VERSION.SDK_INT)) return null

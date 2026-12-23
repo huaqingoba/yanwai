@@ -40,7 +40,6 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         LinearGradient(0f, 0f, 0f, height, top, bottom, Shader.TileMode.CLAMP)
     }
     private val surface = AnalysisCardSurfaceState()
-    private var appearancePreview: Pair<Int, CardPalette>? = null
     private val dark get() = surface.palette.isDark(
         resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
     private var snapshot: Snapshot? = null
@@ -63,16 +62,10 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     init { updateTextPalette() }
 
-    fun updateOpacity(opacity: Int, palette: CardPalette = surface.palette) {
-        updateOpacity(opacity, palette, preview = false)
-    }
-
-    fun updateOpacity(opacity: Int, palette: CardPalette, preview: Boolean) {
-        appearancePreview = if (preview) opacity to palette else null
-        val opacityChanged = surface.updateOpacity(opacity)
+    fun updatePalette(palette: CardPalette = surface.palette) {
         val paletteChanged = surface.updatePalette(palette)
         if (paletteChanged) updateTextPalette()
-        if (opacityChanged || paletteChanged) invalidate()
+        if (paletteChanged) invalidate()
     }
 
     private fun updateTextPalette() {
@@ -354,6 +347,24 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     }
 
     /** Publish one prepared frame atomically. Failed/obsolete captures never clear the visible frame. */
+    internal fun acceptSharedBackdrop(value: GlassBackdrop, area: RectF, release: () -> Unit) {
+        if (momentsSurface || !isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE ||
+            value.image.isRecycled) {
+            release()
+            return
+        }
+        val previous = snapshot
+        snapshot = Snapshot(value.image, RectF(area), release)
+        backdropShader = null
+        shaderBackdrop = null
+        previous?.release?.invoke()
+        if (!backdropLogged) {
+            backdropLogged = true
+            MoodLog.i("ANALYSIS_CARD_BACKDROP w=${value.image.width} h=${value.image.height} areaW=${area.width()}")
+        }
+        invalidate()
+    }
+
     internal fun acceptBackdrop(value: GlassBackdrop?) {
         if (momentsSurface || value == null || !isAttachedToWindow || !isShown ||
             windowVisibility != View.VISIBLE || value.image.isRecycled) {
@@ -389,14 +400,8 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     override fun draw(canvas: Canvas) {
         if (capturing) return // Exclude all analysis surfaces AND their text from the host snapshot.
-        val preview = appearancePreview
-        if (preview == null) {
-            if (surface.readSettings(ModulePrefs.analysisSettings())) updateTextPalette()
-        } else {
-            surface.updateOpacity(preview.first)
-            if (surface.updatePalette(preview.second)) updateTextPalette()
-        }
-        val glassBackgroundOpacity = ModulePrefs.glassMaterial.backgroundOpacityFor(surface.opacity)
+        if (surface.readSettings(ModulePrefs.analysisSettings())) updateTextPalette()
+        val glassBackgroundOpacity = ModulePrefs.glassMaterial.backgroundOpacityPercent()
         val checkpoint = canvas.save()
         canvas.clipPath(clip)
         paint.style = Paint.Style.FILL
@@ -404,14 +409,14 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         paint.shader = null
         val loading = rendered?.loading == true || desired?.loading == true
         val frame = snapshot?.takeUnless { it.image.isRecycled }?.takeUnless { momentsSurface }
-        val wantsBackdrop = AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = true, opacity = surface.opacity)
+        val wantsBackdrop = AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = true, opacity = glassBackgroundOpacity)
         val gpuDrawn = !loading && wantsBackdrop && backdropCapture?.drawGpu(canvas) == true
         val gpuMode = backdropCapture?.isGpuMode() == true
         if (loading) {
             paint.shader = drawing.gradient(bounds.height(), false, glassBackgroundOpacity, dark, momentsSurface)
             canvas.drawRect(bounds, paint)
             paint.shader = null
-            paint.color = if (surface.opacity == 0) Color.TRANSPARENT
+            paint.color = if (glassBackgroundOpacity == 0) Color.TRANSPARENT
                 else if (dark) 0x6634403B else 0x66EEF3F0
             canvas.drawRoundRect(bounds, radius, radius, paint)
         } else if (gpuDrawn) {
@@ -419,7 +424,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             paint.alpha = 255
             canvas.drawRect(bounds, paint)
             paint.shader = null
-        } else if (!gpuMode && AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = frame != null, opacity = surface.opacity)) {
+        } else if (!gpuMode && AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = frame != null, opacity = glassBackgroundOpacity)) {
             val current = requireNotNull(frame)
             if (shaderBackdrop !== current || backdropShader == null) {
                 val texture = BitmapShader(current.image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -454,13 +459,13 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         }
         paint.color = if (momentsSurface) AnalysisCardBackdrop.momentsStrokeColor(dark)
             else if (dark) 0x32E3E8F0 else 0x322B2D34
-        paint.alpha = ((paint.color ushr 24) * surface.opacity / 100f + .5f).toInt()
+        paint.alpha = ((paint.color ushr 24) * glassBackgroundOpacity / 100f + .5f).toInt()
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = resources.displayMetrics.density
         canvas.drawRoundRect(strokeBounds, radius, radius, paint)
         paint.style = Paint.Style.FILL
         glassEdges.draw(canvas, bounds.width(), bounds.height(), radius, resources.displayMetrics.density, dark,
-            surface.opacity / 100f)
+            glassBackgroundOpacity / 100f)
         canvas.restoreToCount(checkpoint)
         super.draw(canvas)
     }

@@ -56,8 +56,12 @@ class RendererHarness(dark: Boolean = true, fontScale: Float = 1f,
 
     fun attach() { view.attached = true; view.onAttachedToWindow() }
     fun detach() { view.onDetachedFromWindow(); view.attached = false }
-    fun opacity(value: Int, palette: CardPalette = CardPalette.DARK) {
-        type.getMethod("updateOpacity", Int::class.javaPrimitiveType, CardPalette::class.java).invokeChecked(view, value, palette)
+    fun palette(value: CardPalette = CardPalette.DARK) {
+        type.getMethod("updatePalette", CardPalette::class.java).invokeChecked(view, value)
+    }
+    fun material(value: GlassMaterialSettings, palette: CardPalette = CardPalette.DARK) {
+        RenderSettings.current = RuntimeSettings(1, false, "render-test", cardPalette = palette, glassMaterial = value)
+        view.invalidate()
     }
     fun configuration(dark: Boolean) {
         context.resources.configuration.uiMode = if (dark) 0x20 else 0x10

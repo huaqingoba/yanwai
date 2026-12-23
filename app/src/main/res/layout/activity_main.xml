@@ -22,7 +22,7 @@
                     <TextView style="@style/Yanwai.Section" android:text="聊天里可以做什么" />
                     <TextView style="@style/Yanwai.Body" android:text="自动分析：打开「＋」横条左侧「分析」，每个聊天单独记住开关，默认关闭。\n\n单条解读：长按对方消息，选择「翻译意图」，无需打开自动分析。\n\n回复与话题：展开「＋」点「帮我回 · 找话题」横条；也可长按横条左侧「分析」，选择「帮我回 / 上次建议」。选择对方身份和参考条数，再点「生成回复」或「找找话题」。生成后复制、自行粘贴发送。\n\n对方背景：在「帮我回」面板填写对方经历、偏好等长期信息；群聊不提供此项。" />
                     <TextView style="@style/Yanwai.Section" android:text="消息与参考范围" />
-                    <TextView style="@style/Yanwai.Body" android:text="支持文字与微信语音转写。是否分析图片、表情及聊天上下文，可在下方「聊天分析」分别设置。语音仍使用微信原生转写，可能联网。回复可选参考条数或自定义上限，以实际读到的内容为准。\n\n分析卡片固定显示「意图解析、可能在意、情绪倾向」三段。配色与不透明度可在「更多」中调整，立即保存并预览，不重新请求模型。" />
+                    <TextView style="@style/Yanwai.Body" android:text="支持文字与微信语音转写。是否分析图片、表情及聊天上下文，可在下方「聊天分析」分别设置。语音仍使用微信原生转写，可能联网。回复可选参考条数或自定义上限，以实际读到的内容为准。\n\n分析卡片固定显示「意图解析、可能在意、情绪倾向」三段。配色与玻璃材质可在「更多」中调整，拖动时实时预览。" />
                 </LinearLayout>
                 <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryAnalysis" style="@style/Yanwai.Entry" android:layout_marginTop="16dp" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="聊天分析，情绪判断 · 单条解读 · 自动分析" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
@@ -40,10 +40,10 @@
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
                 </dev.jev.wechatmood.glass.LiquidGlassEntryLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
-                <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryDisplay" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="卡片显示，固定三段解读 · 配色与不透明度" android:importantForAccessibility="yes">
+                <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryDisplay" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="卡片显示，固定三段解读 · 配色与材质" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
                         <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="卡片显示" />
-                        <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="固定三段解读 · 配色与不透明度" />
+                        <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="固定三段解读 · 配色与材质" />
                     </LinearLayout>
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
                 </dev.jev.wechatmood.glass.LiquidGlassEntryLayout>
@@ -167,15 +167,11 @@
                 <TextView android:id="@+id/privacyBackupStatus" style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="备份文件由你负责保管；导入前会显示版本和覆盖范围。" android:accessibilityLiveRegion="polite" />
                 <TextView style="@style/Yanwai.Section" android:text="分析卡片显示" android:layout_marginTop="20dp" />
                 <TextView android:id="@+id/showIntent" style="@style/Yanwai.Body" android:text="意图解析、可能在意、情绪倾向三段固定显示。" />
-                <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="卡片也会显示情绪指标；分析失败时可点击卡片重试。" />
+                <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="分析卡片显示情绪指标；分析失败时可点击卡片重试。" />
                 <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout style="@style/Yanwai.InputDropdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="卡片配色">
                     <com.google.android.material.textfield.MaterialAutoCompleteTextView android:popupBackground="@drawable/glass_dropdown_popup" android:id="@+id/cardPalette" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:saveEnabled="false" />
                 </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
                 <TextView android:id="@+id/cardPaletteStatus" style="@style/Yanwai.Caption" android:text="默认深色，选择后立即保存并预览。" android:accessibilityLiveRegion="polite" />
-                <TextView android:id="@+id/cardOpacityValue" style="@style/Yanwai.Body" android:layout_marginTop="16dp" android:text="卡片不透明度：88%" android:labelFor="@id/cardOpacity" />
-                <SeekBar android:id="@+id/cardOpacity" android:layout_width="match_parent" android:layout_height="48dp" android:min="0" android:max="100" android:progress="88" android:contentDescription="卡片不透明度" android:saveEnabled="false" />
-                <TextView style="@style/Yanwai.Caption" android:text="越高越不透，100% 为纯色" />
-                <TextView android:id="@+id/cardOpacityStatus" style="@style/Yanwai.Caption" android:text="拖动立即保存并预览。" android:accessibilityLiveRegion="polite" />
                 <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="24dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="材质参数调整" />

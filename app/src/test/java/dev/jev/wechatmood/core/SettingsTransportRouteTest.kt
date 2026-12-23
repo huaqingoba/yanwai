@@ -35,7 +35,7 @@ class SettingsTransportRouteTest {
         assertTrue(SettingsTransportRoute.EDITOR_WRITES.containsAll(setOf(
             "memory_facts_save", "memory_fact_keep", "memory_fact_add", "memory_profile_review",
             "analysis_setting_put", "moments_setting_put", "memory_learning_put", "analysis_cache_clear", "diag_export",
-            "weather_refresh_put", "panel_opacity_put", "chat_anti_recall_put", "glass_preview_bg_put"
+            "weather_refresh_put", "chat_anti_recall_put", "glass_preview_bg_put"
         )))
         assertFalse("memory_profile_evidence" in SettingsTransportRoute.EDITOR_WRITES)
     }

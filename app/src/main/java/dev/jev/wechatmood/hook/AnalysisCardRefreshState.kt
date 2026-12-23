@@ -3,7 +3,7 @@ package dev.jev.wechatmood.hook
 import dev.jev.wechatmood.glass.LiveBackdropPoller
 
 /** Main-thread, Android-free cadence and generation policy for a card's local backdrop. */
-internal class AnalysisCardRefreshState(val intervalMs: Long = 500L) {
+internal class AnalysisCardRefreshState(val intervalMs: Long = AnalysisCardBackdrop.REFRESH_INTERVAL_MS) {
     private val poller = LiveBackdropPoller(intervalMs)
     private var gate = ScrollIdleGate()
     private var scrollAtCapture: Long? = null

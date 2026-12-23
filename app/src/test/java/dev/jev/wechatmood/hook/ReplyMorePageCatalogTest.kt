@@ -5,7 +5,7 @@ import org.junit.Test
 
 class ReplyMorePageCatalogTest {
     @Test fun groupsFollowTheIntendedReadingOrderAndThinkingControlsStayWithTheirTask() {
-        assertEquals(listOf("找聊天内容", "聊天分析", "聊天防撤回", "回复设置", "整理与报告", "话术库", "口吻与档案", "朋友圈", "外观", "天气", "本机数据 / 工具"),
+        assertEquals(listOf("找聊天内容", "聊天分析", "聊天防撤回", "回复设置", "整理与报告", "话术库", "口吻与档案", "朋友圈", "天气", "本机数据 / 工具"),
             ReplyMorePageCatalog.Group.entries.map { it.title })
         val placement = ReplyMorePageCatalog.entries.associate { it.item to it.group }
         assertEquals(ReplyMorePageCatalog.Group.CHAT_ANALYSIS, placement.getValue(ReplyMorePageCatalog.Item.ANALYSIS_EFFORT))
@@ -29,7 +29,6 @@ class ReplyMorePageCatalogTest {
         assertEquals(ReplyMorePageCatalog.Group.LEARNING, placement.getValue(ReplyMorePageCatalog.Item.LEARNING_ENABLED))
         assertEquals(ReplyMorePageCatalog.Group.LEARNING, placement.getValue(ReplyMorePageCatalog.Item.STYLE_USAGE))
         assertEquals(ReplyMorePageCatalog.Group.LEARNING, placement.getValue(ReplyMorePageCatalog.Item.PROFILE_USAGE))
-        assertEquals(ReplyMorePageCatalog.Group.APPEARANCE, placement.getValue(ReplyMorePageCatalog.Item.PANEL_OPACITY))
         assertEquals(ReplyMorePageCatalog.Group.WEATHER, placement.getValue(ReplyMorePageCatalog.Item.WEATHER_REFRESH))
 
         val chat = ReplyMorePageCatalog.visible(momentsOnly = false).mapTo(linkedSetOf()) { it.item }
@@ -49,7 +48,8 @@ class ReplyMorePageCatalogTest {
         assertTrue(ReplyMorePageCatalog.Item.MOMENTS_LOCATION in chat && ReplyMorePageCatalog.Item.MOMENTS_LOCATION in moments)
         assertTrue(ReplyMorePageCatalog.Item.MOMENTS_LENGTH in moments && ReplyMorePageCatalog.Item.MOMENTS_LENGTH !in chat)
         assertTrue(ReplyMorePageCatalog.Item.MOMENTS_DENSITY in moments && ReplyMorePageCatalog.Item.MOMENTS_DENSITY !in chat)
-        assertTrue(ReplyMorePageCatalog.Item.PANEL_OPACITY in chat && ReplyMorePageCatalog.Item.PANEL_OPACITY in moments)
+        assertFalse(ReplyMorePageCatalog.entries.any { it.item.name.contains("OPACITY") })
+        assertFalse(ReplyMorePageCatalog.Group.entries.any { it.name == "APPEARANCE" })
         assertTrue(ReplyMorePageCatalog.Item.WEATHER_REFRESH in chat && ReplyMorePageCatalog.Item.WEATHER_REFRESH !in moments)
         assertTrue(ReplyMorePageCatalog.Item.RESET in chat && ReplyMorePageCatalog.Item.RESET in moments)
         assertTrue(ReplyMorePageCatalog.Item.CLEAR_ANALYSIS_CACHE in chat && ReplyMorePageCatalog.Item.CLEAR_ANALYSIS_CACHE in moments)

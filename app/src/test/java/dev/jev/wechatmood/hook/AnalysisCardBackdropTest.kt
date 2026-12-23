@@ -6,49 +6,59 @@ import org.junit.Test
 import java.io.File
 
 class AnalysisCardBackdropTest {
-    @Test fun localCaptureMappingPreservesBleedAndDoesNotCenterCropCardPixels() {
-        val mapping = requireNotNull(AnalysisCardBackdrop.mapping(240, 160, -24f, -24f, 360f, 240f))
-        assertEquals(1.5f, mapping.scaleX, 0f)
-        assertEquals(1.5f, mapping.scaleY, 0f)
-        assertEquals(-24f, mapping.translateX, 0f)
-        assertEquals(-24f, mapping.translateY, 0f)
+    @Test fun sharedRootRasterIsCappedAtFourHundredPixelsWithoutUpscaling() {
+        assertEquals(AnalysisCardBackdrop.PixelSize(182, 400), AnalysisCardBackdrop.captureSize(1440, 3168))
+        assertEquals(AnalysisCardBackdrop.PixelSize(400, 225), AnalysisCardBackdrop.captureSize(1920, 1080))
+        assertEquals(AnalysisCardBackdrop.PixelSize(320, 180), AnalysisCardBackdrop.captureSize(320, 180))
+        assertNull(AnalysisCardBackdrop.captureSize(0, 180))
+        assertNull(AnalysisCardBackdrop.captureSize(320, 0))
+        assertEquals(400, AnalysisCardBackdrop.MAX_CAPTURE_EDGE)
         assertEquals(24, GlassMaterial.SAMPLE_BLEED_DP)
-        assertNull(AnalysisCardBackdrop.mapping(0, 160, 0f, 0f, 300f, 180f))
-        assertNull(AnalysisCardBackdrop.mapping(240, 160, Float.NaN, 0f, 300f, 180f))
     }
 
-    @Test fun captureIsCardLocalHighResolutionAndBlurPreparationRunsOnlyOnTheWorker() {
+    @Test fun cropCoordinatesMapOneSharedRootTextureIntoEachCardsLocalCanvas() {
+        val area = requireNotNull(AnalysisCardBackdrop.cardArea(1_000, 800, 100, 200, 300, 180))
+        assertEquals(-100f, area.left, 0f)
+        assertEquals(-200f, area.top, 0f)
+        assertEquals(900f, area.right, 0f)
+        assertEquals(600f, area.bottom, 0f)
+        val mapping = requireNotNull(AnalysisCardBackdrop.mapping(400, 320,
+            area.left, area.top, area.right - area.left, area.bottom - area.top))
+        assertEquals(2.5f, mapping.scaleX, 0f)
+        assertEquals(2.5f, mapping.scaleY, 0f)
+        assertEquals(-100f, mapping.translateX, 0f)
+        assertNull(AnalysisCardBackdrop.cardArea(1_000, 800, 1_100, 0, 100, 100))
+        assertNull(AnalysisCardBackdrop.mapping(0, 320, 0f, 0f, 100f, 100f))
+    }
+
+    @Test fun rootSnapshotIsRecordedOnceAndBlurredAfterTheMainThreadCapture() {
         val capture = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
-        assertTrue(capture.contains("fun snapshot(source: View, target: View, excludeTarget: Boolean = false)"))
-        assertTrue(capture.contains("fun snapshotForLiveFallback(source: View, target: View, excludeTarget: Boolean = false)"))
-        assertTrue(capture.contains("allowUnsupportedApi: Boolean"))
-        assertTrue(capture.contains("GlassMaterial.SAMPLE_BLEED_DP"))
-        assertTrue(capture.contains("area.offset(-x, -y)"))
-        assertTrue(capture.contains("target.alpha = 0f"))
-        assertTrue(capture.contains("fun prepare(): GlassBackdrop"))
-        assertTrue(capture.contains("GlassBlur.pyramid(pixels"))
-        val material = File("src/main/java/dev/jev/wechatmood/glass/GlassMaterial.kt").readText()
-        assertTrue(material.contains("const val CAPTURE_WIDTH = 720"))
-        assertTrue(material.contains("const val CAPTURE_HEIGHT = 1400"))
-        assertTrue(capture.contains("GlassBackdrop.prepare(input, area, sigmaScreenPx)"))
-        assertTrue(capture.contains("val sigmaScreenPx = density * ModulePrefs.glassMaterial.blurSigmaDp()"))
-        assertTrue(capture.contains("image.use { it.prepare() }" ).not()) // worker boundary is in the view owner.
+        assertTrue(capture.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int)"))
+        assertTrue(capture.contains("source.draw(canvas)"))
+        assertTrue(capture.contains("Capture(bitmap, area, width, height, sigmaScreenPx)"))
         val binding = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
-        assertTrue(binding.contains("image.use { it.prepare() }"))
+        assertTrue(binding.contains("GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height)"))
+        assertTrue(binding.contains("executor.execute"))
         assertTrue(binding.indexOf("executor.execute") < binding.indexOf("image.use { it.prepare() }"))
+        assertTrue(binding.contains("ThreadPoolExecutor(0, 1"))
+        assertTrue(binding.contains("ArrayBlockingQueue<Runnable>(1)"))
+        assertTrue(binding.contains("members.keys.filter { it.isCardVisible(root) }.toList().forEach"))
+        assertFalse(binding.contains("GlassBackdrop.snapshot(root, card"))
         assertFalse(binding.contains("GlassBlur.pyramid"))
     }
 
-    @Test fun momentsCardsKeepTheirGradientPathAndChatCardsRetainTheirOpacityPalette() {
-        assertEquals(AnalysisCardBackdrop.topColor(true, 88, true), AnalysisCardBackdrop.colors(true, 88, true).first)
-        assertNotEquals(AnalysisCardBackdrop.topColor(true, 88, true),
-            AnalysisCardBackdrop.momentsTopColor(true, 88, true))
-        assertNotEquals(AnalysisCardBackdrop.bottomColor(true, 88, false),
-            AnalysisCardBackdrop.momentsBottomColor(true, 88, false))
+    @Test fun momentsCardsKeepTheirGradientPaletteAndUseMaterialOpacity() {
+        assertEquals(AnalysisCardBackdrop.topColor(true, 80, true), AnalysisCardBackdrop.colors(true, 80, true).first)
+        assertNotEquals(AnalysisCardBackdrop.topColor(true, 80, true),
+            AnalysisCardBackdrop.momentsTopColor(true, 80, true))
+        assertNotEquals(AnalysisCardBackdrop.bottomColor(true, 80, false),
+            AnalysisCardBackdrop.momentsBottomColor(true, 80, false))
         assertTrue(AnalysisCardBackdrop.momentsStrokeColor(true) ushr 24 > 0x32)
         assertTrue(AnalysisCardBackdrop.momentsStrokeColor(false) ushr 24 > 0x32)
+        assertFalse(AnalysisCardBackdrop.drawsBackdrop(true, 100))
+        assertTrue(AnalysisCardBackdrop.drawsBackdrop(true, 80))
         val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
         assertTrue(view.contains("if (momentsSurface) return"))
-        assertTrue(view.contains(".takeUnless { momentsSurface }"))
+        assertTrue(view.contains("?.takeUnless { momentsSurface }"))
     }
 }

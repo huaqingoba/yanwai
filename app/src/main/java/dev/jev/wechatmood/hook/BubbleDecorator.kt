@@ -69,8 +69,7 @@ object BubbleDecorator {
         }
         restoreVisibility(state)
         val settings = ModulePrefs.analysisSettings()
-        state.view.updateOpacity(settings?.cardOpacity ?: dev.jev.wechatmood.core.CardOpacity.DEFAULT,
-            settings?.cardPalette ?: CardPalette.DEFAULT)
+        state.view.updatePalette(settings?.cardPalette ?: CardPalette.DEFAULT)
         state.message = message
         val status = if (mediaBlocked) AnalysisMedia.disabledMessage(message) else SignalAnalyzer.failure(key)?.let { "分析失败：$it\n点击此卡重试" }
             ?: if (ModulePrefs.canAnalyze(message))
@@ -208,10 +207,9 @@ object BubbleDecorator {
     }
 
     /** Settings pushes redraw attached cards immediately, without binding content or taking a frame. */
-    fun updateOpacity(opacity: Int, palette: CardPalette = CardPalette.DEFAULT, preview: Boolean = false) {
+    fun updatePalette(palette: CardPalette = CardPalette.DEFAULT) {
         cards.values.forEach {
-            if (preview) it.view.updateOpacity(opacity, palette, true)
-            else it.view.updateOpacity(opacity, palette)
+            it.view.updatePalette(palette)
             // A draw may already have read the shared settings before this posted callback runs.
             it.view.invalidate()
         }

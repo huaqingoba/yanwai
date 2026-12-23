@@ -15,6 +15,7 @@ class FloatingNavigationTest {
         assertEquals(108, FloatingNavigationGeometry.contentBottomPaddingPx(1f, 0))
         assertEquals(132, FloatingNavigationGeometry.contentBottomPaddingPx(1f, 24))
         assertEquals(348, FloatingNavigationGeometry.contentBottomPaddingPx(3f, 24))
+        assertEquals(48, FloatingNavigationGeometry.pageBottomPaddingPx(1f, 24))
         assertEquals(16, FloatingNavigationGeometry.bottomMarginPx(1f, -24))
     }
 
@@ -29,7 +30,7 @@ class FloatingNavigationTest {
         assertEquals(34f, NavigationIndicatorMotion.HEIGHT_DP, 0f)
     }
 
-    @Test fun mainNavigationKeepsTabsFullscreenAndLiveGlassContracts() {
+    @Test fun mainNavigationKeepsOnlyTheFiveRootTabsAndFloatsAtAnyMaterialOpacity() {
         val layout = File("src/main/res/layout/activity_main.xml").readText()
         val navigation = Regex("<dev\\.jev\\.wechatmood\\.glass\\.LiquidGlassBottomNavigationView\\b[^>]*>")
             .find(layout)?.value
@@ -44,9 +45,21 @@ class FloatingNavigationTest {
 
         val activity = File("src/main/java/dev/jev/wechatmood/MainActivity.kt").readText()
         assertTrue(activity.contains("binding.navigation.updateSystemBottomInset(bars.bottom)"))
-        assertTrue(activity.contains("FloatingNavigationGeometry.contentBottomPaddingPx"))
-        assertTrue(activity.contains("binding.navigation.visibility = if (fullScreen) View.GONE else View.VISIBLE"))
+        assertTrue(activity.contains("geometry.contentBottomPaddingPx"))
+        assertTrue(activity.contains("geometry.pageBottomPaddingPx"))
+        assertTrue(activity.contains("MainPageNavigationPolicy.isPrimaryTab(id, setOf("))
+        assertTrue(activity.contains("binding.navigation.visibility = if (primaryTab) View.VISIBLE else View.GONE"))
+        assertTrue(activity.contains("binding.toolbar.navigationIcon = if (primaryTab) null else"))
+        assertTrue(activity.contains("backToHome.isEnabled = id != R.id.tabHome"))
+        assertTrue(activity.contains("binding.toolbar.setNavigationOnClickListener { backToHome.handleOnBackPressed() }"))
         assertTrue(activity.contains("binding.navigation.setMaterial(value)"))
+        val primary = setOf(1, 2, 3, 4, 5)
+        primary.forEach { assertTrue(dev.jev.wechatmood.MainPageNavigationPolicy.isPrimaryTab(it, primary)) }
+        for (child in listOf(6, 7, 100, -1))
+            assertFalse(dev.jev.wechatmood.MainPageNavigationPolicy.isPrimaryTab(child, primary))
+        assertEquals(.62f, FloatingNavigationGeometry.tintAlpha(.92f, 0), 0f)
+        assertEquals(.62f, FloatingNavigationGeometry.tintAlpha(.68f, 19), 0f)
+        assertEquals(.92f, FloatingNavigationGeometry.tintAlpha(.92f, 200), 0f)
 
         val views = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassViews.kt").readText()
         assertTrue(views.contains("liquidLens = true"))
@@ -55,6 +68,8 @@ class FloatingNavigationTest {
         assertTrue(views.contains("setItemActiveIndicatorEnabled(false)"))
         assertTrue(views.contains("animateIndicatorTo(item.itemId)"))
         assertTrue(views.contains("glass::currentMaterial"))
+        assertTrue(views.contains("minimumTintAlpha = FloatingNavigationGeometry.MIN_TINT_ALPHA"))
+        assertTrue(views.contains("translationZ = density * 3f"))
 
         val gpu = File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
         assertTrue(gpu.contains("withTargetExcluded(source, target)"))

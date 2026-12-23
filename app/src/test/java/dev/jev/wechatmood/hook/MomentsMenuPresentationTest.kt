@@ -138,7 +138,7 @@ class MomentsMenuPresentationTest {
     @Test fun inlineCardUsesTheSharedEmotionRendererAndChatStyleLongPressMenu() {
         assertTrue(source.contains("private val result = FrostedAnalysisView(activity, momentsSurface = true)"))
         assertTrue(source.contains("MomentsAnalysisPresentation.content(mood"))
-        assertTrue(source.contains("result.updateOpacity(ModulePrefs.analysisSettings()?.cardOpacity"))
+        assertTrue(source.contains("result.updatePalette(ModulePrefs.analysisSettings()?.cardPalette"))
         assertTrue(source.contains("MessageMenu.showCardMenu(this,"))
         assertTrue(source.contains("close = { remove(\"closeMenu\") }"))
         assertTrue(source.contains("if (failureVisible) requestAnalysis?.invoke() else toggleExpanded()"))
