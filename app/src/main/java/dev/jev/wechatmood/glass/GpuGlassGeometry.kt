@@ -34,11 +34,25 @@ internal object GpuGlassGeometry {
         val density: Float,
         val blurRadius: Float,
         val chromaticAberration: Float = 0f,
-        val highlightStrength: Float = 0f,
-        val transparency: Float = 1f,
     )
 
     enum class EffectTier { CPU, BLUR_ONLY, BLUR_LENS }
+
+    /** Aura wc2.p/zi2.t effect outset after lens thickness consumes the blur padding. */
+    fun auraEffectPaddingPx(existingPaddingPx: Float, blurRadiusPx: Float, refractionHeightPx: Float): Float =
+        max(max(existingPaddingPx, blurRadiusPx) - refractionHeightPx, 0f)
+
+    /** Capture bleed is a separate source-texture margin and must cover the maximum lens displacement. */
+    fun requiredCaptureBleedPx(density: Float, material: GlassMaterialSettings,
+        pressProgress: Float = 1f, minimumBleedPx: Float = 0f): Float {
+        require(density.isFinite() && density > 0f)
+        val value = material.normalized
+        val blur = value.blurSigmaDp() * density
+        val height = value.refractionHeightPx(density, pressProgress)
+        val auraPadding = auraEffectPaddingPx(0f, blur, height)
+        val displacement = if (height > 0f) value.refractionAmountPx(density, pressProgress) else 0f
+        return max(minimumBleedPx, displacement + blur + auraPadding)
+    }
 
     fun compute(
         sourceWidth: Int,
@@ -102,7 +116,7 @@ internal object GpuGlassGeometry {
         density: Float,
         scaleFactor: Float = 1f,
         material: GlassMaterialSettings = GlassMaterialSettings.DEFAULT,
-        pressed: Boolean = false,
+        pressProgress: Float = 0f,
     ): Uniforms {
         require(isSupportedScale(scaleFactor))
         require(targetWidth > 0 && targetHeight > 0)
@@ -115,14 +129,12 @@ internal object GpuGlassGeometry {
             offsetX = geometry.drawX * scaleFactor,
             offsetY = geometry.drawY * scaleFactor,
             cornerRadius = GlassMaterial.radius(targetWidth.toFloat(), targetHeight.toFloat(), radiusPx) * scaleFactor,
-            refractionHeight = normalized.refractionHeightPx(scaledDensity),
-            refractionAmount = -normalized.refractionAmountPx(scaledDensity, pressed),
+            refractionHeight = normalized.refractionHeightPx(scaledDensity, pressProgress),
+            refractionAmount = -normalized.refractionAmountPx(scaledDensity, pressProgress),
             depthEffect = 0f,
             density = scaledDensity,
             blurRadius = normalized.blurSigmaDp() * scaledDensity,
             chromaticAberration = normalized.chromaticAberration(),
-            highlightStrength = normalized.highlightAmount(),
-            transparency = normalized.transparencyAmount(),
         )
     }
 }

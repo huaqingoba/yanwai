@@ -3,9 +3,13 @@ package dev.jev.wechatmood.glass
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -34,6 +38,7 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
 ) : View(context, attrs) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val lens = GlassLensShader()
     private val card = RectF()
     private val cardPath = Path()
     private val imageRect = RectF()
@@ -184,7 +189,7 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
     }
 
     private fun drawGpuBackdrop(canvas: Canvas, radius: Float, pressed: Boolean): Boolean {
-        if (Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated) return false
+        if (Build.VERSION.SDK_INT < 33 || !canvas.isHardwareAccelerated) return false
         return try {
             val nodeWidth = ceil(card.width()).toInt().coerceAtLeast(1)
             val nodeHeight = ceil(card.height()).toInt().coerceAtLeast(1)
@@ -201,7 +206,8 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
             val rect = GpuGlassGeometry.Rect(0f, 0f, nodeWidth.toFloat(), nodeHeight.toFloat())
             val geometry = GpuGlassGeometry.Geometry(0f, 0f, rect, 0f, 0f)
             val uniforms = GpuGlassGeometry.uniforms(nodeWidth, nodeHeight, geometry, radius, density,
-                material = GlassMaterialPreviewPolicy.gpuMaterial(material), pressed = pressed)
+                material = GlassMaterialPreviewPolicy.gpuMaterial(material),
+                pressProgress = if (pressed) 1f else 0f)
             node.update(uniforms)
             canvas.save()
             canvas.clipPath(cardPath)
@@ -217,13 +223,21 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
 
     private fun drawCanvasBackdrop(canvas: Canvas) {
         val blur = blurredBackdrop() ?: return
-        val scaleX = blur.width.toFloat() / width.coerceAtLeast(1)
-        val scaleY = blur.height.toFloat() / height.coerceAtLeast(1)
-        val source = Rect((card.left * scaleX).toInt().coerceIn(0, blur.width - 1),
-            (card.top * scaleY).toInt().coerceIn(0, blur.height - 1),
-            ceil(card.right * scaleX).toInt().coerceIn(1, blur.width),
-            ceil(card.bottom * scaleY).toInt().coerceIn(1, blur.height))
-        canvas.drawBitmap(blur, source, card, backgroundPaint)
+        val texture = BitmapShader(blur, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        val sourceArea = RectF(-card.left, -card.top, width - card.left, height - card.top)
+        texture.setLocalMatrix(Matrix().apply {
+            setScale(sourceArea.width() / blur.width, sourceArea.height() / blur.height)
+            postTranslate(sourceArea.left, sourceArea.top)
+        })
+        val radius = minOf(24f * density, card.width() / 2f, card.height() / 2f)
+        if (!lens.draw(canvas, card, backgroundPaint, texture, blur, sourceArea, radius, density,
+                material, if (isPressed) 1f else 0f)) {
+            val source = Rect((card.left / width.coerceAtLeast(1) * blur.width).toInt().coerceIn(0, blur.width - 1),
+                (card.top / height.coerceAtLeast(1) * blur.height).toInt().coerceIn(0, blur.height - 1),
+                ceil(card.right / width.coerceAtLeast(1) * blur.width).toInt().coerceIn(1, blur.width),
+                ceil(card.bottom / height.coerceAtLeast(1) * blur.height).toInt().coerceIn(1, blur.height))
+            canvas.drawBitmap(blur, source, card, backgroundPaint)
+        }
     }
 
     /** The software path blurs a downscaled copy of the same real image, never a substitute chat scene. */
@@ -243,6 +257,7 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
                 drawBackdrop(sampleCanvas)
                 val pixels = IntArray(sampleWidth * sampleHeight)
                 input.getPixels(pixels, 0, sampleWidth, 0, 0, sampleWidth, sampleHeight)
+                AuraColorMatrix.applyInPlace(pixels)
                 val textureScale = sampleWidth.toFloat() / width.coerceAtLeast(1)
                 val radius = GlassBlur.radius(material.blurSigmaDp() * density, textureScale)
                 val blurred = GlassBlur.pyramid(pixels, sampleWidth, sampleHeight, radius).first()
@@ -274,7 +289,7 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
 
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = density * 1.2f
-        paint.color = Color.argb(0x70, 255, 255, 255)
+        paint.color = Color.argb((0x70 * material.highlightAmount() + .5f).toInt(), 255, 255, 255)
         canvas.drawRoundRect(card, radius, radius, paint)
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE
@@ -333,6 +348,9 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
     @RequiresApi(33)
     private class Api33Preview {
         private val shader = android.graphics.RuntimeShader(GlassLensShader.SOURCE)
+        private val colorMatrix = RenderEffect.createColorFilterEffect(
+            ColorMatrixColorFilter(ColorMatrix(AuraColorMatrix.values)),
+        )
         private var lastUniforms: GpuGlassGeometry.Uniforms? = null
         private var lastEffect: RenderEffect? = null
 
@@ -346,12 +364,17 @@ internal class GlassMaterialPreviewView @JvmOverloads constructor(
             shader.setFloatUniform("refractionAmount", uniforms.refractionAmount)
             shader.setFloatUniform("depthEffect", uniforms.depthEffect)
             shader.setFloatUniform("chromaticAberration", uniforms.chromaticAberration)
-            shader.setFloatUniform("highlightStrength", uniforms.highlightStrength)
-            shader.setFloatUniform("transparency", uniforms.transparency)
             val blur = if (uniforms.blurRadius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
                 else RenderEffect.createBlurEffect(uniforms.blurRadius, uniforms.blurRadius, Shader.TileMode.CLAMP)
+            val matrixAndBlur = RenderEffect.createChainEffect(blur, colorMatrix)
+            if (uniforms.refractionHeight <= 0f || uniforms.refractionAmount == 0f) {
+                return matrixAndBlur.also {
+                    lastUniforms = uniforms
+                    lastEffect = it
+                }
+            }
             val lens = RenderEffect.createRuntimeShaderEffect(shader, "content")
-            return RenderEffect.createChainEffect(lens, blur).also {
+            return RenderEffect.createChainEffect(lens, matrixAndBlur).also {
                 lastUniforms = uniforms
                 lastEffect = it
             }

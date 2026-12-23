@@ -58,7 +58,7 @@ internal class LiquidGlassDrawable(
     private var lastY = Float.NaN
     private var opacity = 255
     private var materialOverride: GlassMaterialSettings? = null
-    private var pressed = false
+    private var pressProgress = 0f
 
     internal val hasBackdrop get() = frozen != null || gpuBackdrop != null
 
@@ -78,9 +78,14 @@ internal class LiquidGlassDrawable(
     }
 
     fun setPressed(value: Boolean) {
-        if (pressed == value) return
-        pressed = value
-        gpuBackdrop?.setPressed(value)
+        setPressProgress(if (value) 1f else 0f)
+    }
+
+    fun setPressProgress(value: Float) {
+        val next = value.coerceIn(0f, 1f)
+        if (pressProgress == next) return
+        pressProgress = next
+        gpuBackdrop?.setPressProgress(next)
         invalidateMaterialCaches()
         liveMaterialRefresh?.invoke()
         invalidateSelf()
@@ -234,7 +239,8 @@ internal class LiquidGlassDrawable(
         if (box.width() <= 0 || box.height() <= 0 || opacity == 0) return
         val material = material()
         val materialTintAlpha = GlassTintPolicy.alpha(tintAlpha, material.backgroundOpacity, minimumTintAlpha)
-        if (!decorationOnly && materialTintAlpha == 0f) return // Includes the sampled texture and every edge.
+        val washAlpha = GlassTintPolicy.washAlpha(materialTintAlpha, material.transparencyAmount())
+        if (!decorationOnly && washAlpha == 0f && !liquidLens) return
         val checkpoint = canvas.save()
         canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
         canvas.clipPath(path)
@@ -244,46 +250,44 @@ internal class LiquidGlassDrawable(
         val sampled = if (gpuDrawn) null else sample()
         val hasBackdrop = sampled != null || gpuDrawn
         val hasGlassBackdrop = hasBackdrop || gpuBackdrop != null || backdropExpected
-        if (sampled != null && lens?.draw(canvas, box, paint, sampled, radius, density, material, pressed) != true) {
+        if (sampled != null && lens?.draw(canvas, box, paint, sampled, requireNotNull(frame).image,
+                requireNotNull(frame).area, radius, density, material, pressProgress) != true) {
             paint.shader = sampled
             canvas.drawRect(box, paint)
         }
-        val glassVeilScale = if (hasGlassBackdrop && liquidLens)
-            GlassTintPolicy.glassVeilScale(material.transparencyAmount()) else 1f
         if (hasGlassBackdrop) backdropFrostColors?.let { colors ->
             if (backdropFrost == null) backdropFrost = LinearGradient(0f, 0f, 0f, box.height(),
                 colors[0], colors[1], Shader.TileMode.CLAMP)
             paint.shader = backdropFrost
-            paint.alpha = opacity
+            paint.alpha = (opacity * washAlpha + .5f).toInt()
             canvas.drawRect(box, paint)
         }
         val color = fills.getColorForState(state, fills.defaultColor)
         if (!decorationOnly && Color.alpha(color) > 0) {
-            val alpha = if (hasGlassBackdrop) materialTintAlpha else maxOf(materialTintAlpha, .94f)
-            val gradientKey = GlassMaterialCacheState.GradientKey(color, hasGlassBackdrop, alpha * glassVeilScale)
+            val alpha = if (hasGlassBackdrop) washAlpha else maxOf(washAlpha, .94f)
+            val gradientKey = GlassMaterialCacheState.GradientKey(color, hasGlassBackdrop, alpha)
             val changedGradientKey = materialCache.needsGradient(gradientKey)
             if (gradient == null || changedGradientKey) {
                 lastColor = color
                 val topWhite = (if (hasGlassBackdrop && liquidLens) { if (dark) .08f else .18f }
-                    else if (hasGlassBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f }) *
-                    glassVeilScale
+                    else if (hasGlassBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f })
                 val bottomWhite = (if (hasGlassBackdrop && liquidLens) { if (dark) .03f else .06f }
-                    else if (hasGlassBackdrop) { if (dark) .08f else .30f } else 0f) * glassVeilScale
-                val top = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, topWhite), alpha * glassVeilScale)
-                val bottom = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, bottomWhite), alpha * glassVeilScale)
+                    else if (hasGlassBackdrop) { if (dark) .08f else .30f } else 0f)
+                val top = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, topWhite), alpha)
+                val bottom = GlassMaterial.alpha(GlassMaterial.mix(color, Color.WHITE, bottomWhite), alpha)
                 gradient = LinearGradient(0f, 0f, box.width() * .3f, box.height(), top, bottom, Shader.TileMode.CLAMP)
             }
             paint.shader = gradient
             paint.alpha = opacity
             canvas.drawRect(box, paint)
         }
-        if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas, material.highlightAmount())
+        if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas)
         paint.shader = null
-        val edgeAlpha = if (decorationOnly || liquidLens) 1f else materialTintAlpha
+        val edgeAlpha = if (decorationOnly) 1f else if (liquidLens) material.highlightAmount() else materialTintAlpha
         val strokeColor = border
         if (strokeColor != null) {
             paint.color = GlassMaterial.alpha(strokeColor, .7f)
-            paint.alpha = (Color.alpha(paint.color) * opacity / 255f * edgeAlpha + .5f).toInt()
+            paint.alpha = (Color.alpha(paint.color) * opacity / 255f * materialTintAlpha + .5f).toInt()
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = density * 2f
             canvas.drawPath(path, paint)
@@ -295,7 +299,7 @@ internal class LiquidGlassDrawable(
     }
 
     /** Cached top-edge approximation to WeKit's clipped, downward-offset blurred inner shadow. */
-    private fun drawInnerShadow(canvas: Canvas, highlight: Float) {
+    private fun drawInnerShadow(canvas: Canvas) {
         if (innerShadow == null) {
             shadowHeight = minOf(24f * density, box.height() / 4f)
             innerShadow = LinearGradient(0f, 0f, 0f, shadowHeight,
@@ -306,13 +310,6 @@ internal class LiquidGlassDrawable(
         paint.alpha = opacity
         // draw() already clips the complete material to the same rounded-rectangle path.
         canvas.drawRect(0f, 0f, box.width(), shadowHeight, paint)
-        if (highlight > 0f) {
-            paint.shader = LinearGradient(0f, 0f, box.width(), box.height(),
-                Color.argb((highlight * 20f).toInt().coerceIn(0, 255), 255, 255, 255),
-                Color.TRANSPARENT, Shader.TileMode.CLAMP)
-            paint.alpha = opacity
-            canvas.drawRect(0f, 0f, box.width(), box.height(), paint)
-        }
     }
 
     override fun getOutline(outline: Outline) {

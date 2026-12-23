@@ -83,6 +83,7 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
             val blurRadius = GlassBlur.radius(sigmaScreenPx, bitmap.width / areaWidth)
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            AuraColorMatrix.applyInPlace(pixels)
             val levels = ArrayList<Bitmap>(3)
             try {
                 // Recompute the radius from each level's actual width, including odd-size rounding.
@@ -164,7 +165,11 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
                 val x = (targetOrigin[0] - sourceOrigin[0]).toFloat()
                 val y = (targetOrigin[1] - sourceOrigin[1]).toFloat()
                 val density = target.resources.displayMetrics.density
-                val bleed = density * GlassMaterial.SAMPLE_BLEED_DP
+                val material = ModulePrefs.glassMaterial.normalized
+                val bleed = GpuGlassGeometry.requiredCaptureBleedPx(
+                    density, material, pressProgress = 1f,
+                    minimumBleedPx = density * GlassMaterial.SAMPLE_BLEED_DP,
+                )
                 val sigmaScreenPx = density * ModulePrefs.glassMaterial.blurSigmaDp()
                 val area = RectF(x - bleed, y - bleed, x + target.width + bleed, y + target.height + bleed)
                 // Keep the expanded source rectangle even at screen edges. The backdrop shader

@@ -369,8 +369,8 @@ class RenderBitmapShader(val image: RenderBitmap, x: RenderShader.TileMode, y: R
 }
 class RenderGlassLens {
     fun draw(canvas: RenderCanvas, bounds: RenderRect, paint: RenderPaint, texture: RenderShader,
-        radius: Float, density: Float, material: GlassMaterialSettings = GlassMaterialSettings.DEFAULT,
-        pressed: Boolean = false) = false
+        source: RenderBitmap, sourceArea: RenderRect, radius: Float, density: Float,
+        material: GlassMaterialSettings = GlassMaterialSettings.DEFAULT, pressProgress: Float = 0f) = false
     fun release() {}
 }
 class RenderBackdropCapture(root: RenderView, card: RenderView) {

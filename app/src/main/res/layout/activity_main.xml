@@ -175,7 +175,7 @@
                 <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="24dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="材质参数调整" />
-                        <TextView style="@style/Yanwai.Body" android:text="按 AuraPlayer 标定，100 为基准：模糊 8dp、折射厚度 24dp、位移 32dp。背景不透明度按表面基础染色乘以数值/100 计算，250 时封顶。拖动会实时预览，松手后保存。" />
+                        <TextView style="@style/Yanwai.Body" android:text="按 AuraPlayer 液态玻璃标定，100 为基准：模糊半径 3dp、折射厚度 24dp、位移 24dp；按压进度会同时增强厚度与位移。背景不透明度按数值/100乘以表面基础值，通透度只调整染色层。拖动会实时预览，松手后保存。" />
                         <dev.jev.wechatmood.glass.GlassMaterialPreviewView android:id="@+id/glassMaterialPreview" android:layout_width="match_parent" android:layout_height="220dp" android:layout_marginTop="16dp" />
                         <TextView android:id="@+id/glassMaterialPreviewSource" style="@style/Yanwai.Caption" android:layout_marginTop="6dp" android:text="去微信打开一个聊天，聊天背景会自动同步到这里" android:accessibilityLiveRegion="polite" />
                         <TextView android:id="@+id/glassMaterialTransparencyValue" style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="通透度：82 >" />

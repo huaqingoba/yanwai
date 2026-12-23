@@ -1,17 +1,24 @@
-# p114：AuraPlayer 液态玻璃完整移植差距审计与实施计划
+# p114：AuraPlayer 液态玻璃完整移植审计（p115 更正与实施记录）
 
-审计基线：当前 checkout 9840b2e（p113，言外 3.4.2 / 222），2026-12-23。本文只分析源码并规划后续实施，不修改运行时代码。行号均指本审计时本机文件。AuraPlayer 反编译源码在 /workspace/aura-jadx/sources/defpackage/，smali 补证在 /workspace/aura-smali/smali/。言外路径相对当前 repo 根目录。
+原审计基线：9840b2e（p113，言外 3.4.2 / 222），2026-12-23。p114 把 `dl3.a()` 的 ordinal 分支读反，误把 HyperOS 悬浮栏值写成 `liquid_glass`。本次 p115 先用 smali 与 JADX 调用链复核，再按实际 Liquid Glass 导航栏公式改正文档和运行代码。Aura 源文件在 `/workspace/aura-jadx/sources/defpackage/`，只读 smali 证据在 `/workspace/aura-smali/smali/`；言外路径相对仓库根目录。
+
+## 更正记录（p115）
+
+- `dl3.smali:a(Lgl3;)` 的 ordinal 0（`LIQUID_GLASS`）进入默认构造分支，掩码 `0xff` 令 blur/opacity/refraction/thickness/highlight/selection/press 均为 100，dispersion 为 nullable `null`。`ho0.j()` 对 Liquid 将 null 解析为开启色散。因此 Liquid 默认是 `100/100/100/100/100/null→on/100/100`，绝非零折射。
+- ordinal 2 才是 HyperOS 悬浮栏：`244/42/0/0/160/false/selection169/press100`；ordinal 3 是 HarmonyOS 悬浮栏：`160/110/61/140/155/true/selection100/press100`。
+- 液态玻璃导航栏的可见设置项在 `k25.java` 以 `liquid_glass` 列出；`mk2.c()` 的 style 分支调用 `ho0.j(style, yk3, dark, colorMode)` 生成 `jn1`，再由 `v02` 组合 ColorMatrix、blur 与 lens。`q02` 是 `r46.j()` 的另一条普通材质路径，不是此 Liquid 导航 style 分支。
+- Liquid 正常材质分支基数为 blur `3dp`、height `24dp`、amount `24dp`、depth `0`、chromatic aberration `1`、highlight base `1.0`（`ny1.e.c`）、surface alpha base `0.40`。p113 原先的 blur `8dp` 和 amount `32dp` 均不匹配。
 
 ## 结论先行
 
-目前“有透明和模糊、没有 Aura 那种折射”的核心差距不是色散采样数量：言外 p113 shader 已有七个色散样本，GPU 链的内外顺序含义也与 Aura 相同。核心差别有四类：
+此前 p114 将 liquid_glass 当成零折射 profile，因而把实际落差判断错了。Liquid 默认材质本来就有完整折射与色散；言外 p113 七点采样已有数量基础，但基准数值、链内 ColorMatrix、CPU lens 和独立 wash/highlight 分层仍需校正：
 
-1. Aura 的 liquid_glass 命名预设实际默认 refraction=0、thickness=0、dispersion=false；Aura 同族 harmony_os_floating 才默认 refraction=61、thickness=140、dispersion=true。言外只有一套合并后的全局默认参数（100/100/true），无法表达 Aura 两套样式和nullable/inherit语义。
-2. Aura 实际按节点类型和状态选择3、4.32、5.22、16、1.333dp等blur基准；言外统一映射为8dp×blur/100。Aura标准浮动样式折射高度和位移基准为16dp/32dp（特定variant为24/24），言外固定为24dp/32dp。按压在Aura同时乘高度和位移，言外只给位移加一项。
-3. Aura RefractionWithDispersion只做SDF边缘折射和七样本色散；同一节点pipeline另有固定色彩矩阵、Compose表面颜色/alpha、独立45°光照高光与阴影。言外把vibrancy、替代面色、透明度混合及高光塞进lens shader，随后Drawable又叠frost/tint/rim/inner-shadow。
-4. 言外多个CPU/预览路径不是GPU RuntimeShader同一算法；聊天分析卡片因source/target同祖先而必须CPU共享抓图，momentsSurface明确不抓backdrop。只对齐GlassLens.SOURCE仍不会使这些路径等价。
+1. Liquid profile 是全 100 + dispersion null→true；HyperOS/Harmony 的 profile 数值不同。言外采用固定 Liquid 基准，不引入 profile UI。
+2. Liquid 正常路径为 `3/24/24dp`（blur/height/amount），`depth=0`、色散开启；`q02` 的 1.333/4.32/5.22/16dp 和 16/32dp 是另一条带 flags 的通用材质路径，不能反套 Liquid 的 `jn1`。
+3. Aura 的 lens 只做 SDF 折射和七点色散。固定 ColorMatrix 在 blur 前；高光、阴影和颜色 wash 在 lens 外独立绘制。透明度不属于 lens uniform。
+4. p115 对 CPU 路径增加相同 SDF/七点算法与预先 ColorMatrix；CPU 三轮 box blur 以 sigma 方差对齐 3dp native blur，但滤波器和像素精度仍不等同 Android RenderEffect。
 
-实施不得再把“统一参数100+改大shader”称作逐项1:1。先分离Aura样式配置与渲染公式，再按目标profile（liquid_glass或harmony_os_floating）验收。若产品目标是默认明显看见折射，应选择/设置Aura中确实启用折射的配置；照搬liquid_glass默认参数必然得到零几何折射，这是源码事实。
+本记录固定对齐用户实际选择的 `liquid_glass`。p115 不把 q02 的压力逻辑误说成 Liquid `jn1` 自带能力：Liquid 的 `ho0.j()` spec 没有 pressure 参数；言外保留的“按压折射增强”控件按要求采用 q02 的同式乘数，并将其应用到 height 与 amount。
 
 ## 证据和解读规则
 
@@ -45,13 +52,13 @@ yk3.d()分别钳制a,b,c,d,e,g,h为0..300、0..250、0..200、0..200、0..200、
 
 证据：Aura gl3.java:18-24、dl3.java:8-21、AuraApplication.java:508-529。dl3.a只包含HYPER_OS_FLOATING、HARMONY_OS_FLOATING、LIQUID_GLASS。
 
-| Aura profile | blur | opacity | refraction | thickness | highlight | dispersion | selectionOpacity | pressBoost | 结论 |
+| Aura profile | blur | opacity | refraction | thickness | highlight | dispersion 原值 | selectionOpacity | pressBoost | 结论 |
 |---|---:|---:|---:|---:|---:|---|---:|---:|---|
-| liquid_glass | 244 | 42 | 0 | 0 | 160 | false | 128 | synthetic default100 | 默认折射量和带高为0，初始不会发生几何折射 |
-| harmony_os_floating | 160 | 110 | 61 | 140 | 155 | true | XingFrame.MAX_BUFFER_SIZE_NEEDED_TO_READ_XING后经0..300 clamp；JADX未恢复literal | synthetic default100 | 默认启用折射和色散 |
-| hyper_os_floating | 244 | 42 | 0 | 0 | 160 | false | 128 | synthetic default100 | 与liquid_glass相同的零折射起点 |
+| liquid_glass（ordinal 0） | 100 | 100 | 100 | 100 | 100 | null → `ho0.j` fallback true | 100 | 100 | 全部合成默认；正常材质分支有折射、色散 |
+| harmony_os_floating（ordinal 3） | 160 | 110 | 61 | 140 | 155 | true | 100 | 100 | explicit `0xc0` mask，selection合成默认100 |
+| hyper_os_floating（ordinal 2） | 244 | 42 | 0 | 0 | 160 | false | 169 | 100 | explicit `0x80` mask，selection保持synthetic default169 |
 
-Harmony selection原始值被JADX还原成外部常量符号，不能编造；yk3.d()后确认上限300。下一轮需从smali确认并保留。
+证据：`dl3.smali:a(Lgl3;)` 中 ordinal 2 构造参数 `0xf4,0x2a,0,0,0xa0,FALSE,mask0x80`；ordinal 3 是 `0xa0,0x6e,0x3d,0x8c,0x9b,TRUE,mask0xc0`；其余分支传五个0、null、mask `0xff`。`yk3.java` synthetic constructor / `yk3.smali` 对 mask bit 0..5 的默认值依次是 100/100/100/100/100/null，selection 在 bit64 未置位时169、置位时100，press始终100。Harmony原始 selection 由 mask 直接确认100，不再保留 p114 的未恢复说法。
 
 #### 所有已找到设置项
 
@@ -73,34 +80,47 @@ Harmony selection原始值被JADX还原成外部常量符号，不能编造；yk
 
 zk3中各pi2.j传入max可见，最小为默认0。dispersion nullable编辑fallback是bool!=null ? bool : profile==LIQUID_GLASS（zk3.java:294-296），三个profile初始值另有显式true/false。uv2.java:35-62另有同名blur快捷组件，qr.d=(8,120,step1)，展示dp且含36.0f UI参数；这是不同UI route，caller映射未完全恢复，不可误作yk3.a范围。
 
-### 1.2 参数应用公式
+### 1.2 参数应用公式与实际导航调用路径
 
-#### q02.b普通材质公式
+#### Liquid Glass 导航栏：`ho0.j` → `jn1` → `v02`
 
-证据：Aura q02.java:12-42、wc2.java:2326-2335、zi2.java:1974-2039。ρ=db1.i为Compose draw density scale；调用已提供pixel scale，不得重复乘density。
+证据：`k25.java:89` 的 style id 列表含 `liquid_glass`；`mk2.java:1197` 对 style 调 `ho0.j(str,yk3,dark,colorMode)`；`mk2.java:1276` 建 `v02` 并交给 `fu5.M`；`v02.java` 将 `jn1.a/b/c/d/e` 交给 `wc2.p` 与 `zi2.t`。底栏用的是 style spec 路径，而不是 `q02`。
+
+在正常非 Color 特殊分支（`colorMode=false`）中，`liquid_glass` 默认的 `jn1` 为：
+
+    blurRadiusDp = u13.U(yk3.a, "liquid_glass") = 3.0 * yk3.a / 100
+    refractionHeightDp = 24 * yk3.thickness / 100
+    refractionAmountDp = 24 * yk3.refraction / 100
+    depthEffect = false                         // jn1.d = !isLiquid
+    chromaticAberration = true                  // null dispersion falls back to isLiquid
+    highlightAlpha = clamp(1.0 * yk3.highlight / 100, 0, 1)
+    surfaceAlpha = clamp(0.40 * yk3.opacity / 100, 0, 1)
+
+因此 100 默认时是 blur `3dp`、height `24dp`、amount `24dp`、depth `0`、chroma `1`、highlight alpha `1.0`、surface alpha `.40`。`ny1.e.c` 的构造实参是 `1.0f`，由 `yk3.c(f)` 按 highlight 百分比缩放并 clamp。`v02.b()` 乘 density 一次后调用 `zi2.t(height,amount,depth,chroma)`；`zi2.t` 将 amount 写成负 uniform。
+
+`ho0.j` 的第四个 boolean `z2` 是调用点从 `qt1.k(ho0.e) == te.j` 得到的 Color UI mode，不是“透明背景”标志。`z2=true` 时 blur 固定为 `14dp`、amount 为0、highlight base `.78`、surface base `.58`，并且 `zi2.t` 因 amount 为0不建 lens；这是一个无几何折射的颜色模式特殊分支。正常 Liquid 导航调用是 `z2=false`。第三个参数 `z` 是 palette dark 判断，影响非 Liquid profile 的基础 alpha，不是 press。
+
+#### `q02`：另一个普通材质/交互渲染器
+
+证据：`q02.java:12-42`，由 `r46.j()` 创建；它带 z/z2/z3 variant 与 touchProgress，不能据此把 Liquid `jn1` 路径写成 q02。令 `ρ=db1.i`：
 
     blurBaseDp = z ? 16 : (z2 ? 1.3333334 : (z3 ? 0.29*18 : 0.24*18))
-    blurRadiusPx = ρ * blurBaseDp * yk3.a / 100
-    P = z3 ? 1 + touchProgress*0.3*yk3.h/100 : 1
-    refractionHeightPx = ρ * (z2 ? 24 : 16) * P * yk3.d / 100
-    refractionAmountArgumentPx = z ? 0 : ρ * (z2 ? 24 : 32) * P * yk3.c / 100
-    refractionHeight uniform = refractionHeightPx
-    refractionAmount uniform = -refractionAmountArgumentPx
-    depthEffect uniform = !z2 ? 1 : 0
-    chromaticAberration = dispersion ? 1 : 0
-
-zi2.t先检查f<=0或f2<=0并直接return（zi2.java:1971-1972），因此表格中amount=0时并不存在“只有高度uniform起作用”的折射；整个lens effect都不会创建。liquid_glass默认refraction=0，正是一个无lens折射、只保留其余surface/blur表现的配置。profile要有非零refraction和thickness，才可观察SDF折射。
-
-q02先ik0.a(db1)，再wc2.p blur，然后zi2.t lens。flags分支：
+    blurRadiusPx = ρ * blurBaseDp * yk3.blur / 100
+    P = z3 ? 1 + touchProgress*0.3*yk3.pressBoost/100 : 1
+    heightPx = ρ * (z2 ? 24 : 16) * P * yk3.thickness / 100
+    amountPx = z ? 0 : ρ * (z2 ? 24 : 32) * P * yk3.refraction / 100
+    amount uniform = -amountPx; depth uniform = !z2 ? 1 : 0
 
 | q02 flags | blur base | height base | amount base | depth |
 |---|---:|---:|---:|---:|
-| z=true | 16dp | 16dp | 0 | 1 unless z2；zi2.t因amount<=0直接return，整条lens不建 |
+| z=true | 16dp | 16dp | 0 | 1 unless z2；amount=0时整条 lens 不建 |
 | z=false,z2=true | 1.3333334dp | 24dp | 24dp | 0 |
 | z=false,z2=false,z3=true | 5.22dp | 16dp | 32dp | 1 |
 | all other false | 4.32dp | 16dp | 32dp | 1 |
 
-1.3333334是源码literal。hv1.java:27-41与o.java:398-408是特殊交互路径：hv1 enabled时height/amount都16dp基准且depth false、null dispersion fallback true；o case26使用animated c，height为ρ*10*c*pressBoost/100*thickness/100，amount为ρ*14*c*pressBoost/100*refraction/100。不可替换普通q02。
+q02 的 press 公式确实同时乘 height 和 amount；Liquid `ho0.j`/`jn1` 没有 progress 输入。p115 保留言外现有按压控件，并按同一个 `P` 乘两项，作为产品控制映射而不冒称 `jn1` 源码自带 press。
+
+`hv1.java:27-41` 是另一个 animated path：height/amount 都用16dp基数且depth false；`o.java:398-408` case26 是动画专用10dp/14dp参数，均不替代 Liquid `ho0.j` 的24/24默认值。
 
 #### padding、offset、radius和单位
 
@@ -108,7 +128,7 @@ q02先ik0.a(db1)，再wc2.p blur，然后zi2.t lens。flags分支：
 - wc2.p追加q20 blur；已有effect时更新m=max(m,r)。q02先调用ik0.a建立matrix effect，所以blur附加时chain非空，m至少记录本次blur radius。zi2.t在设置uniform前先执行m=max(m-refractionHeightPx,0)（zi2.java:1974-1980），然后写offset=(-m,-m)（zi2.java:2021-22）。因此单一q02路径完整公式为mAfter=max(max(mBefore,blurRadiusPx)-refractionHeightPx,0)；本次q02无先存padding时是max(blurRadiusPx-refractionHeightPx,0)。shader centeredCoord=(coord+offset)-size/2。
 - size取当前db1.k；padding是blur effect outset扣除lens height后的剩余量，不是固定24dp。q02 blur radius影响m，lens thickness通过refractionHeight间接扣减padding。
 - zi2.t接受s90统一圆角min(width,height)/2及zr4四角shape（layout direction选择后各角clamp至half min size），其他shape拒绝。
-- q02将dp基准乘ρ一次；RenderNode scale=s时所有尺寸/偏移/radius/height/amount/blur一起乘s。
+- q02/v02都将dp基准乘ρ一次；RenderNode scale=s时所有尺寸/偏移/radius/height/amount/blur一起乘s。言外捕获的 source-region bleed 是独立采样边界；p115按最大折射位移加blur动态扩展，shader offset 用捕获区域到目标的坐标变换，不能拿固定24dp bleed冒充 Aura 的effect padding。
 
 ### 1.3 Aura AGSL和色散
 
@@ -152,11 +172,11 @@ Exact points:
 
 ### 1.4 Effect order and blur implementations
 
-q02 call order is ik0.a → wc2.p → zi2.t. ColorFilter wraps previous chain; blur wraps color filter; zi2.t calls createChainEffect(lensEffect,oldEffect), so outer lens receives inner blur:
+q02 和 Liquid style 的 v02 都先调用 ik0.a，再追加 wc2.p blur，最后调用 zi2.t lens。ColorFilter wraps previous chain; blur wraps color filter; zi2.t calls createChainEffect(lensEffect,oldEffect), so outer lens receives inner blur:
 
     raw content → fixed ColorMatrix → native Gaussian blur → lens → rounded clip
 
-ml2.t0.java:5885-5898 and ll2.p.java:3797-3805 prove new effect is outer.言外 GpuGlassBackdrop.kt:554-565 uses lens,blur in correct order.
+ml2.t0.java:5885-5898 and ll2.p.java:3797-3805 prove new effect is outer.言外 GpuGlassBackdrop.kt and preview now use lens outside blur outside ColorMatrix.
 
 Blur algorithm distinctions:
 - q02 ordinary blur is q20 native RenderEffect equal x/y radii; no custom weights/downscale.
@@ -196,7 +216,9 @@ fb1.java:114-134 NoiseDither hashes coordinate dot products, fract(sin(d)*[43734
 
 ### 1.6 Interaction和navigation geometry
 
-- Press q02: P=1+touchProgress*.3*pressBoost/100; both height and amount multiply P. At progress1, press100→1.3×, press200→1.6×. Compose supplies continuous progress, not simple bool. Exact q02 animation timing未找到，不猜。
+- `q02` 交互路：`P=1+touchProgress*0.3*pressBoost/100`，height 和 amount 同乘 P。progress1 时 press100→1.3×、press200→1.6×。Aura Compose 给连续 progress；该 animation timing没有从这些调用点恢复。
+- Liquid 导航实际的 `ho0.j`/`jn1` spec 没有 press progress；p115 对言外原有“按压折射增强”控件沿用上述 P 公式，并以0→1触摸动画乘 height/amount，属于产品控制接入，不是Liquid spec原始字段。
+- `v02` 只转换 `jn1` 的dp值并附加 effect；它本身没有 press 分支。
 - hv1 and o case26 are separate animated paths as listed above.
 - Radius comes from actual Compose shape; db1.m is max blur outset and offset=-m. No universal24dp glass padding.
 - Selection dz0 owns selected index/animation and clamps to item range. aw1.c JADX failed; smali aw1.smali:2386-2469 constructs dz0 with animation parameter1.3928572f; yv1.java:70-218,249-362 wires selection. No universal fixed pill dimensions recovered.
@@ -204,213 +226,114 @@ fb1.java:114-134 NoiseDither hashes coordinate dot products, fract(sin(d)*[43734
 - local_banner_glass_corner range -64..96 is independent banner setting.
 
 
-## 2. 言外现状差距矩阵
+## 2. p115 后的言外实现对照
 
-“已对齐”只说明公式/接线源码存在，不代表设备观感已验收。“被覆盖”表示效果可能运行但后续绘制不可见。
+源码与单测验证了公式/层序和 fallback；Android 真机像素观感仍未在本任务中测试。Aura style 选择与言外统一材质控件不是同一产品设置，因此这里只对齐 Liquid 基准，不声称 Aura UI/布局逐像素相同。
 
-| Aura特性 | AuraPlayer | 言外当前与证据 | 类型 | 修复建议 |
-|---|---|---|---|---|
-| profile model | 三profile，yk3八字段 | 一组flatten settings；GlassMaterialSettings.kt:4-14,64-96 | 缺失 | 加profile id及nullable/inherit |
-| liquid默认值 | 244/42/0/0/160/false/128/100 | 100/100/100/100/100/true；Settings.kt:74-82 | 数值不符 | profile factory精确默认 |
-| Harmony默认 | 160/110/61/140/155/true；g literal未恢复 | 无style mapping | 缺失 | 加profile并补g smali值 |
-| ranges | blur0..300,opacity0..250,ref/thick/highlight0..200,selection0..300,press0..200 | 多数一致但无selection；Settings.kt:87-96 | 部分缺失 | 加selection并保留独立范围 |
-| blur公式 | variant基准1.333/4.32/5.22/16dp×density×blur% | 固定8dp×blur%；Settings.kt:26-27,GlassMaterial.kt:11 | 数值不符 | caller variant和base显式化 |
-| refraction height | 标准16dp×density×thickness%×P，特殊24dp | 固定24dp，无P；Settings.kt:35 | 公式不符 | 分支化；press同时乘高度 |
-| refraction amount | 标准32dp×density×refraction%×P，特殊24dp，z强制0 | 32dp，press加法；Settings.kt:31-34 | 公式不符 | 换乘法P |
-| depthEffect | variant给1/0 | 永远0；GpuGlassGeometry.kt:120 | 被覆盖/不符 | 按variant |
-| SDF/radius | Aura radiusAt(coord)，四角shape | 类似，但radiusAt用centeredCoord、归一化加guard；GlassLens.kt:134-164 | 部分不符 | 保留源数学，非对称半径测试 |
-| inner early return | -sd>=height则原content | 全面edge/mix路径；GlassLens.kt:178-240 | 顺序/公式不符 | 移植edge-band早退 |
-| 色散数量 | 七次eval+精确channel权重 | 已有七点；GlassLens.kt:190-227 | 已对齐部分 | 保留，锁所有权重 |
-| dispersion default | profile Liquid false / Harmony true | global true；Settings.kt:81 | 数值不符 | per-profile |
-| sample edge | lens未显式clamp；blur child CLAMP | 同；GpuBackdrop.kt:557-565、GlassLens.kt:185-227 | 已对齐但需测 | bleed测试；不乱加clamp |
-| fixed matrix | ik0矩阵在blur/lens前 | 无此矩阵，另有post vibrancy；GlassLens.kt:166-171 | 缺失/顺序不符 | preblur增加Aura matrix |
-| chain | matrix→blur→lens | blur→lens；GpuBackdrop.kt:563-565 | 已对齐 | 保留并测拓扑 |
-| blur算法 | q02 native Gaussian；dq1属另一层 | GPU native，CPU triple box；GlassMaterial.kt:93-180 | CPU近似 | 不错归dq1 |
-| downscale | q02不降采样 | GPU支持1/.5、CPU尺寸上限 | scope不同 | q02保持1:1，记录fallback差异 |
-| lens highlight | 无 | shader加pow(edge,1.6)宽亮；GlassLens.kt:235-239 | extra | 移到独立directional shader |
-| Aura specular | .5dp width,.25dp blur,45°,Plus | Canvas gradient/edge；GlassShape.kt:79-108 | 算法/数值不符 | API33 shader，低版本近似 |
-| rim/shadow | separate shape-dependent nodes | 多段rim/inner；Drawable.kt:297-315,GlassShape.kt:75-108 | 遮盖/数值不符 | 减弱、独立于lens |
-| noise | fb1 progressive dither only | no noise | main path不缺 | 证明目标使用fb1才加 |
-| tint | theme/style color+alpha | frost+white gradient；Drawable.kt:251-279 | 数值/顺序不同 | profile wash一层且低alpha |
-| opacity0 | alpha和lens分离 | tint0早退跳过lens；Drawable.kt:233-237 | 被覆盖 | lens/tint解耦 |
-| transparency | Aura lens无transparency uniform | shader整面mix；GlassLens.kt:229-240 | 职责不同 | 移出lens映射产品控件 |
-| press | 连续progress，P乘height/amount | bool且amount additive；GpuBackdrop.kt:63,187-191,Settings.kt:31-35 | 公式/动画不符 | continuous P common converter |
-| selection | yk3.g控制style alpha，位置dynamic | 固定58×34×17；NavigationIndicatorMotion.kt:3-13 | geometry不符 | child bounds驱动 |
-| preview | Aura preview-screen未找到 | 专用220dp view、radius≤24、post tint；Preview.kt:132-155,262-282 | unmatched | same renderer/profile，不重复盖层 |
-| app nav | Aura Compose item-layout-driven | 72dp bar及固定capsule；NavigationIndicatorMotion.kt:16-24 | layout不同 | 保留app几何，材质统一 |
-| analysis card | Aura Compose节点effect | root ancestor GPU禁止、CPU共享root；Capture.kt:43-82,Frosted.kt:415-462 | CPU approximate | same shader math in CPU，标记限制 |
-| drawer | Aura Compose node | GPU dialog/CPU fallback；ReplyDrawerView.kt:143-183 | 部分对齐 | 公式及层序统一 |
-| popup | Aura同树Compose node | popup GPU separable否则CPU150；MomentsActionCard.kt:420-500 | capture限制 | 保留window token guard |
-| cache/live update | Compose state驱动节点 | material refresh/cache已有；Drawable.kt:73-105,GpuBackdrop.kt:163-190 | 基本对齐 | cache加profile/variant/radii/scale/press |
-
-### 2.1 前几轮遗漏和禁止回归项
-
-1. 把yk3 profile误成一组100默认；Liquid预设折射、厚度、色散实际0/0/false。
-2. 把厚度/位移基准当作universal24/32；Aura标准浮动是16/32，24/24是特定branch。
-3. 按压只加位移、没增高折射带；100→200%不是Aura默认1.3倍。
-4. 统一blur8dp并把CPU三轮box称作Aura blur；Aura q02按surface flags选择native radius；dq1不是q02。
-5. 只看七点数量；Aura没有transparency/highlightStrength/vibrant/surfaceGlass，matrix在shader外。
-6. depthEffect写死0。
-7. 后置frost/fill/rim可能盖住色散；opacity0 Drawable整面早退使lens不画。
-8. backgroundOpacity被当成所有层统一alpha；Aura theme/style color与alpha分离。
-9. 只改SOURCE，未同步CPU、preview、geometry、uniform/cache。
-10. 只做源码contains测试，不能证明GPU真机观感。
-11. 拿言外capsule尺寸冒充Aura固定dp；Aura无恢复到通用固定尺寸。
-12. 把root RenderNode说成聊天卡可用；p110已明确该路径禁GPU防cycle。
-
-## 3. 完整移植实施计划
-
-实施先确定要复现的Aura profile；推荐profile-aware renderer，不在不确定profile时调公式常数。
-
-### Step 1：profile、控制、单位转换
-
-目标GlassMaterialSettings.kt（当前4-113）、新纯策略类、MainActivity.kt:769-829、activity_main.xml:179-200。
-
-- 加profile id至少LIQUID_GLASS和HARMONY_OS_FLOATING；需要旧HyperOS行为则第三种。
-- 每profile factory保存准确源值及nullable dispersion。Harmony selection raw constant补smali后再锁定。
-- 纯函数统一：blurRadiusPx(profile,variant,density,progress)、refractionHeightPx、refractionAmountPx、depthEffect、dispersionUniform、selectionOpacity。q02的z/z2/z3改具名variant。
-- 不把言外transparency82冒充Aura字段；分离preview transparency、Aura opacity和surface tint。
-- UI keys/title按1.1；拖动preview/微信uniform用同一转换。
-- press从加法改为P同时乘height和amount。
-
-### Step 2：GlassLens.SOURCE改Aura核
-
-目标GlassLens.kt:122-242、GlassLensShaderTest.kt。
-
-- 删除highlightStrength/transparency uniforms、vibrant()、surfaceGlass、rim及full-face mix。
-- radiusAt传coord；锁四角非对称测试。
-- 移植early return、sd=min(sd,0)、circleMap、normal及depth公式。
-- dispersion true逐项使用Aura七eval和全部channel divisor，false单采样。
-- normalize零向量可能有GPU-driver风险；可用1e-4 safeNormalize guard并注明非Aura原字节公式。正常坐标须等价。
-- 不新增lens eval边界clamp；先验证bleed。
-
-主公式骨架：
-
-    centeredCoord = (coord + offset) - size*0.5
-    radius = radiusAt(coord, cornerRadii)
-    sd = sdRoundedRect(centeredCoord, size*0.5, radius)
-    if (-sd >= refractionHeight) return content.eval(coord)
-    sd = min(sd, 0)
-    d = circleMap(1 - -sd/refractionHeight) * refractionAmount
-    gradRadius = min(radius*1.5,min(halfSize.x,halfSize.y))
-    grad = safeNormalize(gradSD + depthEffect*safeNormalize(centeredCoord))
-    refractedCoord = coord+d*grad
-    dispersionIntensity = chromaticAberration*(centered.x*centered.y/(half.x*half.y))
-    dispersedCoord = d*grad*dispersionIntensity
-    // 0 dispersion: one eval; enabled: copy exact seven-channel block above
-
-该骨架不是另一套近似式；需完整复制Aura helper与七点权重。
-
-### Step 3：RenderEffect链、坐标和缓存
-
-目标GpuGlassBackdrop.kt、GpuGlassGeometry.kt、GlassMaterial.kt。
-
-- Uniforms移除lens highlight/transparency，加入resolved profile/variant/depth/chroma/press。
-- matrix inner→blur middle→lens outer。matrix只在对应Aura q02 path开启。
-- 精确实现Aura padding递推：wc2.p在已有chain时m=max(m,blurRadiusPx)，zi2.t再执行m=max(m-refractionHeightPx,0)，uniform offset=(-m,-m)。单blur path约为max(blurRadius-height,0)；多effect路径沿用累积m。言外capture bleed是另一量，不能把drawX重复当padding。
-- GpuGlassGeometry.uniforms当前depthEffect固定0（:120），按variant改。cache key含size、region offset、radii、density、profile、variant、scale、press。
-- blur变化重建effect；profile变化只更新uniform时不重录source。API31/32维持blur-only。
-
-### Step 4：overlay独立、减轻遮盖
-
-目标LiquidGlassDrawable.kt、GlassShape.kt、FrostedAnalysisView.kt。
-
-绘制顺序：
-
-    1 backdrop → Aura matrix → blur → lens
-    2 profile/theme alpha wash
-    3 directional highlight
-    4 shadow
-    5 rim/stroke
-    6 text/icon
-
-LiquidGlassDrawable.kt:251-315当前绘制frost、white gradient、inner shadow；GlassShape.kt:79-108绘rim/highlight。先去lens shader内highlight，再低alpha调surface wash/rim，逐层截图。materialTintAlpha==0时只跳过wash，不得早退跳过lens。Aura高光独立实现；低API Canvas近似。
-
-### Step 5：抽屉/popup/card统一公式并记录CPU限制
-
-目标ReplyDrawerView.kt、MomentsActionCard.kt、MomentsMenuPopup.kt、FrostedAnalysisView.kt、AnalysisCardBackdropCapture.kt。
-
-- Reply：radius24dp、dialog tint.80、decor GPU，CPU300ms；保持布局不动。
-- Moments popup：radius18dp、palette tint.45、GPU separable otherwise CPU150ms；保留windowToken/ancestor guard。
-- Chat card：radius18dp；p110导致ancestor GPU禁用。当前CPU共享root，capture max edge400、idle200ms、refresh900ms（AnalysisCardBackdropCapture.kt:43-90,196-351；AnalysisCardBackdrop.kt:8-31）。CPU沿用相同SDF/色散/矩阵顺序，但明确滤波/刷新不同。
-- 低端CPU可执行ARGB capture→matrix→blur→SDF七点采样；每root共享抓图/模糊。
-- 日志扩充profile、variant、heightPx、signed amount、depth、chroma、blur、padding、offset、density、pressProgress、backend。
-
-### Step 6：preview和bottom nav
-
-目标GlassMaterialPreviewView.kt、LiquidGlassViews.kt、NavigationIndicatorMotion.kt、MainActivity.kt:769-829。
-
-- Preview现有220dp view、card宽92%、radius≤24dp、后置tint/shadow/rim（Preview.kt:132-155,262-282）。改用共享profile renderer，不叠第二份shader。
-- Bottom nav当前72dp/radius34，pill58×34/radius17，220ms；这些是言外设计。Aura indicator按child bounds算，保留现有触控/inset。
-- 滑杆每次change即更新preview和nav；验证blur/refraction/thickness端点、dispersion toggle、opacity0/100、press progress0→1。
-
-### Step 7：测试和设备验收
-
-- Profile factory测试锁三套原始值/ranges；Harmony selection补smali后锁literal。
-- Formula test覆盖所有q02 variants、density1/2/3.5、P=1/1.3/1.6、signed amount、depth、blur。
-- Shader parity golden覆盖坐标、early return、circleMap、normal、七offset/weights；禁止当前transparency/highlight extras。
-- Chain topology test：matrix→blur→lens；API31/32不构造RuntimeShader。
-- Geometry test覆盖非对称corner、offset/padding、capture bleed、scale=.5/1。
-- tint0仍运行lens，post overlay不能盖dispersion；CPU checkerboard及细线模式测试。
-- 三接入点和preview/nav wiring确保统一converter/cache。
-
-实机API33+：AuraPlayer选同一profile/状态/尺寸，同一theme/background对照；核对GLASS_LENS_UNIFORMS。拍中心、轴线及离轴角落——Aura dispersionIntensity在x/y轴为零，须观察象限off-axis图案。验证press/dispersion/透明度不互相遮盖。API<33只验近似，不宣称GPU等价。本分析未运行Gradle/设备操作。
-
-## 4. 风险与不可移植项
-
-| 能力 | View/Canvas/RuntimeShader复刻程度 | 限制及方案 |
+| Aura Liquid 行为 | p113 实现 | p115 实现与证据 |
 |---|---|---|
-| SDF+七点色散+折射 | API33+可复制核心数学 | texture、size、色彩空间差异仍影响pixel |
-| native blur | RenderEffect同API调用可复刻 | CPU不是位精确等价 |
-| fixed ColorMatrix | ColorFilter可复刻值和顺序 | 需实机校色 |
-| Compose clip/drawWithCache | Canvas Path/Shader可复刻 | graphicsLayer outsets、density、direction需手工处理 |
-| press spring | Android animator可实现 | Aura timing未恢复，先补证 |
-| selection capsule | child bounds Canvas可实现 | Aura无固定通用dp尺寸 |
-| SurfaceView/TextureView/video | View.draw/RenderNode不能可靠抓取 | readable fill/frost fallback并记录 |
-| same-root analysis capture | ancestor RenderNode有cycle风险，p110已禁 | 当前CPU共享root；GPU需构建不含目标的scene node，风险高 |
-| cross-window popup | decor局部RenderNode可用 | windowToken、secure content、滚动同步受限 |
-| Android<33 | 无AGSL RuntimeShader | CPU SDF近似 |
-| fb1 noise/progressive blur | 可另行移植 | 未证实q02 target会调用，不列必须范围 |
+| profile默认 100/100/100/100/100/null→on | 数值100、dispersion true，但把它称作合并 profile | 默认仍对齐100全默认、色散true；固定Liquid基准，不新增profile UI |
+| `ho0.j` blur `3dp` | `8dp × blur/100` | `3dp × blur/100`；GPU radius直接传RenderEffect，CPU三轮box按sigma²=r(r+1)近似 |
+| height/amount `24dp/24dp` | `24dp/32dp` | `24dp × thickness/100` 与 `24dp × refraction/100`，均乘density |
+| press q02 `P=1+progress*.3*press/100` 同乘两项 | bool状态，amount加press值，height不变 | 连续进度0→1；同乘height/amount。Liquid `jn1`本身无press字段，属控件映射 |
+| depth/chroma | depth0；默认chroma1 | depth0；dispersion bool决定0/1，默认1 |
+| 4×5 fixed ColorMatrix → blur → lens | lens内luma/saturation mix，外层blur | Aura矩阵在blur之前；GPU RenderEffect链为 matrix→blur→lens，CPU capture先变换像素再blur |
+| lens为SDF/折射/七点色散 | 额外surface mix、vibrancy、高光、transparency uniforms | 删除lens额外uniform与全脸mix；含 Aura edge early-return、radiusAt(coord)、circleMap、normal及七点权重 |
+| highlight base1.0×yk3.highlight/100 clamp | shader内pow(edge,1.6)全脸高光 | 独立GlassEdges highlight alpha，`clamp(highlight/100,0,1)`；阴影单独保留 |
+| surface alpha Liquid基数.40×opacity/100 | 表面各自tint alpha；底栏基数.92 | 底栏基数.40×opacity/100，产品下限.62；各表面wash独立，产品色值保留 |
+| transparency不在lens shader | 整面采样与折射结果mix | 只乘post-lens wash alpha，不改折射采样 |
+| blur outset `max(max(m,blur)-height,0)` | 固定24dp抓图bleed被当成坐标margin | 记录Aura effect-padding公式；抓图bleed独立且覆盖amount+blur；shader offset为捕获区到目标的真实坐标变换 |
+| 设备适配：API33 AGSL、旧版本受限 | API33 lens，旧版本只有blur | API33 AGSL；API31+ CPU fallback执行相同SDF七采样；CPU blur仍是可见标注的滤波近似 |
+| cache随状态变化 | GPU uniform/Drawable cache | uniform含height/amount/chroma/density；CPU lens key含source、area、size、radius、material、density、press；blur变更刷新 |
+| preview | 独立结果 | 预览共享公式/ColorMatrix/链顺序，CPU与GPU都调用同一lens实现 |
+| navigation geometry | Aura item bounds驱动 | 言外原有bar和indicator布局保留；材质统一，按压进度有入/出动画 |
 
-可移植主体为zi2.t、q02、ik0、q20、ny1/sy1/qy1。Compose布局/调度需以View实现，但像素lens shader不依赖Compose。
+### 2.1 复核中纠正的原审计错误
 
-## 5. 数值对照表
+1. 把 ordinal 2 的 HyperOS profile 当成 liquid_glass；Liquid 是 ordinal 0、mask `0xff`，折射/厚度都是100。
+2. 把 Liquid dispersion 写成 false；`ho0.j` 的 nullable fallback 对 Liquid 为 true。
+3. 把 Liquid blur写成8dp、amount写成32dp；Liquid `jn1` 的实际基数为3dp和24/24dp。
+4. 把 `q02` 的flags/pressure套到Liquid style路径；Liquid导航由 `ho0.j`/`v02`消费 `jn1`，q02属于另一调用路径。言外 press控件按用户要求保留同式公式并明确为控件映射。
+5. 把 vibrancy/highlight/transparency放在lens里；p115分离ColorMatrix、wash和独立highlight层，避免遮掉色散。
+6. 把24dp capture bleed当 Aura effect padding；p115分别计算Aura padding和为了位移采样所需的抓图边界。
+7. Tint alpha为0时 lens不能被Drawable提前return；p115 的Liquid lens仍继续画，透明度只改变wash。
+8. CPU analysis/preview路径以前没有折射；p115 加CPU SDF与七点色散，并在blur前应用固定矩阵，滤波精度差异继续注明。
+9. Aura指示器几何由真实child bounds决定；言外原有导航布局数值是产品布局，不伪称Aura通用尺寸。
+10. 静态源码测试不替代Android设备观感验收；本轮按要求未安装APK或操作设备。
 
-| 项 | Aura源码 | 言外当前 | 建议目标 |
+## 3. p115 已实施内容
+
+### 参数转换与用户控件
+
+GlassMaterialSettings.kt 保留原产品控件/偏好名和页面结构；Liquid 基准保持 blur、opacity、refraction、thickness、highlight、press 为100、dispersion true。换算为：
+
+    blurSigmaDp = 3 * blur / 100
+    refractionHeightPx = 24 * density * thickness / 100 * P
+    refractionAmountPx = 24 * density * refraction / 100 * P
+    P = 1 + clamp(progress, 0, 1) * 0.3 * press / 100
+    highlightAlpha = clamp(highlight / 100, 0, 1)
+    Liquid surface alpha base = clamp(0.40 * backgroundOpacity / 100, 0, 1)
+
+GPU RenderEffect 的 radius 直接采用 3dp*density*blur/100。CPU 三轮 box 模糊按 sigma²=r(r+1) 将同一3dp sigma换成各纹理分辨率的整数半径，因采样核不同只保证近似。底栏保留产品 0.62 最低surface-alpha门槛；通透度再独立调整颜色wash alpha。
+
+底栏按压有入/出动画进度，传到同一转换函数；GPU cache在progress改变时只更新uniform。CPU lens缓存键同时包含进度、材质、输入bitmap、面积、尺寸、圆角与density。preview共用同一转换和lens，实现参数拖动即时刷新。
+
+### Lens、颜色矩阵与渲染顺序
+
+Aura GlassLensShader.SOURCE 只含 content/size/offset/cornerRadii/refractionHeight/refractionAmount/depthEffect/chromaticAberration，使用Aura SDF、radiusAt(coord)、edge early-return、circleMap、normal和七点色散。chromaticAberration<=0 时走单样本无色散路径。透明度、高光、vibrancy和整面surface mix都不进入lens shader。
+
+AuraColorMatrix.kt 复刻 ik0 的20个系数。GPU 链为 ColorMatrix→blur→lens，blur TileMode.CLAMP；CPU在ARGB输入上先应用同一矩阵，再做blur与SDF lens。CPU lens执行相同几何/七点通道权重，API<33的底栏、抽屉、popup和preview走CPU抓图路径，分析卡继续共享root抓图并规避ancestor RenderNode cycle。
+
+Drawable与preview将背景色作为lens之后的独立wash，alpha只由surface alpha、背景不透明度、通透度控制；tintAlpha==0 不再阻止Liquid lens。高光移到独立边缘绘制层并使用clamp(highlight/100,0,1)；内阴影独立保留，不再由高光强度调制全脸。底栏的产品surface alpha基数改为.40，保留.62的产品下限。底栏72dp/圆角34dp和选中胶囊的产品布局不变。
+
+### Padding、offset与测试
+
+Aura effect padding纯函数实现为 max(max(existingPadding, blurRadiusPx)-refractionHeightPx,0)。捕获source region需要另一种margin：p115按最大press progress计算，保证至少覆盖折射位移加blur；shader offset仍根据真实capture region到目标的局部坐标换算。这样不会把固定24dp的旧capture bleed错当成Aura effect padding，边界裁切时仍受可见source范围限制。
+
+测试更新涵盖默认换算、progress同乘height/amount、padding与capture bleed、七个采样点和权重、无额外uniform、ColorMatrix系数/链内层、transparency不进入lens、CPU cache字段、preview与bottom-nav映射、Tint alpha为0仍绘lens及UI文字。全量离线测试和Debug构建结果记录在 p115 报告中；本任务没有安装APK或运行设备UI测试。
+
+## 4. 剩余差异与边界
+
+| 能力 | p115处理 | 仍存在的限制 |
+|---|---|---|
+| SDF折射与七点色散 | GPU/CPU共用几何公式与channel weights | CPU双线性bitmap采样与AGSL/RenderEffect的色彩空间、采样精度可能不同 |
+| Gaussian blur | GPU使用Android RenderEffect；CPU用三轮box variance近似 | CPU不是native Gaussian的逐像素等价实现 |
+| fixed ColorMatrix | GPU链内ColorFilter，CPU输入像素矩阵 | GPU预乘alpha与CPU ARGB量化可能带来小误差 |
+| backdrop capture | 动态按最大位移与blur扩充区域，source edges裁切 | SurfaceView/TextureView等硬件专用内容不保证被View.draw抓取 |
+| press | bottom nav连续进度；其他已有布尔触摸接入0或1端点 | Aura对应jn1路径无press输入；动画时长是言外产品值 |
+| highlight/shadow | 分层、参数独立 | GlassEdges是View边缘近似，不是Aura Compose BlurMaskFilter/Plus混合的像素复刻 |
+| same-root analysis card | 保留CPU共享root与cycle guard | 抓图频率/低分辨率仍与Aura单节点RenderEffect不同 |
+| API<33 | 调用CPU lens与CPU blur | 性能/画质低于API33 GPU lens；不作设备像素等价声明 |
+| noise/progressive blur | 不加到Liquid main path | fb1/dq1属于其他Aura路径，当前调用链未证明Liquid导航使用 |
+
+## 5. 更正后的数值对照表
+
+| 项 | Aura Liquid实际值/公式 | p113 | p115 |
 |---|---|---|---|
-| Liquid blur/opacity/refraction/thickness/highlight | 244/42/0/0/160 | 100/100/100/100/100 | profile factory精确244/42/0/0/160 |
-| Harmony profile | 160/110/61/140/155，dispersion=true | 无style map | 精确profile |
-| blur range | 0..300 | 0..300 | 保留 |
-| opacity range | 0..250 | 0..250 | 保留并区分preview transparency |
-| refraction/thickness/highlight | 各0..200 | 各0..200 | 保留 |
-| selection/press | 0..300 /0..200 | 无selection /press0..200 | 加selection |
-| blur base | q02 1.333/4.32/5.22/16dp | 固定8dp | variant-aware |
-| Harmony q02 press-enabled blur example | 5.22×160%=8.352dp | 8dp default | caller profile base |
-| height base | 16dp；special24 | 24dp | variant-aware |
-| amount base | 32dp；special24；z强制0 | 32dp | variant-aware |
-| Harmony default height/amount | 22.4/19.52dp before density/P | 24/32dp at 100 settings | 22.4/19.52dp profile |
-| Liquid default height/amount | 0/0dp | 24/32dp | literal profile remains zero |
-| press at progress1,h100 | P=1.3 for both terms | amount2×,height1× | P1.3 both |
-| density3.5 Harmony | height78.4px,amount68.32px prepress | 84px/112px | exact converter |
-| dispersion | profile bool→1/0 | global default1 | profile resolved |
-| depth | variant1 or0 | 0 | variant |
-| matrix | fixed 4×5 preblur/lens | luma mix in shader | matrix at same chain point |
-| lens highlight | absent | pow(edge,1.6) | separate shader |
-| specular | .5dp width,.25dp blur,45°,alpha1 | rim1dp, inner bloom2.4dp | Aura-like layer, profile alpha |
-| source padding | wc2更新max blur radius，zi2再m=max(m-height,0)，offset(-m,-m) | capture bleed24dp and draw offset | independent fields; preserve Aura height subtraction |
-| corner radii | actual shape, 1 or4 values | surface radius clamped | actual radii |
-| drawer/popup/card radius | caller supplied; no universal value | 24/18/18dp | preserve app layout, match caller |
-| Aura preview | not found | 220dp preview, radius≤24 | same renderer |
-| bottom nav | item bounds dynamic | bar72dp, capsule58×34×17 | app geometry is product-owned |
-| tint | caller profile/theme alpha | drawer.80, moments.45, card.8 | profile color + minimal wash |
+| profile blur/opacity/refraction/thickness/highlight | 100/100/100/100/100 | 100/100/100/100/100 | 保持100默认并固定对齐Liquid |
+| dispersion | nullable null；ho0.j Liquid fallback true | 默认true | 默认true |
+| selection/press | 100/100（yk3 mask合成） | 产品无selection，press100 | 不增加selection UI；保留press控件 |
+| Liquid blur base | 3dp×blur/100×density | 8dp×blur/100 | 3dp×blur/100 |
+| Liquid height base | 24dp×thickness/100×density | 24dp | 24dp |
+| Liquid amount base | 24dp×refraction/100×density | 32dp | 24dp |
+| Liquid depth/chroma | 0 / 1默认 | 0 / 1 | 0 / dispersion bool |
+| press控件 | jn1无progress输入；q02另有P同乘两项 | amount加press；height不乘 | P=1+progress×.3×press/100，同乘两项 |
+| Liquid highlight | base1×highlight/100 clamp | shader内pow(edge,1.6) | lens外独立alpha clamp |
+| Liquid surface alpha | base.40×opacity/100 clamp | surface-specific wash | 底栏基数.40，产品最低.62 |
+| transparency | 不属于lens参数 | 整面base/lens mix | 仅post-lens wash alpha |
+| matrix | ik0 4×5，blur前 | shader vibrancy近似 | 固定ColorMatrix在blur前 |
+| effect order | matrix→blur→lens | blur→额外lens合成 | matrix→blur→Aura lens |
+| source effect padding | max(max(m,blur)-height,0)，offset(-m,-m) | 24dp capture margin兼作坐标余量 | 独立Aura padding；capture margin按displacement+blur求值 |
+| HyperOS floating profile | 244/42/0/0/160/false/169/100 | 曾误标为Liquid | 文档纠正，代码不暴露profile选择 |
+| Harmony floating profile | 160/110/61/140/155/true/100/100 | 选值未恢复 | smali mask确认selection100；只作审计对照 |
 
 ## 完成定义
 
-完整移植需profile defaults不串、每个Aura公式有测试、链顺序和矩阵位置正确、七样本色散真实可见、press同时扩高和位移、后置层不覆盖lens、preview/nav/drawer/popup/card使用明确GPU/CPU renderer，日志可还原uniform。源码测试通过只是必要条件；实机要同profile、尺寸、density、背景并排验收。liquid_glass默认无折射须如实记录，不能用自定义可见默认冒充source parity。
+本轮完成定义已由p115源码和离线测试落实：profile分支表纠正；Liquid的3/24/24基数、nullable色散、highlight/surface alpha和调用链写入本审计；GPU/CPU/preview共享lens逻辑，ColorMatrix位于blur前，wash/highlight/inner shadow与lens分层；press控件按同式P同时乘height和amount；几何capture bleed与Aura padding分开。CPU采样/blur和View highlight仍属产品实现近似，且未做设备UI观感验收；p115报告列出验证数字与剩余差异。
 
 ## 附录A：Aura RefractionWithDispersion完整AGSL目标源码
 
-以下是zi2.java中Aura命名shader的完整源形状，保留原公式和source sample order。下一轮可复制到唯一的SOURCE常量，或拆出两个program；拆分时non-dispersion program须包含同一geometry前缀并在refractedCoord处直接返回content.eval。若加safeNormalize epsilon，必须单独标记guard并保留此source作为golden基准。
+以下是zi2.java中Aura命名shader的完整源形状，保留原公式和source sample order；p115的SOURCE已按此实现，并在chromaticAberration关闭时直接单采样返回。
 
     uniform shader content;
 
@@ -470,6 +393,7 @@ LiquidGlassDrawable.kt:251-315当前绘制frost、white gradient、inner shadow�
             + depthEffect * normalize(centeredCoord));
 
         float2 refractedCoord = coord + d * grad;
+        if (chromaticAberration <= 0.0) return content.eval(refractedCoord);
         float dispersionIntensity = chromaticAberration
             * ((centeredCoord.x * centeredCoord.y) / (halfSize.x * halfSize.y));
         float2 dispersedCoord = d * grad * dispersionIntensity;

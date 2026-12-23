@@ -53,4 +53,13 @@ class GpuGlassGeometryTest {
         assertEquals(GpuGlassGeometry.NodeSize(11, 21), GpuGlassGeometry.nodeSize(region, 1f))
         assertEquals(GpuGlassGeometry.NodeSize(6, 11), GpuGlassGeometry.nodeSize(region, .5f))
     }
+
+    @Test fun auraPaddingSubtractsRefractionHeightAndCaptureBleedCoversPressDisplacement() {
+        assertEquals(0f, GpuGlassGeometry.auraEffectPaddingPx(0f, 3f, 24f), 0f)
+        assertEquals(5f, GpuGlassGeometry.auraEffectPaddingPx(0f, 8f, 3f), 0f)
+        assertEquals(7f, GpuGlassGeometry.auraEffectPaddingPx(10f, 3f, 3f), 0f)
+        val bleed = GpuGlassGeometry.requiredCaptureBleedPx(2f,
+            dev.jev.wechatmood.core.GlassMaterialSettings.DEFAULT, minimumBleedPx = 24f)
+        assertEquals(68.4f, bleed, .0001f) // 24dp * press P1.3 + 3dp blur, at density2.
+    }
 }

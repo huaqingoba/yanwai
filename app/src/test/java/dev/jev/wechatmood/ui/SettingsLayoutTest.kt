@@ -38,10 +38,11 @@ class SettingsLayoutTest {
         )
         for ((id, maximum) in ranges) assertEquals("$id range", maximum, page.node(id).attributes["android:max"])
         for ((id, label) in labels) assertEquals(label, page.node(id).label)
-        val description = page.nodes.first { it.attributes["android:text"].orEmpty().contains("按 AuraPlayer 标定") }
+        val description = page.nodes.first { it.attributes["android:text"].orEmpty().contains("按 AuraPlayer 液态玻璃标定") }
             .attributes.getValue("android:text")
+        assertTrue(description.contains("3dp"))
         assertTrue(description.contains("24dp"))
-        assertTrue(description.contains("32dp"))
+        assertFalse(description.contains("32dp"))
         assertTrue(description.contains("/100"))
     }
 

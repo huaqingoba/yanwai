@@ -36,6 +36,8 @@ class GlassMaterialWiringTest {
         assertTrue(preview.contains("GpuGlassGeometry.uniforms"))
         assertTrue(preview.contains("material = GlassMaterialPreviewPolicy.gpuMaterial(material)"))
         assertTrue(preview.contains("node.draw(canvas)"))
+        assertTrue(preview.contains("AuraColorMatrix.applyInPlace(pixels)"))
+        assertTrue(preview.contains("RenderEffect.createChainEffect(lens, matrixAndBlur)"))
         assertFalse(preview.contains("saveLayerAlpha(card,"))
         for (name in listOf("Transparency", "Blur", "Opacity", "Refraction", "Thickness", "Highlight", "Press")) {
             val field = "binding.glassMaterial$name.progress = value."

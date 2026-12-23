@@ -5,7 +5,7 @@ import org.junit.Test
 import java.io.File
 
 class GlassLensShaderTest {
-    @Test fun auraRoundedRectLensIncludesDispersionAndEdgeHighlightUniforms() {
+    @Test fun auraLensHasOnlySdfRefractionAndTheExactSevenSampleDispersionUniforms() {
         val source = File("src/main/java/dev/jev/wechatmood/glass/GlassLens.kt").readText()
         for (function in listOf("radiusAt(", "sdRoundedRect(", "gradSdRoundedRect(", "circleMap(")) {
             assertTrue(function, GlassLensShader.SOURCE.contains(function))
@@ -17,10 +17,13 @@ class GlassLensShaderTest {
         assertTrue(GlassLensShader.SOURCE.contains("uniform float refractionAmount;"))
         assertTrue(source.contains("setFloatUniform(\"refractionAmount\", -values[1])"))
         assertTrue(GlassLensShader.SOURCE.contains("chromaticAberration"))
-        assertTrue(GlassLensShader.SOURCE.contains("highlightStrength"))
-        assertTrue(GlassLensShader.SOURCE.contains("transparency"))
+        assertTrue(GlassLensShader.SOURCE.contains("if (-sd >= refractionHeight) return content.eval(coord)"))
+        assertTrue(GlassLensShader.SOURCE.contains("float radius = radiusAt(coord, cornerRadii)"))
+        assertFalse(GlassLensShader.SOURCE.contains("highlightStrength"))
+        assertFalse(GlassLensShader.SOURCE.contains("transparency"))
+        assertFalse(GlassLensShader.SOURCE.contains("vibrant("))
         val shader = GlassLensShader.SOURCE
-        assertTrue(shader.contains("float dispersionIntensity = chromaticAberration *"))
+        assertTrue(shader.contains("float dispersionIntensity = chromaticAberration"))
         assertTrue(shader.contains("float2 dispersedCoord = d * grad * dispersionIntensity"))
         assertTrue(shader.contains("content.eval(refractedCoord + dispersedCoord * (2.0 / 3.0))"))
         assertTrue(shader.contains("content.eval(refractedCoord + dispersedCoord * (1.0 / 3.0))"))
@@ -29,24 +32,40 @@ class GlassLensShaderTest {
         for (channel in listOf("red", "orange", "yellow", "green", "cyan", "blue", "purple")) {
             assertTrue("7-sample dispersion includes $channel", shader.contains("half4 $channel = content.eval("))
         }
-        assertTrue(shader.contains("lensColor.r += red.r / 3.5"))
-        assertTrue(shader.contains("lensColor.g += orange.g / 7.0"))
-        assertTrue(shader.contains("lensColor.b += cyan.b / 3.0"))
-        assertTrue(shader.contains("lensColor.r += purple.r / 7.0"))
-        assertTrue(shader.contains("half4 surfaceGlass = half4(clamp(float3(baseColor.rgb) * 0.94"))
-        assertTrue(shader.contains("half4 glassColor = mix(surfaceGlass, refractedColor, rim)"))
-        assertTrue(shader.contains("return mix(baseColor, glassColor, clamp(transparency, 0.0, 1.0))"))
-        assertTrue(shader.contains("pow(edge, 1.6) * highlightStrength"))
+        assertTrue(shader.contains("color.r += red.r / 3.5"))
+        assertTrue(shader.contains("color.r += orange.r / 3.5"))
+        assertTrue(shader.contains("color.r += yellow.r / 3.5"))
+        assertTrue(shader.contains("color.g += orange.g / 7.0"))
+        assertTrue(shader.contains("color.g += yellow.g / 3.5"))
+        assertTrue(shader.contains("color.g += green.g / 3.5"))
+        assertTrue(shader.contains("color.g += cyan.g / 3.5"))
+        assertTrue(shader.contains("color.b += cyan.b / 3.0"))
+        assertTrue(shader.contains("color.b += blue.b / 3.0"))
+        assertTrue(shader.contains("color.b += purple.b / 3.0"))
+        assertTrue(shader.contains("color.r += purple.r / 7.0"))
+        val uniforms = Regex("uniform (?:shader|float\\w*)\\s+([A-Za-z][A-Za-z0-9]*)")
+            .findAll(shader).map { it.groupValues[1] }.toSet()
+        assertEquals(setOf("content", "size", "offset", "cornerRadii", "refractionHeight",
+            "refractionAmount", "depthEffect", "chromaticAberration"), uniforms)
+        assertTrue(source.contains("setFloatUniform(\"refractionAmount\", -values[1])"))
     }
 
-    @Test fun vibrancyUsesWeKitLumaWeightsAndSaturationOnePointFiveWithoutChangingAlpha() {
+    @Test fun fixedColorMatrixIsAppliedBeforeBlurAndNotInsideTheLensShader() {
         val shader = GlassLensShader.SOURCE
-        assertTrue(shader.contains("dot(rgb, float3(0.2126, 0.7152, 0.0722))"))
-        assertTrue(shader.contains("mix(float3(luma), rgb, 1.5)"))
-        assertTrue(shader.contains("clamp(mix(float3(luma), rgb, 1.5), 0.0, 1.0)"))
-        assertTrue(shader.contains("half4(half3(rgb), color.a)"))
-        assertTrue(shader.contains("vibrant(content.eval(coord))"))
-        assertTrue(shader.contains("vibrant(lensColor)"))
+        assertFalse(shader.contains("vibrant"))
+        val gpu = File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
+        assertTrue(gpu.contains("RenderEffect.createChainEffect(blur, colorMatrix)"))
+        assertTrue(gpu.contains("RenderEffect.createChainEffect(lensEffect, matrixAndBlur)"))
+        val cpu = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
+        assertTrue(cpu.contains("AuraColorMatrix.applyInPlace(pixels)"))
+        val matrix = File("src/main/java/dev/jev/wechatmood/glass/AuraColorMatrix.kt").readText()
+        assertTrue(matrix.contains("1.3935f, -.3575f, -.0360f"))
+        assertTrue(matrix.contains("-.1065f, 1.1425f, -.0360f"))
+        val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
+        val draw = drawable.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private fun drawInnerShadow")
+        assertTrue(draw.indexOf("lens?.draw(") < draw.indexOf("paint.shader = gradient"))
+        assertTrue(draw.contains("val washAlpha = GlassTintPolicy.washAlpha"))
+        assertFalse(GlassLensShader.SOURCE.contains("washAlpha"))
     }
 
     @Test fun runtimeShaderIsApi33GatedCachedAndUniformsChangeOnlyWithTheirInputs() {
@@ -70,18 +89,18 @@ class GlassLensShaderTest {
         assertTrue(drawable.contains("paint.shader = sampled"))
         val gpu = File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
         assertTrue(gpu.contains("GlassLensShader.SOURCE"))
-        assertTrue(gpu.contains("RenderEffect.createChainEffect(lensEffect, blur)"))
+        assertTrue(gpu.contains("RenderEffect.createChainEffect(lensEffect, matrixAndBlur)"))
         val reply = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
         assertTrue(reply.contains("border = theme.border, liquidLens = true"))
     }
 
     @Test fun firstSuccessfulDrawAndPermanentDisableHaveBoundedDiagnosticsWithFailureReasons() {
         val source = File("src/main/java/dev/jev/wechatmood/glass/GlassLens.kt").readText()
-        assertTrue(source.contains("MoodLog.i(\"GLASS_LENS_READY api=33\")"))
-        val ready = source.substringAfter("@Synchronized private fun logReady()").substringBefore("internal const val SOURCE")
+        assertTrue(source.contains("MoodLog.i(\"GLASS_LENS_READY \$reason\")"))
+        val ready = source.substringAfter("@Synchronized private fun logReady(reason: String)").substringBefore("internal const val SOURCE")
         assertTrue(ready.contains("if (readyLogged) return"))
         assertTrue(ready.contains("readyLogged = true"))
-        assertTrue(source.indexOf("canvas.drawRect(bounds, paint)") < source.indexOf("logReady()"))
+        assertTrue(source.indexOf("canvas.drawRect(bounds, paint)") < source.indexOf("logReady(\"api=33 backend=agsl\")"))
         assertTrue(source.contains("getOrElse { error -> disable(error); null }"))
         val disable = source.substringAfter("fun disable(reason: Throwable)").substringBefore("fun release()")
         assertTrue(disable.contains("if (failed) return"))
@@ -92,8 +111,13 @@ class GlassLensShaderTest {
             assertTrue(source.contains("catch (error: $kind) { disable(error); false }"))
         }
         assertTrue(source.contains("setFloatUniform(\"refractionHeight\", values[0])"))
-        assertTrue(source.contains("values[2]"))
-        assertTrue(source.contains("values[3]"))
-        assertTrue(source.contains("values[4]"))
+        assertTrue(source.contains("setFloatUniform(\"chromaticAberration\", values[2])"))
+        assertFalse(source.contains("highlightStrength"))
+        assertFalse(source.contains("transparency"))
+        val cpuCache = source.substringAfter("private fun cpuBitmap(").substringBefore("private fun clearCpuCache")
+        for (keyPart in listOf("cpuSource === source", "cpuArea == area", "cpuTargetWidth == targetWidth",
+            "cpuRadius == effectiveRadius", "cpuMaterial == material", "cpuPress == pressProgress")) {
+            assertTrue("CPU lens cache tracks $keyPart", cpuCache.contains(keyPart))
+        }
     }
 }

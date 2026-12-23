@@ -85,8 +85,10 @@ internal class GlassEdges {
                 if (dark) 0x12FFFFFF else 0x39FFFFFF, Color.TRANSPARENT, Shader.TileMode.CLAMP)
         }
         paint.alpha = (255 * alpha + .5f).toInt() // Do not retain the last frame's inner-line alpha.
-        paint.style = Paint.Style.FILL; paint.shader = glint
-        canvas.drawPath(rim, paint)
+        if (!liquid) {
+            paint.style = Paint.Style.FILL; paint.shader = glint
+            canvas.drawPath(rim, paint)
+        }
         if (liquid) {
             // A soft white band just inside the rim approximates WeKit's BloomStroke.
             paint.shader = null

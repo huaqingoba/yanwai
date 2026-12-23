@@ -24,14 +24,14 @@ class AnalysisCardSurfaceTest {
         assertEquals(80, GlassMaterialSettings.DEFAULT.backgroundOpacityPercent())
         val defaultSurfaceOpacity = (80 * GlassTintPolicy.glassVeilScale(
             GlassMaterialSettings.DEFAULT.transparencyAmount())).toInt()
-        assertEquals(47, defaultSurfaceOpacity)
+        assertEquals(14, defaultSurfaceOpacity)
         for (dark in listOf(false, true)) RendererHarness(dark).use { h ->
             val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
             h.material(GlassMaterialSettings.DEFAULT, palette)
             h.show(content, cached = true); h.attach(); h.sample()
             val gradient = h.draw().gradient()
-            assertEquals(120, gradient.top ushr 24)
-            assertEquals(120, gradient.bottom ushr 24)
+            assertEquals(36, gradient.top ushr 24)
+            assertEquals(36, gradient.bottom ushr 24)
             assertEquals(AnalysisCardBackdrop.colors(true, defaultSurfaceOpacity, dark), gradient.top to gradient.bottom)
             for (opacity in 0..250 step 5) {
                 val material = GlassMaterialSettings(backgroundOpacity = opacity)
@@ -81,7 +81,7 @@ class AnalysisCardSurfaceTest {
                 assertEquals(0, canvas.gradient().top ushr 24)
                 assertEquals(0, canvas.gradient().bottom ushr 24)
                 assertEquals(0, canvas.events.filterIsInstance<RenderCanvas.Border>().single().ink.alpha)
-                assertTrue(canvas.events.filterIsInstance<RenderCanvas.Edge>().isEmpty())
+                assertTrue(canvas.events.filterIsInstance<RenderCanvas.Edge>().isNotEmpty())
                 assertNotNull(canvas.sampled())
                 assertEquals("呈现内容", canvas.events.filterIsInstance<RenderCanvas.Text>().single().text)
             }
@@ -99,7 +99,7 @@ class AnalysisCardSurfaceTest {
             val canvas = h.draw()
             assertEquals(0, canvas.gradient().top ushr 24)
             assertTrue(canvas.events.filterIsInstance<RenderCanvas.Border>().all { it.ink.alpha == 0 })
-            assertTrue(canvas.events.none { it is RenderCanvas.Edge })
+            assertTrue(canvas.events.any { it is RenderCanvas.Edge })
             assertEquals(255, canvas.events.filterIsInstance<RenderCanvas.Text>().single().alpha)
         }
     }

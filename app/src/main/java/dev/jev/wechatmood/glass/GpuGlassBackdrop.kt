@@ -1,6 +1,8 @@
 package dev.jev.wechatmood.glass
 
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
@@ -60,7 +62,7 @@ internal class GpuGlassBackdrop(
     private var lastReadyLogAt = -READY_LOG_INTERVAL_MS
     private var lastFailureLogAt = -FAILURE_LOG_INTERVAL_MS
     private var lastFallbackLogAt = -FAILURE_LOG_INTERVAL_MS
-    private var pressed = false
+    private var pressProgress = 0f
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         onPreDraw()
@@ -166,10 +168,20 @@ internal class GpuGlassBackdrop(
         val target = targetReference.get() ?: return false
         val geometry = lastGeometry ?: return false
         if (target.width <= 0 || target.height <= 0) return false
+        val requiredBleed = GpuGlassGeometry.requiredCaptureBleedPx(
+            density, materialProvider(), minimumBleedPx = MIN_CAPTURE_BLEED_DP * density,
+        )
+        val availableBleed = minOf(
+            geometry.targetLeftInSource - geometry.region.left,
+            geometry.targetTopInSource - geometry.region.top,
+            geometry.region.right - geometry.targetLeftInSource - target.width,
+            geometry.region.bottom - geometry.targetTopInSource - target.height,
+        )
+        if (availableBleed + .5f < requiredBleed) return false
         return try {
             backend?.updateEffect(GpuGlassGeometry.uniforms(
                 target.width, target.height, geometry, radiusPx, density, scaleFactor,
-                materialProvider(), pressed,
+                materialProvider(), pressProgress,
             )) ?: return false
             target.invalidate()
             true
@@ -184,9 +196,10 @@ internal class GpuGlassBackdrop(
         }
     }
 
-    fun setPressed(value: Boolean) {
-        if (pressed == value || closed) return
-        pressed = value
+    fun setPressProgress(value: Float) {
+        val next = value.coerceIn(0f, 1f)
+        if (pressProgress == next || closed) return
+        pressProgress = next
         if (!refreshMaterial()) requestRecord()
     }
 
@@ -314,7 +327,7 @@ internal class GpuGlassBackdrop(
         val nodeSize = GpuGlassGeometry.nodeSize(geometry.region, scaleFactor) ?: return false
         val uniforms = GpuGlassGeometry.uniforms(
             target.width, target.height, geometry, radiusPx, density, scaleFactor,
-            materialProvider(), pressed,
+            materialProvider(), pressProgress,
         )
         try {
             backend.updateEffect(uniforms)
@@ -407,7 +420,9 @@ internal class GpuGlassBackdrop(
             target.height,
             (targetOrigin[0] - sourceOrigin[0]).toFloat(),
             (targetOrigin[1] - sourceOrigin[1]).toFloat(),
-            BLEED_DP * density,
+            GpuGlassGeometry.requiredCaptureBleedPx(
+                density, materialProvider(), minimumBleedPx = MIN_CAPTURE_BLEED_DP * density,
+            ),
         )
     }
 
@@ -525,21 +540,35 @@ internal class GpuGlassBackdrop(
     @RequiresApi(31)
     private class Api31Backend(private val density: Float, private val scaleFactor: Float) {
         val node = RenderNode("YanwaiGpuGlass")
+        private val colorMatrix = RenderEffect.createColorFilterEffect(
+            ColorMatrixColorFilter(ColorMatrix(AuraColorMatrix.values)),
+        )
         private var blur: RenderEffect? = null
         private var lens: Api33Lens? = null
         private var lastBlurRadius = Float.NaN
+        private var lastLensBlurRadius = Float.NaN
 
         fun updateEffect(uniforms: GpuGlassGeometry.Uniforms) {
             if (Build.VERSION.SDK_INT >= 33) {
-                val current = if (lens == null || uniforms.blurRadius != lastBlurRadius) {
-                    Api33Lens(uniforms.blurRadius).also { lens = it; lastBlurRadius = uniforms.blurRadius }
+                if (uniforms.refractionHeight <= 0f || uniforms.refractionAmount == 0f) {
+                    val blurEffect = if (uniforms.blurRadius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
+                        else RenderEffect.createBlurEffect(uniforms.blurRadius, uniforms.blurRadius,
+                            Shader.TileMode.CLAMP)
+                    check(node.setRenderEffect(RenderEffect.createChainEffect(blurEffect, colorMatrix)))
+                    lastBlurRadius = uniforms.blurRadius
+                    return
+                }
+                val current = if (lens == null || uniforms.blurRadius != lastLensBlurRadius) {
+                    Api33Lens(uniforms.blurRadius, colorMatrix).also {
+                        lens = it; lastLensBlurRadius = uniforms.blurRadius
+                    }
                 } else requireNotNull(lens)
                 current.update(uniforms)
                 check(node.setRenderEffect(current.effect))
             } else {
                 val current = if (blur == null || uniforms.blurRadius != lastBlurRadius) blurEffect(uniforms.blurRadius)
                     .also { blur = it; lastBlurRadius = uniforms.blurRadius } else requireNotNull(blur)
-                check(node.setRenderEffect(current))
+                check(node.setRenderEffect(RenderEffect.createChainEffect(current, colorMatrix)))
             }
         }
 
@@ -549,10 +578,11 @@ internal class GpuGlassBackdrop(
             lens = null
             blur = null
             lastBlurRadius = Float.NaN
+            lastLensBlurRadius = Float.NaN
         }
 
         @RequiresApi(33)
-        private class Api33Lens(blurRadius: Float) {
+        private class Api33Lens(blurRadius: Float, colorMatrix: RenderEffect) {
             private val shader = android.graphics.RuntimeShader(GlassLensShader.SOURCE)
             private val blur = if (blurRadius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
                 else RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
@@ -562,15 +592,15 @@ internal class GpuGlassBackdrop(
 
             init {
                 val lensEffect = RenderEffect.createRuntimeShaderEffect(shader, "content")
-                effect = RenderEffect.createChainEffect(lensEffect, blur)
+                val matrixAndBlur = RenderEffect.createChainEffect(blur, colorMatrix)
+                effect = RenderEffect.createChainEffect(lensEffect, matrixAndBlur)
             }
 
             fun update(uniforms: GpuGlassGeometry.Uniforms) {
                 val values = floatArrayOf(
                     uniforms.sizeWidth, uniforms.sizeHeight, uniforms.offsetX, uniforms.offsetY,
                     uniforms.cornerRadius, uniforms.refractionHeight, uniforms.refractionAmount,
-                    uniforms.depthEffect, uniforms.chromaticAberration, uniforms.highlightStrength,
-                    uniforms.transparency, uniforms.density,
+                    uniforms.depthEffect, uniforms.chromaticAberration, uniforms.density,
                 )
                 if (!values.contentEquals(last)) {
                     shader.setFloatUniform("size", uniforms.sizeWidth, uniforms.sizeHeight)
@@ -583,15 +613,13 @@ internal class GpuGlassBackdrop(
                     shader.setFloatUniform("refractionAmount", uniforms.refractionAmount)
                     shader.setFloatUniform("depthEffect", uniforms.depthEffect)
                     shader.setFloatUniform("chromaticAberration", uniforms.chromaticAberration)
-                    shader.setFloatUniform("highlightStrength", uniforms.highlightStrength)
-                    shader.setFloatUniform("transparency", uniforms.transparency)
                     last = values
                     val now = SystemClock.uptimeMillis()
                     if (now - lastUniformLogAt >= UNIFORM_LOG_INTERVAL_MS) {
                         lastUniformLogAt = now
                         MoodLog.d("GLASS_LENS_UNIFORMS h=${uniforms.refractionHeight} " +
                             "a=${uniforms.refractionAmount} chroma=${uniforms.chromaticAberration} " +
-                            "hl=${uniforms.highlightStrength} tr=${uniforms.transparency} density=${uniforms.density}")
+                        "density=${uniforms.density}")
                     }
                 }
             }
@@ -603,7 +631,7 @@ internal class GpuGlassBackdrop(
     }
 
     private companion object {
-        const val BLEED_DP = 24f
+        const val MIN_CAPTURE_BLEED_DP = 24f
         const val UNIFORM_LOG_INTERVAL_MS = 500L
         const val READY_LOG_INTERVAL_MS = 10_000L
         const val FAILURE_LOG_INTERVAL_MS = 10_000L

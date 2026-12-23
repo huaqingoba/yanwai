@@ -441,8 +441,9 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             }
             paint.color = Color.WHITE
             val texture = requireNotNull(backdropShader)
-            if (lensShader.draw(canvas, bounds, paint, texture, radius, resources.displayMetrics.density, material)) {
-                // The shader applied rounded-rect refraction and WeKit vibrancy.
+            if (lensShader.draw(canvas, bounds, paint, texture, current.image, current.area,
+                    radius, resources.displayMetrics.density, material)) {
+                // The Aura lens runs after the matrix/blur prepared in the shared backdrop.
             } else {
                 paint.shader = texture
                 canvas.drawRect(bounds, paint)
@@ -468,7 +469,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         canvas.drawRoundRect(strokeBounds, radius, radius, paint)
         paint.style = Paint.Style.FILL
         glassEdges.draw(canvas, bounds.width(), bounds.height(), radius, resources.displayMetrics.density, dark,
-            surfaceOpacity / 100f)
+            material.highlightAmount())
         canvas.restoreToCount(checkpoint)
         super.draw(canvas)
     }

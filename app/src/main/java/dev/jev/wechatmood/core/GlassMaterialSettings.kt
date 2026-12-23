@@ -23,18 +23,20 @@ data class GlassMaterialSettings(
             press = normalize(press, PRESS_RANGE),
         )
 
-    /** AuraPlayer's value 100 means one base blur radius; keep WeKit's 8dp base. */
+    /** AuraPlayer's liquid_glass value 100 means one 3dp base blur radius. */
+    /** Aura's RenderEffect radius is 3dp at material value 100; CPU uses this as Gaussian sigma. */
     fun blurSigmaDp(): Float = BLUR_BASE_DP * normalized.blur / 100f
     /** Alpha is the surface's own base tint multiplied by the AuraPlayer 0–250 scale. */
     fun backgroundOpacityPercent(baseAlpha: Float = DEFAULT_TINT_BASE_ALPHA): Int =
         (baseAlpha.coerceIn(0f, 1f) * normalized.backgroundOpacity).toInt().coerceIn(0, 100)
-    fun refractionAmountPx(density: Float, pressed: Boolean = false): Float {
-        val value = normalized.refraction + if (pressed) normalized.press else 0
-        return REFRACTION_BASE_DP * value / 100f * density
-    }
-    fun refractionHeightPx(density: Float): Float = REFRACTION_HEIGHT_BASE_DP * normalized.thickness / 100f * density
+    fun pressMultiplier(progress: Float): Float = 1f + progress.coerceIn(0f, 1f) * .3f * normalized.press / 100f
+    fun refractionAmountPx(density: Float, pressProgress: Float = 0f): Float =
+        REFRACTION_BASE_DP * normalized.refraction / 100f * pressMultiplier(pressProgress) * density
+    fun refractionHeightPx(density: Float, pressProgress: Float = 0f): Float =
+        REFRACTION_HEIGHT_BASE_DP * normalized.thickness / 100f * pressMultiplier(pressProgress) * density
     fun chromaticAberration(): Float = if (normalized.dispersion) 1f else 0f
-    fun highlightAmount(): Float = normalized.highlight / 100f
+    fun highlightAmount(baseAlpha: Float = 1f): Float =
+        (baseAlpha.coerceIn(0f, 1f) * normalized.highlight / 100f).coerceIn(0f, 1f)
     fun transparencyAmount(): Float = normalized.transparency / 100f
 
     fun write(editor: android.content.SharedPreferences.Editor): android.content.SharedPreferences.Editor =
@@ -80,9 +82,9 @@ data class GlassMaterialSettings(
         const val DEFAULT_PRESS = 100
         const val DEFAULT_DISPERSION = true
         const val DEFAULT_ADVANCED = false
-        const val BLUR_BASE_DP = 8f
+        const val BLUR_BASE_DP = 3f
         const val REFRACTION_HEIGHT_BASE_DP = 24f
-        const val REFRACTION_BASE_DP = 32f
+        const val REFRACTION_BASE_DP = 24f
         const val DEFAULT_TINT_BASE_ALPHA = .8f
         val TRANSPARENCY_RANGE = 0..100
         val BLUR_RANGE = 0..300

@@ -162,7 +162,7 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
     defStyleAttr: Int = com.google.android.material.R.attr.bottomNavigationStyle) : BottomNavigationView(context, attrs, defStyleAttr) {
     private val density = resources.displayMetrics.density
     private val glass = LiquidGlass.surface(this, radiusDp = FloatingNavigationGeometry.CORNER_RADIUS_DP.toFloat(),
-        tintAlpha = .92f, liquidLens = true,
+        tintAlpha = .40f, liquidLens = true,
         minimumTintAlpha = FloatingNavigationGeometry.MIN_TINT_ALPHA)
     private var source: View? = null
     private var gpuBackdrop: GpuGlassBackdrop? = null
@@ -170,6 +170,8 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
     private var bottomInset = 0
     private var indicatorPosition = 0f
     private var indicatorAnimator: ValueAnimator? = null
+    private var pressAnimator: ValueAnimator? = null
+    private var pressProgress = 0f
     private val indicatorFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val indicatorRim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -353,10 +355,22 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> glass.setPressed(true)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> glass.setPressed(false)
+            MotionEvent.ACTION_DOWN -> animatePressTo(1f)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> animatePressTo(0f)
         }
         return super.dispatchTouchEvent(event)
+    }
+
+    private fun animatePressTo(target: Float) {
+        pressAnimator?.cancel()
+        pressAnimator = ValueAnimator.ofFloat(pressProgress, target).apply {
+            duration = if (target > pressProgress) 100L else 180L
+            addUpdateListener { animation ->
+                pressProgress = animation.animatedValue as Float
+                glass.setPressProgress(pressProgress)
+            }
+            start()
+        }
     }
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
@@ -371,7 +385,11 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
         gpuBackdrop?.updateVisibility()
         cpuBackdrop?.updateVisibility()
     }
-    override fun onDetachedFromWindow() { releaseBackdrop(); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() {
+        pressAnimator?.cancel(); pressAnimator = null
+        pressProgress = 0f; glass.setPressProgress(0f)
+        releaseBackdrop(); super.onDetachedFromWindow()
+    }
 }
 
 /** Factory shared by app pages and host-injected native controls. */
@@ -430,7 +448,7 @@ internal object LiquidGlass {
     ): GpuGlassBackdrop? {
         @Suppress("UNUSED_VARIABLE")
         val ignoredIntervalMs = intervalMs
-        if (android.os.Build.VERSION.SDK_INT < 31) return null
+        if (android.os.Build.VERSION.SDK_INT < 33) return null
         return try {
             GpuGlassBackdrop(
                 target = target,

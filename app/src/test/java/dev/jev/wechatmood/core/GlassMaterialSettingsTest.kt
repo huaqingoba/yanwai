@@ -26,21 +26,23 @@ class GlassMaterialSettingsTest {
 
     @Test fun auraScaleMapsTheDefaultAndEndpointsToDpPixelsAndBinaryDispersion() {
         val value = GlassMaterialSettings.DEFAULT
-        assertEquals(8f, value.blurSigmaDp(), 0f)
+        assertEquals(3f, value.blurSigmaDp(), 0f)
         assertEquals(24f * 3.5f, value.refractionHeightPx(3.5f), 0f)
-        assertEquals(32f * 3.5f, value.refractionAmountPx(3.5f), 0f)
-        assertEquals(64f * 3.5f, value.refractionAmountPx(3.5f, pressed = true), 0f)
+        assertEquals(24f * 3.5f, value.refractionAmountPx(3.5f), 0f)
+        assertEquals(24f * 1.3f * 3.5f, value.refractionAmountPx(3.5f, pressProgress = 1f), 0f)
+        assertEquals(24f * 1.3f * 3.5f, value.refractionHeightPx(3.5f, pressProgress = 1f), 0f)
+        assertEquals(1.3f, value.pressMultiplier(1f), 0f)
         assertEquals(1f, value.chromaticAberration(), 0f)
         assertEquals(1f, value.highlightAmount(), 0f)
         assertEquals(0f, value.copy(dispersion = false).chromaticAberration(), 0f)
 
         val maximum = value.copy(blur = 300, backgroundOpacity = 250, refraction = 200,
             thickness = 200, highlight = 200, press = 200)
-        assertEquals(24f, maximum.blurSigmaDp(), 0f)
+        assertEquals(9f, maximum.blurSigmaDp(), 0f)
         assertEquals(48f, maximum.refractionHeightPx(1f), 0f)
-        assertEquals(64f, maximum.refractionAmountPx(1f), 0f)
-        assertEquals(128f, maximum.refractionAmountPx(1f, pressed = true), 0f)
-        assertEquals(2f, maximum.highlightAmount(), 0f)
+        assertEquals(48f, maximum.refractionAmountPx(1f), 0f)
+        assertEquals(76.8f, maximum.refractionAmountPx(1f, pressProgress = 1f), .0001f)
+        assertEquals(1f, maximum.highlightAmount(), 0f)
         assertEquals(0f, value.copy(blur = 0).blurSigmaDp(), 0f)
         assertEquals(0f, value.copy(thickness = 0).refractionHeightPx(3.5f), 0f)
         assertEquals(0f, value.copy(refraction = 0).refractionAmountPx(3.5f), 0f)

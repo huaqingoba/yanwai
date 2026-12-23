@@ -8,7 +8,7 @@ internal object GlassMaterial {
     const val SCENE_EDGE = 384
     const val CAPTURE_WIDTH = 720
     const val CAPTURE_HEIGHT = 1400
-    const val BLUR_SIGMA_DP = 8f
+    const val BLUR_SIGMA_DP = 3f
     const val SETTLE_MS = 140L
     const val SAMPLE_BLEED_DP = 24
     const val SURFACE_TINT_ALPHA = .68f
@@ -87,7 +87,11 @@ internal object GlassTintPolicy {
         maxOf(base.coerceIn(0f, 1f) * backgroundOpacity.coerceIn(0, 250) / 100f,
             minimum.coerceIn(0f, 1f)).coerceAtMost(1f)
 
-    fun glassVeilScale(transparency: Float): Float = 1f - transparency.coerceIn(0f, 1f) * .5f
+    /** Transparency controls only the post-lens tint wash; backdrop pixels keep full contrast. */
+    fun washAlpha(surfaceAlpha: Float, transparency: Float): Float =
+        surfaceAlpha.coerceIn(0f, 1f) * (1f - transparency.coerceIn(0f, 1f))
+
+    fun glassVeilScale(transparency: Float): Float = 1f - transparency.coerceIn(0f, 1f)
 }
 
 /** A small immutable CPU blur pyramid, shared by every surface in a scene. */

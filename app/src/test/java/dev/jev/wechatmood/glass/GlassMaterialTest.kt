@@ -38,14 +38,14 @@ class GlassMaterialTest {
         assertEquals(null, GlassMaterial.captureSize(200f, Float.POSITIVE_INFINITY))
     }
 
-    @Test fun boxRadiusConvertsEightDpFromScreenPixelsToEachTextureScale() {
-        assertEquals(8f, GlassMaterial.BLUR_SIGMA_DP, 0f)
+    @Test fun boxRadiusConvertsThreeDpSigmaFromScreenPixelsToEachTextureScale() {
+        assertEquals(3f, GlassMaterial.BLUR_SIGMA_DP, 0f)
         val sigmaScreenPx = GlassMaterial.BLUR_SIGMA_DP * 3.5f
-        assertEquals(28f, sigmaScreenPx, 0f)
-        assertEquals(14, GlassBlur.radius(sigmaScreenPx, .5f))
-        assertEquals(7, GlassBlur.radius(sigmaScreenPx, .25f))
-        assertEquals(4, GlassBlur.radius(sigmaScreenPx, .125f))
-        assertEquals(28, GlassBlur.radius(sigmaScreenPx, 1f))
+        assertEquals(10.5f, sigmaScreenPx, 0f)
+        assertEquals(5, GlassBlur.radius(sigmaScreenPx, .5f))
+        assertEquals(3, GlassBlur.radius(sigmaScreenPx, .25f))
+        assertEquals(1, GlassBlur.radius(sigmaScreenPx, .125f))
+        assertEquals(11, GlassBlur.radius(sigmaScreenPx, 1f))
         assertEquals(0, GlassBlur.radius(0f, .5f))
         assertEquals(48, GlassBlur.radius(1000f, 1f))
         for (density in listOf(1f, 2f, 3.5f)) for (scale in listOf(.125f, .25f, .5f, 1f)) {
@@ -78,6 +78,19 @@ class GlassMaterialTest {
         assertEquals(0f, GlassMaterial.radius(0f, 24f, 18f))
         assertEquals(0xFFBFBFBF.toInt(), GlassMaterial.mix(0xFF000000.toInt(), -1, .75f))
         assertEquals(0x40FFFFFF, GlassMaterial.alpha(0xFFFFFFFF.toInt(), .25f))
+    }
+
+    @Test fun auraColorMatrixUsesTheFixedPreBlurTransformAndPreservesPixelAlpha() {
+        val source = intArrayOf(0x40334D80, 0xFFFFFFFF.toInt())
+        AuraColorMatrix.applyInPlace(source)
+        assertEquals(0x40000000, source[0] and -0x1000000)
+        assertEquals(0xFFFFFFFF.toInt(), source[1])
+        assertTrue(AuraColorMatrix.values.contentEquals(floatArrayOf(
+            1.3935f, -.3575f, -.0360f, 0f, 0f,
+            -.1065f, 1.1425f, -.0360f, 0f, 0f,
+            -.1065f, -.3575f, 1.4640f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f,
+        )))
     }
 
     @Test fun cornerProfileHasMatchingTangentAndCurvatureAtItsTwoBezierSegments() {
@@ -118,10 +131,10 @@ class GlassMaterialTest {
         val radii = mutableListOf<Int>()
         val levels = GlassBlur.pyramid(source, 720, 4) { width ->
             widths += width
-            GlassBlur.radius(8f * 3.5f, width / 1440f).also { radii += it }
+            GlassBlur.radius(3f * 3.5f, width / 1440f).also { radii += it }
         }
         assertEquals(listOf(720, 360, 180), widths)
-        assertEquals(listOf(14, 7, 4), radii)
+        assertEquals(listOf(5, 3, 1), radii)
         assertArrayEquals("published blur must not mutate capture pixels", original, source)
         levels.forEachIndexed { index, level ->
             val independentlyBlurred = GlassBlur.pyramid(step(level.width, level.height),
@@ -148,11 +161,11 @@ class GlassMaterialTest {
 
         val bounds = drawable.substringAfter("override fun onBoundsChange(bounds: Rect)").substringBefore("override fun isStateful")
         assertTrue(bounds.contains("GlassShape.build(path, box, radius)"))
-        assertTrue(draw.contains("lens?.draw(canvas, box, paint, sampled, radius, density, material, pressed)"))
+        assertTrue(draw.contains("lens?.draw(canvas, box, paint, sampled, requireNotNull(frame).image"))
         assertTrue(draw.contains("val hasGlassBackdrop = hasBackdrop || gpuBackdrop != null || backdropExpected"))
-        assertTrue(draw.contains("if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas, material.highlightAmount())"))
-        assertTrue(draw.contains("if (hasGlassBackdrop) materialTintAlpha else maxOf(materialTintAlpha, .94f)"))
-        assertTrue(draw.contains("if (!decorationOnly && materialTintAlpha == 0f) return"))
+        assertTrue(draw.contains("if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas)"))
+        assertTrue(draw.contains("if (hasGlassBackdrop) washAlpha else maxOf(washAlpha, .94f)"))
+        assertTrue(draw.contains("if (!decorationOnly && washAlpha == 0f && !liquidLens) return"))
         assertTrue(draw.contains("if (dark) .08f else .18f"))
         assertTrue(draw.contains("if (dark) .03f else .06f"))
         val sample = drawable.substringAfter("private fun sample()").substringBefore("override fun draw(canvas: Canvas)")
@@ -173,10 +186,10 @@ class GlassMaterialTest {
         val sample = drawable.substringAfter("private fun sample()").substringBefore("override fun draw(canvas: Canvas)")
         val draw = drawable.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private fun drawInnerShadow")
         assertTrue(draw.contains("val hasGlassBackdrop = hasBackdrop || gpuBackdrop != null || backdropExpected"))
-        assertTrue(draw.contains("if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas, material.highlightAmount())"))
+        assertTrue(draw.contains("if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas)"))
         assertTrue(draw.contains("liquid = liquidLens"))
         assertTrue(sample.indexOf("if (gpuBackdrop != null) return null") < sample.indexOf("val view = owner"))
-        assertTrue(draw.indexOf("if (!decorationOnly && materialTintAlpha == 0f) return") < draw.indexOf("val sampled = if (gpuDrawn)"))
+        assertTrue(draw.indexOf("val washAlpha = GlassTintPolicy.washAlpha") < draw.indexOf("val sampled = if (gpuDrawn)"))
         val binding = File("src/main/java/dev/jev/wechatmood/glass/LiveGlassBackdropBinding.kt").readText()
         assertTrue(binding.contains("fun setSuspended(suspended: Boolean)"))
         val drawer = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
@@ -203,14 +216,14 @@ class GlassMaterialTest {
     @Test fun liquidRimAndFifteenPercentShadowStayIndependentOfTintButRespectDrawableAlpha() {
         val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
         val draw = drawable.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private fun drawInnerShadow")
-        assertTrue(draw.indexOf("if (!decorationOnly && materialTintAlpha == 0f) return") < draw.indexOf("val sampled = if (gpuDrawn)"))
-        assertTrue(draw.contains("val edgeAlpha = if (decorationOnly || liquidLens) 1f else materialTintAlpha"))
+        assertTrue(draw.indexOf("val washAlpha = GlassTintPolicy.washAlpha") < draw.indexOf("val sampled = if (gpuDrawn)"))
+        assertTrue(draw.contains("val edgeAlpha = if (decorationOnly) 1f else if (liquidLens) material.highlightAmount()"))
         assertTrue(draw.contains("edgeAlpha * opacity / 255f"))
         assertTrue(draw.contains("liquid = liquidLens"))
         val shadow = drawable.substringAfter("private fun drawInnerShadow").substringBefore("override fun getOutline")
         assertTrue(shadow.contains("minOf(24f * density, box.height() / 4f)"))
         assertTrue(shadow.contains("0x1C000000, Color.TRANSPARENT"))
-        assertTrue(shadow.contains("highlight * 20f"))
+        assertFalse(shadow.contains("highlight"))
         assertTrue(shadow.contains("paint.alpha = opacity"))
         assertFalse(shadow.contains("tintAlpha"))
         val edges = File("src/main/java/dev/jev/wechatmood/glass/GlassShape.kt").readText().substringAfter("class GlassEdges")
