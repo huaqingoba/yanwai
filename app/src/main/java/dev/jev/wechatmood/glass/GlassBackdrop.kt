@@ -113,10 +113,8 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
         }
 
         /** Separate-window CPU fallback remains available below API 31 when RenderEffect is unavailable. */
-        fun snapshotForLiveFallback(source: View, target: View, excludeTarget: Boolean = false,
-            blurSigmaDp: Float? = null, captureBleedDp: Float? = null): Capture? =
-            snapshot(source, target, excludeTarget, allowUnsupportedApi = true,
-                blurSigmaDp = blurSigmaDp, captureBleedDp = captureBleedDp)
+        fun snapshotForLiveFallback(source: View, target: View, excludeTarget: Boolean = false): Capture? =
+            snapshot(source, target, excludeTarget, allowUnsupportedApi = true)
 
         /** Shared, low-resolution full-root capture for analysis cards; no supersampling. */
         fun snapshotAnalysisRoot(source: View, width: Int, height: Int): Capture? {
@@ -149,8 +147,7 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
         }
 
         private fun snapshot(source: View, target: View, excludeTarget: Boolean,
-            allowUnsupportedApi: Boolean, blurSigmaDp: Float? = null,
-            captureBleedDp: Float? = null): Capture? {
+            allowUnsupportedApi: Boolean): Capture? {
             if (!allowUnsupportedApi && !GlassMaterial.supportsBlur(Build.VERSION.SDK_INT)) return null
             if (source.width <= 0 || source.height <= 0 || !source.isAttachedToWindow || !source.isShown ||
                 source.windowVisibility != View.VISIBLE || target.width <= 0 || target.height <= 0 ||
@@ -172,14 +169,11 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
                 val y = (targetOrigin[1] - sourceOrigin[1]).toFloat()
                 val density = target.resources.displayMetrics.density
                 val material = ModulePrefs.glassMaterial.normalized
-                val bleed = captureBleedDp?.let { density * it.coerceAtLeast(0f) } ?:
-                    GpuGlassGeometry.requiredCaptureBleedPx(
-                        density, material, pressProgress = 1f,
-                        minimumBleedPx = density * GlassMaterial.SAMPLE_BLEED_DP,
-                    )
-                // Keep the default Aura path explicit for the existing surface contract:
-                // val sigmaScreenPx = density * ModulePrefs.glassMaterial.blurSigmaDp()
-                val sigmaScreenPx = density * (blurSigmaDp ?: ModulePrefs.glassMaterial.blurSigmaDp())
+                val bleed = GpuGlassGeometry.requiredCaptureBleedPx(
+                    density, material, pressProgress = 1f,
+                    minimumBleedPx = density * GlassMaterial.SAMPLE_BLEED_DP,
+                )
+                val sigmaScreenPx = density * ModulePrefs.glassMaterial.blurSigmaDp()
                 val area = RectF(x - bleed, y - bleed, x + target.width + bleed, y + target.height + bleed)
                 // Keep the expanded source rectangle even at screen edges. The backdrop shader
                 // clamps its actual edge pixels; no transparent/black padding enters the blur.

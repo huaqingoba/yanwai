@@ -16,13 +16,6 @@ import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.GlassMaterialSettings
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.hook.FrostedAnalysisView
-import dev.jev.wechatmood.glass.glasmio.GlasmioMaterial
-import dev.jev.wechatmood.glass.glasmio.GlasmioMaterialGeometry
-import dev.jev.wechatmood.glass.glasmio.GlasmioGlassRefractionShader
-import dev.jev.wechatmood.glass.glasmio.GlasmioBlurEffect
-import dev.jev.wechatmood.glass.glasmio.GlasmioGlassDrawable
-import dev.jev.wechatmood.glass.glasmio.GlasmioEffectChain
-import dev.jev.wechatmood.glass.glasmio.GlasmioPressGlowShader
 import java.lang.ref.WeakReference
 
 /**
@@ -53,8 +46,6 @@ internal class GpuGlassBackdrop(
     private val density: Float,
     private val excludeTarget: Boolean = false,
     private val scaleFactor: Float = 1f,
-    private val glasmioMaterial: GlasmioMaterial? = null,
-    private val glasmioSettingsProvider: () -> GlassMaterialSettings = { GlassMaterialSettings.DEFAULT },
     private val materialProvider: () -> GlassMaterialSettings = { ModulePrefs.glassMaterial },
     private val onFallback: ((String) -> Unit)? = null,
 ) : AutoCloseable {
@@ -77,8 +68,6 @@ internal class GpuGlassBackdrop(
     private var lastFailureLogAt = -FAILURE_LOG_INTERVAL_MS
     private var lastFallbackLogAt = -FAILURE_LOG_INTERVAL_MS
     private var pressProgress = 0f
-    private var pressCenterX = Float.NaN
-    private var pressCenterY = Float.NaN
     private var pendingRecordReason = "attach"
     private var lastRecordLogAt = -RECORD_LOG_INTERVAL_MS
 
@@ -134,7 +123,7 @@ internal class GpuGlassBackdrop(
         val target = targetReference.get()
         val source = sourceReference.get()
         if (target == null || source == null) return
-        if (isDescendant(target, source) && !excludeTarget) {
+        if (isDescendant(target, source)) {
             disableForFallback("target-in-source")
             return
         }
@@ -144,7 +133,7 @@ internal class GpuGlassBackdrop(
         source.addOnLayoutChangeListener(sourceLayoutListener)
         if (Build.VERSION.SDK_INT >= 31) {
             try {
-                backend = Api31Backend(density, scaleFactor, glasmioMaterial, glasmioSettingsProvider)
+                backend = Api31Backend(density, scaleFactor)
             } catch (error: OutOfMemoryError) {
                 logFailure("effect", error)
                 notifyFallback("oom")
@@ -194,7 +183,9 @@ internal class GpuGlassBackdrop(
         val target = targetReference.get() ?: return false
         val geometry = lastGeometry ?: return false
         if (target.width <= 0 || target.height <= 0) return false
-        val requiredBleed = requiredBleed(target.width, target.height, scaleFactor)
+        val requiredBleed = GpuGlassGeometry.requiredCaptureBleedPx(
+            density, materialProvider(), minimumBleedPx = MIN_CAPTURE_BLEED_DP * density,
+        )
         val availableBleed = minOf(
             geometry.targetLeftInSource - geometry.region.left,
             geometry.targetTopInSource - geometry.region.top,
@@ -220,19 +211,12 @@ internal class GpuGlassBackdrop(
         }
     }
 
-    fun setPressProgress(value: Float, centerX: Float? = null, centerY: Float? = null) {
+    fun setPressProgress(value: Float) {
         val next = value.coerceIn(0f, 1f)
-        if (closed) return
-        val positionChanged = centerX != null && centerY != null &&
-            (pressCenterX != centerX || pressCenterY != centerY)
-        if (pressProgress == next && !positionChanged) return
+        if (pressProgress == next || closed) return
         pressProgress = next
-        if (centerX != null && centerY != null) { pressCenterX = centerX; pressCenterY = centerY }
-        backend?.setPressProgress(next, pressCenterX, pressCenterY)
         if (!refreshMaterial()) requestRecord()
     }
-
-    fun currentPressProgress() = pressProgress
 
     fun updateVisibility() {
         if (closed) return
@@ -242,7 +226,7 @@ internal class GpuGlassBackdrop(
             unregisterObservers()
             return
         }
-        if (isDescendant(target, source) && !excludeTarget) {
+        if (isDescendant(target, source)) {
             disableForFallback("target-in-source")
             return
         }
@@ -270,7 +254,7 @@ internal class GpuGlassBackdrop(
         if (closed || Build.VERSION.SDK_INT < 31 || backend == null) return false
         val target = targetReference.get() ?: return false
         val source = sourceReference.get() ?: return false
-        if (isDescendant(target, source) && !excludeTarget) return false
+        if (isDescendant(target, source)) return false
         return target.isAttachedToWindow && source.isAttachedToWindow && target.width > 0 && target.height > 0 &&
             source.width > 0 && source.height > 0 && target.isShown && source.isShown &&
             target.windowVisibility == View.VISIBLE && source.windowVisibility == View.VISIBLE &&
@@ -280,7 +264,7 @@ internal class GpuGlassBackdrop(
     private fun isVisibleReady(): Boolean {
         val target = targetReference.get() ?: return false
         val source = sourceReference.get() ?: return false
-        if (isDescendant(target, source) && !excludeTarget) return false
+        if (isDescendant(target, source)) return false
         return target.isAttachedToWindow && source.isAttachedToWindow && target.width > 0 && target.height > 0 &&
             source.width > 0 && source.height > 0 && target.isShown && source.isShown &&
             target.windowVisibility == View.VISIBLE && source.windowVisibility == View.VISIBLE
@@ -406,7 +390,7 @@ internal class GpuGlassBackdrop(
     private fun recordSource(source: View, target: View, geometry: GpuGlassGeometry.Geometry,
         reason: String): Boolean {
         val backend = backend ?: return false
-        if (isDescendant(target, source) && !excludeTarget) {
+        if (isDescendant(target, source)) {
             disableForFallback("target-in-source")
             return false
         }
@@ -441,11 +425,7 @@ internal class GpuGlassBackdrop(
                 val layer = recordingCanvas.saveLayer(region.left, region.top, region.right, region.bottom,
                     backend.colorMatrixPaint)
                 try {
-                    if (glasmioMaterial != null) {
-                        GlasmioGlassDrawable.withRegisteredGlassBackgroundsExcluded(source) {
-                            FrostedAnalysisView.withGpuCaptureExcluded(source) { source.draw(recordingCanvas) }
-                        }
-                    } else FrostedAnalysisView.withGpuCaptureExcluded(source) { source.draw(recordingCanvas) }
+                    FrostedAnalysisView.withGpuCaptureExcluded(source) { source.draw(recordingCanvas) }
                 } finally { recordingCanvas.restoreToCount(layer) }
             }
         } catch (error: Throwable) {
@@ -513,28 +493,21 @@ internal class GpuGlassBackdrop(
             target.height,
             (targetOrigin[0] - sourceOrigin[0]).toFloat(),
             (targetOrigin[1] - sourceOrigin[1]).toFloat(),
-            requiredBleed(target.width, target.height, scaleFactor) +
-                (if (glasmioMaterial == null) CAPTURE_POSITION_SLACK_DP else GLASMIO_POSITION_SLACK_DP) * density,
+            GpuGlassGeometry.requiredCaptureBleedPx(
+                density, materialProvider(), minimumBleedPx = MIN_CAPTURE_BLEED_DP * density,
+            ) + CAPTURE_POSITION_SLACK_DP * density,
         )
     }
 
     private fun coversTarget(geometry: GpuGlassGeometry.Geometry, target: View,
         region: GpuGlassGeometry.Rect): Boolean {
-        val bleed = requiredBleed(target.width, target.height, scaleFactor)
+        val bleed = GpuGlassGeometry.requiredCaptureBleedPx(
+            density, materialProvider(), minimumBleedPx = MIN_CAPTURE_BLEED_DP * density,
+        )
         return geometry.targetLeftInSource - bleed >= region.left &&
             geometry.targetTopInSource - bleed >= region.top &&
             geometry.targetLeftInSource + target.width + bleed <= region.right &&
             geometry.targetTopInSource + target.height + bleed <= region.bottom
-    }
-
-    private fun requiredBleed(width: Int, height: Int, scale: Float): Float {
-        val material = glasmioMaterial ?: return GpuGlassGeometry.requiredCaptureBleedPx(
-            density, materialProvider(), minimumBleedPx = MIN_CAPTURE_BLEED_DP * density)
-        val scaledDensity = density * scale
-        val optics = GlasmioMaterialGeometry.optics(minOf(width, height) * scale / scaledDensity,
-            material, glasmioSettingsProvider())
-        return maxOf(MIN_CAPTURE_BLEED_DP * density,
-            GlasmioMaterialGeometry.captureBleedPx(optics.copy(blurDp = maxOf(optics.blurDp, 8f)), density))
     }
 
     private fun geometryChanged(target: View): Boolean {
@@ -553,7 +526,7 @@ internal class GpuGlassBackdrop(
     private fun isTargetInSource(): Boolean {
         val target = targetReference.get() ?: return false
         val source = sourceReference.get() ?: return false
-        return !excludeTarget && isDescendant(target, source)
+        return isDescendant(target, source)
     }
 
     private fun disableForFallback(reason: String) {
@@ -656,27 +629,16 @@ internal class GpuGlassBackdrop(
     }
 
     @RequiresApi(31)
-    private class Api31Backend(private val density: Float, private val scaleFactor: Float,
-        private val glasmioMaterial: GlasmioMaterial?,
-        private val glasmioSettingsProvider: () -> GlassMaterialSettings) {
+    private class Api31Backend(private val density: Float, private val scaleFactor: Float) {
         val node = RenderNode("YanwaiGpuGlass")
         val colorMatrixPaint = Paint().apply {
-            if (glasmioMaterial == null) colorFilter = ColorMatrixColorFilter(ColorMatrix(AuraColorMatrix.values))
+            colorFilter = ColorMatrixColorFilter(ColorMatrix(AuraColorMatrix.values))
         }
         private val effectInstallPolicy = GpuRenderEffectInstallPolicy()
         private var blur: RenderEffect? = null
         private var lens: Api33Lens? = null
         private var blurRadius = Float.NaN
         private var lastEffectLogAt = -FAILURE_LOG_INTERVAL_MS
-        private var pressProgress = 0f
-        private var pressCenterX = Float.NaN
-        private var pressCenterY = Float.NaN
-
-        fun setPressProgress(value: Float, centerX: Float, centerY: Float) {
-            pressProgress = value.coerceIn(0f, 1f)
-            pressCenterX = centerX
-            pressCenterY = centerY
-        }
 
         private fun diagnoseEffect(branch: String, effect: RenderEffect): Boolean {
             val changed = node.setRenderEffect(effect)
@@ -690,40 +652,17 @@ internal class GpuGlassBackdrop(
         }
 
         fun updateEffect(uniforms: GpuGlassGeometry.Uniforms) {
-            val optics = glasmioMaterial?.let { material ->
-                GlasmioMaterialGeometry.optics(
-                    minOf(uniforms.sizeWidth, uniforms.sizeHeight) / uniforms.density, material,
-                    glasmioSettingsProvider())
-            }
-            val blurValue = optics?.let {
-                if (pressProgress > 0f) GlasmioMaterialGeometry.pressBlurDp(pressProgress) else it.blurDp
-            }
-                ?.times(uniforms.density) ?: uniforms.blurRadius
-            val lensEnabled = Build.VERSION.SDK_INT >= 33 && if (optics != null)
-                optics.heightDp > 0f && optics.amountDp != 0f
-            else uniforms.refractionHeight > 0f && uniforms.refractionAmount != 0f
-            val pressEnabled = glasmioMaterial != null && Build.VERSION.SDK_INT >= 33 && pressProgress > 0f &&
-                glasmioSettingsProvider().normalized.press > 0
-            val opticalLens = if (glasmioMaterial != null && Build.VERSION.SDK_INT >= 33) {
-                (lens ?: Api33Lens(glasmioMaterial, glasmioSettingsProvider).also { lens = it })
-                    .also { it.update(uniforms, pressProgress, pressCenterX, pressCenterY) }
-            } else if (lensEnabled) (lens ?: Api33Lens(null, glasmioSettingsProvider).also { lens = it })
-                .also { it.update(uniforms, 0f, Float.NaN, Float.NaN) } else null
-            val key = GpuRenderEffectInstallPolicy.Key(blurValue, lensEnabled, pressEnabled)
+            val lensEnabled = Build.VERSION.SDK_INT >= 33 && uniforms.refractionHeight > 0f &&
+                uniforms.refractionAmount != 0f
+            if (lensEnabled) (lens ?: Api33Lens().also { lens = it }).update(uniforms)
+            val key = GpuRenderEffectInstallPolicy.Key(uniforms.blurRadius, lensEnabled)
             if (!effectInstallPolicy.shouldInstall(key)) return // Uniform changes never replace the installed effect.
-            val blurEffect = if (blur == null || blurRadius != blurValue) {
-                blurEffect(blurValue).also { blur = it; blurRadius = blurValue }
+            val blurEffect = if (blur == null || blurRadius != uniforms.blurRadius) {
+                blurEffect(uniforms.blurRadius).also { blur = it; blurRadius = uniforms.blurRadius }
             } else requireNotNull(blur)
-            val lens = opticalLens
-            val baseEffect = when {
-                lensEnabled && glasmioMaterial == null ->
-                    RenderEffect.createChainEffect(requireNotNull(lens).effect, blurEffect)
-                lensEnabled -> GlasmioEffectChain.chain(blurEffect, requireNotNull(lens).effect)
-                else -> blurEffect
-            }
-            val nextEffect = if (pressEnabled)
-                RenderEffect.createChainEffect(requireNotNull(requireNotNull(opticalLens).pressEffect), baseEffect)
-            else baseEffect
+            val nextEffect = if (lensEnabled)
+                RenderEffect.createChainEffect(requireNotNull(lens).effect, blurEffect)
+            else blurEffect
             val branch = when {
                 lensEnabled -> "lens-blur"
                 Build.VERSION.SDK_INT >= 33 -> "blur-only"
@@ -745,41 +684,13 @@ internal class GpuGlassBackdrop(
         }
 
         @RequiresApi(33)
-        private class Api33Lens(private val glasmioMaterial: GlasmioMaterial?,
-            private val glasmioSettingsProvider: () -> GlassMaterialSettings) {
-            private val pressShader = glasmioMaterial?.let { android.graphics.RuntimeShader(GlasmioPressGlowShader) }
-            val pressEffect = pressShader?.let { RenderEffect.createRuntimeShaderEffect(it, "content") }
-            private val shader = android.graphics.RuntimeShader(
-                if (glasmioMaterial == null) GlassLensShader.SOURCE else GlasmioGlassRefractionShader)
+        private class Api33Lens {
+            private val shader = android.graphics.RuntimeShader(GlassLensShader.SOURCE)
             val effect = RenderEffect.createRuntimeShaderEffect(shader, "content")
             private var last = FloatArray(0)
             private var lastUniformLogAt = -500L
 
-            fun update(uniforms: GpuGlassGeometry.Uniforms, pressProgress: Float,
-                pressCenterX: Float, pressCenterY: Float) {
-                val press = pressProgress.coerceIn(0f, 1f)
-                if (glasmioMaterial != null) {
-                    val optics = GlasmioMaterialGeometry.optics(
-                        minOf(uniforms.sizeWidth, uniforms.sizeHeight) / uniforms.density, glasmioMaterial,
-                        glasmioSettingsProvider())
-                    val multiplier = 1f + press * .3f * glasmioSettingsProvider().normalized.press / 100f
-                    val radius = uniforms.cornerRadius
-                    shader.setFloatUniform("size", uniforms.sizeWidth, uniforms.sizeHeight)
-                    shader.setFloatUniform("cornerRadii", radius, radius, radius, radius)
-                    // The bounded window capture may clip at one screen edge, so padding is per-axis.
-                    shader.setFloatUniform("capturePadding", -uniforms.offsetX, -uniforms.offsetY)
-                    shader.setFloatUniform("height", optics.heightDp * uniforms.density * multiplier)
-                    shader.setFloatUniform("amount", optics.amountDp * uniforms.density * multiplier)
-                    shader.setFloatUniform("outerHeight", optics.outerHeightDp * uniforms.density * multiplier)
-                    shader.setFloatUniform("outerAmount", optics.outerAmountDp * uniforms.density * multiplier)
-                    shader.setFloatUniform("refractionOpacity", optics.refractionOpacity)
-                    shader.setFloatUniform("refractionEdgeWidth", uniforms.density)
-                    shader.setFloatUniform("depthEffect", if (press > .01f) 1f else 0f)
-                    shader.setFloatUniform("chromatic", if (glasmioSettingsProvider().normalized.dispersion) 1f else 0f)
-                    configurePress(uniforms.sizeWidth, uniforms.sizeHeight, uniforms.density, press,
-                        pressCenterX, pressCenterY, uniforms.offsetX, uniforms.offsetY)
-                    return
-                }
+            fun update(uniforms: GpuGlassGeometry.Uniforms) {
                 val values = floatArrayOf(
                     uniforms.sizeWidth, uniforms.sizeHeight, uniforms.offsetX, uniforms.offsetY,
                     uniforms.cornerRadius, uniforms.refractionHeight, uniforms.refractionAmount,
@@ -806,38 +717,16 @@ internal class GpuGlassBackdrop(
                     }
                 }
             }
-
-            private fun configurePress(width: Float, height: Float, density: Float, progress: Float,
-                centerX: Float, centerY: Float, offsetX: Float, offsetY: Float) {
-                val press = pressShader ?: return
-                val dimension = minOf(width, height)
-                val compact = maxOf(width, height) / density < 120f
-                val setting = glasmioSettingsProvider().normalized.press / 100f
-                val paddingX = (-offsetX).coerceAtLeast(0f)
-                val paddingY = (-offsetY).coerceAtLeast(0f)
-                press.setFloatUniform("pressCenter",
-                    paddingX + if (centerX.isFinite()) centerX else width * .5f,
-                    paddingY + if (centerY.isFinite()) centerY else height * .5f)
-                press.setFloatUniform("pressRadius", minOf(dimension * .75f, 80f * density),
-                    minOf(dimension * .75f, 80f * density))
-                press.setFloatUniform("pressOpacity", progress * setting, progress * setting * if (compact) 1f else .3f)
-                press.setFloatUniform("pressDodgeGain", 2.5f)
-                press.setFloatUniform("pressBounds", paddingX, paddingY, paddingX + width, paddingY + height)
-                press.setFloatUniform("pressRoundBounds", 0f)
-                val radius = minOf(dimension * .5f, 24f * density)
-                press.setFloatUniform("pressWashRadii", radius, radius)
-            }
         }
 
         private fun blurEffect(radius: Float): RenderEffect =
-            GlasmioBlurEffect.create(radius) ?: if (radius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
+            if (radius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
             else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
     }
 
     private companion object {
         const val MIN_CAPTURE_BLEED_DP = 24f
         const val CAPTURE_POSITION_SLACK_DP = 160f
-        const val GLASMIO_POSITION_SLACK_DP = 32f
         const val RECORD_THROTTLE_MS = 150L
         const val RECORD_LOG_INTERVAL_MS = 5_000L
         const val UNIFORM_LOG_INTERVAL_MS = 500L

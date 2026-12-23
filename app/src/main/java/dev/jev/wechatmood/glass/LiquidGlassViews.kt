@@ -471,29 +471,6 @@ internal object LiquidGlass {
         }
     }
 
-    /** API 31 blur-only / API 33+ Glasmio RuntimeShader backend for injected native Views. */
-    fun glasmioGpuBackdrop(target: View, source: View,
-        radiusPx: Float,
-        material: dev.jev.wechatmood.glass.glasmio.GlasmioMaterial,
-        settingsProvider: () -> GlassMaterialSettings = { ModulePrefs.glassMaterial },
-        onFallback: ((String) -> Unit)? = null): GpuGlassBackdrop? {
-        if (android.os.Build.VERSION.SDK_INT < 31) return null
-        return try {
-            GpuGlassBackdrop(target = target, source = source,
-                radiusPx = radiusPx,
-                density = target.resources.displayMetrics.density,
-                excludeTarget = true, glasmioMaterial = material,
-                glasmioSettingsProvider = settingsProvider,
-                onFallback = onFallback).also { it.attach() }
-        } catch (error: OutOfMemoryError) {
-            onFallback?.invoke("oom")
-            null
-        } catch (error: Throwable) {
-            onFallback?.invoke("effect-error")
-            null
-        }
-    }
-
     /** Use the Activity image for injected windows; a scene owner already supplies its own sample. */
     fun bindActivityBackdrop(target: View, drawable: LiquidGlassDrawable) {
         var view: View? = target

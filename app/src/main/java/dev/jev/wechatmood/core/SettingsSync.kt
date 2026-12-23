@@ -103,8 +103,6 @@ object SettingsSync {
             chatAntiRecallBadge = ChatAntiRecallSettings.badge(bundle.get(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE)),
             memoryEffort = memoryEffort, styleUsage = usages.style, profileUsage = usages.profile,
             weatherRefreshMinutes = WeatherRefresh.normalize(bundle.getInt(WeatherRefresh.KEY, WeatherRefresh.DEFAULT)),
-            glassMaterial = GlassMaterialSettings.read { bundle.get(it) },
-            chatInputGlassEnabled = ChatInputGlassSettingCodec.decode(
-                bundle.get(ChatInputGlassSettingCodec.key)))
+            glassMaterial = GlassMaterialSettings.read { bundle.get(it) })
     }.getOrNull()
 }

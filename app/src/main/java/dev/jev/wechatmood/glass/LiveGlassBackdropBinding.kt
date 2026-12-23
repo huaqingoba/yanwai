@@ -13,7 +13,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /** Owned by the target's attach listener, never a global View/Activity registry. */
-internal class LiveGlassBackdropBinding(target: View, source: View, drawable: LiveBackdropDrawable,
+internal class LiveGlassBackdropBinding(target: View, source: View, drawable: LiquidGlassDrawable,
     intervalMs: Long) : View.OnAttachStateChangeListener, AutoCloseable {
     private val targetReference = WeakReference(target)
     private val sourceReference = WeakReference(source)
@@ -142,10 +142,7 @@ internal class LiveGlassBackdropBinding(target: View, source: View, drawable: Li
         // Exclude the target only when source and target share a window.
         val image = if (source != null && target != null) {
             val sameWindow = target.windowToken != null && target.windowToken === source.windowToken
-            // Existing contract: GlassBackdrop.snapshotForLiveFallback(source, target, excludeTarget = sameWindow)
-            GlassBackdrop.snapshotForLiveFallback(source, target, excludeTarget = sameWindow,
-                blurSigmaDp = drawableReference.get()?.liveBlurSigmaDp(),
-                captureBleedDp = drawableReference.get()?.liveCaptureBleedDp())
+            GlassBackdrop.snapshotForLiveFallback(source, target, excludeTarget = sameWindow)
         } else null
         if (image == null) {
             val now = SystemClock.uptimeMillis()

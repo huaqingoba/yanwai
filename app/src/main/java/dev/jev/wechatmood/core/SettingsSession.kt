@@ -32,8 +32,7 @@ class RuntimeSettings(val revision: Long,
     /** Learned contact-profile destinations; legacy snapshots migrate to all four switches. */
     val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE,
     weatherRefreshMinutes: Int = WeatherRefresh.DEFAULT,
-    glassMaterial: GlassMaterialSettings = GlassMaterialSettings.DEFAULT,
-    val chatInputGlassEnabled: Boolean = false) {
+    glassMaterial: GlassMaterialSettings = GlassMaterialSettings.DEFAULT) {
 
     val weatherRefreshMinutes: Int = WeatherRefresh.normalize(weatherRefreshMinutes)
 
@@ -62,8 +61,7 @@ class RuntimeSettings(val revision: Long,
             chatAntiRecallBadge = chatAntiRecallBadge,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage,
             weatherRefreshMinutes = weatherRefreshMinutes,
-            glassMaterial = glassMaterial,
-            chatInputGlassEnabled = chatInputGlassEnabled)
+            glassMaterial = glassMaterial)
     }
     val canAnalyze get() = intent.llm.isConfigured
     // Media permission affects new requests, never invalidates or re-analyzes completed results.
@@ -106,7 +104,6 @@ enum class SettingsAcceptance { ADOPTED, IGNORED, NEEDS_VERIFICATION }
 class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
     var onCardPaletteChanged: () -> Unit = {}
     var onGlassMaterialChanged: () -> Unit = {}
-    var onChatInputGlassChanged: () -> Unit = {}
     var onChatAntiRecallChanged: () -> Unit = {}
     private val state = MutableStateFlow<RuntimeSettings?>(null)
     val snapshots = state.asStateFlow()
@@ -142,7 +139,6 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
         if (snapshot.revision >= (current?.revision ?: -1L)) {
             val paletteChanged = current?.cardPalette != snapshot.cardPalette
             val glassMaterialChanged = current?.glassMaterial != snapshot.glassMaterial
-            val chatInputGlassChanged = current?.chatInputGlassEnabled != snapshot.chatInputGlassEnabled
             val recallChanged = current?.chatAntiRecall != snapshot.chatAntiRecall ||
                 current?.chatAntiRecallOutgoing != snapshot.chatAntiRecallOutgoing ||
                 current?.chatAntiRecallBadge != snapshot.chatAntiRecallBadge
@@ -155,7 +151,6 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
             current = snapshot
             if (paletteChanged) onCardPaletteChanged()
             if (glassMaterialChanged) onGlassMaterialChanged()
-            if (chatInputGlassChanged) onChatInputGlassChanged()
             if (recallChanged) onChatAntiRecallChanged()
             return SettingsAcceptance.ADOPTED
         }

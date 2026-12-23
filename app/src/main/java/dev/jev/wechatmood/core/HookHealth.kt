@@ -82,7 +82,6 @@ object HookHealth {
     const val KEY_MESSAGE_BIND = "message.bind"
     const val KEY_SETTINGS_ENTRY = "settings.entry"
     const val KEY_CHAT_ANTI_RECALL = "chat.anti_recall"
-    const val KEY_CHAT_INPUT_GLASS = "chat.input_glass"
 
     internal const val RECORD_METHOD = "hook_health_record"
     internal const val SESSION_METHOD = "hook_health_session"
@@ -106,7 +105,6 @@ object HookHealth {
         Spec(KEY_MESSAGE_BIND, "聊天消息绑定", "xl5.g.h / MvvmChattingItem.onBindView"),
         Spec(KEY_SETTINGS_ENTRY, "微信设置入口", "SETTINGS_ENTRY_HOOK_READY"),
         Spec(KEY_CHAT_ANTI_RECALL, "聊天防撤回", "XmlParser / NetSceneRevokeMsg"),
-        Spec(KEY_CHAT_INPUT_GLASS, "聊天输入栏液态玻璃", "ChatFooter.initSmileyBtn / SnsCommentFooter"),
     )
 
     private val reporter = Executors.newSingleThreadExecutor { runnable ->
