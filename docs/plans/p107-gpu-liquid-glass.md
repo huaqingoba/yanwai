@@ -27,7 +27,7 @@
 - `app/src/main/java/dev/jev/wechatmood/glass/GlassMaterial.kt:7-16` 定义 `CAPTURE_WIDTH=720`、`CAPTURE_HEIGHT=1400`、`BLUR_SIGMA_DP=8f`、`SAMPLE_BLEED_DP=24`。`GlassBackdrop.kt:102-190` 在 UI 线程计算坐标、创建软件 Bitmap、调用 `source.draw(canvas)`；`GlassBackdrop.Capture.prepare()` 再读取像素并在后台执行 `GlassBlur.pyramid` 的三遍盒式模糊。
 - `GlassBackdrop.kt:134-154` 用 `getLocationOnScreen` 计算目标相对 source 的位置，区域向外扩 24dp 后裁剪，并把区域转成 target-local 坐标；`GlassBackdrop.kt:174-180` 临时把 target alpha 设为 0 排除自己。这套逻辑要保留作为 fallback，但它会产生最多 720×1400 的 CPU 位图、像素数组、三层 Bitmap 和后台线程生命周期。
 - `LiveGlassBackdropBinding.kt:15-29,106-165` 每个 live 面板持有 Handler、轮询器和单线程 `ThreadPoolExecutor`，UI 线程 snapshot、后台 worker blur、主线程发布。`LiveBackdropPoller.kt:4` 默认间隔是 300ms。p101 旧实现的 live 轮询基线是 120ms；p107 不删除旧调用方仍需保留该历史参数语义，但新 GPU 路径不轮询。
-- `AnalysisCardBackdropCapture.kt:16-24,91-160` 当前分析卡使用 `AnalysisCardRefreshState(intervalMs=500L)`；`ScrollIdleGate.kt:4` 要求停止滚动 350ms 后才抓图。抓图时设置 `FrostedAnalysisView.capturing=true`，调用 `GlassBackdrop.snapshot(root, card, excludeTarget=true)`，再由 `YanwaiAnalysisGlassBlur` worker 模糊。
+- 本计划的历史基线曾使用 `AnalysisCardRefreshState(intervalMs=500L)` 和 `ScrollIdleGate(350L)`。当前实现已改为共享 root 抓图、滚动中 100ms 节流，见 `AnalysisCardBackdrop.kt` 与 `AnalysisCardRefreshState.kt`；`ScrollIdleGate` 仍供其他 CPU 玻璃面使用，不再控制分析卡刷新。
 
 ### 现有玻璃绘制与 AGSL
 
@@ -128,7 +128,7 @@ drawY = region.top  - targetTopInSource
    ```
 
    不在 GpuGlassBackdrop 内重新画 target 的 tint/rim；这些仍由 `LiquidGlassDrawable.draw` 完成。
-7. target 处在 source 子树内时，录制前设置 `FrostedAnalysisView.capturing=true`，source.draw 完成后在 `finally` 恢复。`FrostedAnalysisView.draw` 在该标志为 true 时立即 return，因此所有分析卡片（当前卡和同 root 下的其他卡）都被排除。回复 Dialog 和 PopupWindow 的 source 是 Activity decor，target 是独立窗口，按 `target.windowToken !== source.windowToken` 判定无需排除；若 ROM 把 detail 菜单挂回同一 decor，则改用同样的 exclusion callback，不能允许递归采样。
+7. CPU root snapshot 在录制前设置 `FrostedAnalysisView.capturing=true`，source.draw 完成后在 `finally` 恢复，因此当前卡和同 root 其他分析卡都被排除。GPU RenderNode 有更严格的拓扑规则：只要 target 在 source 子树内，`excludeTarget` 也不能放行；必须回退 CPU，避免 source display list 形成 RenderNode 环。独立 Window 的 source/target 可照常使用 GPU exclusion callback。
 
 ### 3.3 RenderEffect 链和 uniforms
 
@@ -231,7 +231,7 @@ drawY = region.top  - targetTopInSource
 **保留行为与验收**
 
 - p106 的白菜单 45% 染色（`GLASS_TINT_ALPHA=.45f`）、`liquidLens=true`、palette/frost、native foreground/icon tint、原生菜单 hide/show 和 `POPUP_REVEAL_TIMEOUT_MS=500L` 全部保留。
-- PopupWindow 是独立窗口时不排除 target；如果 detail overlay 被挂回 Activity decor，`GpuGlassBackdrop` 按 target/source windowToken 检查并启用 exclusion callback，不能采样自身。
+- PopupWindow 是独立窗口时不排除 target；如果 detail overlay 被挂回 Activity decor 并成为 source 的子 View，`GpuGlassBackdrop` 无条件拒绝 target-in-source 并切 CPU fallback，即使调用方指定 `excludeTarget=true`。
 - 验收：菜单圆角区域能看到实时、局部模糊和 API 33 折射；屏幕其他区域保持原始清晰度，日志没有 `MOMENTS_GLASS_SYSTEM_BLUR`；首次打开不露出黑色原生菜单，`MOMENTS_NATIVE_HIDDEN`/`MOMENTS_NATIVE_SHOWN` 配对；重用 PopupWindow、`PopupWindow.update`、横竖屏/主题切换和关闭都不残留 RenderNode 或 CPU worker。
 
 ### C. 聊天分析卡片
@@ -239,14 +239,14 @@ drawY = region.top  - targetTopInSource
 **GPU 路径**
 
 - `FrostedAnalysisView.kt:29-47` 增加 `private var gpuBackdrop: GpuGlassBackdrop?` 和 `gpuBackdropDrawn` 状态。`momentsSurface=true` 仍然不创建 backdrop、不采样背景，朋友圈内联分析卡保持当前渐变路径。
-- `onAttachedToWindow()`（316-323）对聊天卡以 `rootView` 为 source 创建 GPU binding，target 为当前卡，`excludeTarget=true`；如果 API/硬件画布不可用，才创建现有 `AnalysisCardBackdropCapture` CPU scheduler。`onDetachedFromWindow()`（325-335）按相反顺序关闭 GPU/CPU 并释放已有 snapshot。
-- `AnalysisCardBackdropCapture` 改为拥有一个 `GpuGlassBackdrop?` 或由 View 注入；`updateVisibility` 在 GPU 模式只转发 visibility，`refresh()` 直接调用 `gpu.requestRecord()` 并 `card.invalidate()`，`close()` 移除监听。只有 `gpu == null` 时才执行 `AnalysisCardRefreshState(intervalMs=500L)`、`ScrollIdleGate(350L)`、worker 和 `GlassBackdrop.snapshot`。
+- `AnalysisCardBackdropCapture` 会先检查当前卡是否在 `rootView` 子树内；该真实拓扑总是走 CPU coordinator，不构造会采样自身祖先的 GPU RenderNode。`onDetachedFromWindow()` 关闭捕获并释放已有 snapshot。
+- CPU fallback 通过 `AnalysisCardRefreshState` 每 100ms 最多抓一帧，不等待滚动空闲。只有 source 与 target 拓扑安全且 API/硬件画布可用的站点才创建 GPU binding。
 - `FrostedAnalysisView.draw`（388-454）保留最前面的 `if (capturing) return`。聊天卡优先调用 `gpuBackdrop.draw(canvas)`；成功时按现有顺序画 tint gradient、stroke、`GlassEdges`、super text。GPU 未成功时继续走现有 `Snapshot/BitmapShader/GlassLensShader` CPU 代码。GPU 不改变 `AnalysisCardBackdrop` 的 opacity、palette、文本透明度和动画。
-- source root 的 pre-draw dirty gate 记录局部卡片区域；同一 root 的所有 `FrostedAnalysisView` 在 recording 期间都因静态 `capturing` 标志跳过，因此不会把其他分析卡或自己画进背景。`refreshBackdrop()` 语义保持“立即重录”：GPU 调 `requestRecord()`，CPU 调现有 `state.refresh()`。
+- source root 的 CPU snapshot 在 recording 期间用静态 `capturing` 标志跳过所有 `FrostedAnalysisView`，因此不会把其他分析卡或自己画进背景。GPU 安全拓扑继续由 pre-draw dirty gate 处理；CPU 的 `refreshBackdrop()` 标记下一帧为 dirty，并遵守 100ms 最小抓图间隔。
 
 **刷新策略、性能和限制**
 
-- GPU 模式不再等待 500ms，也不再要求滚停 350ms；RecyclerView 滚动、root invalidate 或 root `isDirty` 触发 pre-draw 录制，录制完成后只 invalidate card。这样滚动时由 HWUI 合成 RenderEffect，不产生 CPU Bitmap/worker；CPU fallback 继续保留 500ms cadence + 350ms idle gate，避免旧机滚动抖动。
+- GPU 模式由 HWUI pre-draw 录制并应用 RenderEffect；由于聊天卡本身在 root 子树内，它始终使用 CPU fallback。CPU fallback 在滚动中最多每 100ms 由主线程绘制一次 360px 内 root 位图、随后在线程池执行颜色变换和模糊。滚动事件不重置已安排的 deadline；抓图或模糊在途时只合并一个后续请求，旧有效帧可先显示，停止滚动后仍补最终帧。每个 root 复用一张同尺寸的未发布输入 Bitmap 和 Canvas；已经发布的模糊帧继续独立持有自己的位图，避免复用造成并发像素读写。隐藏时撤掉回调并释放缓存，裁剪内存时清理空闲输入并在 worker 归还时释放占用输入。
 - 由于每张卡都记录 root 的局部命令，需在 Perfetto/帧时间中核对多卡同时 dirty 的 UI 线程开销；默认 scale=1，只有数据证明必要时才改 0.5 并同步所有 uniforms。
 - `SurfaceView`/`TextureView`/视频等硬件 surface 不会被 `View.draw()` 记录，背景可能为空或保持 frost；GPU 和 CPU 均记录 `GLASS_GPU_RECORD_FAILED`/`GLASS_GPU_FALLBACK` 后保留可读色块。此限制要在装机验收中明确记录，不伪装成已支持。
 - 验收：聊天卡 API31+ 硬件画布有 `ANALYSIS_CARD_GPU mode=gpu`，滚动中不再产生 `YanwaiAnalysisGlassBlur` worker；API28–30、软件画布和 JVM harness 仍有 CPU snapshot；卡片复用、detach、低内存 trim、主题切换和 opacity 0/88/100 均保持现有结果。
@@ -273,7 +273,7 @@ drawY = region.top  - targetTopInSource
 | 旧 live poll interval | p101 历史 120ms | 仅旧调用方兼容；GPU 不轮询 |
 | Reply CPU fallback | `300L`（`LiquidGlass.liveBackdrop`/`LiveBackdropPoller` 当前默认） | 仅 GPU 不可用时 |
 | Moments CPU fallback | `LIVE_BACKDROP_INTERVAL_MS=150L` | 仅 GPU 不可用时 |
-| Analysis CPU fallback | `AnalysisCardRefreshState=500L` + `ScrollIdleGate=350L` | 仅 GPU 不可用时 |
+| Analysis CPU fallback | `AnalysisCardBackdrop.CAPTURE_THROTTLE_MS=100L`，root 长边不超过 360px | 滚动中也节流刷新；每个 root 单飞 |
 | Popup reveal watchdog | `POPUP_REVEAL_TIMEOUT_MS=500L` | 防黑闪保留，不是 backdrop interval |
 | RenderNode scale | 初始 `1f`；可验证的降采样值只有 `0.5f` | 初始不降采样 |
 | system blur radius/dim | Popup 旧 24dp/约 82px；Drawer 旧 30dp/约 103px、active dim 0.18 | 全部删除；普通 Drawer 固定 dim 0.32，fullscreen 0 |
@@ -282,11 +282,11 @@ drawY = region.top  - targetTopInSource
 
 | Android/画布 | Reply Dialog | Moments PopupWindow | 同窗口聊天分析卡 |
 |---|---|---|---|
-| API 28–30 硬件 | 无 RenderEffect；CPU `liveBackdrop(300ms)` | 无系统 blur；CPU `liveBackdrop(150ms)` | CPU 500ms + 滚停 350ms |
+| API 28–30 硬件 | 无 RenderEffect；CPU `liveBackdrop(300ms)` | 无系统 blur；CPU `liveBackdrop(150ms)` | CPU 100ms throttle，最大边 360px |
 | API 28–30 软件/JVM | CPU/可读 tint；JVM 不创建 Android GPU 对象 | CPU/可读 tint；JVM harness 只走静态/CPU断言 | `RendererHarness` 明确 `gpu=false`，走 snapshot/渐变替身 |
-| API 31–32 硬件 | RenderNode + 8dp blur；lens=false；失败切 CPU 300ms | RenderNode + 8dp blur；无系统窗口 blur；失败切 CPU 150ms | RenderNode + 8dp blur；排除全部分析卡；失败切 CPU |
+| API 31–32 硬件 | RenderNode + 8dp blur；lens=false；失败切 CPU 300ms | RenderNode + 8dp blur；无系统窗口 blur；失败切 CPU 150ms | target 在 root 子树内，强制 CPU 100ms throttle |
 | API 31–32 软件 | 同 API28–30 CPU fallback | 同 API28–30 CPU fallback | 同 CPU fallback |
-| API 33+ 硬件 | RenderNode + blur + AGSL lens/vibrancy | RenderNode + blur + AGSL lens/vibrancy | RenderNode + blur + AGSL lens/vibrancy |
+| API 33+ 硬件 | RenderNode + blur + AGSL lens/vibrancy | RenderNode + blur + AGSL lens/vibrancy | target 在 root 子树内，强制 CPU 100ms throttle |
 | API 33+ 软件 | CPU fallback | CPU fallback | CPU fallback |
 
 Dialog 与 PopupWindow 的 source/target 是不同 Window 时用 screen 坐标相减，GPU Node 只记录 Activity decor 的目标局部区域；Window 自身仍负责 dim。聊天卡 source/target 同 Window，必须开启 `FrostedAnalysisView.capturing` 排除自身和全部同类卡。任何场景遇到 `SurfaceView/TextureView`、ROM RenderEffect 异常或 attach/size 不满足，直接使用该行的 CPU fallback。
@@ -324,9 +324,9 @@ Dialog 与 PopupWindow 的 source/target 是不同 Window 时用 screen 坐标�
 - `ReplyAppearanceWeatherWiringTest`：第 78 个 system blur 测试反转为“Drawer 不包含 `setBackgroundBlurRadius`、`FLAG_BLUR_BEHIND`、`isCrossWindowBlurEnabled`、`setBlurBehindRadius`、add/remove listener、`GLASS_SYSTEM_BLUR`”；断言 `GpuGlassBackdrop`、fallback 300L、普通 dim 0.32、fullscreen dim 0、`liquidLens=true` 和 PanelOpacity 流程仍存在。
 - `MomentsMenuPresentationTest`：删除当前 232-279 对 `applyPopupWindowBlur`、`FLAG_BLUR_BEHIND`、`blurBehindRadius`、`MOMENTS_GLASS_SYSTEM_BLUR` 的正断言，改为反向断言这些字符串/方法不存在；正断言 `applyPopupBackdrop`、`LiquidGlass.gpuBackdrop`、`LiquidGlass.liveBackdrop(...150L)`、`.setBackdropExpected(true)`、`restoreNativePopupVisibility`、native hide/show 和 45%/lens。
 - `MomentsGlassPaletteTest`：保留所有 palette、contrast、rim/frost 和 `.45f` 断言；删除 `WINDOW_BLUR_RADIUS_DP` 断言，新增 `LIVE_BACKDROP_INTERVAL_MS == 150L` 和 system blur token 不存在。
-- `AnalysisCardSnapshotTest`、`AnalysisCardBackdropTest`：把 500ms/350ms 测试标记为 CPU fallback policy；增加 GPU mode 选择、`refreshBackdrop()` 立即 requestRecord、`capturing` 排除和 GPU failure 不清掉最后 CPU frame 的接线断言。
+- `AnalysisCardSnapshotTest`、`AnalysisCardBackdropTest` 与 `AnalysisCardRefreshStateTest`：验证 100ms 节流、连续滚动更新、最后一帧、单飞合并、不可见/trim 停止、同尺寸输入位图复用及 GPU fallback 接线。
 - `AnalysisCardSurfaceTest`、`AnalysisCardOpacityTest`、`AnalysisCardDrawingCacheTest`、`AnalysisCardCenterCropTest`、`AnalysisCardConsistencyTest`、`AnalysisCardConfigurationTest`、`AnalysisCardContentTest`、`AnalysisCardAnimationWiringTest`：保持 opacity/palette/文本/动画/center-crop 结果；增加“momentsSurface=true 不创建 GPU/不采样背景”与 chat GPU 不改变 content alpha 的反向断言。
-- `ScrollIdleGateTest`：保持 350ms gate 的纯策略测试，并说明它只在 CPU fallback 调用；GPU 分支不得依赖 gate。
+- `ScrollIdleGateTest`：保留其它 CPU 玻璃面的 250ms idle gate 测试；分析卡 CPU fallback 不依赖该 gate。
 - `GlassIntegrationTest`：增加 `LiquidGlass.gpuBackdrop` 接线存在、API/软件 fallback 可读；不引入 Compose 或 miuix import。
 - `RendererHarness.kt`：显式让 RenderView `isHardwareAccelerated=false`，验证 JVM 走 CPU/渐变替身而不会加载 RenderNode/RuntimeShader；不要为硬件 API 写虚假的 JVM RenderNode。
 - `SettingsLayoutTest`、Panel/Card opacity tests：设置 UI 与默认值不变，只验证新增 GPU 不是一个用户可见开关。
@@ -375,7 +375,7 @@ PC 端用同等 `./gradlew`/项目 wrapper 命令适配路径，必须保留 `--
 ### Step 4：Analysis cards 接入
 
 - 文件：`FrostedAnalysisView.kt`、`AnalysisCardBackdropCapture.kt`、`AnalysisCardRefreshState.kt`、`AnalysisCardBackdrop.kt`（若只需新增 GPU mapping helper）、全部 AnalysisCard*Test、`ScrollIdleGateTest`、`RendererHarness.kt`。
-- 独立验证：API31+ chat card 走 GPU、source pre-draw dirty 录制并排除全部卡；GPU 不启动 500ms worker；CPU fallback 继续 500/350；`momentsSurface=true` 不变；detach/trim/refresh 正确。
+- 独立验证：API31+ chat card 走 GPU、source pre-draw dirty 录制并排除全部卡；CPU fallback 滚动中按 100ms 节流、单飞合并并在结束后补最后一帧；`momentsSurface=true` 不变；detach/trim/refresh 正确。
 - 预期日志：`ANALYSIS_CARD_GPU mode=gpu ...`；旧机或软件 `ANALYSIS_CARD_GPU mode=cpu reason=...` 加现有 `ANALYSIS_CARD_BACKDROP`。
 
 ### Step 5：清理、全量回归和设备日志核对

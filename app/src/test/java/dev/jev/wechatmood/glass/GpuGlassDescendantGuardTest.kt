@@ -51,6 +51,30 @@ class GpuGlassDescendantGuardTest {
         assertTrue(record.indexOf("disableForFallback(\"target-in-source\")") < record.indexOf("recording = true"))
     }
 
+    @Test fun excludeTargetCannotBypassAnyTargetInSourceGuard() {
+        val gpu = source("glass/GpuGlassBackdrop.kt")
+        val guardedSections = listOf(
+            "fun attach()" to "override fun close()",
+            "fun updateVisibility()" to "fun isGpuAvailable()",
+            "fun isGpuAvailable()" to "private fun isVisibleReady()",
+            "private fun isVisibleReady()" to "fun draw(canvas:",
+            "private fun recordSource(" to "private fun withTargetExcluded(",
+        )
+        for ((start, end) in guardedSections) {
+            assertTrue("missing entry point $start", gpu.contains(start))
+            val body = gpu.substringAfter(start).substringBefore(end)
+            assertTrue("$start must reject descendants unconditionally",
+                body.contains("if (isDescendant(target, source))"))
+            assertFalse("$start must ignore the exclusion flag when guarding RenderNode cycles",
+                body.contains("excludeTarget"))
+        }
+        val request = gpu.substringAfter("fun requestRecord(").substringBefore("fun invalidate()")
+        assertTrue(request.contains("if (isTargetInSource())"))
+        val descendant = gpu.substringAfter("private fun isTargetInSource()").substringBefore("private fun disableForFallback")
+        assertTrue(descendant.contains("return isDescendant(target, source)"))
+        assertFalse(descendant.contains("excludeTarget"))
+    }
+
     @Test fun analysisCardRejectsSameSourceSubtreeBeforeGpuConstructionAndUsesCpuCadence() {
         val capture = source("hook/AnalysisCardBackdropCapture.kt")
         val create = capture.substringAfter("private fun createGpuBackdrop")

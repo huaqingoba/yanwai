@@ -1,10 +1,12 @@
 package dev.jev.wechatmood.hook
 
-/** Main-thread, Android-free event policy; idle cards never have a periodic capture deadline. */
-internal class AnalysisCardRefreshState {
-    private var gate = ScrollIdleGate()
-    private var scrollAtCapture: Long? = null
-    private var lastCapturedScroll: Long? = null
+/** Main-thread event policy: throttle captures during motion and sleep when no changes remain. */
+internal class AnalysisCardRefreshState(
+    private val minCaptureIntervalMs: Long = AnalysisCardBackdrop.CAPTURE_THROTTLE_MS,
+) {
+    init { require(minCaptureIntervalMs >= 0L) }
+
+    private var lastCaptureAt: Long? = null
     private var generation = 0L
     private var serial = 0L
     private var request: Long? = null
@@ -19,7 +21,7 @@ internal class AnalysisCardRefreshState {
         if (visible == running) return false
         running = visible
         generation++
-        if (visible) dirty = true
+        dirty = true
         return true
     }
 
@@ -31,11 +33,18 @@ internal class AnalysisCardRefreshState {
         return true
     }
 
-    internal fun attachScrollGate(value: ScrollIdleGate) { gate = value }
+    /** Scroll/layout events merge into one trailing request without rejecting the frame being blurred. */
+    fun requestFrame() {
+        if (running) dirty = true
+    }
 
     fun delay(now: Long): Long? {
-        if (!running || inFlight || (!dirty && gate.lastScrollAt == lastCapturedScroll)) return null
-        return gate.remaining(now)
+        if (!running || inFlight || !dirty) return null
+        val last = lastCaptureAt ?: return 0L
+        // Changes never move this deadline: it is anchored to the last capture start, not a scroll.
+        if (now < last) return minCaptureIntervalMs
+        val elapsed = now - last
+        return if (elapsed < 0L || elapsed >= minCaptureIntervalMs) 0L else minCaptureIntervalMs - elapsed
     }
 
     fun begin(now: Long): Long? {
@@ -44,21 +53,21 @@ internal class AnalysisCardRefreshState {
         request = ticket
         requestGeneration = generation
         dirty = false
-        scrollAtCapture = gate.lastScrollAt
+        lastCaptureAt = now
         return ticket
     }
 
-    // A worker can finish after another event; obsolete pixels never replace the current frame.
-    fun complete(ticket: Long, now: Long): Boolean {
+    // Motion queues a newer capture, but must not starve publication of useful in-flight pixels.
+    // Visibility, trim and explicit material/data refreshes still invalidate obsolete work.
+    fun complete(ticket: Long): Boolean {
         if (request != ticket) return false
         request = null
-        val current = running && generation == requestGeneration && gate.isIdle(now) &&
-            scrollAtCapture == gate.lastScrollAt
-        if (current) lastCapturedScroll = scrollAtCapture else if (running) dirty = true
+        val current = running && generation == requestGeneration
+        if (!current && running) dirty = true
         return current
     }
 
-    /** Coalesce material, layout and data requests into one capture after in-flight work releases. */
+    /** Explicit material/data changes reject old pixels and coalesce into the next throttle window. */
     fun refresh() {
         if (!running) return
         generation++

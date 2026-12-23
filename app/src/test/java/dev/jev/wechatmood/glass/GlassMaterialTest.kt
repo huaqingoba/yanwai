@@ -239,7 +239,7 @@ class GlassMaterialTest {
 
     @Test fun captureRasterIsFilteredBeforeTheWorkerBlurAndLiveBindingIsBounded() {
         val backdrop = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
-        assertTrue(backdrop.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int)"))
+        assertTrue(backdrop.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int,"))
         assertTrue(backdrop.contains("canvas.scale(width / area.width(), height / area.height())"))
         assertTrue(backdrop.contains("val rasterWidth = size.width"))
         assertTrue(backdrop.contains("val rasterHeight = size.height"))

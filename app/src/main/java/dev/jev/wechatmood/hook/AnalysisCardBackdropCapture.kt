@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.hook
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.RectF
@@ -10,6 +11,8 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.glass.AnalysisRootCaptureRaster
+import dev.jev.wechatmood.glass.AnalysisRootCaptureBuffer
 import dev.jev.wechatmood.glass.GlassBackdrop
 import dev.jev.wechatmood.glass.GpuGlassBackdrop
 import dev.jev.wechatmood.glass.isDescendant
@@ -28,6 +31,9 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     private var closed = false
     private var memoryTrimmed = false
     private var cpuCaptureStarted = false
+    private val visibleRect = Rect()
+    private val rootOrigin = IntArray(2)
+    private val cardOrigin = IntArray(2)
     private val targetLayoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom,
         oldLeft, oldTop, oldRight, oldBottom ->
         if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) coordinator?.layoutChanged()
@@ -141,15 +147,15 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
         if (!card.isAttachedToWindow || !root.isAttachedToWindow || card.width <= 0 || card.height <= 0 ||
             !card.isShown || !root.isShown || card.windowVisibility != View.VISIBLE ||
             root.windowVisibility != View.VISIBLE) return false
-        return runCatching { Rect().let { card.getLocalVisibleRect(it) && it.width() > 0 && it.height() > 0 } }
+        return runCatching {
+            card.getLocalVisibleRect(visibleRect) && visibleRect.width() > 0 && visibleRect.height() > 0
+        }
             .getOrDefault(true)
     }
 
     internal fun deliver(frame: SharedAnalysisBackdrop, root: View) {
         val card = cardReference.get() as? FrostedAnalysisView ?: return
         if (!isCardVisible(root) || !frame.retain()) return
-        val rootOrigin = IntArray(2)
-        val cardOrigin = IntArray(2)
         try {
             root.getLocationOnScreen(rootOrigin)
             card.getLocationOnScreen(cardOrigin)
@@ -203,30 +209,39 @@ internal class SharedAnalysisBackdrop(val backdrop: GlassBackdrop) {
 private class RootBackdropCoordinator(root: View) {
     private val rootReference = WeakReference(root)
     private val members = WeakHashMap<AnalysisCardBackdropCapture, Boolean>()
-    private val gate = ScrollIdleGate(AnalysisCardBackdrop.SCROLL_IDLE_MS)
-    private val state = AnalysisCardRefreshState().also {
-        it.attachScrollGate(gate)
-    }
+    private val state = AnalysisCardRefreshState()
+    private val captureBuffer = AnalysisRootCaptureBuffer(
+        create = { width, height ->
+            AnalysisRootCaptureRaster(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888))
+        },
+        matches = { raster, width, height ->
+            !raster.bitmap.isRecycled && raster.bitmap.width == width && raster.bitmap.height == height
+        },
+        dispose = { raster -> if (!raster.bitmap.isRecycled) raster.bitmap.recycle() },
+    )
     private val handler = runCatching { Handler(Looper.getMainLooper()) }.getOrNull()
     private var observer: ViewTreeObserver? = null
     private var worker: ThreadPoolExecutor? = null
     private var closed = false
     private var lastSnapshotNullAt = -10_000L
-    private val capture = Runnable { captureFrame() }
+    private var scheduledAt: Long? = null
+    private val capture = Runnable {
+        scheduledAt = null
+        captureFrame()
+    }
     private val scrollListener = ViewTreeObserver.OnScrollChangedListener {
-        gate.onScroll(SystemClock.uptimeMillis())
+        state.requestFrame()
         schedule()
     }
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
-        gate.onScroll(SystemClock.uptimeMillis())
-        state.refresh()
+        state.requestFrame()
         schedule()
     }
 
     fun join(member: AnalysisCardBackdropCapture) {
         if (closed) return
         members[member] = true
-        state.refresh()
+        state.requestFrame()
         updateVisibility()
     }
 
@@ -234,7 +249,8 @@ private class RootBackdropCoordinator(root: View) {
         members.remove(member)
         if (members.isEmpty()) {
             state.stop()
-            handler?.removeCallbacks(capture)
+            cancelCapture()
+            captureBuffer.clear()
             unlisten()
         } else updateVisibility()
     }
@@ -247,7 +263,10 @@ private class RootBackdropCoordinator(root: View) {
         members.keys.filterNot(visible::contains).forEach { it.releaseBackdropForTrim() }
         state.updateVisibility(visible.isNotEmpty() && root.isAttachedToWindow,
             visible.isNotEmpty() && root.isShown, root.windowVisibility == View.VISIBLE)
-        if (state.running) schedule() else handler?.removeCallbacks(capture)
+        if (state.running) schedule() else {
+            cancelCapture()
+            captureBuffer.clear()
+        }
     }
 
     fun refresh() {
@@ -258,14 +277,15 @@ private class RootBackdropCoordinator(root: View) {
 
     fun layoutChanged() {
         if (closed) return
-        gate.onScroll(SystemClock.uptimeMillis())
-        refresh()
+        state.requestFrame()
+        schedule()
     }
 
     fun trimMemory() {
         if (closed) return
         state.stop()
-        handler?.removeCallbacks(capture)
+        cancelCapture()
+        captureBuffer.clear()
         members.keys.toList().forEach { it.releaseBackdropForTrim() }
     }
 
@@ -288,7 +308,8 @@ private class RootBackdropCoordinator(root: View) {
 
     private fun stop() {
         state.stop()
-        handler?.removeCallbacks(capture)
+        cancelCapture()
+        captureBuffer.clear()
         members.keys.toList().forEach { it.releaseBackdropForTrim() }
         unlisten()
     }
@@ -296,21 +317,29 @@ private class RootBackdropCoordinator(root: View) {
     private fun schedule() {
         val main = handler ?: return
         val now = SystemClock.uptimeMillis()
-        val delay = maxOf(state.delay(now) ?: return, gate.remaining(now))
-        main.removeCallbacks(capture)
-        main.postDelayed(capture, delay)
+        val delay = state.delay(now) ?: run { cancelCapture(); return }
+        val dueAt = now + delay
+        // Keep an already queued deadline; a stream of scroll callbacks must not postpone it.
+        if (scheduledAt?.let { it <= dueAt } == true) return
+        cancelCapture()
+        scheduledAt = dueAt
+        if (!main.postAtTime(capture, dueAt)) scheduledAt = null
+    }
+
+    private fun cancelCapture() {
+        handler?.removeCallbacks(capture)
+        scheduledAt = null
     }
 
     private fun captureFrame() {
         updateVisibility()
         val root = rootReference.get() ?: return
         val now = SystemClock.uptimeMillis()
-        if (!gate.isIdle(now)) { schedule(); return }
         val ticket = state.begin(now) ?: return
-        handler?.removeCallbacks(capture)
+        cancelCapture()
         val size = AnalysisCardBackdrop.captureSize(root.width, root.height)
         val image = if (size != null) {
-            GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height)
+            GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height, captureBuffer)
         } else null
         if (image == null) {
             val time = SystemClock.uptimeMillis()
@@ -347,11 +376,10 @@ private class RootBackdropCoordinator(root: View) {
     }
 
     private fun accept(ticket: Long, frame: GlassBackdrop?) {
-        val now = SystemClock.uptimeMillis()
-        val current = state.complete(ticket, now)
-        if (closed) { frame?.recycle(); return }
+        if (closed) { state.complete(ticket); frame?.recycle(); return }
         updateVisibility()
-        if (!current || !gate.isIdle(now) || frame == null) {
+        val current = state.complete(ticket)
+        if (!current || frame == null) {
             frame?.recycle()
             schedule()
             return

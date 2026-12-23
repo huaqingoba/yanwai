@@ -25,6 +25,7 @@ import java.lang.ref.WeakReference
  * RenderNode display list into the backdrop node. The target then draws that node again,
  * creating a RenderNode cycle in RenderThread. Keep this policy separate from window-token
  * checks: two views may share a window without one being in the other's subtree.
+ * excludeTarget must never bypass this guard: cached RenderNodes can still contain the target.
  */
 internal fun <T : Any> isInAncestorChain(target: T, source: T, parent: (T) -> T?): Boolean {
     var ancestor: T? = target

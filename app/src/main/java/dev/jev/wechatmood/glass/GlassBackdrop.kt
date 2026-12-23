@@ -29,7 +29,8 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
 
     /** Owns only a software bitmap/geometry: filtering and blur may safely run off the UI thread. */
     class Capture internal constructor(private val bitmap: Bitmap, private val area: RectF,
-        private val width: Int, private val height: Int, private val sigmaScreenPx: Float) : Closeable {
+        private val width: Int, private val height: Int, private val sigmaScreenPx: Float,
+        private val inputOwner: Closeable? = null) : Closeable {
         fun prepare(): GlassBackdrop {
             var filtered: Bitmap? = null
             try {
@@ -63,7 +64,9 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
             }
         }
 
-        override fun close() { if (!bitmap.isRecycled) bitmap.recycle() }
+        override fun close() {
+            if (inputOwner != null) inputOwner.close() else if (!bitmap.isRecycled) bitmap.recycle()
+        }
     }
 
     companion object {
@@ -116,33 +119,37 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
         fun snapshotForLiveFallback(source: View, target: View, excludeTarget: Boolean = false): Capture? =
             snapshot(source, target, excludeTarget, allowUnsupportedApi = true)
 
-        /** Shared, low-resolution full-root capture for analysis cards; no supersampling. */
-        fun snapshotAnalysisRoot(source: View, width: Int, height: Int): Capture? {
+        /** UI-thread View draw only; the worker returns the reusable input after copying/blur. */
+        fun snapshotAnalysisRoot(source: View, width: Int, height: Int,
+            buffer: AnalysisRootCaptureBuffer<AnalysisRootCaptureRaster>): Capture? {
             if (source.width <= 0 || source.height <= 0 || !source.isAttachedToWindow || !source.isShown ||
                 source.windowVisibility != View.VISIBLE ||
                 width <= 0 || height <= 0 || width > source.width || height > source.height) return null
+            var input: AnalysisRootCaptureBuffer.Lease<AnalysisRootCaptureRaster>? = null
             return try {
                 val area = RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val lease = buffer.acquire(width, height)
+                input = lease
+                val bitmap = lease.value.bitmap
+                bitmap.eraseColor(if (source.context.glassDark()) 0xFF15251F.toInt() else 0xFFF0F6F3.toInt())
+                val canvas = lease.value.canvas
+                val checkpoint = canvas.save()
                 try {
-                    bitmap.eraseColor(if (source.context.glassDark()) 0xFF15251F.toInt() else 0xFFF0F6F3.toInt())
-                    val canvas = Canvas(bitmap)
                     canvas.scale(width / area.width(), height / area.height())
                     dev.jev.wechatmood.hook.FrostedAnalysisView.withGpuCaptureExcluded(source) {
                         source.draw(canvas)
                     }
-                } catch (error: Throwable) {
-                    bitmap.recycle()
-                    throw error
-                }
+                } finally { canvas.restoreToCount(checkpoint) }
                 val sigmaScreenPx = source.resources.displayMetrics.density * ModulePrefs.glassMaterial.blurSigmaDp()
-                Capture(bitmap, area, width, height, sigmaScreenPx)
+                Capture(bitmap, area, width, height, sigmaScreenPx, inputOwner = lease).also { input = null }
             } catch (error: Exception) {
                 logSnapshotFailure("analysis-root", error)
                 null
             } catch (error: OutOfMemoryError) {
                 logSnapshotFailure("analysis-root", error)
                 null
+            } finally {
+                input?.close() // Failed draws return the lease too; the next capture erases every pixel.
             }
         }
 
@@ -228,6 +235,11 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
             }
         }
     }
+}
+
+/** View capture Surface held behind an exclusive lease; neither Bitmap nor Canvas is published. */
+internal class AnalysisRootCaptureRaster(val bitmap: Bitmap) {
+    val canvas = Canvas(bitmap)
 }
 
 /** Prepared, shared background input. No UI subtree is recorded to make ordinary cards. */

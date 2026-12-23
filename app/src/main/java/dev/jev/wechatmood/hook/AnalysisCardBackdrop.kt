@@ -7,7 +7,8 @@ import kotlin.math.ceil
 /** Android-free surface colors, shared-root capture sizing and crop coordinates. */
 internal object AnalysisCardBackdrop {
     const val MAX_CAPTURE_EDGE = 360
-    const val SCROLL_IDLE_MS = 250L
+    // Start-to-start throttle shared by every card in one root, including during scrolling.
+    const val CAPTURE_THROTTLE_MS = 100L
 
     data class PixelSize(val width: Int, val height: Int)
     data class Area(val left: Float, val top: Float, val right: Float, val bottom: Float)

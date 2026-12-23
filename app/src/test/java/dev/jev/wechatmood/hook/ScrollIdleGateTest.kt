@@ -3,6 +3,7 @@ package dev.jev.wechatmood.hook
 import org.junit.Assert.*
 import org.junit.Test
 
+/** Other live CPU glass keeps its idle gate; analysis cards must keep updating during motion. */
 class ScrollIdleGateTest {
     @Test fun neverScrolledIsImmediatelyIdle() {
         val gate = ScrollIdleGate()
@@ -51,5 +52,21 @@ class ScrollIdleGateTest {
         gate.onScroll(Long.MIN_VALUE)
         assertTrue(gate.isIdle(Long.MAX_VALUE))
         assertEquals(0L, gate.remaining(Long.MAX_VALUE))
+    }
+
+    @Test fun analysisThrottleExpiresWhileTheSeparateLiveGlassIdleGateRemainsClosed() {
+        val otherGlass = ScrollIdleGate()
+        val analysis = AnalysisCardRefreshState()
+        analysis.updateVisibility(true, true, true)
+        assertTrue(analysis.complete(requireNotNull(analysis.begin(0))))
+        for (now in 16L..96L step 16) {
+            otherGlass.onScroll(now)
+            analysis.requestFrame()
+            assertEquals(100L - now, analysis.delay(now))
+        }
+        assertFalse(otherGlass.isIdle(100))
+        assertEquals(246L, otherGlass.remaining(100))
+        assertTrue(analysis.complete(requireNotNull(analysis.begin(100))))
+        assertNull(analysis.delay(10_000))
     }
 }

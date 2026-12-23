@@ -300,7 +300,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             .setDuration(AnalysisCardMotion.CLOSE_MS).setInterpolator(curve()).withEndAction(after).start()
     }
 
-    /** Explicit reanalysis invalidates in-flight pixels and immediately requests a fresh frame. */
+    /** Explicit reanalysis invalidates in-flight pixels and requests the next throttled frame. */
     fun refreshBackdrop() {
         if (momentsSurface) return
         backdropCapture?.refresh()

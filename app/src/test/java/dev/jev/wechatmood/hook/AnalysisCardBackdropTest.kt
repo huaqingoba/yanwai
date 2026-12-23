@@ -6,13 +6,14 @@ import org.junit.Test
 import java.io.File
 
 class AnalysisCardBackdropTest {
-    @Test fun sharedRootRasterIsCappedAtFourHundredPixelsWithoutUpscaling() {
+    @Test fun sharedRootRasterIsCappedAtThreeHundredSixtyPixelsWithoutUpscaling() {
         assertEquals(AnalysisCardBackdrop.PixelSize(164, 360), AnalysisCardBackdrop.captureSize(1440, 3168))
         assertEquals(AnalysisCardBackdrop.PixelSize(360, 203), AnalysisCardBackdrop.captureSize(1920, 1080))
         assertEquals(AnalysisCardBackdrop.PixelSize(320, 180), AnalysisCardBackdrop.captureSize(320, 180))
         assertNull(AnalysisCardBackdrop.captureSize(0, 180))
         assertNull(AnalysisCardBackdrop.captureSize(320, 0))
         assertEquals(360, AnalysisCardBackdrop.MAX_CAPTURE_EDGE)
+        assertEquals(100L, AnalysisCardBackdrop.CAPTURE_THROTTLE_MS)
         assertEquals(24, GlassMaterial.SAMPLE_BLEED_DP)
     }
 
@@ -33,18 +34,37 @@ class AnalysisCardBackdropTest {
 
     @Test fun rootSnapshotIsRecordedOnceAndBlurredAfterTheMainThreadCapture() {
         val capture = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
-        assertTrue(capture.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int)"))
+        assertTrue(capture.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int,"))
         assertTrue(capture.contains("source.draw(canvas)"))
-        assertTrue(capture.contains("Capture(bitmap, area, width, height, sigmaScreenPx)"))
+        assertTrue(capture.contains("Capture(bitmap, area, width, height, sigmaScreenPx, inputOwner = lease)"))
         val binding = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
-        assertTrue(binding.contains("GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height)"))
+        assertTrue(binding.contains("GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height, captureBuffer)"))
         assertTrue(binding.contains("executor.execute"))
         assertTrue(binding.indexOf("executor.execute") < binding.indexOf("image.use { it.prepare() }"))
         assertTrue(binding.contains("ThreadPoolExecutor(0, 1"))
         assertTrue(binding.contains("ArrayBlockingQueue<Runnable>(1)"))
+        assertTrue(binding.contains("state.begin(now) ?: return"))
+        assertTrue(binding.contains("val current = state.complete(ticket)"))
         assertTrue(binding.contains("members.keys.filter { it.isCardVisible(root) }.toList().forEach"))
         assertFalse(binding.contains("GlassBackdrop.snapshot(root, card"))
         assertFalse(binding.contains("GlassBlur.pyramid"))
+        assertFalse(binding.contains("gate.isIdle"))
+    }
+
+    @Test fun reusableRawRasterIsLeasedUntilWorkerPreparationAndPublishedFramesStayIndependent() {
+        val capture = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
+        val root = capture.substringAfter("fun snapshotAnalysisRoot(").substringBefore("private fun snapshot(")
+        assertTrue(root.contains("val lease = buffer.acquire(width, height)"))
+        assertTrue(root.contains("inputOwner = lease"))
+        assertTrue(root.contains("input?.close()"))
+        assertFalse(root.contains("Bitmap.createBitmap"))
+        assertTrue(capture.contains("if (inputOwner != null) inputOwner.close()"))
+        val prepare = capture.substringAfter("fun prepare(bitmap:").substringBefore("fun capture(")
+        assertTrue(prepare.contains("bitmap.getPixels(pixels"))
+        assertTrue(prepare.contains("Bitmap.createBitmap(level.pixels"))
+        val binding = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
+        assertTrue(binding.contains("!raster.bitmap.isRecycled && raster.bitmap.width == width && raster.bitmap.height == height"))
+        assertTrue(binding.contains("image.use { it.prepare() }"))
     }
 
     @Test fun momentsCardsKeepTheirGradientPaletteAndUseMaterialOpacity() {
