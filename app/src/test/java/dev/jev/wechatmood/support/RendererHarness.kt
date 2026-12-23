@@ -4,6 +4,7 @@ package dev.jev.wechatmood.support
 
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.EmotionIndicator
+import dev.jev.wechatmood.core.GlassMaterialSettings
 import dev.jev.wechatmood.core.RuntimeSettings
 import dev.jev.wechatmood.glass.GlassMaterial
 import dev.jev.wechatmood.hook.AnalysisCardMotion
@@ -364,7 +365,8 @@ class RenderBitmapShader(val image: RenderBitmap, x: RenderShader.TileMode, y: R
 }
 class RenderGlassLens {
     fun draw(canvas: RenderCanvas, bounds: RenderRect, paint: RenderPaint, texture: RenderShader,
-        radius: Float, density: Float) = false
+        radius: Float, density: Float, material: GlassMaterialSettings = GlassMaterialSettings.DEFAULT,
+        pressed: Boolean = false) = false
     fun release() {}
 }
 class RenderBackdropCapture(root: RenderView, card: RenderView) {
@@ -462,5 +464,9 @@ object RenderText {
         widths += width
     }
 }
-object RenderSettings { var current: RuntimeSettings? = null; fun analysisSettings() = current }
+object RenderSettings {
+    var current: RuntimeSettings? = null
+    val glassMaterial get() = current?.glassMaterial ?: GlassMaterialSettings.DEFAULT
+    fun analysisSettings() = current
+}
 object RenderLog { val errors = mutableListOf<String>(); fun e(message: String, error: Throwable) { errors += message } }

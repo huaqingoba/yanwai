@@ -40,6 +40,7 @@ class SettingsProvider : ContentProvider() {
                     WeatherRefresh::normalize)
                 "panel_opacity_put" -> saveAppearanceSetting(ctx, extras, PanelOpacity.KEY,
                     PanelOpacity::normalize)
+                "glass_material_put" -> saveGlassMaterialSetting(ctx, requireNotNull(extras))
                 REPLY_WEATHER -> Bundle().apply {
                     val enabled = ModulePrefs.localWeatherEnabled(ctx)
                     putBoolean(ModulePrefs.KEY_WEATHER_ENABLED, enabled)
@@ -239,6 +240,7 @@ class SettingsProvider : ContentProvider() {
                 putInt(PanelOpacity.KEY, PanelOpacity.normalize(runCatching {
                     prefs.getInt(PanelOpacity.KEY, PanelOpacity.DEFAULT)
                 }.getOrDefault(PanelOpacity.DEFAULT)))
+                GlassMaterialSettings.read { key -> prefs.all[key] }.put(this)
                 val styleScopes = contextSwitches(prefs, ReplyContextSwitches.STYLE_KEY,
                     ReplyContextSwitches.LEGACY_STYLE_KEY, ReplyContextSwitches.DEFAULT_STYLE)
                 val profileScopes = contextSwitches(prefs, ReplyContextSwitches.PROFILE_KEY,
@@ -420,6 +422,19 @@ class SettingsProvider : ContentProvider() {
                     putInt(CardOpacity.KEY, value)
                 } else putInt(key, value)
             }
+            return Bundle().apply {
+                putBoolean("saved", saved)
+                putBundle("config", snapshot(context))
+            }
+        }
+
+        private fun saveGlassMaterialSetting(context: Context, extras: Bundle): Bundle {
+            val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
+            val key = requireNotNull(extras.getString("key"))
+            require(key in GlassMaterialSettings.KEYS) { "Unknown glass material key" }
+            val value = extras.get("value")
+            val after = GlassMaterialSettings.read { name -> if (name == key) value else prefs.all[name] }
+            val saved = save(context) { after.write(this) }
             return Bundle().apply {
                 putBoolean("saved", saved)
                 putBundle("config", snapshot(context))

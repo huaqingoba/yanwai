@@ -1,0 +1,27 @@
+package dev.jev.wechatmood.glass
+
+import java.io.File
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GpuCaptureExclusionTest {
+    @Test fun hardwareRecordingExcludesEveryAttachedCardInsteadOfItsDrawOverride() {
+        val source = File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
+        val record = source.substringAfter("private fun recordSource(").substringBefore("private fun geometry(")
+        assertTrue(record.contains("FrostedAnalysisView.withGpuCaptureExcluded"))
+        assertFalse(record.contains("FrostedAnalysisView.capturing ="))
+        assertFalse(record.contains("target.alpha = 0f"))
+    }
+
+    @Test fun registryCoversAllCardsAndAvoidsVisibilityCallbackReentrancy() {
+        val source = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
+        assertTrue(source.contains("attachedCards.add(card)"))
+        assertTrue(source.contains("attachedCards.remove(card)"))
+        assertTrue(source.contains("attachedCards.toList().filter {"))
+        assertTrue(source.contains("it.isAttachedToWindow"))
+        assertTrue(source.contains("it.windowToken === sourceWindow"))
+        assertTrue(source.contains("withGpuCaptureExcluded"))
+        assertTrue(source.contains("if (!excludingGpuCapture) backdropCapture?.updateVisibility()"))
+    }
+}

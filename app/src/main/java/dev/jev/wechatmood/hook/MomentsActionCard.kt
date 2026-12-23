@@ -299,6 +299,7 @@ internal class MomentsActionCard(
             }
         }
         val bar = MomentsGlassBar(activity, style, ::popupGeometryState).apply {
+            onTouchPressChanged = { pressed -> installedPopupDecorBackground?.setPressed(pressed) }
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false

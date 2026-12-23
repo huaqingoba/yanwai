@@ -21,10 +21,12 @@ class GpuGlassPolicyTest {
         assertEquals(-12f, uniforms.offsetX, 0f)
         assertEquals(-12f, uniforms.offsetY, 0f)
         assertEquals(12f, uniforms.cornerRadius, 0f)
-        assertEquals(24f, uniforms.refractionHeight, 0f)
-        assertEquals(-24f, uniforms.refractionAmount, 0f)
+        assertEquals(8f, uniforms.refractionHeight, 0f)
+        assertEquals(-12f, uniforms.refractionAmount, 0f)
         assertEquals(0f, uniforms.depthEffect, 0f)
         assertEquals(8f, uniforms.blurRadius, 0f)
+        assertTrue(uniforms.chromaticAberration > 0f)
+        assertTrue(uniforms.highlightStrength > 0f)
     }
 
     @Test fun renderNodeUsesTheSingleSharedLensSourceAndRequiredChainOrder() {

@@ -17,6 +17,8 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.view.View
+import dev.jev.wechatmood.core.GlassMaterialSettings
+import dev.jev.wechatmood.core.ModulePrefs
 
 /** View material, also safe with an injected host Context: it uses no module resources. */
 internal class LiquidGlassDrawable(
@@ -53,10 +55,35 @@ internal class LiquidGlassDrawable(
     private var lastX = Float.NaN
     private var lastY = Float.NaN
     private var opacity = 255
+    private var materialOverride: GlassMaterialSettings? = null
+    private var pressed = false
 
     internal val hasBackdrop get() = frozen != null || gpuBackdrop != null
 
     internal fun gpuRadiusPx(): Float = radius
+
+    private fun material(): GlassMaterialSettings = materialOverride ?:
+        if (owner?.context?.packageName == "com.tencent.mm") ModulePrefs.glassMaterial
+        else GlassMaterialSettings.DEFAULT
+
+    fun setMaterial(value: GlassMaterialSettings?) {
+        materialOverride = value?.normalized
+        gpuBackdrop?.requestRecord()
+        invalidateSelf()
+    }
+
+    fun setPressed(value: Boolean) {
+        if (pressed == value) return
+        pressed = value
+        gpuBackdrop?.setPressed(value)
+        invalidateSelf()
+    }
+
+    internal fun refreshMaterial() {
+        gpuBackdrop?.requestRecord()
+        invalidateSelf()
+        owner?.invalidate()
+    }
 
     fun setBackdrop(value: GlassBackdrop?) {
         if (frozen === value) return
@@ -182,7 +209,10 @@ internal class LiquidGlassDrawable(
 
     override fun draw(canvas: Canvas) {
         if (box.width() <= 0 || box.height() <= 0 || opacity == 0) return
-        if (!decorationOnly && tintAlpha == 0f) return // Includes the sampled texture and every edge.
+        val material = material()
+        val materialTintAlpha = (tintAlpha * material.backgroundOpacity /
+            GlassMaterialSettings.DEFAULT_BACKGROUND_OPACITY.toFloat()).coerceIn(0f, 1f)
+        if (!decorationOnly && materialTintAlpha == 0f) return // Includes the sampled texture and every edge.
         val checkpoint = canvas.save()
         canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
         canvas.clipPath(path)
@@ -192,7 +222,7 @@ internal class LiquidGlassDrawable(
         val sampled = if (gpuDrawn) null else sample()
         val hasBackdrop = sampled != null || gpuDrawn
         val hasGlassBackdrop = hasBackdrop || gpuBackdrop != null || backdropExpected
-        if (sampled != null && lens?.draw(canvas, box, paint, sampled, radius, density) != true) {
+        if (sampled != null && lens?.draw(canvas, box, paint, sampled, radius, density, material, pressed) != true) {
             paint.shader = sampled
             canvas.drawRect(box, paint)
         }
@@ -207,7 +237,7 @@ internal class LiquidGlassDrawable(
         if (!decorationOnly && Color.alpha(color) > 0) {
             if (gradient == null || color != lastColor || hasGlassBackdrop != lastHasBackdrop) {
                 lastColor = color; lastHasBackdrop = hasGlassBackdrop
-                val alpha = if (hasGlassBackdrop) tintAlpha else maxOf(tintAlpha, .94f)
+            val alpha = if (hasGlassBackdrop) materialTintAlpha else maxOf(materialTintAlpha, .94f)
                 val topWhite = if (hasGlassBackdrop && liquidLens) { if (dark) .08f else .18f }
                     else if (hasGlassBackdrop) { if (dark) .22f else .55f } else { if (dark) .025f else .12f }
                 val bottomWhite = if (hasGlassBackdrop && liquidLens) { if (dark) .03f else .06f }
@@ -220,9 +250,9 @@ internal class LiquidGlassDrawable(
             paint.alpha = opacity
             canvas.drawRect(box, paint)
         }
-        if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas)
+        if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas, material.highlightAmount())
         paint.shader = null
-        val edgeAlpha = if (decorationOnly || liquidLens) 1f else tintAlpha
+        val edgeAlpha = if (decorationOnly || liquidLens) 1f else materialTintAlpha
         val strokeColor = border
         if (strokeColor != null) {
             paint.color = GlassMaterial.alpha(strokeColor, .7f)
@@ -238,7 +268,7 @@ internal class LiquidGlassDrawable(
     }
 
     /** Cached top-edge approximation to WeKit's clipped, downward-offset blurred inner shadow. */
-    private fun drawInnerShadow(canvas: Canvas) {
+    private fun drawInnerShadow(canvas: Canvas, highlight: Float) {
         if (innerShadow == null) {
             shadowHeight = minOf(24f * density, box.height() / 4f)
             innerShadow = LinearGradient(0f, 0f, 0f, shadowHeight,
@@ -249,6 +279,13 @@ internal class LiquidGlassDrawable(
         paint.alpha = opacity
         // draw() already clips the complete material to the same rounded-rectangle path.
         canvas.drawRect(0f, 0f, box.width(), shadowHeight, paint)
+        if (highlight > 0f) {
+            paint.shader = LinearGradient(0f, 0f, box.width(), box.height(),
+                Color.argb((highlight * 72f).toInt().coerceIn(0, 255), 255, 255, 255),
+                Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            paint.alpha = opacity
+            canvas.drawRect(0f, 0f, box.width(), box.height(), paint)
+        }
     }
 
     override fun getOutline(outline: Outline) {

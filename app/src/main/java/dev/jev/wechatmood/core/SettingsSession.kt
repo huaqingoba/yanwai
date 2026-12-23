@@ -33,12 +33,14 @@ class RuntimeSettings(val revision: Long,
     /** Learned contact-profile destinations; legacy snapshots migrate to all four switches. */
     val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE,
     weatherRefreshMinutes: Int = WeatherRefresh.DEFAULT,
-    panelOpacity: Int = PanelOpacity.DEFAULT) {
+    panelOpacity: Int = PanelOpacity.DEFAULT,
+    glassMaterial: GlassMaterialSettings = GlassMaterialSettings.DEFAULT) {
 
     val weatherRefreshMinutes: Int = WeatherRefresh.normalize(weatherRefreshMinutes)
     val panelOpacity: Int = PanelOpacity.normalize(panelOpacity)
 
     val cardOpacity = CardOpacity.normalize(cardOpacity)
+    val glassMaterial = glassMaterial.normalized
     val chatAntiRecallBadge = ChatAntiRecallSettings.badge(chatAntiRecallBadge)
     val emotionLlm get() = intent.llm
     val canGenerateReply get() = reply.isConfigured
@@ -62,7 +64,8 @@ class RuntimeSettings(val revision: Long,
             chatAntiRecall = chatAntiRecall, chatAntiRecallOutgoing = chatAntiRecallOutgoing,
             chatAntiRecallBadge = chatAntiRecallBadge,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage,
-            weatherRefreshMinutes = weatherRefreshMinutes, panelOpacity = panelOpacity)
+            weatherRefreshMinutes = weatherRefreshMinutes, panelOpacity = panelOpacity,
+            glassMaterial = glassMaterial)
     }
     val canAnalyze get() = intent.llm.isConfigured
     // Media permission affects new requests, never invalidates or re-analyzes completed results.
@@ -104,6 +107,7 @@ enum class SettingsAcceptance { ADOPTED, IGNORED, NEEDS_VERIFICATION }
 
 class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
     var onCardOpacityChanged: () -> Unit = {}
+    var onGlassMaterialChanged: () -> Unit = {}
     var onChatAntiRecallChanged: () -> Unit = {}
     private val state = MutableStateFlow<RuntimeSettings?>(null)
     val snapshots = state.asStateFlow()
@@ -139,6 +143,7 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
         if (snapshot.revision >= (current?.revision ?: -1L)) {
             val appearanceChanged = current?.cardOpacity != snapshot.cardOpacity ||
                 current?.cardPalette != snapshot.cardPalette
+            val glassMaterialChanged = current?.glassMaterial != snapshot.glassMaterial
             val recallChanged = current?.chatAntiRecall != snapshot.chatAntiRecall ||
                 current?.chatAntiRecallOutgoing != snapshot.chatAntiRecallOutgoing ||
                 current?.chatAntiRecallBadge != snapshot.chatAntiRecallBadge
@@ -150,6 +155,7 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
             }
             current = snapshot
             if (appearanceChanged) onCardOpacityChanged()
+            if (glassMaterialChanged) onGlassMaterialChanged()
             if (recallChanged) onChatAntiRecallChanged()
             return SettingsAcceptance.ADOPTED
         }

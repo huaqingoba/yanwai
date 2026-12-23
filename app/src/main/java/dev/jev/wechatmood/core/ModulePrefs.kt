@@ -55,6 +55,12 @@ object ModulePrefs {
                     settings?.cardPalette ?: CardPalette.DEFAULT)
             }
         }
+        onGlassMaterialChanged = {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                dev.jev.wechatmood.glass.LiquidGlass.refreshAll()
+                dev.jev.wechatmood.hook.FrostedAnalysisView.refreshAttachedMaterials()
+            }
+        }
     }
     private val bridgeWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "yanwai-settings") }
     private val cacheWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "yanwai-settings-cache") }
@@ -247,6 +253,7 @@ object ModulePrefs {
     val analysisLocationEnabled get() = session.current?.analysisLocationEnabled ?: AnalysisSettings.DEFAULT_LOCATION_ENABLED
     val weatherRefreshMinutes get() = WeatherRefresh.normalize(session.current?.weatherRefreshMinutes ?: WeatherRefresh.DEFAULT)
     val panelOpacity get() = PanelOpacity.normalize(session.current?.panelOpacity ?: PanelOpacity.DEFAULT)
+    val glassMaterial get() = session.current?.glassMaterial ?: GlassMaterialSettings.DEFAULT
     val momentsLocationEnabled get() = session.current?.momentsLocationEnabled ?: AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED
     val analysisContextBefore get() = (session.current?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
         .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)

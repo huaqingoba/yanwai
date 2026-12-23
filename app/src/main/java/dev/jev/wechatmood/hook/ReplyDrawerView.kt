@@ -115,8 +115,17 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
         override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
             val clipHeight = homeViewportClipHeight
-            if (clipHeight != null && (event.y < 0f || event.y >= clipHeight)) return false
+            if (clipHeight != null && (event.y < 0f || event.y >= clipHeight)) {
+                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    (background as? LiquidGlassDrawable)?.setPressed(false)
+                }
+                return false
+            }
             if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) onUserInteraction?.invoke()
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> (background as? LiquidGlassDrawable)?.setPressed(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> (background as? LiquidGlassDrawable)?.setPressed(false)
+            }
             return super.dispatchTouchEvent(event)
         }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

@@ -5,7 +5,7 @@ import org.junit.Test
 import java.io.File
 
 class GlassLensShaderTest {
-    @Test fun wekitRoundedRectSdfAndGradientRefractionArePortedWithoutDispersion() {
+    @Test fun auraRoundedRectLensIncludesDispersionAndEdgeHighlightUniforms() {
         val source = File("src/main/java/dev/jev/wechatmood/glass/GlassLens.kt").readText()
         for (function in listOf("radiusAt(", "sdRoundedRect(", "gradSdRoundedRect(", "circleMap(")) {
             assertTrue(function, GlassLensShader.SOURCE.contains(function))
@@ -15,9 +15,11 @@ class GlassLensShaderTest {
         assertTrue(GlassLensShader.SOURCE.contains("uniform float4 cornerRadii;"))
         assertTrue(GlassLensShader.SOURCE.contains("uniform float refractionHeight;"))
         assertTrue(GlassLensShader.SOURCE.contains("uniform float refractionAmount;"))
-        assertTrue(source.contains("setFloatUniform(\"refractionAmount\", -24f * density)"))
-        assertFalse(GlassLensShader.SOURCE.contains("chromaticAberration"))
-        assertFalse(GlassLensShader.SOURCE.contains("dispersion"))
+        assertTrue(source.contains("setFloatUniform(\"refractionAmount\", -values[1])"))
+        assertTrue(GlassLensShader.SOURCE.contains("chromaticAberration"))
+        assertTrue(GlassLensShader.SOURCE.contains("highlightStrength"))
+        assertTrue(GlassLensShader.SOURCE.contains("transparency"))
+        assertTrue(GlassLensShader.SOURCE.contains("content.eval(refracted + dispersion)"))
     }
 
     @Test fun vibrancyUsesWeKitLumaWeightsAndSaturationOnePointFiveWithoutChangingAlpha() {
@@ -26,7 +28,7 @@ class GlassLensShaderTest {
         assertTrue(shader.contains("mix(float3(luma), rgb, 1.5)"))
         assertTrue(shader.contains("clamp(mix(float3(luma), rgb, 1.5), 0.0, 1.0)"))
         assertTrue(shader.contains("half4(half3(rgb), color.a)"))
-        assertTrue(shader.contains("vibrant(content.eval(coord + d * grad))"))
+        assertTrue(shader.contains("vibrant(color)"))
     }
 
     @Test fun runtimeShaderIsApi33GatedCachedAndUniformsChangeOnlyWithTheirInputs() {
@@ -39,7 +41,7 @@ class GlassLensShaderTest {
         assertTrue(source.contains("if (input !== texture)"))
         assertTrue(source.contains("if (w != width || h != height)"))
         assertTrue(source.contains("if (radius != lastRadius)"))
-        assertTrue(source.contains("if (density != lastDensity)"))
+        assertTrue(source.contains("if (density != lastDensity ||"))
         assertTrue(source.contains("catch (error: OutOfMemoryError) { disable(error); false }"))
         val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
         assertTrue(drawable.contains("private val liquidLens: Boolean = false"))
@@ -68,6 +70,6 @@ class GlassLensShaderTest {
         for (kind in listOf("Exception", "LinkageError", "OutOfMemoryError")) {
             assertTrue(source.contains("catch (error: $kind) { disable(error); false }"))
         }
-        assertTrue(source.contains("setFloatUniform(\"refractionHeight\", 24f * density)"))
+        assertTrue(source.contains("setFloatUniform(\"refractionHeight\", values[0])"))
     }
 }

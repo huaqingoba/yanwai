@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.animation.Animation
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -32,6 +33,7 @@ internal class MomentsGlassBar(
     private var entranceGeneration = 0
     private var preparedWidth = 0
     private var preparedRowHeight = 0
+    internal var onTouchPressChanged: ((Boolean) -> Unit)? = null
     private var preparingGeometry = false
     private var presentationOpenPhase = "initial"
     private val layoutListener = OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -49,6 +51,15 @@ internal class MomentsGlassBar(
         setWillNotDraw(false)
         applySurface()
         addOnLayoutChangeListener(layoutListener)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> if (handled) onTouchPressChanged?.invoke(true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onTouchPressChanged?.invoke(false)
+        }
+        return handled
     }
 
     fun setNativeStyle(style: MomentsNativeMenuStyle) {

@@ -315,6 +315,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        registerAttachedCard(this)
         if (momentsSurface) return
         val root = rootView
         backdropCapture = AnalysisCardBackdropCapture(this, root).also { it.updateVisibility() }
@@ -324,6 +325,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     override fun onDetachedFromWindow() {
         finishAnimations() // A recycled/detached card cannot return half faded or at an intermediate height.
+        unregisterAttachedCard(this)
         if (momentsSurface) {
             super.onDetachedFromWindow()
             return
@@ -336,12 +338,12 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        backdropCapture?.updateVisibility()
+        if (!excludingGpuCapture) backdropCapture?.updateVisibility()
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        backdropCapture?.updateVisibility()
+        if (!excludingGpuCapture) backdropCapture?.updateVisibility()
     }
 
     private fun requestBackdropIfNeeded() {
@@ -394,6 +396,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             surface.updateOpacity(preview.first)
             if (surface.updatePalette(preview.second)) updateTextPalette()
         }
+        val glassBackgroundOpacity = ModulePrefs.glassMaterial.backgroundOpacityFor(surface.opacity)
         val checkpoint = canvas.save()
         canvas.clipPath(clip)
         paint.style = Paint.Style.FILL
@@ -405,14 +408,14 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         val gpuDrawn = !loading && wantsBackdrop && backdropCapture?.drawGpu(canvas) == true
         val gpuMode = backdropCapture?.isGpuMode() == true
         if (loading) {
-            paint.shader = drawing.gradient(bounds.height(), false, surface.opacity, dark, momentsSurface)
+            paint.shader = drawing.gradient(bounds.height(), false, glassBackgroundOpacity, dark, momentsSurface)
             canvas.drawRect(bounds, paint)
             paint.shader = null
             paint.color = if (surface.opacity == 0) Color.TRANSPARENT
                 else if (dark) 0x6634403B else 0x66EEF3F0
             canvas.drawRoundRect(bounds, radius, radius, paint)
         } else if (gpuDrawn) {
-            paint.shader = drawing.gradient(bounds.height(), true, surface.opacity, dark, momentsSurface)
+            paint.shader = drawing.gradient(bounds.height(), true, glassBackgroundOpacity, dark, momentsSurface)
             paint.alpha = 255
             canvas.drawRect(bounds, paint)
             paint.shader = null
@@ -429,7 +432,8 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             }
             paint.color = Color.WHITE
             val texture = requireNotNull(backdropShader)
-            if (lensShader.draw(canvas, bounds, paint, texture, radius, resources.displayMetrics.density)) {
+            if (lensShader.draw(canvas, bounds, paint, texture, radius, resources.displayMetrics.density,
+                    ModulePrefs.glassMaterial)) {
                 // The shader applied rounded-rect refraction and WeKit vibrancy.
             } else {
                 paint.shader = texture
@@ -437,13 +441,13 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
                 paint.shader = null
             }
             // One palette tint remains independently adjustable above the live sample.
-            paint.shader = drawing.gradient(bounds.height(), true, surface.opacity, dark, momentsSurface)
+            paint.shader = drawing.gradient(bounds.height(), true, glassBackgroundOpacity, dark, momentsSurface)
             paint.alpha = 255
             canvas.drawRect(bounds, paint)
             paint.shader = null
         } else {
             // Missing frames and 100% opacity use the readable opaque palette fallback.
-            paint.shader = drawing.gradient(bounds.height(), frame != null, surface.opacity, dark, momentsSurface)
+            paint.shader = drawing.gradient(bounds.height(), frame != null, glassBackgroundOpacity, dark, momentsSurface)
             paint.alpha = 255
             canvas.drawRect(bounds, paint)
             paint.shader = null
@@ -465,6 +469,45 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     companion object {
         internal var capturing = false
+        @Volatile private var excludingGpuCapture = false
+        private val attachedCards = java.util.Collections.newSetFromMap(
+            java.util.WeakHashMap<FrostedAnalysisView, Boolean>(),
+        )
+
+        internal fun withGpuCaptureExcluded(source: View, block: () -> Unit) {
+            val sourceWindow = source.windowToken
+            val cards = synchronized(attachedCards) {
+                attachedCards.toList().filter {
+                    it.isAttachedToWindow && (sourceWindow == null || it.windowToken === sourceWindow)
+                }
+            }
+            val originalVisibility = cards.associateWith { it.visibility }
+            excludingGpuCapture = true
+            try {
+                cards.forEach { it.visibility = View.INVISIBLE }
+                block()
+            } finally {
+                cards.forEach { card -> originalVisibility[card]?.let { card.visibility = it } }
+                excludingGpuCapture = false
+            }
+        }
+
+        internal fun refreshAttachedMaterials() {
+            val cards = synchronized(attachedCards) { attachedCards.toList() }
+            cards.forEach {
+                it.backdropCapture?.refresh()
+                it.invalidate()
+            }
+        }
+
+        private fun registerAttachedCard(card: FrostedAnalysisView) = synchronized(attachedCards) {
+            attachedCards.add(card)
+        }
+
+        private fun unregisterAttachedCard(card: FrostedAnalysisView) = synchronized(attachedCards) {
+            attachedCards.remove(card)
+        }
+
         private var trimApplication: WeakReference<Context>? = null
         private val trimCallbacks = object : ComponentCallbacks2 {
             override fun onConfigurationChanged(newConfig: Configuration) = Unit

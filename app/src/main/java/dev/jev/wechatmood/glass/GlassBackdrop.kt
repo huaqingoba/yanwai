@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.core.ModulePrefs
 import java.io.Closeable
 import kotlin.math.ceil
 
@@ -137,7 +138,7 @@ internal class GlassBackdrop(val levels: List<Bitmap>, val area: RectF, val blur
                 val y = (targetOrigin[1] - sourceOrigin[1]).toFloat()
                 val density = target.resources.displayMetrics.density
                 val bleed = density * GlassMaterial.SAMPLE_BLEED_DP
-                val sigmaScreenPx = density * GlassMaterial.BLUR_SIGMA_DP
+                val sigmaScreenPx = density * ModulePrefs.glassMaterial.blurSigmaDp()
                 val area = RectF(x - bleed, y - bleed, x + target.width + bleed, y + target.height + bleed)
                 // Keep the expanded source rectangle even at screen edges. The backdrop shader
                 // clamps its actual edge pixels; no transparent/black padding enters the blur.
@@ -215,7 +216,7 @@ internal class GlassScene(private val owner: View) {
             background.setBounds(0, 0, width, height)
             background.draw(canvas)
             GlassBackdrop.prepare(bitmap, RectF(0f, 0f, width.toFloat(), height.toFloat()),
-                owner.resources.displayMetrics.density * GlassMaterial.BLUR_SIGMA_DP)
+                owner.resources.displayMetrics.density * ModulePrefs.glassMaterial.blurSigmaDp())
         } catch (_: Exception) { null }
         catch (_: OutOfMemoryError) { null }
         finally { bitmap?.recycle() }

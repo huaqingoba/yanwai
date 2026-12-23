@@ -62,6 +62,7 @@ internal object GlassBlur {
     /** Three box rounds have variance r(r + 1). Convert screen sigma to this level's texels. */
     fun radius(sigmaScreenPx: Float, textureScale: Float): Int {
         require(sigmaScreenPx.isFinite() && sigmaScreenPx >= 0f && textureScale.isFinite() && textureScale > 0f)
+        if (sigmaScreenPx == 0f) return 0
         val sigmaTex = sigmaScreenPx.toDouble() * textureScale
         return ceil((sqrt(1.0 + 4.0 * sigmaTex * sigmaTex) - 1.0) / 2.0).toInt().coerceIn(1, 48)
     }
@@ -77,7 +78,8 @@ internal object GlassBlur {
         repeat(3) { level ->
             if (level > 0) input = downsample(input)
             val blurred = input.copy(pixels = input.pixels.copyOf())
-            soften(blurred.pixels, blurred.width, blurred.height, radiusForWidth(blurred.width).coerceIn(1, 48))
+            val radius = radiusForWidth(blurred.width).coerceIn(0, 48)
+            if (radius > 0) soften(blurred.pixels, blurred.width, blurred.height, radius)
             levels += blurred
         }
         return levels

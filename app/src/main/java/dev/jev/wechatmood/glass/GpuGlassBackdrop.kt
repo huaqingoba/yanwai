@@ -10,6 +10,8 @@ import android.view.View
 import android.view.ViewTreeObserver
 import androidx.annotation.RequiresApi
 import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.core.GlassMaterialSettings
+import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.hook.FrostedAnalysisView
 import java.lang.ref.WeakReference
 
@@ -21,6 +23,7 @@ internal class GpuGlassBackdrop(
     private val density: Float,
     private val excludeTarget: Boolean = false,
     private val scaleFactor: Float = 1f,
+    private val materialProvider: () -> GlassMaterialSettings = { ModulePrefs.glassMaterial },
     private val onFallback: ((String) -> Unit)? = null,
 ) : AutoCloseable {
     private val targetReference = WeakReference(target)
@@ -37,6 +40,7 @@ internal class GpuGlassBackdrop(
     private var lastReadyLogAt = -READY_LOG_INTERVAL_MS
     private var lastFailureLogAt = -FAILURE_LOG_INTERVAL_MS
     private var lastFallbackLogAt = -FAILURE_LOG_INTERVAL_MS
+    private var pressed = false
 
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         onPreDraw()
@@ -127,6 +131,13 @@ internal class GpuGlassBackdrop(
     }
 
     fun invalidate() = targetReference.get()?.invalidate()
+
+    fun setPressed(value: Boolean) {
+        if (pressed == value || closed) return
+        pressed = value
+        geometryDirty = true
+        targetReference.get()?.invalidate()
+    }
 
     fun updateVisibility() {
         if (closed) return
@@ -242,6 +253,7 @@ internal class GpuGlassBackdrop(
         val nodeSize = GpuGlassGeometry.nodeSize(geometry.region, scaleFactor) ?: return false
         val uniforms = GpuGlassGeometry.uniforms(
             target.width, target.height, geometry, radiusPx, density, scaleFactor,
+            materialProvider(), pressed,
         )
         try {
             backend.updateEffect(uniforms)
@@ -257,8 +269,6 @@ internal class GpuGlassBackdrop(
 
         var began = false
         var failure: Throwable? = null
-        var excluded = false
-        var originalTargetAlpha: Float? = null
         recording = true
         try {
             backend.node.setPosition(0, 0, nodeSize.width, nodeSize.height)
@@ -266,20 +276,10 @@ internal class GpuGlassBackdrop(
             began = true
             recordingCanvas.scale(scaleFactor, scaleFactor)
             recordingCanvas.translate(-geometry.region.left, -geometry.region.top)
-            if (excludeTarget) {
-                FrostedAnalysisView.capturing = true
-                excluded = true
-                if (target !== source) {
-                    originalTargetAlpha = target.alpha
-                    target.alpha = 0f
-                }
-            }
-            source.draw(recordingCanvas)
+            FrostedAnalysisView.withGpuCaptureExcluded(source) { source.draw(recordingCanvas) }
         } catch (error: Throwable) {
             failure = error
         } finally {
-            if (excluded) FrostedAnalysisView.capturing = false
-            originalTargetAlpha?.let { target.alpha = it }
             if (began) {
                 try {
                     backend.node.endRecording()
@@ -427,18 +427,18 @@ internal class GpuGlassBackdrop(
         val node = RenderNode("YanwaiGpuGlass")
         private var blur: RenderEffect? = null
         private var lens: Api33Lens? = null
+        private var lastBlurRadius = Float.NaN
 
         fun updateEffect(uniforms: GpuGlassGeometry.Uniforms) {
             if (Build.VERSION.SDK_INT >= 33) {
-                val current = lens ?: Api33Lens(uniforms.blurRadius).also { lens = it }
+                val current = if (lens == null || uniforms.blurRadius != lastBlurRadius) {
+                    Api33Lens(uniforms.blurRadius).also { lens = it; lastBlurRadius = uniforms.blurRadius }
+                } else requireNotNull(lens)
                 current.update(uniforms)
                 check(node.setRenderEffect(current.effect))
             } else {
-                val current = blur ?: RenderEffect.createBlurEffect(
-                    GlassMaterial.BLUR_SIGMA_DP * density * scaleFactor,
-                    GlassMaterial.BLUR_SIGMA_DP * density * scaleFactor,
-                    Shader.TileMode.CLAMP,
-                ).also { blur = it }
+                val current = if (blur == null || uniforms.blurRadius != lastBlurRadius) blurEffect(uniforms.blurRadius)
+                    .also { blur = it; lastBlurRadius = uniforms.blurRadius } else requireNotNull(blur)
                 check(node.setRenderEffect(current))
             }
         }
@@ -448,16 +448,14 @@ internal class GpuGlassBackdrop(
             runCatching { node.discardDisplayList() }
             lens = null
             blur = null
+            lastBlurRadius = Float.NaN
         }
 
         @RequiresApi(33)
         private class Api33Lens(blurRadius: Float) {
             private val shader = android.graphics.RuntimeShader(GlassLensShader.SOURCE)
-            private val blur = RenderEffect.createBlurEffect(
-                blurRadius,
-                blurRadius,
-                Shader.TileMode.CLAMP,
-            )
+            private val blur = if (blurRadius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
+                else RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP)
             val effect: RenderEffect
             private var last = FloatArray(0)
 
@@ -470,7 +468,8 @@ internal class GpuGlassBackdrop(
                 val values = floatArrayOf(
                     uniforms.sizeWidth, uniforms.sizeHeight, uniforms.offsetX, uniforms.offsetY,
                     uniforms.cornerRadius, uniforms.refractionHeight, uniforms.refractionAmount,
-                    uniforms.depthEffect,
+                    uniforms.depthEffect, uniforms.chromaticAberration, uniforms.highlightStrength,
+                    uniforms.transparency,
                 )
                 if (!values.contentEquals(last)) {
                     shader.setFloatUniform("size", uniforms.sizeWidth, uniforms.sizeHeight)
@@ -482,10 +481,17 @@ internal class GpuGlassBackdrop(
                     shader.setFloatUniform("refractionHeight", uniforms.refractionHeight)
                     shader.setFloatUniform("refractionAmount", uniforms.refractionAmount)
                     shader.setFloatUniform("depthEffect", uniforms.depthEffect)
+                    shader.setFloatUniform("chromaticAberration", uniforms.chromaticAberration)
+                    shader.setFloatUniform("highlightStrength", uniforms.highlightStrength)
+                    shader.setFloatUniform("transparency", uniforms.transparency)
                     last = values
                 }
             }
         }
+
+        private fun blurEffect(radius: Float): RenderEffect =
+            if (radius <= 0f) RenderEffect.createOffsetEffect(0f, 0f)
+            else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
     }
 
     private companion object {

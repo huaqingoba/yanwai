@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.glass
 
+import dev.jev.wechatmood.core.GlassMaterialSettings
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -31,6 +32,9 @@ internal object GpuGlassGeometry {
         val refractionAmount: Float,
         val depthEffect: Float,
         val blurRadius: Float,
+        val chromaticAberration: Float = 0f,
+        val highlightStrength: Float = 0f,
+        val transparency: Float = 1f,
     )
 
     enum class EffectTier { CPU, BLUR_ONLY, BLUR_LENS }
@@ -96,21 +100,27 @@ internal object GpuGlassGeometry {
         radiusPx: Float,
         density: Float,
         scaleFactor: Float = 1f,
+        material: GlassMaterialSettings = GlassMaterialSettings.DEFAULT,
+        pressed: Boolean = false,
     ): Uniforms {
         require(isSupportedScale(scaleFactor))
         require(targetWidth > 0 && targetHeight > 0)
         require(radiusPx.isFinite() && density.isFinite() && density > 0f)
         val scaledDensity = density * scaleFactor
+        val normalized = material.normalized
         return Uniforms(
             sizeWidth = targetWidth * scaleFactor,
             sizeHeight = targetHeight * scaleFactor,
             offsetX = geometry.drawX * scaleFactor,
             offsetY = geometry.drawY * scaleFactor,
             cornerRadius = GlassMaterial.radius(targetWidth.toFloat(), targetHeight.toFloat(), radiusPx) * scaleFactor,
-            refractionHeight = 24f * scaledDensity,
-            refractionAmount = -24f * scaledDensity,
+            refractionHeight = normalized.refractionHeightPx(scaledDensity),
+            refractionAmount = -normalized.refractionAmountPx(scaledDensity, pressed),
             depthEffect = 0f,
-            blurRadius = GlassMaterial.BLUR_SIGMA_DP * scaledDensity,
+            blurRadius = normalized.blurSigmaDp() * scaledDensity,
+            chromaticAberration = normalized.chromaticAberration(),
+            highlightStrength = normalized.highlightAmount(),
+            transparency = normalized.transparencyAmount(),
         )
     }
 }

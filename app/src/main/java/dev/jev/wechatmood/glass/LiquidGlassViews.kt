@@ -203,6 +203,17 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
 
 /** Factory shared by app pages and host-injected native controls. */
 internal object LiquidGlass {
+    private val drawables = java.util.Collections.newSetFromMap(
+        java.util.WeakHashMap<LiquidGlassDrawable, Boolean>(),
+    )
+
+    internal fun register(drawable: LiquidGlassDrawable) = synchronized(drawables) { drawables.add(drawable) }
+
+    internal fun refreshAll() {
+        val values = synchronized(drawables) { drawables.toList() }
+        values.forEach(LiquidGlassDrawable::refreshMaterial)
+    }
+
     fun surface(view: View, radiusDp: Float = 20f, fill: Int? = null, tintAlpha: Float = GlassMaterial.SURFACE_TINT_ALPHA,
         border: Int? = null, liquidLens: Boolean = false): LiquidGlassDrawable =
         drawable(view.context, radiusDp, fill, tintAlpha, border, liquidLens).also { it.owner = view }
@@ -211,7 +222,7 @@ internal object LiquidGlass {
         border: Int? = null, liquidLens: Boolean = false) = LiquidGlassDrawable(context.glassDark(), context.resources.displayMetrics.density,
         context.resources.displayMetrics.density * radiusDp,
         ColorStateList.valueOf(fill ?: if (context.glassDark()) 0xFF192A24.toInt() else 0xFFF8FFFC.toInt()),
-        tintAlpha, border, liquidLens = liquidLens)
+        tintAlpha, border, liquidLens = liquidLens).also { register(it) }
 
     /** Dialog and Activity use different windows, so this snapshot cannot include its glass. */
     fun frozenBackdrop(target: View, source: View, drawable: LiquidGlassDrawable) {

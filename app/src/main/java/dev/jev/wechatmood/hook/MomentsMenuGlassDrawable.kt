@@ -30,6 +30,8 @@ internal class MomentsMenuGlassDrawable(
 
     val hasBackdrop: Boolean get() = glass.hasBackdrop
 
+    fun setPressed(value: Boolean) = glass.setPressed(value)
+
     override fun onBoundsChange(bounds: Rect) {
         glass.setBounds(bounds)
     }

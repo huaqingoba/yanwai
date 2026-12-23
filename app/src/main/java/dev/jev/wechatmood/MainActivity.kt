@@ -35,6 +35,8 @@ import dev.jev.wechatmood.core.CardOpacity
 import dev.jev.wechatmood.core.CardOpacityEdit
 import dev.jev.wechatmood.core.PanelOpacity
 import dev.jev.wechatmood.core.CardPalette
+import dev.jev.wechatmood.core.GlassMaterialSettings
+import dev.jev.wechatmood.core.GlassMaterialEdit
 import dev.jev.wechatmood.core.ApiCredentials
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.LogLevelPolicy
@@ -74,6 +76,7 @@ class MainActivity : AppCompatActivity() {
     private var intentSettingsUi: dev.jev.wechatmood.ui.IntentSettingsUi? = null
     private var usageStatsUi: dev.jev.wechatmood.ui.UsageStatsUi? = null
     private var opacityEdit: CardOpacityEdit? = null
+    private var glassMaterialEdit: GlassMaterialEdit? = null
     private var healthJob: Job? = null
     private val backToHome = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -210,6 +213,7 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
         ApiCredentials.migrate(prefs)
         ModulePrefs.init(this)
+        bindGlassMaterialSettings()
         bindWeatherSettings()
         bindAnalysisMediaSettings()
         SettingsProvider.publish(this)
@@ -778,6 +782,67 @@ class MainActivity : AppCompatActivity() {
             SettingsStatus.show(binding.cardPaletteStatus,
                 if (saved) "已保存，聊天卡片已更新。" else "保存失败，请重试。",
                 if (saved) R.color.status_success else R.color.status_error)
+        }
+    }
+
+    private fun bindGlassMaterialSettings() {
+        val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
+        val initial = GlassMaterialSettings.read { prefs.all[it] }
+        var syncing = false
+        fun label(view: TextView, title: String, value: Int) { view.text = "$title：$value >" }
+        fun render(value: GlassMaterialSettings) {
+            syncing = true
+            binding.glassMaterialPreview.setMaterial(value)
+            label(binding.glassMaterialTransparencyValue, "通透度", value.transparency)
+            label(binding.glassMaterialBlurValue, "模糊度", value.blur)
+            label(binding.glassMaterialOpacityValue, "背景不透明度", value.backgroundOpacity)
+            label(binding.glassMaterialRefractionValue, "折射强度", value.refraction)
+            label(binding.glassMaterialThicknessValue, "折射厚度", value.thickness)
+            label(binding.glassMaterialHighlightValue, "高光强度", value.highlight)
+            label(binding.glassMaterialPressValue, "按压折射增强", value.press)
+            binding.glassMaterialTransparency.progress = value.transparency
+            binding.glassMaterialBlur.progress = value.blur
+            binding.glassMaterialOpacity.progress = value.backgroundOpacity
+            binding.glassMaterialRefraction.progress = value.refraction
+            binding.glassMaterialThickness.progress = value.thickness
+            binding.glassMaterialHighlight.progress = value.highlight
+            binding.glassMaterialPress.progress = value.press
+            binding.glassMaterialDispersion.isChecked = value.dispersion
+            binding.glassMaterialAdvanced.isChecked = value.advanced
+            binding.glassMaterialAdvancedGroup.visibility = if (value.advanced) View.VISIBLE else View.GONE
+            syncing = false
+        }
+        val edit = GlassMaterialEdit(initial,
+            save = { value -> SettingsProvider.save(this) { value.write(this) } },
+            preview = ::render,
+            result = { saved ->
+                SettingsStatus.show(binding.glassMaterialStatus,
+                    if (saved) "已保存，微信玻璃材质已更新。" else "保存失败，已回滚预览。",
+                    if (saved) R.color.status_success else R.color.status_error)
+            })
+        glassMaterialEdit = edit
+        render(initial)
+        fun bindSlider(seekBar: android.widget.SeekBar, change: (GlassMaterialSettings, Int) -> GlassMaterialSettings) {
+            seekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
+                    if (!syncing && fromUser) edit.change(change(edit.value, progress))
+                }
+                override fun onStartTrackingTouch(seekBar: android.widget.SeekBar) { if (!syncing) edit.start() }
+                override fun onStopTrackingTouch(seekBar: android.widget.SeekBar) { if (!syncing) edit.finish() }
+            })
+        }
+        bindSlider(binding.glassMaterialTransparency) { value, progress -> value.copy(transparency = progress) }
+        bindSlider(binding.glassMaterialBlur) { value, progress -> value.copy(blur = progress) }
+        bindSlider(binding.glassMaterialOpacity) { value, progress -> value.copy(backgroundOpacity = progress) }
+        bindSlider(binding.glassMaterialRefraction) { value, progress -> value.copy(refraction = progress) }
+        bindSlider(binding.glassMaterialThickness) { value, progress -> value.copy(thickness = progress) }
+        bindSlider(binding.glassMaterialHighlight) { value, progress -> value.copy(highlight = progress) }
+        bindSlider(binding.glassMaterialPress) { value, progress -> value.copy(press = progress) }
+        binding.glassMaterialDispersion.setOnCheckedChangeListener { _, checked ->
+            if (!syncing) edit.change(edit.value.copy(dispersion = checked))
+        }
+        binding.glassMaterialAdvanced.setOnCheckedChangeListener { _, checked ->
+            if (!syncing) edit.change(edit.value.copy(advanced = checked))
         }
     }
 
