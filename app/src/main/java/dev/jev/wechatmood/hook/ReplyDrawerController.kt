@@ -157,6 +157,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val searchView = ConversationSearchView(activity, drawer.theme, group, ::searchMessages,
         ::confirmSearchAnswer, ::showSearchOriginal, ::jumpToSearchHit)
     private val groupRolesView = GroupRolesView(activity, drawer.theme)
+    private val dataToolsViewLazy = lazy { WeChatDataToolsView(activity, owner.account) }
+    private val dataToolsView by dataToolsViewLazy
     private var limitDialog: AlertDialog? = null
     private var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
     private var instructionExpanded = false
@@ -1885,6 +1887,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             if (!momentsOnly) {
                 pageHost.addPage(ReplyPage.SEARCH, secondaryPage("对话搜索", searchView.root))
                 pageHost.addPage(ReplyPage.GROUP_ROLES, secondaryPage("群聊分工图", groupRolesView.root))
+                pageHost.addPage(ReplyPage.DATA_TOOLS, secondaryPage("微信数据工具", dataToolsView.root, scrolling = false))
             }
             pageHost.addPage(ReplyPage.MORE, secondaryPage("更多", moreResults))
             reports.mountPages(drawer, prefs)
@@ -1967,6 +1970,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             exportDiagnosticsButton.setOnClickListener { exportDiagnostics() }
             conversationSearch.setOnClickListener {
                 if (ownsDrawer() && !busy) showPage(ReplyPage.SEARCH)
+            }
+            dataToolsEntry.setOnClickListener {
+                if (ownsDrawer() && !busy && !momentsOnly) showPage(ReplyPage.DATA_TOOLS)
             }
             bindAnalysisSettings()
             groupRolesView.setReader { range, topics ->
@@ -2391,6 +2397,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         searchJob = null
         searchAnswerJob = null
         groupRolesJob?.cancel(); groupRolesJob = null
+        if (dataToolsViewLazy.isInitialized()) dataToolsView.dispose()
         job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()
         reports.close()
         limitDialog?.dismiss(); instructionClearDialog?.dismiss(); learning.close()

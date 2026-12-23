@@ -33,6 +33,9 @@ import dev.jev.wechatmood.core.AnalysisAccountIdentity
 import dev.jev.wechatmood.core.AnalysisAccountScopes
 import dev.jev.wechatmood.search.SearchScope
 import dev.jev.wechatmood.search.ConversationSearchReader
+import dev.jev.wechatmood.datatools.DataRow
+import dev.jev.wechatmood.datatools.DataSourceUnavailable
+import dev.jev.wechatmood.datatools.WeChatReadSource
 
 /** Reuses WeChat's open WCDB handle. Never opens files, obtains keys, writes, or closes its database. */
 object ReplyDatabaseHistory {
@@ -102,6 +105,48 @@ object ReplyDatabaseHistory {
         moduleQuery.set(true)
         return try { method.invoke(db, sql, args) as? Cursor ?: error("Unsupported history cursor") }
         finally { moduleQuery.set(previous) }
+    }
+
+    /** Data tools share the existing observation and moduleQuery guard. Worker-thread only. */
+    internal fun dataToolsSource(expectedAccount: String? = null): WeChatReadSource {
+        check(android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) { "数据查询必须在后台运行" }
+        fun currentSources(): List<Pair<String, Any>> = synchronized(this) {
+            handles.mapNotNull { ref -> ref.get()?.let { db -> runCatching {
+                if (db.javaClass.getMethod("isOpen").invoke(db) != true) null else scope(db)?.let { it to db }
+            }.getOrNull() } }
+        }
+        val sources = currentSources()
+        val account = expectedAccount?.takeIf { wanted -> sources.any { it.first == wanted } }
+            ?: sources.map { it.first }.distinct().singleOrNull()
+            ?: throw DataSourceUnavailable(if (sources.isEmpty())
+                "尚未捕获微信数据源，请在微信中打开聊天或联系人页后再试"
+                else if (expectedAccount != null) "当前聊天账号的数据源已变化，请关闭数据工具并从当前聊天重新进入"
+                else "观察到多个微信账号的数据源，无法确认当前账号；请返回当前聊天后再试")
+        val db = sources.first { it.first == account }.second
+        return object : WeChatReadSource {
+            override val accountScope = account
+            override fun ensureCurrent() {
+                if (currentSources().none { it.first == account } ||
+                    db.javaClass.getMethod("isOpen").invoke(db) != true)
+                    throw DataSourceUnavailable("微信数据源或账号已变化，请从当前聊天重新进入数据工具")
+            }
+            override fun query(sql: String, selectionArgs: Array<String>, visit: (DataRow) -> Unit) {
+                ensureCurrent()
+                check(sql.startsWith("SELECT ") || sql.startsWith("PRAGMA table_info(")) { "仅支持只读查询" }
+                this@ReplyDatabaseHistory.query(db, sql, selectionArgs).use { cursor ->
+                    val columns = cursor.columnNames.withIndex().associate { it.value.lowercase(Locale.ROOT) to it.index }
+                    val row = DataRow { name -> columns[name.lowercase(Locale.ROOT)]?.let { index ->
+                        if (cursor.isNull(index)) null else cursor.getString(index)
+                    } }
+                    while (cursor.moveToNext()) visit(row)
+                }
+                ensureCurrent()
+            }
+            override fun transcript(voice: VoiceSource): String? {
+                ensureCurrent()
+                return storedTranscript(db, voice)
+            }
+        }
     }
 
     /** Read only the identity needed to decide whether a revoke sysmsg can be retained. */

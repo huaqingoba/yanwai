@@ -26,7 +26,7 @@ internal object ReplyMorePageCatalog {
         LEARNING_ENABLED, STYLE_USAGE, PROFILE_USAGE,
         MOMENTS_ANTI_DELETE, MOMENTS_SHOW_CACHED, MOMENTS_LOCATION, MOMENTS_LENGTH, MOMENTS_TONE, MOMENTS_DENSITY,
         WEATHER_REFRESH,
-        RESET, CLEAR_ANALYSIS_CACHE, COPY_DIAGNOSTICS, EXPORT_DIAGNOSTICS,
+        RESET, CLEAR_ANALYSIS_CACHE, COPY_DIAGNOSTICS, EXPORT_DIAGNOSTICS, DATA_TOOLS,
     }
 
     data class Entry(val item: Item, val group: Group, val chat: Boolean = true, val moments: Boolean = true)
@@ -65,6 +65,7 @@ internal object ReplyMorePageCatalog {
         Entry(Item.CLEAR_ANALYSIS_CACHE, Group.LOCAL_TOOLS),
         Entry(Item.COPY_DIAGNOSTICS, Group.LOCAL_TOOLS),
         Entry(Item.EXPORT_DIAGNOSTICS, Group.LOCAL_TOOLS),
+        Entry(Item.DATA_TOOLS, Group.LOCAL_TOOLS, moments = false),
     )
 
     fun visible(momentsOnly: Boolean): List<Entry> = entries.filter { if (momentsOnly) it.moments else it.chat }
