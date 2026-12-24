@@ -2,6 +2,7 @@ package dev.jev.wechatmood.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import dev.jev.wechatmood.mcp.McpServer
 
 // Transport values stay in memory; only adopted raw snapshots may enter the encrypted cache.
 class RuntimeSettings(val revision: Long,
@@ -35,7 +36,8 @@ class RuntimeSettings(val revision: Long,
     /** Learned contact-profile destinations; legacy snapshots migrate to all four switches. */
     val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE,
     weatherRefreshMinutes: Int = WeatherRefresh.DEFAULT,
-    glassMaterial: GlassMaterialSettings = GlassMaterialSettings.DEFAULT) {
+    glassMaterial: GlassMaterialSettings = GlassMaterialSettings.DEFAULT,
+    val mcpServers: List<McpServer> = emptyList()) {
 
     val weatherRefreshMinutes: Int = WeatherRefresh.normalize(weatherRefreshMinutes)
 
@@ -66,7 +68,7 @@ class RuntimeSettings(val revision: Long,
             localFtsEnabled = localFtsEnabled,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage,
             weatherRefreshMinutes = weatherRefreshMinutes,
-            glassMaterial = glassMaterial)
+            glassMaterial = glassMaterial, mcpServers = mcpServers)
     }
     val canAnalyze get() = intent.llm.isConfigured
     // Media permission affects new requests, never invalidates or re-analyzes completed results.

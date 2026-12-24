@@ -623,7 +623,8 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("addView(region, LinearLayout.LayoutParams(-1, -2, 1f)"))
         assertEquals(2, Regex("isFillViewport = false").findAll(view).count())
         assertTrue(view.contains("val safeBottom = contentPaddingBottom + bottom"))
-        assertTrue(source("ReplyPageHost").contains("addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))"))
+        assertTrue(source("ReplyPageHost").contains(
+            "addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL || page == ReplyPage.AGENT) -1 else -2))"))
     }
 
     @Test fun `home pager keeps its result viewport sizing without a tools page`() {

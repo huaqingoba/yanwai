@@ -552,6 +552,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     val conversationSearch = action("搜索对话 · 找原文")
     val dataToolsEntry = action("微信数据工具 · 联系人、群聊、聊天记录与导出")
+    val agentEntry = action("AI Agent（工具）")
     val groupRolesEntry = action("群聊分工图 · 本地统计", quiet = true)
     val memoryTimeline = action("共同回忆时间线")
     val effortButton = action(initialEffortLabel, chevron = true)
@@ -1194,7 +1195,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         addSection(ReplyMorePageCatalog.Group.LOCAL_TOOLS) {
             add(toolRow(resetMoreButton, clearAnalysisCacheButton))
             add(toolRow(copyDiagnosticsButton, exportDiagnosticsButton))
-            if (!momentsOnly) add(dataToolsEntry)
+            if (!momentsOnly) {
+                add(dataToolsEntry)
+                add(agentEntry)
+            }
         }
         scroll.addView(results)
 

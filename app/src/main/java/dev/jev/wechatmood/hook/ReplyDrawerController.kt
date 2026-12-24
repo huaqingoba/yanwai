@@ -53,6 +53,8 @@ import dev.jev.wechatmood.ui.AnalysisContextSelectionUi
 import dev.jev.wechatmood.ui.GroupRolesView
 import dev.jev.wechatmood.glass.LiquidGlassSpinner
 import dev.jev.wechatmood.datatools.WeChatWriteActions
+import dev.jev.wechatmood.mcp.McpClient
+import dev.jev.wechatmood.mcp.McpToolRegistry
 import dev.jev.wechatmood.datatools.canSendReply
 import dev.jev.wechatmood.report.ReportRange
 import kotlinx.coroutines.*
@@ -166,6 +168,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val groupRolesView = GroupRolesView(activity, drawer.theme)
     private val dataToolsViewLazy = lazy { WeChatDataToolsView(activity, owner.account) }
     private val dataToolsView by dataToolsViewLazy
+    private val mcpClient = McpClient()
+    private val mcpRegistry = McpToolRegistry(mcpClient, ModulePrefs::mcpServers)
+    private val agentViewLazy = lazy { WeChatAgentView(activity, owner.account, mcpRegistry, mcpClient, ModulePrefs::replySettings) }
+    private val agentView by agentViewLazy
     private val writeActions = WeChatWriteActions.inWeChat(owner.account)
     private var sendingReply = false
     private var limitDialog: AlertDialog? = null
@@ -1921,6 +1927,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 pageHost.addPage(ReplyPage.SEARCH, secondaryPage("对话搜索", searchView.root))
                 pageHost.addPage(ReplyPage.GROUP_ROLES, secondaryPage("群聊分工图", groupRolesView.root))
                 pageHost.addPage(ReplyPage.DATA_TOOLS, secondaryPage("微信数据工具", dataToolsView.root, scrolling = false))
+                pageHost.addPage(ReplyPage.AGENT, secondaryPage("AI Agent（工具）", agentView.root, scrolling = false))
             }
             pageHost.addPage(ReplyPage.MORE, secondaryPage("更多", moreResults))
             reports.mountPages(drawer, prefs)
@@ -2006,6 +2013,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             }
             dataToolsEntry.setOnClickListener {
                 if (ownsDrawer() && !busy && !momentsOnly) showPage(ReplyPage.DATA_TOOLS)
+            }
+            agentEntry.setOnClickListener {
+                if (ownsDrawer() && !busy && !momentsOnly) {
+                    showPage(ReplyPage.AGENT)
+                    agentView.onOpened()
+                }
             }
             bindAnalysisSettings()
             groupRolesView.setReader { range, topics ->
@@ -2509,6 +2522,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         polishing = false
         groupRolesJob?.cancel(); groupRolesJob = null
         if (dataToolsViewLazy.isInitialized()) dataToolsView.dispose()
+        if (agentViewLazy.isInitialized()) agentView.dispose()
         job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()
         reports.close()
         limitDialog?.dismiss(); instructionClearDialog?.dismiss(); learning.close()
