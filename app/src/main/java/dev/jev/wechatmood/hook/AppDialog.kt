@@ -17,8 +17,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.TextView
-import dev.jev.wechatmood.glass.GlassMaterial
-import dev.jev.wechatmood.glass.LiquidGlass
 
 /** Created for each opening so all widgets use the host's current night mode. */
 internal class AppDialog(private val context: Context) {
@@ -80,13 +78,10 @@ internal class AppDialog(private val context: Context) {
         setHintTextColor(theme.muted)
         minHeight = theme.dp(44)
         backgroundTintList = null
-        val surface = LiquidGlass.surface(view, radiusDp = 12f, fill = theme.card,
-            tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA, border = theme.border)
-        background = surface
-        hostDecor(context)?.let { LiquidGlass.frozenBackdrop(view, it, surface) }
-        setOnFocusChangeListener { _, focused ->
-            surface.setBorderColor(if (focused) theme.accent else theme.border)
-        }
+        fun surface(focused: Boolean) = theme.shape(theme.card, 12,
+            if (focused) theme.accent else theme.border)
+        background = surface(false)
+        setOnFocusChangeListener { _, focused -> background = surface(focused) }
         setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8))
     }
 
@@ -110,13 +105,7 @@ internal class AppDialog(private val context: Context) {
     // and rebind list rows after creation. Styling must not take over any of those callbacks.
     fun decorate(dialog: AlertDialog, destructive: Boolean = false) {
         dialog.create()
-        dialog.window?.apply {
-            decorView.clipToOutline = true
-            val surface = LiquidGlass.surface(decorView, radiusDp = 24f,
-                fill = theme.dialogSurface, tintAlpha = dev.jev.wechatmood.glass.GlassMaterial.DIALOG_TINT_ALPHA, border = theme.border)
-            decorView.background = surface
-            LiquidGlass.frozenBackdrop(decorView, hostDecor(context) ?: return@apply, surface)
-        }
+        dialog.window?.setBackgroundDrawable(theme.shape(theme.dialogSurface, 24, theme.border))
         dialog.findViewById<TextView>(android.R.id.message)?.let {
             bodyText(it)
             padContent(it)
@@ -132,16 +121,7 @@ internal class AppDialog(private val context: Context) {
         }
     }
 
-    private fun hostDecor(context: Context): View? {
-        var current: Context = context
-        while (current is android.content.ContextWrapper) {
-            if (current is android.app.Activity) return current.window.decorView
-            val next = current.baseContext
-            if (next === current) break
-            current = next
-        }
-        return null
-    }
+
 
     private class Builder(context: Context, val style: AppDialog, val destructive: Boolean) :
         AlertDialog.Builder(context, style.platformTheme) {

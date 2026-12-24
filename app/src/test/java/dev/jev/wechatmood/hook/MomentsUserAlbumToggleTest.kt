@@ -24,8 +24,8 @@ class MomentsUserAlbumToggleTest {
         val dark = light.copy(darkTheme = true)
         assertEquals("显示本地缓存和已删除朋友圈", light.description)
         assertEquals(light.description, dark.description)
-        assertEquals(MomentsGlassPalette.LIGHT_INK, light.iconTint)
-        assertEquals(MomentsGlassPalette.DARK_INK, dark.iconTint)
+        assertEquals(MomentsMenuPalette.LIGHT_INK, light.iconTint)
+        assertEquals(MomentsMenuPalette.DARK_INK, dark.iconTint)
     }
 
     @Test fun enabledMenuOffersToHideCachedPostsAndUsesAccentInBothThemes() {
@@ -33,8 +33,8 @@ class MomentsUserAlbumToggleTest {
         val dark = light.copy(darkTheme = true)
         assertEquals("已显示本地缓存和已删除（点击隐藏）", light.description)
         assertEquals(light.description, dark.description)
-        assertEquals(MomentsGlassPalette.LIGHT_ACCENT, light.iconTint)
-        assertEquals(MomentsGlassPalette.DARK_ACCENT, dark.iconTint)
+        assertEquals(MomentsMenuPalette.LIGHT_ACCENT, light.iconTint)
+        assertEquals(MomentsMenuPalette.DARK_ACCENT, dark.iconTint)
     }
 
     @Test fun toastDescribesTheSavedState() {

@@ -43,7 +43,7 @@ internal object MomentsAnalysisPresentation {
         resultText(mood, scope, imageStatus).take(8000)
 }
 
-internal object MomentsGlassBarMotion {
+internal object MomentsMenuBarMotion {
     const val DURATION_MS = 180L
     fun heightAt(start: Int, end: Int, fraction: Float): Int =
         (start + (end - start) * fraction.coerceIn(0f, 1f)).toInt()

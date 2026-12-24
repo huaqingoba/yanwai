@@ -9,41 +9,23 @@ import org.junit.Test
 
 /** Semantic resource contracts, independent of source wording and container nesting. */
 class SettingsLayoutTest {
-    @Test fun materialPreviewProvidesRoomForTheRealChatBackdropAndSourceStatus() {
+    @Test fun panelAppearancePreviewShowsTheSimulatedBackdropAndBothGlobalControls() {
         val page = SettingsResources("activity_main", "aboutPanel")
-        val preview = page.node("glassMaterialPreview")
-        assertEquals("220dp", preview.attributes["android:layout_height"])
-        val source = page.node("glassMaterialPreviewSource")
-        assertTrue(source.label.contains("去微信打开一个聊天"))
-        assertTrue(source.label.contains("聊天背景会自动同步到这里"))
+        val preview = page.node("panelPreview")
+        assertEquals("180dp", preview.attributes["android:layout_height"])
+        assertEquals("100", page.node("panelTransparency").attributes["android:max"])
+        assertEquals("100", page.node("panelBlur").attributes["android:max"])
+        assertEquals("透明度：20", page.node("panelTransparencyValue").label)
+        assertEquals("模糊：30", page.node("panelBlurValue").label)
+        assertTrue(page.node("panelAppearanceStatus").label.contains("实时预览"))
     }
 
-    @Test fun glassSlidersShowAuraDefaultsAndKeepTheirDocumentedRanges() {
+    @Test fun panelAppearanceDescriptionExplainsGlobalLivePreviewAndSaveBehavior() {
         val page = SettingsResources("activity_main", "aboutPanel", includeHidden = true)
-        val ranges = mapOf(
-            "glassMaterialBlur" to "300",
-            "glassMaterialOpacity" to "250",
-            "glassMaterialRefraction" to "200",
-            "glassMaterialThickness" to "200",
-            "glassMaterialHighlight" to "200",
-            "glassMaterialPress" to "200",
-        )
-        val labels = mapOf(
-            "glassMaterialBlurValue" to "模糊度：100 >",
-            "glassMaterialOpacityValue" to "背景不透明度：100 >",
-            "glassMaterialRefractionValue" to "折射强度：100 >",
-            "glassMaterialThicknessValue" to "折射厚度：100 >",
-            "glassMaterialHighlightValue" to "高光强度：100 >",
-            "glassMaterialPressValue" to "按压折射增强：100 >",
-        )
-        for ((id, maximum) in ranges) assertEquals("$id range", maximum, page.node(id).attributes["android:max"])
-        for ((id, label) in labels) assertEquals(label, page.node(id).label)
-        val description = page.nodes.first { it.attributes["android:text"].orEmpty().contains("按 AuraPlayer 液态玻璃标定") }
-            .attributes.getValue("android:text")
-        assertTrue(description.contains("3dp"))
-        assertTrue(description.contains("24dp"))
-        assertFalse(description.contains("32dp"))
-        assertTrue(description.contains("/100"))
+        val description = page.node("panelPreview").let { preview -> page.nodes[page.nodes.indexOf(preview) - 1] }
+        assertTrue(description.label.contains("全局生效"))
+        assertTrue(description.label.contains("拖动实时预览"))
+        assertTrue(description.label.contains("松手保存"))
     }
 
     @Test fun analysisChoicesExposeLabelledNonEditableControls() {

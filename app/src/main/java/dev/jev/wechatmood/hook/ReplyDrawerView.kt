@@ -3,6 +3,15 @@ package dev.jev.wechatmood.hook
 import android.app.Activity
 import android.content.Context
 import android.graphics.Outline
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.Window
+import android.view.WindowManager
+import java.lang.ref.WeakReference
+import java.util.Collections
+import java.util.WeakHashMap
 import android.graphics.Typeface
 import android.text.InputFilter
 import android.text.InputType
@@ -20,19 +29,12 @@ import androidx.core.graphics.Insets
 import dev.jev.wechatmood.BuildConfig
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.PanelStyleSettings
 import dev.jev.wechatmood.core.ReplyContextScope
-import dev.jev.wechatmood.glass.GlassMaterial
-import dev.jev.wechatmood.glass.GpuGlassBackdrop
-import dev.jev.wechatmood.glass.LiquidGlass
-import dev.jev.wechatmood.glass.LiquidGlassDrawable
-import dev.jev.wechatmood.glass.LiveGlassBackdropBinding
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.report.ReportSkin
 import kotlinx.coroutines.CoroutineScope
-
-internal const val REPLY_DRAWER_WASH_ALPHA = .60f
-internal const val REPLY_DRAWER_MIN_HIGHLIGHT_ALPHA = .80f
 
 /** Native widget assembly only. The owner retains request state and registers business callbacks. */
 internal class ReplyDrawerView(private val activity: Activity, private val style: AppDialog,
@@ -62,14 +64,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             if (primary) setTypeface(typeface, Typeface.BOLD)
         }
     private fun line() = View(activity).apply { setBackgroundColor(theme.border) }
-    private fun glassInput(view: EditText) {
-        val surface = LiquidGlass.surface(view, radiusDp = 12f, fill = theme.card,
-            tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA, border = theme.border)
-        view.background = surface
-        LiquidGlass.bindActivityBackdrop(view, surface)
-        view.setOnFocusChangeListener { _, focused ->
-            surface.setBorderColor(if (focused) theme.accent else theme.border)
-        }
+    private fun roundedInput(view: EditText) {
+        fun background(focused: Boolean) = theme.shape(theme.card, 12,
+            if (focused) theme.accent else theme.border)
+        view.background = background(false)
+        view.setOnFocusChangeListener { _, focused -> view.background = background(focused) }
     }
     private val reportHeaderViews = mutableListOf<View>()
     private var windowHeightLimit = Int.MAX_VALUE
@@ -94,40 +93,23 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             outline.setRoundRect(0, 0, view.width, clipHeight, dp(24).toFloat())
         }
     }
-    private var gpuBackdrop: GpuGlassBackdrop? = null
-    private var cpuBackdrop: LiveGlassBackdropBinding? = null
     val body = object : LinearLayout(activity) {
-        override fun onVisibilityChanged(changedView: View, visibility: Int) {
-            super.onVisibilityChanged(changedView, visibility)
-            gpuBackdrop?.updateVisibility()
-            cpuBackdrop?.updateVisibility()
-        }
-        override fun onWindowVisibilityChanged(visibility: Int) {
-            super.onWindowVisibilityChanged(visibility)
-            gpuBackdrop?.updateVisibility()
-            cpuBackdrop?.updateVisibility()
-        }
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            bindBodyBackdrop()
+            synchronized(activeDrawers) { activeDrawers.add(this@ReplyDrawerView) }
+            applyPanelStyle()
         }
         override fun onDetachedFromWindow() {
-            releaseBodyBackdrop()
+            synchronized(activeDrawers) { activeDrawers.remove(this@ReplyDrawerView) }
+            panelWindow = null
             super.onDetachedFromWindow()
         }
         override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
             val clipHeight = homeViewportClipHeight
             if (clipHeight != null && (event.y < 0f || event.y >= clipHeight)) {
-                if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                    (background as? LiquidGlassDrawable)?.setPressed(false)
-                }
                 return false
             }
             if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) onUserInteraction?.invoke()
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> (background as? LiquidGlassDrawable)?.setPressed(true)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> (background as? LiquidGlassDrawable)?.setPressed(false)
-            }
             return super.dispatchTouchEvent(event)
         }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -143,72 +125,49 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }.apply {
         orientation = LinearLayout.VERTICAL
         style.padContent(this)
-        val glass = LiquidGlass.surface(this, radiusDp = 24f, fill = theme.dialogSurface,
-            tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA, border = theme.border, liquidLens = true,
-            minimumHighlightAlpha = REPLY_DRAWER_MIN_HIGHLIGHT_ALPHA,
-            washAlphaOverride = REPLY_DRAWER_WASH_ALPHA).apply { diagnosticTag = "GLASS_DIALOG" }
-        background = glass
+        background = panelBackground(ModulePrefs.panelStyle)
         outlineProvider = homeViewportOutlineProvider
         clipToOutline = true
         elevation = dp(12).toFloat()
         isFocusableInTouchMode = true
     }
 
-    private fun bindBodyBackdrop() {
-        if (!body.isAttachedToWindow || reportFullscreen.isFullscreen) return
-        releaseBodyBackdrop()
-        val glass = body.background as? LiquidGlassDrawable ?: return
-        glass.setBackdropExpected(true)
-        var fallbackPending: String? = null
-        val gpu = LiquidGlass.gpuBackdrop(
-            target = body,
-            source = activity.window.decorView,
-            drawable = glass,
-            intervalMs = 600L,
-            diagnosticTag = "GLASS_DIALOG",
-            onFallback = { reason ->
-                fallbackPending = reason
-                if (gpuBackdrop != null) switchBodyToCpu(reason)
-            },
-        )
-        gpuBackdrop = gpu
-        if (gpu == null) switchBodyToCpu(fallbackPending ?: "api31-")
-        else if (fallbackPending != null) switchBodyToCpu(fallbackPending!!)
-        else gpu.updateVisibility()
+    private var panelWindow: WeakReference<Window>? = null
+
+    fun bindPanelWindow(window: Window) {
+        panelWindow = WeakReference(window)
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setDimAmount(0f)
+        applyPanelStyle()
     }
 
-    private fun switchBodyToCpu(reason: String) {
-        val glass = body.background as? LiquidGlassDrawable ?: return
-        gpuBackdrop?.close()
-        gpuBackdrop = null
-        glass.setGpuBackdrop(null)
-        if (cpuBackdrop == null) {
-            cpuBackdrop = LiquidGlass.liveBackdrop(body, activity.window.decorView, glass, intervalMs = 600L)
-        }
-        cpuBackdrop?.updateVisibility()
-        body.invalidate()
+    fun applyPanelStyle() {
+        val value = ModulePrefs.panelStyle.normalized
+        val fullscreen = reportFullscreen.isFullscreen
+        if (!fullscreen) body.background = panelBackground(value)
+        val window = panelWindow?.get() ?: return
+        if (Build.VERSION.SDK_INT >= 31) runCatching {
+            val manager = window.context.getSystemService(WindowManager::class.java)
+            if (manager != null && manager.isCrossWindowBlurEnabled) {
+                val density = activity.resources.displayMetrics.density
+                val maximum = runCatching {
+                    manager.javaClass.getMethod("getMaximumWindowBlurRadius").invoke(manager) as Int
+                }.getOrDefault((PanelStyleSettings.BLUR_MAX_WINDOW_DP * density).toInt())
+                val radius = if (fullscreen) 0 else (value.blur / 100f *
+                    PanelStyleSettings.BLUR_MAX_WINDOW_DP * density).toInt().coerceIn(0, maximum.coerceAtLeast(0))
+                window.setBackgroundBlurRadius(radius)
+            } else window.setBackgroundBlurRadius(0)
+        }.onFailure { MoodLog.w("PANEL_BLUR_FAILED ${it.javaClass.simpleName}") }
     }
 
-    private fun releaseBodyBackdrop() {
-        gpuBackdrop?.close()
-        gpuBackdrop = null
-        cpuBackdrop?.close()
-        cpuBackdrop = null
-        val glass = body.background as? LiquidGlassDrawable
-        glass?.setGpuBackdrop(null)
-        glass?.setBackdropExpected(false)
-        glass?.setBackdrop(null)
-    }
-
-    fun refreshBackdropVisibility() {
-        if (reportFullscreen.isFullscreen) {
-            releaseBodyBackdrop()
-            return
-        }
-        if (body.isAttachedToWindow && gpuBackdrop == null && cpuBackdrop == null) bindBodyBackdrop()
-        gpuBackdrop?.updateVisibility()
-        cpuBackdrop?.updateVisibility()
-        body.invalidate()
+    private fun panelBackground(value: PanelStyleSettings) = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(24).toFloat()
+        val alpha = (value.surfaceAlpha * 255f + .5f).toInt().coerceIn(0, 255)
+        setColor(Color.argb(alpha, Color.red(theme.dialogSurface), Color.green(theme.dialogSurface),
+            Color.blue(theme.dialogSurface)))
+        setStroke(dp(1), theme.border)
     }
 
     val windowContent = object : FrameLayout(activity) {
@@ -377,11 +336,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     fun setReportFullscreenContent(fullscreen: Boolean) {
         if (fullscreen) {
-            releaseBodyBackdrop()
             fullscreenContent.enter(reportBackground)
         } else {
             fullscreenContent.restore()
-            bindBodyBackdrop()
+            applyPanelStyle()
         }
     }
     fun setWindowHeightLimit(height: Int) {
@@ -952,7 +910,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         setPadding(dp(10), dp(10), dp(10), dp(10))
         setText(composition.customRelationship)
         visibility = if (composition.relationship == ReplyRelationship.OTHER) View.VISIBLE else View.GONE
-        glassInput(this)
+        roundedInput(this)
     }
     init {
         roleEditor.addView(customRole, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
@@ -965,7 +923,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         filters = arrayOf(InputFilter.LengthFilter(2000)); isSaveEnabled = false
         setPadding(dp(10), dp(10), dp(10), dp(10))
         setText(composition.background.text)
-        glassInput(this)
+        roundedInput(this)
     }
     init {
         roleEditor.addView(identityBackground, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = gap })
@@ -983,7 +941,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         filters = arrayOf(InputFilter.LengthFilter(ReplyInstructionDraft.MAX_LENGTH)); isSaveEnabled = false
         setText(instructionDraft.text)
-        glassInput(this)
+        roundedInput(this)
     }
     init { instructionEditor.addView(instruction, LinearLayout.LayoutParams(-1, -2)) }
     val saveInstructionButton = action("保存")
@@ -1274,4 +1232,13 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         send.isEnabled = enabled
         send.text = if (sending) "发送中…" else "一键发送"
     }
+
+    companion object {
+        private val activeDrawers = Collections.newSetFromMap(WeakHashMap<ReplyDrawerView, Boolean>())
+
+        fun refreshOpenPanels() {
+            synchronized(activeDrawers) { activeDrawers.toList() }.forEach(ReplyDrawerView::applyPanelStyle)
+        }
+    }
+
 }

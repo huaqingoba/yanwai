@@ -19,7 +19,6 @@ import dev.jev.wechatmood.core.HookHealthEntry
 import dev.jev.wechatmood.core.HookHealthPresentation
 import dev.jev.wechatmood.core.HookHealthSnapshot
 import dev.jev.wechatmood.databinding.ActivityAdapterHealthBinding
-import dev.jev.wechatmood.glass.LiquidGlassCardView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -88,7 +87,7 @@ class AdapterHealthActivity : AppCompatActivity() {
 
     private fun row(entry: HookHealthEntry): View {
         val presentation = HookHealthPresentation.row(entry)
-        val card = LiquidGlassCardView(this).apply {
+        val card = com.google.android.material.card.MaterialCardView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,

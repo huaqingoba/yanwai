@@ -68,7 +68,7 @@ internal class MomentsNativeForeground(
     fun matches(like: TextView?, comment: TextView?, nativeDivider: View?): Boolean =
         likeLabel === like && commentLabel === comment && divider === nativeDivider
 
-    fun apply(style: MomentsNativeMenuStyle) {
+    fun apply(style: MomentsMenuStyle) {
         if (applied) restore()
         renderProbeGeneration++
         val renderProbes = mutableListOf<Pair<ImageView, Int>>()
@@ -82,7 +82,7 @@ internal class MomentsNativeForeground(
                 }
             }
             // Preserve a currently colored semantic state (for example a red liked heart/label).
-            if (MomentsGlassPalette.isNeutral(label.currentTextColor)) {
+            if (MomentsMenuPalette.isNeutral(label.currentTextColor)) {
                 val textColors = ColorStateList.valueOf(ink)
                 label.setTextColor(textColors)
                 installedTextColors[label] = textColors
@@ -284,7 +284,7 @@ internal class MomentsNativeForeground(
         return "foregroundApplied=$applied nativeInk=${Integer.toHexString(likeLabel?.currentTextColor ?: 0)}," +
             "${Integer.toHexString(commentLabel?.currentTextColor ?: 0)} " +
             "nativeIcons=[images={$imageDiagnostics};compound={$compoundDiagnostics}] " +
-            "nativeDivider=${if (divider?.background === transparentDivider) "sharedGlassCross" else "unadapted"} " +
+            "nativeDivider=${if (divider?.background === transparentDivider) "sharedDivider" else "unadapted"} " +
             "nativeTextSizePx=${likeLabel?.textSize ?: 0f},${commentLabel?.textSize ?: 0f}"
     }
 
@@ -427,12 +427,12 @@ internal object MomentsNativeLikeLabelPolicy {
 /** Pure tint gate shared by ImageView and TextView compound icons. */
 internal object MomentsNativeIconTintPolicy {
     fun choose(samples: List<Int>, existingTint: Int?, ink: Int): Int? {
-        if (existingTint != null && !MomentsGlassPalette.isNeutral(existingTint)) return null
-        return ink.takeIf { samples.isNotEmpty() && samples.all(MomentsGlassPalette::isNeutral) }
+        if (existingTint != null && !MomentsMenuPalette.isNeutral(existingTint)) return null
+        return ink.takeIf { samples.isNotEmpty() && samples.all(MomentsMenuPalette::isNeutral) }
     }
 
     fun chooseWeImageIconColor(iconColor: Int, existingTint: Int?, ink: Int): Int? {
-        if (existingTint != null && !MomentsGlassPalette.isNeutral(existingTint)) return null
-        return ink.takeIf { MomentsGlassPalette.isNeutral(iconColor) }
+        if (existingTint != null && !MomentsMenuPalette.isNeutral(existingTint)) return null
+        return ink.takeIf { MomentsMenuPalette.isNeutral(iconColor) }
     }
 }

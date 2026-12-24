@@ -29,8 +29,6 @@ import dev.jev.wechatmood.core.*
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.memory.HostMemory
 import dev.jev.wechatmood.memory.HostVoiceStyle
-import dev.jev.wechatmood.glass.LiquidGlass
-import dev.jev.wechatmood.glass.LiquidGlassDrawable
 import kotlinx.coroutines.*
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field

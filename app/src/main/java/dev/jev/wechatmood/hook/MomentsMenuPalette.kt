@@ -1,7 +1,7 @@
 package dev.jev.wechatmood.hook
 
 /** App-aligned ice/mint material colors used by the complete two-row Moments card. */
-internal object MomentsGlassPalette {
+internal object MomentsMenuPalette {
     const val DARK_FILL = 0xFF192A24.toInt()
     const val DARK_TOP = 0xFF20312B.toInt()
     const val DARK_INK = 0xFFE1EEE6.toInt()
@@ -17,25 +17,12 @@ internal object MomentsGlassPalette {
     const val LIGHT_DIVIDER = 0x885C786D.toInt()
 
     const val PANEL_RADIUS_DP = 18f
-    const val TEXT_SIZE_SP = MomentsGlassBarLayout.TEXT_SIZE_SP
-    const val GLASS_TINT_ALPHA = .45f
-    const val LIVE_BACKDROP_INTERVAL_MS = 600L
-
-    // Independent frost under the tint keeps ink readable over either backdrop extreme,
-    // including the lens's 15% inner shadow. At least 27% of the scene remains visible.
-    const val LIGHT_FROST_TOP = 0x70FFFFFF
-    const val LIGHT_FROST_BOTTOM = 0x66FFFFFF
-    const val DARK_FROST_TOP = 0x80000000.toInt()
-    const val DARK_FROST_BOTTOM = 0x75000000
-
+    const val TEXT_SIZE_SP = MomentsMenuBarLayout.TEXT_SIZE_SP
     fun fill(darkTheme: Boolean): Int = if (darkTheme) DARK_FILL else LIGHT_FILL
-    fun top(darkTheme: Boolean): Int = if (darkTheme) DARK_TOP else LIGHT_TOP
     fun ink(darkTheme: Boolean): Int = if (darkTheme) DARK_INK else LIGHT_INK
     fun accent(darkTheme: Boolean): Int = if (darkTheme) DARK_ACCENT else LIGHT_ACCENT
     fun border(darkTheme: Boolean): Int = if (darkTheme) DARK_BORDER else LIGHT_BORDER
     fun divider(darkTheme: Boolean): Int = if (darkTheme) DARK_DIVIDER else LIGHT_DIVIDER
-    fun frostTop(darkTheme: Boolean): Int = if (darkTheme) DARK_FROST_TOP else LIGHT_FROST_TOP
-    fun frostBottom(darkTheme: Boolean): Int = if (darkTheme) DARK_FROST_BOTTOM else LIGHT_FROST_BOTTOM
 
     fun contrastRatio(first: Int, second: Int): Double {
         val a = luminance(first)

@@ -1,8 +1,13 @@
-package dev.jev.wechatmood.glass
+package dev.jev.wechatmood.hook
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import java.io.Closeable
 
-/** One reusable, unpublished raster per analysis root. A worker owns its lease until prepare ends. */
+internal class AnalysisRootCaptureRaster(val bitmap: Bitmap) {
+    val canvas = Canvas(bitmap)
+}
+
 internal class AnalysisRootCaptureBuffer<T : Any>(
     private val create: (Int, Int) -> T,
     private val matches: (T, Int, Int) -> Boolean,
@@ -27,7 +32,6 @@ internal class AnalysisRootCaptureBuffer<T : Any>(
         }
     }
 
-    /** Trim/hide also invalidates a worker's outstanding lease, without touching its live pixels. */
     @Synchronized fun clear() {
         generation++
         available?.let(dispose)
@@ -36,7 +40,6 @@ internal class AnalysisRootCaptureBuffer<T : Any>(
 
     class Lease<T : Any> internal constructor(val value: T, private val release: (T) -> Unit) : Closeable {
         private var closed = false
-
         @Synchronized override fun close() {
             if (closed) return
             closed = true

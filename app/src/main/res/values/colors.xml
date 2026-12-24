@@ -5,10 +5,9 @@
     <color name="page_background">#F3F6F4</color>
     <color name="report_background">#FFFFFF</color>
     <color name="panel_surface">#FCFEFC</color>
-    <color name="glass_button_fill">#66FFFFFF</color>
-    <color name="glass_button_rim">#66FFFFFF</color>
-    <color name="glass_input_fill">#00FFFFFF</color>
-    <color name="glass_popup_fill">#E6F0F7F3</color>
+
+
+
     <color name="text_primary">#182B24</color>
     <color name="text_secondary">#52655B</color>
     <color name="outline_subtle">#D1DDD5</color>

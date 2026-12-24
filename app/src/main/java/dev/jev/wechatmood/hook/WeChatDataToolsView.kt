@@ -39,7 +39,6 @@ import dev.jev.wechatmood.datatools.remarkConfirmationText
 import dev.jev.wechatmood.datatools.sendConfirmationText
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
-import dev.jev.wechatmood.glass.LiquidGlassSpinner
 import dev.jev.wechatmood.reply.ReplyProtocol
 import dev.jev.wechatmood.search.FtsHit
 import dev.jev.wechatmood.search.LocalFtsIndex
@@ -71,11 +70,11 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
     private val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val messageResults = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val search = input("搜索昵称、备注或微信号", 128)
-    private val category = LiquidGlassSpinner(activity)
+    private val category = androidx.appcompat.widget.AppCompatSpinner(activity)
     private val talker = input("会话 ID（群以 @chatroom 结尾）", 256)
     private val keyword = input("聊天关键词（% 和 _ 按普通字符搜索）", 256)
-    private val kind = LiquidGlassSpinner(activity)
-    private val range = LiquidGlassSpinner(activity)
+    private val kind = androidx.appcompat.widget.AppCompatSpinner(activity)
+    private val range = androidx.appcompat.widget.AppCompatSpinner(activity)
     private val fromLabel = theme.label("自定义起始日期：不限", 12f, theme.muted)
     private val toLabel = theme.label("自定义结束日期：今天", 12f, theme.muted)
     private val queryStatus = theme.label("", 12f, theme.muted)
@@ -86,7 +85,7 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
     private val currentRemark = theme.label("当前备注：未在本页读取", 12f, theme.muted)
     private val ftsKeyword = input("全文关键词", 256)
     private val ftsTalker = input("可选会话 ID（群以 @chatroom 结尾）", 256)
-    private val ftsRange = LiquidGlassSpinner(activity)
+    private val ftsRange = androidx.appcompat.widget.AppCompatSpinner(activity)
     private val ftsStatus = theme.label("", 12f, theme.muted)
     private val ftsResults = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private var screen = Screen.CONTACTS

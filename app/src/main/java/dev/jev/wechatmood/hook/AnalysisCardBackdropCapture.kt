@@ -1,21 +1,17 @@
 package dev.jev.wechatmood.hook
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.RectF
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
 import dev.jev.wechatmood.core.MoodLog
-import dev.jev.wechatmood.glass.AnalysisRootCaptureRaster
-import dev.jev.wechatmood.glass.AnalysisRootCaptureBuffer
-import dev.jev.wechatmood.glass.GlassBackdrop
-import dev.jev.wechatmood.glass.GpuGlassBackdrop
-import dev.jev.wechatmood.glass.isDescendant
+import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.PanelBlur
+import java.io.Closeable
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.ArrayBlockingQueue
@@ -26,7 +22,6 @@ import java.util.concurrent.TimeUnit
 internal class AnalysisCardBackdropCapture(target: View, root: View) {
     private val cardReference = WeakReference(target)
     private val rootReference = WeakReference(root)
-    private var gpuBackdrop: GpuGlassBackdrop? = createGpuBackdrop(target, root)
     private var coordinator: RootBackdropCoordinator? = null
     private var closed = false
     private var memoryTrimmed = false
@@ -48,44 +43,10 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
 
     init {
         target.addOnLayoutChangeListener(targetLayoutListener)
-        if (gpuBackdrop == null) startCpuCapture()
+        startCapture()
     }
 
-    private fun createGpuBackdrop(target: View, root: View): GpuGlassBackdrop? {
-        if (isDescendant(target, root)) {
-            MoodLog.i("ANALYSIS_CARD_GPU mode=cpu reason=target-in-source w=${target.width} h=${target.height}")
-            return null
-        }
-        if (Build.VERSION.SDK_INT < 31) return null
-        var fallbackPending: String? = null
-        val candidate = try {
-            GpuGlassBackdrop(
-                target = target,
-                source = root,
-                radiusPx = 18f * target.resources.displayMetrics.density,
-                density = target.resources.displayMetrics.density,
-                excludeTarget = true,
-                onFallback = { reason ->
-                    fallbackPending = reason
-                    if (gpuBackdrop != null) onGpuFallback(reason)
-                },
-            ).also { it.attach() }
-        } catch (_: OutOfMemoryError) {
-            MoodLog.w("GLASS_GPU_FALLBACK reason=oom")
-            null
-        } catch (_: Throwable) {
-            MoodLog.w("GLASS_GPU_FALLBACK reason=effect-error")
-            null
-        }
-        if (fallbackPending != null) {
-            candidate?.close()
-            onGpuFallback(fallbackPending!!)
-            return null
-        }
-        return candidate
-    }
-
-    private fun startCpuCapture() {
+    private fun startCapture() {
         if (cpuCaptureStarted || closed) return
         cpuCaptureStarted = true
         FrostedAnalysisView.registerCapture(this)
@@ -93,41 +54,20 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
         coordinator = coordinators.getOrPut(root) { RootBackdropCoordinator(root) }.also { it.join(this) }
     }
 
-    private fun onGpuFallback(reason: String) {
-        gpuBackdrop?.close()
-        gpuBackdrop = null
-        MoodLog.i("ANALYSIS_CARD_GPU mode=cpu reason=$reason w=${cardReference.get()?.width ?: 0} " +
-            "h=${cardReference.get()?.height ?: 0}")
-        startCpuCapture()
-        updateVisibility()
-    }
-
     fun updateVisibility() {
         if (closed || memoryTrimmed) return
-        gpuBackdrop?.let {
-            it.updateVisibility()
-            return
-        }
-        startCpuCapture()
+        startCapture()
         coordinator?.updateVisibility()
     }
 
     fun refresh() {
         if (closed || memoryTrimmed) return
-        gpuBackdrop?.let {
-            if (!it.refreshMaterial()) it.requestRecord()
-            return
-        }
-        startCpuCapture()
+        startCapture()
         coordinator?.refresh()
     }
 
     fun stopForTrim() {
         if (closed) return
-        gpuBackdrop?.let {
-            it.updateVisibility()
-            return
-        }
         memoryTrimmed = true
         coordinator?.trimMemory()
         handler?.removeCallbacks(resumeAfterTrim)
@@ -135,8 +75,6 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     }
 
     fun trimMemory() = stopForTrim()
-    fun drawGpu(canvas: Canvas): Boolean = gpuBackdrop?.draw(canvas) == true
-    fun isGpuMode(): Boolean = gpuBackdrop != null
     internal fun releaseBackdropForTrim() {
         (cardReference.get() as? FrostedAnalysisView)?.releaseBackdropForTrim()
     }
@@ -184,8 +122,6 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
         if (closed) return
         closed = true
         cardReference.get()?.removeOnLayoutChangeListener(targetLayoutListener)
-        gpuBackdrop?.close()
-        gpuBackdrop = null
         handler?.removeCallbacks(resumeAfterTrim)
         coordinator?.leave(this)
         coordinator = null
@@ -199,10 +135,57 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     }
 }
 
+internal data class AnalysisBackdropFrame(val image: Bitmap, val area: RectF) {
+    fun recycle() { if (!image.isRecycled) image.recycle() }
+}
+
+private class AnalysisRootSnapshot(
+    private val bitmap: Bitmap,
+    private val area: RectF,
+    private val lease: AnalysisRootCaptureBuffer.Lease<AnalysisRootCaptureRaster>,
+) : Closeable {
+    fun prepare(sigmaScreenPx: Float): AnalysisBackdropFrame {
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val scale = bitmap.width / area.width()
+        val radius = PanelBlur.radius(sigmaScreenPx, scale)
+        val blurred = PanelBlur.boxBlur(pixels, bitmap.width, bitmap.height, radius)
+        return AnalysisBackdropFrame(Bitmap.createBitmap(blurred, bitmap.width, bitmap.height,
+            Bitmap.Config.ARGB_8888), RectF(area))
+    }
+
+    override fun close() = lease.close()
+}
+
+private fun snapshotAnalysisRoot(source: View, width: Int, height: Int,
+    buffer: AnalysisRootCaptureBuffer<AnalysisRootCaptureRaster>): AnalysisRootSnapshot? {
+    if (source.width <= 0 || source.height <= 0 || !source.isAttachedToWindow || !source.isShown ||
+        source.windowVisibility != View.VISIBLE || width <= 0 || height <= 0 ||
+        width > source.width || height > source.height) return null
+    val area = RectF(0f, 0f, source.width.toFloat(), source.height.toFloat())
+    val lease = buffer.acquire(width, height)
+    return try {
+        val bitmap = lease.value.bitmap
+        bitmap.eraseColor(0xFF18251F.toInt())
+        val checkpoint = lease.value.canvas.save()
+        try {
+            lease.value.canvas.scale(width / area.width(), height / area.height())
+            FrostedAnalysisView.withCaptureExcluded { source.draw(lease.value.canvas) }
+        } finally { lease.value.canvas.restoreToCount(checkpoint) }
+        AnalysisRootSnapshot(bitmap, area, lease)
+    } catch (_: Exception) {
+        lease.close()
+        null
+    } catch (_: OutOfMemoryError) {
+        lease.close()
+        null
+    }
+}
+
 internal data class AnalysisCardCapturePosition(val left: Int, val top: Int, val width: Int, val height: Int)
 
 /** A root frame is shared by visible cards and recycled only after the last card releases it. */
-internal class SharedAnalysisBackdrop(val backdrop: GlassBackdrop) {
+internal class SharedAnalysisBackdrop(val backdrop: AnalysisBackdropFrame) {
     private var references = 1 // Coordinator's publication reference.
 
     @Synchronized fun retain(): Boolean {
@@ -354,9 +337,11 @@ private class RootBackdropCoordinator(root: View) {
             member.capturePosition(root)?.let { member to it }
         }.toMap()
         val size = AnalysisCardBackdrop.captureSize(root.width, root.height)
-        val image = if (size != null) {
-            GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height, captureBuffer)
-        } else null
+        if (ModulePrefs.panelStyle.blur == 0) {
+            state.complete(ticket)
+            return
+        }
+        val image = if (size != null) snapshotAnalysisRoot(root, size.width, size.height, captureBuffer) else null
         if (image == null) {
             val time = SystemClock.uptimeMillis()
             if (time - lastSnapshotNullAt >= 10_000L) {
@@ -371,13 +356,15 @@ private class RootBackdropCoordinator(root: View) {
         try {
             val executor = worker ?: ThreadPoolExecutor(0, 1, 1L, TimeUnit.SECONDS,
                 ArrayBlockingQueue<Runnable>(1), { task ->
-                    Thread(task, "YanwaiAnalysisRootGlassBlur").apply {
+                    Thread(task, "YanwaiAnalysisBackdropBlur").apply {
                         isDaemon = true
                         priority = Thread.NORM_PRIORITY - 1
                     }
                 }).also { worker = it }
             executor.execute {
-                val frame = try { image.use { it.prepare() } }
+                val density = root.resources.displayMetrics.density
+                val sigma = ModulePrefs.panelStyle.blurSigmaDp * density
+                val frame = try { image.use { it.prepare(sigma) } }
                     catch (_: Exception) { null }
                     catch (_: OutOfMemoryError) { null }
                 main.post { reference.get()?.accept(ticket, frame, positions) ?: frame?.recycle() }
@@ -391,7 +378,7 @@ private class RootBackdropCoordinator(root: View) {
         }
     }
 
-    private fun accept(ticket: Long, frame: GlassBackdrop?, positions: Map<AnalysisCardBackdropCapture, AnalysisCardCapturePosition>) {
+    private fun accept(ticket: Long, frame: AnalysisBackdropFrame?, positions: Map<AnalysisCardBackdropCapture, AnalysisCardCapturePosition>) {
         if (closed) { state.complete(ticket); frame?.recycle(); return }
         updateVisibility()
         val current = state.complete(ticket)

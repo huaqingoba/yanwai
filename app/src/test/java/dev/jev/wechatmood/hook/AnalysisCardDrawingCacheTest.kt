@@ -19,12 +19,12 @@ class AnalysisCardDrawingCacheTest {
         var gradients = 0
         val cache = AnalysisCardDrawingCache { _: Float, _: Int, _: Int -> gradients++; Any() }
         val fallback = cache.gradient(80f, false, 88, true)
-        assertSame(fallback, cache.gradient(80f, false, 60, true))
-        assertSame(fallback, cache.gradient(80f, true, 100, true))
+        assertNotSame(fallback, cache.gradient(80f, false, 60, true))
+        assertNotSame(fallback, cache.gradient(80f, true, 100, true))
         cache.gradient(81f, true, 100, true)
         cache.gradient(81f, true, 88, true)
         cache.gradient(81f, true, 88, false)
-        assertEquals(4, gradients)
+        assertEquals(6, gradients)
     }
 
     @Test fun rendererUsesCachesAndRingDrawingHasNoObjectOrStringConstruction() {
@@ -32,8 +32,8 @@ class AnalysisCardDrawingCacheTest {
         val draw = source("hook/FrostedAnalysisView").substringAfter("override fun draw(canvas: Canvas)")
             .substringBefore("private data class Snapshot")
         assertTrue(draw.contains("drawing.gradient("))
-        assertTrue(draw.contains("BitmapShader(current.image"))
-        assertTrue(draw.contains("lensShader.draw("))
+        assertTrue(draw.contains("BitmapShader(frame.image"))
+        assertTrue(draw.contains("canvas.drawRect(bounds, paint)"))
         for (construction in listOf("LinearGradient(", "RectF(", "Paint(", "Path(", "Matrix(")) {
             val constructor = Regex("\\b" + Regex.escape(construction))
             assertFalse(construction, constructor.containsMatchIn(draw))

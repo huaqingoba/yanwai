@@ -1,6 +1,6 @@
 package dev.jev.wechatmood.hook
 
-import dev.jev.wechatmood.glass.GlassMaterial
+import dev.jev.wechatmood.core.PanelColor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -20,11 +20,11 @@ class ReplySwitchPaletteTest {
         }
     }
 
-    @Test fun offTrackOutlinesRemainVisibleOverTheGlassPanelAtBackdropExtremes() {
+    @Test fun offTrackOutlinesRemainVisibleOverThePlainPanelAtBackdropExtremes() {
         for (mode in listOf(0x10, 0x20)) {
             val palette = ReplyPalette(mode)
             for (backdrop in listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt())) {
-                val panel = GlassMaterial.mix(backdrop, palette.dialogSurface, GlassMaterial.DIALOG_TINT_ALPHA)
+                val panel = PanelColor.mix(backdrop, palette.dialogSurface, .8f)
                 assertTrue("mode=$mode backdrop=$backdrop off contour", contrast(palette.muted, panel) >= 3.0)
             }
         }

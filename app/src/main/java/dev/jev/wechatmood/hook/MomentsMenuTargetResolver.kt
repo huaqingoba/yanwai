@@ -31,8 +31,6 @@ import dev.jev.wechatmood.core.*
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.memory.HostMemory
 import dev.jev.wechatmood.memory.HostVoiceStyle
-import dev.jev.wechatmood.glass.LiquidGlass
-import dev.jev.wechatmood.glass.LiquidGlassDrawable
 import kotlinx.coroutines.*
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
@@ -630,7 +628,7 @@ internal object MomentsMenuTargetResolver {
     private fun isExcludedCommentSubtree(view: View): Boolean {
         // Ignore module-owned overlays and all likes UI. Structured c6p extraction below also
         // excludes row nickname/body/time ids (kbq/cut/n93) by only accepting c6p.
-        if (view.tag is MomentsInlineAnalysisCard || view is MomentsGlassBar ||
+        if (view.tag is MomentsInlineAnalysisCard || view is MomentsMenuBar ||
             view is FrostedAnalysisView || view.tag == MomentsDetailOverlay.DETAIL_OVERLAY_TAG) return true
         val id = viewIdName(view)
         val className = view.javaClass.name.lowercase()

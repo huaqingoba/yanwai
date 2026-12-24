@@ -10,7 +10,7 @@ internal object MomentsUserAlbumToggle {
         val description: String
             get() = if (enabled) "已显示本地缓存和已删除（点击隐藏）" else "显示本地缓存和已删除朋友圈"
         val iconTint: Int
-            get() = if (enabled) MomentsGlassPalette.accent(darkTheme) else MomentsGlassPalette.ink(darkTheme)
+            get() = if (enabled) MomentsMenuPalette.accent(darkTheme) else MomentsMenuPalette.ink(darkTheme)
     }
 
     fun nextEnabled(enabled: Boolean): Boolean = !enabled

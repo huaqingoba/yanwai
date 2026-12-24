@@ -51,7 +51,6 @@ import dev.jev.wechatmood.search.*
 import dev.jev.wechatmood.ui.messageCountDialog
 import dev.jev.wechatmood.ui.AnalysisContextSelectionUi
 import dev.jev.wechatmood.ui.GroupRolesView
-import dev.jev.wechatmood.glass.LiquidGlassSpinner
 import dev.jev.wechatmood.datatools.WeChatWriteActions
 import dev.jev.wechatmood.datatools.canSendReply
 import dev.jev.wechatmood.report.ReportRange
@@ -422,7 +421,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             policy.enter(dark = drawer.reportUsesDarkBackground)
             policy.bindBack { drawer.reportFullscreen.onBackPressed() }
         } else policy.restore()
-        drawer.refreshBackdropVisibility()
+        drawer.applyPanelStyle()
         if (!preparingPageFit) requestWindowFit(reason = ReplyDrawerHeightReason.OTHER)
         ViewCompat.requestApplyInsets(drawer.body)
     }
@@ -1378,12 +1377,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             setPadding(drawer.dp(20), drawer.dp(8), drawer.dp(20), drawer.dp(8))
         }
         root.addView(drawer.theme.label("选择保存内容（只读本机已确认发送的修改记录）", 12f, drawer.theme.muted))
-        val sourcePicker = LiquidGlassSpinner(activity).apply {
+        val sourcePicker = androidx.appcompat.widget.AppCompatSpinner(activity).apply {
             adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, sources.map { it.first })
         }
         root.addView(sourcePicker, LinearLayout.LayoutParams(-1, drawer.dp(48)))
         root.addView(drawer.theme.label("场景", 12f, drawer.theme.muted))
-        val scenePicker = LiquidGlassSpinner(activity).apply {
+        val scenePicker = androidx.appcompat.widget.AppCompatSpinner(activity).apply {
             adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, ReplyScene.entries.map { it.label })
             setSelection(ReplyScene.entries.indexOf(coach?.scene ?: ReplyScene.CONNECT).coerceAtLeast(0))
         }
@@ -2197,7 +2196,6 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
                 WindowCompat.getInsetsController(this, decorView).show(WindowInsetsCompat.Type.systemBars())
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
-                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); setDimAmount(0.32f)
             }
             ViewCompat.setOnApplyWindowInsetsListener(body) { _, insets ->
                 val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
@@ -2220,6 +2218,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             if (openFit != null) pendingOpenFitDiagnostic = PendingOpenFitDiagnostic(attrsBeforeOpen, openFit)
             openingFit.begin(SystemClock.uptimeMillis())
             window.show()
+            window.window?.let(drawer::bindPanelWindow)
             openingPreDraw = androidx.core.view.OneShotPreDrawListener.add(drawer.body) {
                 openingPreDraw = null
                 openingFit.firstLayout()

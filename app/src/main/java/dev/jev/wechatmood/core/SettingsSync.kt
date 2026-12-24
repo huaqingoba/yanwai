@@ -100,11 +100,10 @@ object SettingsSync {
             momentsAntiDelete = bundle.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false),
             chatAntiRecall = bundle.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL, false),
             chatAntiRecallOutgoing = bundle.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, false),
-            wechatTabBarGlassEnabled = bundle.getBoolean(ModulePrefs.KEY_WECHAT_TAB_BAR_GLASS_ENABLED, false),
             localFtsEnabled = bundle.getBoolean(ModulePrefs.KEY_LOCAL_FTS_ENABLED, false),
             chatAntiRecallBadge = ChatAntiRecallSettings.badge(bundle.get(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE)),
             memoryEffort = memoryEffort, styleUsage = usages.style, profileUsage = usages.profile,
             weatherRefreshMinutes = WeatherRefresh.normalize(bundle.getInt(WeatherRefresh.KEY, WeatherRefresh.DEFAULT)),
-            glassMaterial = GlassMaterialSettings.read { bundle.get(it) })
+            panelStyle = PanelStyleSettings.read { bundle.get(it) })
     }.getOrNull()
 }

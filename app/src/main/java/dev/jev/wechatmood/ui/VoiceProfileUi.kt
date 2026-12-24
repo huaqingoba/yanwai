@@ -10,8 +10,6 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
-import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
-import dev.jev.wechatmood.glass.LiquidGlassCardView
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.ReplyContextSwitches
@@ -219,7 +217,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
             val current = withContext(Dispatchers.IO) { ContactLearning.threshold(activity, track) }
             if (busy || mode != track) return@launch
             val options = ConversationQueue.THRESHOLD_OPTIONS
-            LiquidGlassDialogBuilder(activity)
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
                 .setTitle("${trackLabel(track)}自动整理条数")
                 .setSingleChoiceItems(options.map(ConversationQueue::thresholdOption).toTypedArray(), options.indexOf(current)) { dialog, which ->
                     dialog.dismiss()
@@ -275,7 +273,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
                 isSaveEnabled = false
                 setPadding(dp(12), dp(10), dp(12), dp(10))
             }
-            LiquidGlassDialogBuilder(activity)
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
                 .setTitle("通用口吻")
                 .setMessage("联系人还没有专属口吻时用它兜底；专属口吻有内容时优先专属。留空保存即删除，最多 ${VoiceGeneralStyle.MAX_CHARS} 字。")
                 .setView(input)
@@ -305,7 +303,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     }
 
     private fun addRow(contact: MemoryContactSummary) {
-        val card = LiquidGlassCardView(activity).apply {
+        val card = com.google.android.material.card.MaterialCardView(activity).apply {
             radius = dp(16).toFloat(); cardElevation = 0f
             setCardBackgroundColor(ContextCompat.getColor(activity, R.color.panel_surface))
             strokeWidth = dp(1); strokeColor = ContextCompat.getColor(activity, R.color.outline_subtle)
@@ -355,7 +353,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
         actions.addView(tidy, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(button("查看") { show(contact) }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(button("清空") {
-            LiquidGlassDialogBuilder(activity)
+            com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
                 .setTitle("清空这个聊天的" + if (mode == LearningTrack.STYLE) "口吻？" else "用户档案？")
                 .setMessage("只清除本机保存的这份记录，不影响聊天本身，也不影响另一项。")
                 .setNegativeButton("取消", null)
@@ -368,7 +366,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     }
 
     private fun addUsageSummary() {
-        val card = LiquidGlassCardView(activity).apply {
+        val card = com.google.android.material.card.MaterialCardView(activity).apply {
             radius = dp(14).toFloat(); cardElevation = 0f
             setCardBackgroundColor(ContextCompat.getColor(activity, R.color.panel_surface))
             strokeWidth = dp(1); strokeColor = ContextCompat.getColor(activity, R.color.outline_subtle)
@@ -445,7 +443,7 @@ class VoiceProfileUi(private val activity: AppCompatActivity, private val bindin
     private fun confirmClearAll() {
         if (busy || records.isEmpty()) return
         val label = if (mode == LearningTrack.STYLE) "全部口吻" else "全部用户档案"
-        LiquidGlassDialogBuilder(activity)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
             .setTitle("清空$label？")
             .setMessage("会清空这 ${records.size} 个聊天在本机保存的$label，聊天本身不受影响。")
             .setNegativeButton("取消", null)

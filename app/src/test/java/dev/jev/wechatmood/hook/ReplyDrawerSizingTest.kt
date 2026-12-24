@@ -514,7 +514,7 @@ class ReplyDrawerSizingTest {
             .substringBefore("val coach =")
         assertTrue(candidate.indexOf("background = theme.shape") < candidate.indexOf("addView(theme.label(text"))
         assertTrue(candidate.contains("addView(theme.label(text"))
-        assertFalse(candidate.contains("bringToFront()") || candidate.contains("LiquidGlass"))
+        assertFalse(candidate.contains("bringToFront()") || candidate.contains("PanelBackground"))
         val theme = File("src/main/java/dev/jev/wechatmood/hook/ReplyTheme.kt").readText()
         assertTrue(theme.contains("background = RippleDrawable("))
         assertTrue(theme.contains("if (primary) onAccent else accent"))
@@ -794,7 +794,7 @@ class ReplyDrawerSizingTest {
         assertTrue(frameUpdate.indexOf("onTransitionFrame?.invoke(fraction)") < frameUpdate.indexOf("onViewportFrame?.invoke("))
         assertFalse("the fixed envelope removes per-frame parent relayout", frameUpdate.contains("requestLayout()"))
         assertFalse(frameUpdate.contains("fitWindow") || frameUpdate.contains("MoodLog") ||
-            frameUpdate.contains("GlassBackdrop") || frameUpdate.contains("capture("))
+            frameUpdate.contains("snapshotAnalysisRoot") || frameUpdate.contains("capture("))
         assertTrue(pager.contains("super.onMeasure(widthMeasureSpec, pageMeasureSpec)"))
         assertTrue(pager.contains("settling || preparingTransition || animator != null || transitionPosted"))
         assertTrue(pager.contains("val isTransitionActive get() = settling || preparingTransition || animator != null || transitionPosted"))
@@ -998,7 +998,7 @@ class ReplyDrawerSizingTest {
         assertTrue(frame.contains("ReplyHomeViewportFrame.at(baseHeight, visiblePageHeight, reservedPageHeight, body.height)"))
         assertTrue(frame.contains("body.invalidateOutline()"))
         assertFalse(frame.contains("body.elevation") || frame.contains("body.invalidate()") || frame.contains("requestLayout()") ||
-            frame.contains("GlassBackdrop.capture"))
+            frame.contains("snapshotAnalysisRoot"))
         val layoutListener = view.substringAfter("private val homeViewportLayoutListener").substringBefore("private fun updateHomeViewport(")
         assertTrue(layoutListener.contains("homeViewportSettlementPending"))
         assertTrue(layoutListener.contains("clearHomeViewportTransition()"))

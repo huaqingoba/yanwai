@@ -28,8 +28,6 @@ import dev.jev.wechatmood.core.*
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.memory.HostMemory
 import dev.jev.wechatmood.memory.HostVoiceStyle
-import dev.jev.wechatmood.glass.LiquidGlass
-import dev.jev.wechatmood.glass.LiquidGlassDrawable
 import kotlinx.coroutines.*
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
@@ -109,7 +107,7 @@ internal object MomentsDetailOverlay {
             cell.height.takeIf { it > 0 } ?: cell.measuredHeight.takeIf { it > 0 }
         } ?: nativeHeight.takeIf { it > 0 }
         val initialOverlayHeight = MomentsPopupLayout.twoRowHeight(nativeHeight, extensionHeight ?: 0,
-            dpForMenu(menu, MomentsGlassBarLayout.ROW_GAP_DP)) ?: ViewGroup.LayoutParams.WRAP_CONTENT
+            dpForMenu(menu, MomentsMenuBarLayout.ROW_GAP_DP)) ?: ViewGroup.LayoutParams.WRAP_CONTENT
         val overlayParams = copyLayoutParams(parent, params).apply { height = initialOverlayHeight }
         val wrapper = DetailOverlayFrameLayout(menu.context).apply {
             // Keep sibling RelativeLayout rules targeting the original menu id functional.
@@ -208,7 +206,7 @@ internal object MomentsDetailOverlay {
             height = MomentsPopupLayout.twoRowHeight(
                 menu.height.takeIf { it > 0 } ?: menu.measuredHeight,
                 menu.height.takeIf { it > 0 } ?: menu.measuredHeight,
-                dpForMenu(menu, MomentsGlassBarLayout.ROW_GAP_DP),
+                dpForMenu(menu, MomentsMenuBarLayout.ROW_GAP_DP),
             ) ?: ViewGroup.LayoutParams.WRAP_CONTENT
         }
         return runCatching {

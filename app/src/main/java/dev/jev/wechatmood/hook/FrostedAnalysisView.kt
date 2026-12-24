@@ -17,12 +17,6 @@ import java.lang.ref.WeakReference
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
-import dev.jev.wechatmood.glass.GlassEdges
-import dev.jev.wechatmood.glass.GlassMaterial
-import dev.jev.wechatmood.glass.GlassTintPolicy
-import dev.jev.wechatmood.glass.GlassBackdrop
-import dev.jev.wechatmood.glass.GlassLensShader
-import dev.jev.wechatmood.glass.GlassShape
 
 /** Live locally blurred backdrop with a dense palette tint; content fades independently. */
 // Injected into WeChat with its host context; module AppCompat themes/resources are not available.
@@ -32,13 +26,11 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     private val bounds = RectF()
     private val strokeBounds = RectF()
     private val clip = Path()
-    private val glassEdges = GlassEdges()
     private val snapshotMatrix = Matrix()
     private val snapshotRootOrigin = IntArray(2)
     private val snapshotCardOrigin = IntArray(2)
     private var backdropShader: BitmapShader? = null
     private var shaderBackdrop: Snapshot? = null
-    private val lensShader = GlassLensShader()
     private val drawing = AnalysisCardDrawingCache { height, top, bottom ->
         LinearGradient(0f, 0f, 0f, height, top, bottom, Shader.TileMode.CLAMP)
     }
@@ -97,11 +89,9 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         if (change == AnalysisCardMotion.Change.NONE) return
         val wasLoading = rendered?.loading == true || desired?.loading == true
         desired = content
-        if (!momentsSurface) {
-            if (!content.loading) {
-                if (wasLoading) refreshBackdrop()
-                requestBackdropIfNeeded()
-            }
+        if (!content.loading) {
+            if (wasLoading) refreshBackdrop()
+            requestBackdropIfNeeded()
         }
         if (change == AnalysisCardMotion.Change.RINGS && rendered?.lines == content.lines &&
             rendered?.emotions?.map { it.label } == content.emotions.map { it.label }) {
@@ -248,7 +238,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        if (!momentsSurface) requestBackdropIfNeeded()
+        requestBackdropIfNeeded()
         if (entrancePending && isAttachedToWindow) {
             entrancePending = false
             animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
@@ -263,7 +253,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     private fun updateGeometry() {
         bounds.set(0f, 0f, width.toFloat(), height.toFloat().coerceAtLeast(1f))
-        GlassShape.build(clip, bounds, radius)
+        clip.reset(); clip.addRoundRect(bounds, radius, radius, Path.Direction.CW)
         strokeBounds.set(bounds)
         val inset = resources.displayMetrics.density / 2
         strokeBounds.inset(inset, inset)
@@ -304,7 +294,6 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     /** Explicit reanalysis invalidates in-flight pixels and requests the next throttled frame. */
     fun refreshBackdrop() {
-        if (momentsSurface) return
         backdropCapture?.refresh()
         requestBackdropIfNeeded()
     }
@@ -312,7 +301,6 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         registerAttachedCard(this)
-        if (momentsSurface) return
         val root = rootView
         backdropCapture = AnalysisCardBackdropCapture(this, root).also { it.updateVisibility() }
         ensureTrimCallbacks(context)
@@ -322,10 +310,6 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     override fun onDetachedFromWindow() {
         finishAnimations() // A recycled/detached card cannot return half faded or at an intermediate height.
         unregisterAttachedCard(this)
-        if (momentsSurface) {
-            super.onDetachedFromWindow()
-            return
-        }
         backdropCapture?.close()
         backdropCapture = null
         releaseBackdrop()
@@ -334,25 +318,24 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (!excludingGpuCapture) backdropCapture?.updateVisibility()
+        if (!excludingCapture) backdropCapture?.updateVisibility()
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        if (!excludingGpuCapture) backdropCapture?.updateVisibility()
+        if (!excludingCapture) backdropCapture?.updateVisibility()
     }
 
     private fun requestBackdropIfNeeded() {
-        if (!momentsSurface && (rendered != null || desired != null) &&
-            rendered?.loading != true && desired?.loading != true) {
+        if ((rendered != null || desired != null) && rendered?.loading != true && desired?.loading != true) {
             backdropCapture?.updateVisibility()
         }
     }
 
     /** Publish one prepared frame atomically. Failed/obsolete captures never clear the visible frame. */
-    internal fun acceptSharedBackdrop(value: GlassBackdrop, area: RectF, root: View,
+    internal fun acceptSharedBackdrop(value: AnalysisBackdropFrame, area: RectF, root: View,
         capturedLeft: Int, capturedTop: Int, release: () -> Unit) {
-        if (momentsSurface || !isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE ||
+        if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE ||
             value.image.isRecycled) {
             release()
             return
@@ -369,8 +352,8 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         invalidate()
     }
 
-    internal fun acceptBackdrop(value: GlassBackdrop?) {
-        if (momentsSurface || value == null || !isAttachedToWindow || !isShown ||
+    internal fun acceptBackdrop(value: AnalysisBackdropFrame?) {
+        if (value == null || !isAttachedToWindow || !isShown ||
             windowVisibility != View.VISIBLE || value.image.isRecycled) {
             value?.recycle()
             return
@@ -397,96 +380,60 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         snapshot = null
         backdropShader = null
         shaderBackdrop = null
-        lensShader.release()
         previous?.release?.invoke()
         invalidate()
     }
 
     override fun draw(canvas: Canvas) {
-        if (capturing) return // Exclude all analysis surfaces AND their text from the host snapshot.
+        if (capturing) return
         if (surface.readSettings(ModulePrefs.analysisSettings())) updateTextPalette()
-        val material = ModulePrefs.glassMaterial
-        val glassBackgroundOpacity = material.backgroundOpacityPercent()
-        val glassVeilScale = GlassTintPolicy.glassVeilScale(material.transparencyAmount())
-        val surfaceOpacity = (glassBackgroundOpacity * glassVeilScale).toInt().coerceIn(0, 100)
+        val style = ModulePrefs.panelStyle
+        val transparency = style.transparency
+        val surfaceTransparency = style.transparency
         val checkpoint = canvas.save()
         canvas.clipPath(clip)
         paint.style = Paint.Style.FILL
-        paint.alpha = 255 // Reset the translucent stroke alpha left by the previous frame.
+        paint.alpha = 255
         paint.shader = null
         val loading = rendered?.loading == true || desired?.loading == true
-        val frame = snapshot?.takeUnless { it.image.isRecycled }?.takeUnless { momentsSurface }
-        val wantsBackdrop = AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = true, opacity = surfaceOpacity)
-        val gpuDrawn = !loading && wantsBackdrop && backdropCapture?.drawGpu(canvas) == true
-        val gpuMode = backdropCapture?.isGpuMode() == true
-        if (loading) {
-            paint.shader = drawing.gradient(bounds.height(), false, surfaceOpacity, dark, momentsSurface)
-            canvas.drawRect(bounds, paint)
-            paint.shader = null
-            paint.color = if (surfaceOpacity == 0) Color.TRANSPARENT
-                else if (dark) 0x6634403B else 0x66EEF3F0
-            canvas.drawRoundRect(bounds, radius, radius, paint)
-        } else if (gpuDrawn) {
-            paint.shader = drawing.gradient(bounds.height(), true, surfaceOpacity, dark, momentsSurface)
-            paint.alpha = 255
-            canvas.drawRect(bounds, paint)
-            paint.shader = null
-        } else if (!gpuMode && AnalysisCardBackdrop.drawsBackdrop(hasSnapshot = frame != null, opacity = surfaceOpacity)) {
-            val current = requireNotNull(frame)
-            if (shaderBackdrop !== current || backdropShader == null) {
-                val texture = BitmapShader(current.image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-                backdropShader = texture
-                shaderBackdrop = current
+        val frame = snapshot?.takeUnless { it.image.isRecycled }
+        if (!loading && frame != null && AnalysisCardBackdrop.drawsBackdrop(true, style.blur)) {
+            if (shaderBackdrop !== frame || backdropShader == null) {
+                backdropShader = BitmapShader(frame.image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                shaderBackdrop = frame
             }
-            paint.color = Color.WHITE
-            val texture = requireNotNull(backdropShader)
-            val mapping = AnalysisCardBackdrop.mapping(current.image.width, current.image.height,
-                current.area.left, current.area.top, current.area.width(), current.area.height())
+            val mapping = AnalysisCardBackdrop.mapping(frame.image.width, frame.image.height,
+                frame.area.left, frame.area.top, frame.area.width(), frame.area.height())
             if (mapping != null) {
                 var deltaX = 0f
                 var deltaY = 0f
-                current.root?.get()?.let { root ->
+                frame.root?.get()?.let { root ->
                     runCatching {
                         root.getLocationOnScreen(snapshotRootOrigin)
                         getLocationOnScreen(snapshotCardOrigin)
-                        deltaX = (snapshotCardOrigin[0] - snapshotRootOrigin[0] - current.capturedLeft).toFloat()
-                        deltaY = (snapshotCardOrigin[1] - snapshotRootOrigin[1] - current.capturedTop).toFloat()
+                        deltaX = (snapshotCardOrigin[0] - snapshotRootOrigin[0] - frame.capturedLeft).toFloat()
+                        deltaY = (snapshotCardOrigin[1] - snapshotRootOrigin[1] - frame.capturedTop).toFloat()
                     }
                 }
                 val followed = AnalysisCardBackdrop.followOffset(mapping, deltaX, deltaY)
                 snapshotMatrix.setScale(followed.scaleX, followed.scaleY)
                 snapshotMatrix.postTranslate(followed.translateX, followed.translateY)
-                texture.setLocalMatrix(snapshotMatrix)
+                requireNotNull(backdropShader).setLocalMatrix(snapshotMatrix)
             }
-            if (lensShader.draw(canvas, bounds, paint, texture, current.image, current.area,
-                    radius, resources.displayMetrics.density, material)) {
-                // The Aura lens runs after the matrix/blur prepared in the shared backdrop.
-            } else {
-                paint.shader = texture
-                canvas.drawRect(bounds, paint)
-                paint.shader = null
-            }
-            // One palette tint remains independently adjustable above the live sample.
-            paint.shader = drawing.gradient(bounds.height(), true, surfaceOpacity, dark, momentsSurface)
-            paint.alpha = 255
-            canvas.drawRect(bounds, paint)
-            paint.shader = null
-        } else {
-            // Missing frames and 100% opacity use the readable opaque palette fallback.
-            paint.shader = drawing.gradient(bounds.height(), frame != null, surfaceOpacity, dark, momentsSurface)
-            paint.alpha = 255
+            paint.shader = backdropShader
             canvas.drawRect(bounds, paint)
             paint.shader = null
         }
+        paint.shader = drawing.gradient(bounds.height(), frame != null, surfaceTransparency, dark, momentsSurface)
+        canvas.drawRect(bounds, paint)
+        paint.shader = null
         paint.color = if (momentsSurface) AnalysisCardBackdrop.momentsStrokeColor(dark)
-            else if (dark) 0x32E3E8F0 else 0x322B2D34
-        paint.alpha = ((paint.color ushr 24) * surfaceOpacity / 100f + .5f).toInt()
+            else if (dark) 0x558D9691 else 0x55828E87
+        paint.alpha = 255
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = resources.displayMetrics.density
         canvas.drawRoundRect(strokeBounds, radius, radius, paint)
         paint.style = Paint.Style.FILL
-        glassEdges.draw(canvas, bounds.width(), bounds.height(), radius, resources.displayMetrics.density, dark,
-            material.highlightAmount())
         canvas.restoreToCount(checkpoint)
         super.draw(canvas)
     }
@@ -496,25 +443,25 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
 
     companion object {
         internal var capturing = false
-        @Volatile private var excludingGpuCapture = false
+        @Volatile private var excludingCapture = false
         private val attachedCards = java.util.Collections.newSetFromMap(
             java.util.WeakHashMap<FrostedAnalysisView, Boolean>(),
         )
 
-        internal fun withGpuCaptureExcluded(source: View, block: () -> Unit) {
+        internal fun withCaptureExcluded(block: () -> Unit) {
             val previousCapturing = capturing
-            val previousExcludingGpuCapture = excludingGpuCapture
+            val previousExcludingCapture = excludingCapture
             capturing = true
-            excludingGpuCapture = true
+            excludingCapture = true
             try {
                 block()
             } finally {
-                excludingGpuCapture = previousExcludingGpuCapture
+                excludingCapture = previousExcludingCapture
                 capturing = previousCapturing
             }
         }
 
-        internal fun refreshAttachedMaterials() {
+        internal fun refreshAttachedPanels() {
             val cards = synchronized(attachedCards) { attachedCards.toList() }
             cards.forEach {
                 it.backdropCapture?.refresh()

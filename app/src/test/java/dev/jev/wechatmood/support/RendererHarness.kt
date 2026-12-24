@@ -4,9 +4,8 @@ package dev.jev.wechatmood.support
 
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.EmotionIndicator
-import dev.jev.wechatmood.core.GlassMaterialSettings
+import dev.jev.wechatmood.core.PanelStyleSettings
 import dev.jev.wechatmood.core.RuntimeSettings
-import dev.jev.wechatmood.glass.GlassMaterial
 import dev.jev.wechatmood.hook.AnalysisCardMotion
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassWriter
@@ -59,8 +58,8 @@ class RendererHarness(dark: Boolean = true, fontScale: Float = 1f,
     fun palette(value: CardPalette = CardPalette.DARK) {
         type.getMethod("updatePalette", CardPalette::class.java).invokeChecked(view, value)
     }
-    fun material(value: GlassMaterialSettings, palette: CardPalette = CardPalette.DARK) {
-        RenderSettings.current = RuntimeSettings(1, false, "render-test", cardPalette = palette, glassMaterial = value)
+    fun style(value: PanelStyleSettings, palette: CardPalette = CardPalette.DARK) {
+        RenderSettings.current = RuntimeSettings(1, false, "render-test", cardPalette = palette, panelStyle = value)
         view.invalidate()
     }
     fun configuration(dark: Boolean) {
@@ -96,11 +95,7 @@ private fun java.lang.reflect.Method.invokeChecked(receiver: Any, vararg args: A
 }
 
 private class RendererLoader(parent: ClassLoader) : ClassLoader(parent) {
-    private val remappedRoots = listOf(
-        "dev.jev.wechatmood.hook.FrostedAnalysisView",
-        "dev.jev.wechatmood.glass.GlassShape",
-        "dev.jev.wechatmood.glass.GlassEdges",
-    )
+    private val remappedRoots = listOf("dev.jev.wechatmood.hook.FrostedAnalysisView")
     private val replacements = mapOf(
         "android/content/Context" to RenderContext::class.java,
         "android/content/res/Resources" to RenderResources::class.java,
@@ -137,7 +132,6 @@ private class RendererLoader(parent: ClassLoader) : ClassLoader(parent) {
         "android/graphics/Canvas" to RenderCanvas::class.java,
         "android/graphics/Bitmap" to RenderBitmap::class.java,
         "android/graphics/BitmapShader" to RenderBitmapShader::class.java,
-        "dev/jev/wechatmood/glass/GlassLensShader" to RenderGlassLens::class.java,
         "dev/jev/wechatmood/hook/AnalysisCardBackdropCapture" to RenderBackdropCapture::class.java,
         "android/graphics/Bitmap\$Config" to RenderBitmap.Config::class.java,
         "android/text/Spanned" to RenderSpanned::class.java,
@@ -347,10 +341,6 @@ class RenderPath {
     fun moveTo(x: Float, y: Float) { currentX = x; currentY = y; hasPoint = true; point(x, y) }
     fun lineTo(x: Float, y: Float) { currentX = x; currentY = y; hasPoint = true; point(x, y) }
     fun cubicTo(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
-        if (!hasCorner && y1 == currentY && x1 > currentX && GlassMaterial.SHOULDER > 0f) {
-            radius = ((x1 - currentX) / GlassMaterial.SHOULDER).roundToInt().toFloat()
-            hasCorner = true
-        }
         point(x1, y1); point(x2, y2); point(x3, y3)
         currentX = x3; currentY = y3; hasPoint = true
     }
@@ -366,12 +356,6 @@ open class RenderShader { enum class TileMode { CLAMP } }
 class RenderBitmapShader(val image: RenderBitmap, x: RenderShader.TileMode, y: RenderShader.TileMode) : RenderShader() {
     var matrix: RenderMatrix? = null
     fun setLocalMatrix(value: RenderMatrix) { matrix = value }
-}
-class RenderGlassLens {
-    fun draw(canvas: RenderCanvas, bounds: RenderRect, paint: RenderPaint, texture: RenderShader,
-        source: RenderBitmap, sourceArea: RenderRect, radius: Float, density: Float,
-        material: GlassMaterialSettings = GlassMaterialSettings.DEFAULT, pressProgress: Float = 0f) = false
-    fun release() {}
 }
 class RenderBackdropCapture(root: RenderView, card: RenderView) {
     fun updateVisibility() {}
@@ -471,7 +455,7 @@ object RenderText {
 }
 object RenderSettings {
     var current: RuntimeSettings? = null
-    val glassMaterial get() = current?.glassMaterial ?: GlassMaterialSettings.DEFAULT
+    val panelStyle get() = current?.panelStyle ?: PanelStyleSettings.DEFAULT
     fun analysisSettings() = current
 }
 object RenderLog { val errors = mutableListOf<String>(); fun e(message: String, error: Throwable) { errors += message } }

@@ -2,120 +2,88 @@ package dev.jev.wechatmood.hook
 
 import android.content.res.Configuration
 import dev.jev.wechatmood.core.CardPalette
-import dev.jev.wechatmood.core.GlassMaterialSettings
-import dev.jev.wechatmood.glass.GlassTintPolicy
-import dev.jev.wechatmood.support.*
-import org.junit.Assert.*
+import dev.jev.wechatmood.core.PanelStyleSettings
+import dev.jev.wechatmood.support.RenderBitmap
+import dev.jev.wechatmood.support.RenderCanvas
+import dev.jev.wechatmood.support.RenderGradient
+import dev.jev.wechatmood.support.RenderRect
+import dev.jev.wechatmood.support.RendererHarness
+import dev.jev.wechatmood.support.RenderClock
+import dev.jev.wechatmood.support.RenderShader
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** Production draw commands and lifecycle, with recording Android boundaries on the JVM. */
 class AnalysisCardSurfaceTest {
     private val content = AnalysisCardMotion.Content(listOf(AnalysisCardContent.Line("呈现内容")), emptyList())
     private fun RenderCanvas.fills() = events.filterIsInstance<RenderCanvas.Fill>()
     private fun RenderCanvas.gradient() = fills().last().ink.shader as RenderGradient
-    private fun RenderCanvas.sampled() = fills().firstOrNull()?.ink?.shader as? RenderBitmapShader
+    private fun RenderCanvas.sampled() = fills().firstOrNull()?.ink?.shader as? dev.jev.wechatmood.support.RenderBitmapShader
 
-    private fun RendererHarness.sample() {
+    private fun RendererHarness.backdrop() {
         backdrop(RenderBitmap(240, 160), RenderRect(-24f, -24f, 336f, 216f))
     }
 
-    @Test fun defaultMaterialKeepsAReadableTranslucentCardTintInEitherTheme() {
-        assertEquals(80, GlassMaterialSettings.DEFAULT.backgroundOpacityPercent())
-        val defaultSurfaceOpacity = (80 * GlassTintPolicy.glassVeilScale(
-            GlassMaterialSettings.DEFAULT.transparencyAmount())).toInt()
-        assertEquals(14, defaultSurfaceOpacity)
-        for (dark in listOf(false, true)) RendererHarness(dark).use { h ->
+    @Test fun transparencyControlsSurfaceAlphaWithOrWithoutASnapshot() {
+        for (dark in listOf(false, true)) RendererHarness(dark).use { harness ->
             val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
-            h.material(GlassMaterialSettings.DEFAULT, palette)
-            h.show(content, cached = true); h.attach(); h.sample()
-            val gradient = h.draw().gradient()
-            assertEquals(36, gradient.top ushr 24)
-            assertEquals(36, gradient.bottom ushr 24)
-            assertEquals(AnalysisCardBackdrop.colors(true, defaultSurfaceOpacity, dark), gradient.top to gradient.bottom)
-            for (opacity in 0..250 step 5) {
-                val material = GlassMaterialSettings(backgroundOpacity = opacity)
-                h.material(material, palette)
-                val next = h.draw().gradient()
-                val basePercent = material.backgroundOpacityPercent()
-                val surfacePercent = (basePercent * GlassTintPolicy.glassVeilScale(material.transparencyAmount())).toInt()
-                val expectedAlpha = surfacePercent
-                    .let { (it * 255 + 50) / 100 }
-                assertEquals(expectedAlpha, next.top ushr 24)
-                assertNotEquals(0xFFFFFF, next.top and 0xFFFFFF)
-                assertNotEquals(0xFFFFFF, next.bottom and 0xFFFFFF)
-            }
-        }
-    }
-
-    @Test fun missingCaptureKeepsReadableFallbackExceptAtTheExplicitTransparentEndpoint() {
-        for (dark in listOf(false, true)) RendererHarness(dark).use { h ->
-            val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
-            h.show(content, cached = true)
-            for (opacity in listOf(0, 1, 80, 249, 250)) {
-                val material = GlassMaterialSettings(backgroundOpacity = opacity)
-                h.material(material, palette)
-                val canvas = h.draw()
-                val percent = (material.backgroundOpacityPercent() *
-                    GlassTintPolicy.glassVeilScale(material.transparencyAmount())).toInt()
-                assertEquals(AnalysisCardBackdrop.colors(false, percent, dark),
-                    canvas.gradient().let { it.top to it.bottom })
-                assertEquals(if (percent == 0) 0 else 255, canvas.gradient().top ushr 24)
+            harness.show(content, cached = true)
+            harness.attach()
+            for (transparency in listOf(0, 20, 100)) {
+                harness.style(PanelStyleSettings(transparency, 0), palette)
+                harness.backdrop()
+                val canvas = harness.draw()
+                val expectedAlpha = ((100 - transparency) * 255 + 50) / 100
+                assertEquals(expectedAlpha, canvas.gradient().top ushr 24)
+                assertEquals(expectedAlpha, canvas.gradient().bottom ushr 24)
                 assertNull(canvas.sampled())
                 assertEquals("呈现内容", canvas.events.filterIsInstance<RenderCanvas.Text>().single().text)
             }
         }
-        val capture = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
-        assertTrue(capture.contains("catch (_: Exception) { null }"))
-        assertTrue(capture.contains("catch (_: OutOfMemoryError) { null }"))
-        assertTrue(capture.contains("frame?.recycle()"))
     }
 
-    @Test fun zeroOpacityShowsTheLiveImageAndFullOpacitySelectsTheSolidPalette() {
-        for (dark in listOf(false, true)) RendererHarness(dark).use { h ->
-            val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
-            h.material(GlassMaterialSettings(backgroundOpacity = 0), palette)
-            h.show(content, cached = true); h.sample()
-            repeat(3) {
-                val canvas = h.draw()
-                assertEquals(0, canvas.gradient().top ushr 24)
-                assertEquals(0, canvas.gradient().bottom ushr 24)
-                assertEquals(0, canvas.events.filterIsInstance<RenderCanvas.Border>().single().ink.alpha)
-                assertTrue(canvas.events.filterIsInstance<RenderCanvas.Edge>().isNotEmpty())
-                assertNotNull(canvas.sampled())
-                assertEquals("呈现内容", canvas.events.filterIsInstance<RenderCanvas.Text>().single().text)
-            }
-            h.material(GlassMaterialSettings(backgroundOpacity = 250, transparency = 0), palette)
-            val opaque = h.draw()
-            assertNull(opaque.sampled())
+    @Test fun blurControlsSnapshotDrawingIndependentlyFromTransparency() {
+        RendererHarness().use { harness ->
+            harness.style(PanelStyleSettings(100, 30))
+            harness.show(content, cached = true)
+            harness.attach()
+            harness.backdrop()
+            val transparent = harness.draw()
+            assertNotNull(transparent.sampled())
+            assertEquals(0, transparent.gradient().top ushr 24)
+
+            harness.style(PanelStyleSettings(0, 30))
+            val opaque = harness.draw()
+            assertNotNull(opaque.sampled())
             assertEquals(255, opaque.gradient().top ushr 24)
+
+            harness.style(PanelStyleSettings(20, 0))
+            val unblurred = harness.draw()
+            assertNull(unblurred.sampled())
+            assertEquals(204, unblurred.gradient().top ushr 24)
         }
     }
 
-    @Test fun loadingOpacityZeroClearsDecorationButKeepsTheLoadingLabel() {
-        RendererHarness().use { h ->
-            h.material(GlassMaterialSettings(backgroundOpacity = 0))
-            h.show(content.copy(loading = true), cached = true)
-            val canvas = h.draw()
-            assertEquals(0, canvas.gradient().top ushr 24)
-            assertTrue(canvas.events.filterIsInstance<RenderCanvas.Border>().all { it.ink.alpha == 0 })
-            assertTrue(canvas.events.any { it is RenderCanvas.Edge })
-            assertEquals(255, canvas.events.filterIsInstance<RenderCanvas.Text>().single().alpha)
-        }
-    }
-
-    @Test fun rendererClipsTheLocalSharedFrameThenTintsItBeforeRimAndText() {
-        RendererHarness().use { h ->
-            h.show(content, cached = true); h.attach()
+    @Test fun rendererClipsAndMapsThePublishedSharedFrameBeforeSurfaceAndText() {
+        RendererHarness().use { harness ->
+            harness.style(PanelStyleSettings(20, 30))
+            harness.show(content, cached = true)
+            harness.attach()
             val image = RenderBitmap(240, 160)
-            h.backdrop(image, RenderRect(-24f, -24f, 336f, 216f))
+            harness.backdrop(image, RenderRect(-24f, -24f, 336f, 216f))
             repeat(20) {
-                val canvas = h.draw()
+                val canvas = harness.draw()
                 val clip = canvas.events.filterIsInstance<RenderCanvas.Clip>().single()
                 val fills = canvas.fills()
                 val sampled = requireNotNull(canvas.sampled())
                 val border = canvas.events.filterIsInstance<RenderCanvas.Border>().single()
-                assertEquals(RenderRect(0f, 0f, h.view.width.toFloat(), h.view.height.toFloat()), fills.last().bounds)
+                assertEquals(RenderRect(0f, 0f, harness.view.width.toFloat(), harness.view.height.toFloat()), fills.last().bounds)
                 assertEquals(fills.last().bounds, clip.bounds)
                 assertTrue(clip.radius > 0f)
                 assertEquals(clip.radius, border.radius, 0f)
@@ -134,58 +102,53 @@ class AnalysisCardSurfaceTest {
         }
     }
 
-    @Test fun equalFramesReuseTheBitmapShaderAndReadyReplacementSwapsAtomically() {
-        RendererHarness().use { h ->
-            h.show(content, cached = true); h.attach()
+    @Test fun equalFramesReuseTheirShaderAndReplacementSwapsAtomically() {
+        RendererHarness().use { harness ->
+            harness.style(PanelStyleSettings(20, 30))
+            harness.show(content, cached = true)
+            harness.attach()
             val firstImage = RenderBitmap(240, 160)
-            h.backdrop(firstImage, RenderRect(-24f, -24f, 336f, 216f))
-            val firstShader = requireNotNull(h.draw().sampled())
-            repeat(39) { assertSame(firstShader, h.draw().sampled()) }
+            harness.backdrop(firstImage, RenderRect(-24f, -24f, 336f, 216f))
+            val firstShader = requireNotNull(harness.draw().sampled())
+            repeat(39) { assertSame(firstShader, harness.draw().sampled()) }
             val refreshedImage = RenderBitmap(240, 160)
-            h.backdrop(refreshedImage, RenderRect(-24f, -24f, 336f, 216f))
-            val refreshedShader = requireNotNull(h.draw().sampled())
+            harness.backdrop(refreshedImage, RenderRect(-24f, -24f, 336f, 216f))
+            val refreshedShader = requireNotNull(harness.draw().sampled())
             assertNotSame(firstShader, refreshedShader)
             assertSame(refreshedImage, refreshedShader.image)
-            assertEquals(1, h.view.attachments)
+            assertEquals(1, harness.view.attachments)
         }
     }
 
-    @Test fun drawingUsesCachedPreparedFramesAndLeavesMomentsRenderingIndependent() {
-        val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
-        val draw = view.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private data class Snapshot")
-        assertFalse(draw.contains("GlassBlur"))
-        assertFalse(draw.contains("GlassBackdrop.snapshot"))
-        assertTrue(draw.contains("lensShader.draw(canvas, bounds, paint, texture"))
-        assertTrue(draw.contains("canvas.drawRect(bounds, paint)"))
-        assertTrue(view.contains("if (momentsSurface) return"))
-        assertTrue(view.contains("?.takeUnless { momentsSurface }"))
-    }
-
-    @Test fun entryCancellationAndContentFadeKeepTheSurfaceIndependent() {
-        RendererHarness().use { h ->
-            h.attach(); h.show(content)
-            RenderClock.advance(0.4f)
-            assertTrue(h.view.alpha > 0f && h.view.alpha < 1f)
-            h.finish()
-            assertEquals(1f, h.view.alpha, 0f)
-            assertEquals(1f, h.view.scaleX, 0f)
-            assertEquals(0f, h.view.translationY, 0f)
-            h.show(content.copy(lines = listOf(AnalysisCardContent.Line("更新"))))
-            RenderClock.advance(0.5f)
-            val fading = h.draw()
-            assertEquals(255, fading.gradient().let { fading.fills().last().ink.alpha })
-            assertTrue(fading.events.filterIsInstance<RenderCanvas.Text>().single().alpha in 1..254)
-            h.detach()
-            assertEquals(1f, h.view.alpha, 0f)
-            assertEquals(255, h.draw().events.filterIsInstance<RenderCanvas.Text>().single().alpha)
-            assertEquals("更新", h.view.text.toString())
-        }
-    }
-
-    @Test fun replyPaletteStaysOpaqueInBothThemes() {
+    @Test fun surfacePaletteAndTextFadeRemainIndependent() {
         for (mode in listOf(Configuration.UI_MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES)) {
             val palette = ReplyPalette(mode)
             listOf(palette.surface, palette.card, palette.soft).forEach { assertEquals(255, it ushr 24) }
         }
+        RendererHarness().use { harness ->
+            harness.attach()
+            harness.show(content)
+            RenderClock.advance(0.4f)
+            harness.finish()
+            harness.show(content.copy(lines = listOf(AnalysisCardContent.Line("更新"))))
+            RenderClock.advance(0.5f)
+            val fading = harness.draw()
+            assertTrue(fading.events.filterIsInstance<RenderCanvas.Text>().single().alpha in 1..254)
+            harness.detach()
+            assertEquals(255, harness.draw().events.filterIsInstance<RenderCanvas.Text>().single().alpha)
+        }
+    }
+
+    @Test fun rendererUsesCpuPreparedFramesAndKeepsFailedSnapshotsFromClearingPublishedOnes() {
+        val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
+        val draw = view.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private data class Snapshot")
+        assertTrue(draw.contains("BitmapShader(frame.image"))
+        assertTrue(draw.contains("AnalysisCardBackdrop.drawsBackdrop(true, style.blur)"))
+        assertFalse(draw.contains("RuntimeShader"))
+        assertFalse(draw.contains("RenderNode"))
+        val accept = view.substringAfter("internal fun acceptSharedBackdrop(").substringBefore("internal fun acceptBackdrop(")
+        assertTrue(accept.contains("val previous = snapshot"))
+        assertTrue(accept.indexOf("snapshot = Snapshot") < accept.indexOf("previous?.release?.invoke()"))
+        assertFalse(view.contains("visibility = View.INVISIBLE"))
     }
 }

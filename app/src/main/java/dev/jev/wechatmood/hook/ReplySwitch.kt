@@ -11,7 +11,6 @@ import android.util.TypedValue
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.Switch
 import androidx.core.view.ViewCompat
-import dev.jev.wechatmood.glass.GlassMaterial
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -80,22 +79,22 @@ internal class ReplySwitch(context: Context, private val theme: ReplyTheme, labe
         val halfStroke = stroke / 2f
 
         paint.style = Paint.Style.FILL
-        paint.color = GlassMaterial.mix(offTrackColor, theme.accent, fraction)
+        paint.color = dev.jev.wechatmood.core.PanelColor.mix(offTrackColor, theme.accent, fraction)
         canvas.drawRoundRect(left, top, right, bottom, radius, radius, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = stroke
-        paint.color = GlassMaterial.mix(theme.muted, theme.accent, fraction)
+        paint.color = dev.jev.wechatmood.core.PanelColor.mix(theme.muted, theme.accent, fraction)
         canvas.drawRoundRect(left + halfStroke, top + halfStroke, right - halfStroke, bottom - halfStroke,
             radius - halfStroke, radius - halfStroke, paint)
 
         val thumbX = ReplySwitchGeometry.thumbCenterX(trackLeft, metrics, fraction)
         val thumbRadius = metrics.thumbDiameter / 2f
         paint.style = Paint.Style.FILL
-        paint.color = GlassMaterial.mix(theme.card, theme.onAccent, fraction)
+        paint.color = dev.jev.wechatmood.core.PanelColor.mix(theme.card, theme.onAccent, fraction)
         canvas.drawCircle(thumbX, centerY, thumbRadius, paint)
         if (fraction < 1f) {
             paint.style = Paint.Style.STROKE
-            paint.color = GlassMaterial.alpha(theme.muted, 1f - fraction)
+            paint.color = dev.jev.wechatmood.core.PanelColor.alpha(theme.muted, 1f - fraction)
             canvas.drawCircle(thumbX, centerY, thumbRadius - halfStroke, paint)
         }
     }
@@ -178,5 +177,5 @@ internal object ReplySwitchGeometry {
 }
 
 internal object ReplySwitchColors {
-    fun offTrack(soft: Int, muted: Int): Int = GlassMaterial.mix(soft, muted, .35f)
+    fun offTrack(soft: Int, muted: Int): Int = dev.jev.wechatmood.core.PanelColor.mix(soft, muted, .35f)
 }

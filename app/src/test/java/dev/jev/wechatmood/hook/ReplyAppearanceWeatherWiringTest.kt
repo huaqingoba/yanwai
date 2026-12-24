@@ -9,20 +9,19 @@ import java.io.File
 class ReplyAppearanceWeatherWiringTest {
     private fun source(name: String) = File("src/main/java/dev/jev/wechatmood/$name").readText()
 
-    @Test fun drawerSurfaceUsesGlassMaterialAndLegacyOpacitySettingsAreGone() {
+    @Test fun drawerSurfaceUsesTheGlobalPanelStyleAndLegacyOpacitySettingsAreGone() {
         val view = source("hook/ReplyDrawerView.kt")
         val controller = source("hook/ReplyDrawerController.kt")
-        val drawable = source("glass/LiquidGlassDrawable.kt")
         val provider = source("core/SettingsProvider.kt")
-        assertTrue(view.contains("tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA"))
-        assertTrue(view.contains("border = theme.border, liquidLens = true"))
-        for (code in listOf(view, controller, provider, drawable)) {
+        assertTrue(view.contains("body.background = panelBackground(value)"))
+        assertTrue(view.contains("value.surfaceAlpha"))
+        assertTrue(view.contains("window.setBackgroundBlurRadius(radius)"))
+        assertTrue(provider.contains("\"panel_style_put\" -> savePanelStyleSetting"))
+        for (code in listOf(view, controller, provider)) {
             assertFalse(code.contains("PanelOpacity"))
             assertFalse(code.contains("panel_opacity_put"))
             assertFalse(code.contains("panelOpacity"))
         }
-        assertTrue(drawable.contains("GlassTintPolicy.alpha("))
-        assertTrue(drawable.contains("gpuBackdrop?.refreshMaterial()"))
     }
 
     @Test fun weatherRefreshIsCatalogedAndUsesStatusMinutesAndForcedRefresh() {
@@ -60,7 +59,7 @@ class ReplyAppearanceWeatherWiringTest {
         assertTrue(route.contains("\"chat_anti_recall_put\""))
     }
 
-    @Test fun cardPaletteRemainsIndependentAndMaterialUpdatesRefreshMountedSurfaces() {
+    @Test fun cardPaletteRemainsIndependentAndPanelStyleRefreshesMountedSurfaces() {
         val session = source("core/SettingsSession.kt")
         val module = source("core/ModulePrefs.kt")
         assertTrue(session.contains("onCardPaletteChanged"))
@@ -68,38 +67,20 @@ class ReplyAppearanceWeatherWiringTest {
         assertFalse(session.contains("panelOpacity"))
         assertTrue(module.contains("BubbleDecorator.updatePalette("))
         assertTrue(module.contains("MomentsInlineAnalysisCard.refreshVisiblePalette("))
-        assertTrue(module.contains("LiquidGlass.refreshAll()"))
-        assertTrue(module.contains("FrostedAnalysisView.refreshAttachedMaterials()"))
+        assertTrue(session.contains("onPanelStyleChanged"))
+        assertTrue(module.contains("ReplyDrawerView.refreshOpenPanels()"))
+        assertTrue(module.contains("FrostedAnalysisView.refreshAttachedPanels()"))
     }
 
-    @Test fun replyDrawerUsesLocalGpuGlassAndKeepsTheGlassDecorationAndCpuFallback() {
+    @Test fun replyDrawerUsesWindowBlurAndKeepsItsWindowTransparent() {
         val controller = source("hook/ReplyDrawerController.kt")
         val view = source("hook/ReplyDrawerView.kt")
-        val drawable = source("glass/LiquidGlassDrawable.kt")
-        val binding = source("glass/LiveGlassBackdropBinding.kt")
-        val forbidden = listOf(
-            "setBackground" + "BlurRadius", "FLAG_" + "BLUR_BEHIND", "isCrossWindow" + "BlurEnabled",
-            "set" + "BlurBehindRadius", "addCrossWindow" + "BlurEnabledListener",
-            "removeCrossWindow" + "BlurEnabledListener", "GLASS_" + "SYSTEM_" + "BLUR",
-        )
-        forbidden.forEach { token ->
-            assertFalse("Production must not wire $token", listOf(controller, view, drawable, binding).any { it.contains(token) })
-        }
-        assertFalse(controller.contains("0.18f"))
-        assertTrue(controller.contains("setDimAmount(0.32f)"))
-        assertTrue(controller.contains("ContextThemeWrapper(activity"))
-        assertTrue(controller.contains("Theme_Material_Panel"))
-        assertTrue(controller.contains("Theme_Material_Light_Panel"))
-        assertTrue(view.contains("liquidLens = true"))
-        assertTrue(view.contains("LiquidGlass.gpuBackdrop("))
-        assertTrue(view.contains("intervalMs = 600L"))
-        assertTrue(view.contains("fun refreshBackdropVisibility()"))
-        assertTrue(drawable.contains("if (gpuBackdrop != null) return null"))
-        assertTrue(drawable.contains("hasBackdrop || gpuBackdrop != null"))
-        assertTrue(binding.contains("fun setSuspended(suspended: Boolean)"))
-        assertTrue(binding.contains("drawableReference.get()?.setBackdrop(null)"))
-        assertTrue(binding.contains("worker?.shutdown()"))
-
-        assertTrue(controller.contains("drawer.refreshBackdropVisibility()"))
+        assertTrue(controller.contains("window.window?.let(drawer::bindPanelWindow)"))
+        assertTrue(view.contains("window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)"))
+        assertTrue(view.contains("window.setDimAmount(0f)"))
+        assertTrue(view.contains("if (Build.VERSION.SDK_INT >= 31)"))
+        assertTrue(view.contains("window.setBackgroundBlurRadius(radius)"))
+        assertTrue(view.contains("fun refreshOpenPanels()"))
+        assertFalse(view.contains("recordSource"))
     }
 }

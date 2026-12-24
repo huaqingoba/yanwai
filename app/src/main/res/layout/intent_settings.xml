@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
-    <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard">
+    <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:padding="16dp">
             <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="分析选项" />
@@ -12,19 +12,19 @@
                 android:layout_marginTop="8dp" android:text="连续分析时复用同一聊天的模型上下文" android:saveEnabled="false" />
             <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp"
                 android:text="分析模型负责情绪概率、意图、在意点与文字倾向。" />
-            <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/thinkingEffortLayout"
+            <com.google.android.material.textfield.TextInputLayout android:id="@+id/thinkingEffortLayout"
                 style="@style/Yanwai.InputDropdown"
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="分析思考档位">
-                <com.google.android.material.textfield.MaterialAutoCompleteTextView android:popupBackground="@drawable/glass_dropdown_popup" android:id="@+id/thinkingEffort"
+                <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/thinkingEffort"
                     android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
                     android:inputType="none" android:saveEnabled="false" android:importantForAutofill="no" />
-            </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+            </com.google.android.material.textfield.TextInputLayout>
             <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp"
                 android:text="只影响分析与情绪分析请求；回复和整理档位独立设置。" />
             <com.google.android.material.button.MaterialButton android:id="@+id/saveIntent" style="@style/Yanwai.Button"
                 android:layout_marginTop="12dp" android:text="保存分析选项" />
         </LinearLayout>
-    </dev.jev.wechatmood.glass.LiquidGlassCardView>
+    </com.google.android.material.card.MaterialCardView>
     <TextView style="@style/Yanwai.Section" android:text="分析模型连接" android:layout_marginTop="24dp" />
     <TextView style="@style/Yanwai.Caption" android:text="情绪与意图分析共用这份分析模型配置。" />
     <com.google.android.material.button.MaterialButton android:id="@+id/openModelSettings"

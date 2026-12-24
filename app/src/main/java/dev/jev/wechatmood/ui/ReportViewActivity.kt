@@ -35,7 +35,6 @@ import dev.jev.wechatmood.hook.ReplyReportFullscreenWindow
 import dev.jev.wechatmood.hook.ReplyReportFullscreenContent
 import dev.jev.wechatmood.hook.ReplyReportFullscreenInsets
 import dev.jev.wechatmood.hook.AppDialog
-import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
 import dev.jev.wechatmood.report.ReportDownloads
 import dev.jev.wechatmood.report.ReportId
 import dev.jev.wechatmood.report.ReportImageCapture
@@ -123,7 +122,7 @@ class ReportViewActivity : AppCompatActivity() {
         download.saving.observe(this) { updateSaveActions() }
         binding.save.setOnClickListener {
             if (savePicker?.isShowing == true) return@setOnClickListener
-            savePicker = LiquidGlassDialogBuilder(this).setTitle("保存报告")
+            savePicker = com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("保存报告")
                 .setItems(ReportSaveFormat.entries.map { it.label }.toTypedArray()) { dialog, index ->
                     dialog.dismiss()
                     val format = ReportSaveFormat.entries[index]
@@ -212,7 +211,7 @@ class ReportViewActivity : AppCompatActivity() {
         if (wrappedReport) return
         if (skinPicker?.isShowing == true) return
         val selected = displayedSkin ?: ReportSkinSettings.load(this)
-        skinPicker = LiquidGlassDialogBuilder(this).setTitle("报告样式")
+        skinPicker = com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("报告样式")
             .setSingleChoiceItems(ReportSkin.entries.map { it.label }.toTypedArray(), selected.ordinal) { dialog, index ->
                 dialog.dismiss()
                 val skin = ReportSkin.entries[index]
@@ -408,24 +407,8 @@ internal fun reportReaderHtml(html: String, stamp: Long): String {
     val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
         .format(instant.atZone(ZoneId.systemDefault()))
     val generated = Regex("""(<time datetime="${Regex.escape(instant.toString())}">生成于 )[^<]*(</time>)""")
-    val glassSurface = when {
-        html.contains("--surface: #111118;") -> "rgba(17,17,24,.84)" // Wrapped keeps its authored night palette.
-        html.contains("--card:#19251F") || html.contains("--bg:#1E1F22") -> "rgba(25,37,31,.84)"
-        else -> "rgba(252,254,252,.84)"
-    }
-    val glass = """<style data-yanwai-glass="true">
-        header,section,.temperature-panel,.hero,.metric,.stat {
-          background-color:$glassSurface;
-          background-image:linear-gradient(145deg,rgba(255,255,255,.16),transparent 48%),
-            linear-gradient(325deg,rgba(255,255,255,.035),transparent 64%);
-          border-color:rgba(255,255,255,.20);box-shadow:0 10px 28px rgba(16,42,34,.08);
-          -webkit-backdrop-filter:blur(14px) saturate(1.12);backdrop-filter:blur(14px) saturate(1.12)
-        }
-        @media(prefers-color-scheme:dark){header,section,.temperature-panel,.hero,.metric,.stat{
-          border-color:rgba(255,255,255,.16);box-shadow:0 12px 30px rgba(0,0,0,.20)}}
-    </style>"""
     return generated.replace(html) { it.groupValues[1] + time + it.groupValues[2] }
-        .let { if ("</head>" in it && "data-yanwai-glass" !in it) it.replaceFirst("</head>", "$glass</head>") else it }
+
 }
 
 /** Retain a user-initiated copy across rotation, including its final path or error toast. */

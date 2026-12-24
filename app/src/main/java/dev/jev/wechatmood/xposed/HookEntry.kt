@@ -81,9 +81,6 @@ class HookEntry : IXposedHookLoadPackage {
         }
         initialization.run("ReplyDatabaseHistory.install") { ReplyDatabaseHistory.install(context.classLoader) }
         val snifferReady = initialization.run("MessageSniffer.install") { MessageSniffer.install(context) }
-        initialization.run("WeChatTabBarGlassHooks.install") {
-            dev.jev.wechatmood.hook.WeChatTabBarGlassHooks.install(context.classLoader)
-        }
         initialization.run("WebViewPackageIdHook.install") { WebViewPackageIdHook.install(context) }
         // Optional hooks/diagnostics never disable the rest of the module.
         installed = prefsReady && snifferReady

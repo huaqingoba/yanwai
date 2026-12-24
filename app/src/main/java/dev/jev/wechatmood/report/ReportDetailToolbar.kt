@@ -9,8 +9,6 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
-import dev.jev.wechatmood.glass.GlassMaterial
-import dev.jev.wechatmood.glass.LiquidGlass
 import dev.jev.wechatmood.hook.ReplyTheme
 import kotlin.math.ceil
 
@@ -44,10 +42,7 @@ internal class ReportDetailToolbar(context: Context, private val theme: ReplyThe
     init {
         orientation = VERTICAL
         minimumHeight = theme.dp(56)
-        val glass = LiquidGlass.surface(this, radiusDp = 0f, fill = theme.surface,
-            tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA, border = theme.border)
-        background = glass
-        (context as? Activity)?.let { LiquidGlass.frozenBackdrop(this, it.window.decorView, glass) }
+        background = theme.shape(theme.surface, 0, theme.border)
         addView(navigation, LayoutParams(-1, -2))
     }
 

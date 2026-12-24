@@ -26,7 +26,6 @@ class RuntimeSettings(val revision: Long,
     val chatAntiRecall: Boolean = false,
     val chatAntiRecallOutgoing: Boolean = false,
     chatAntiRecallBadge: String = "icon",
-    val wechatTabBarGlassEnabled: Boolean = false,
     val localFtsEnabled: Boolean = false,
     val memoryEffort: dev.jev.wechatmood.reply.ThinkingEffort = dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL,
     /** Learned voice-style destinations; legacy snapshots migrate to chat/Moments reply switches. */
@@ -34,11 +33,11 @@ class RuntimeSettings(val revision: Long,
     /** Learned contact-profile destinations; legacy snapshots migrate to all four switches. */
     val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE,
     weatherRefreshMinutes: Int = WeatherRefresh.DEFAULT,
-    glassMaterial: GlassMaterialSettings = GlassMaterialSettings.DEFAULT) {
+    panelStyle: PanelStyleSettings = PanelStyleSettings.DEFAULT) {
 
     val weatherRefreshMinutes: Int = WeatherRefresh.normalize(weatherRefreshMinutes)
 
-    val glassMaterial = glassMaterial.normalized
+    val panelStyle = panelStyle.normalized
     val chatAntiRecallBadge = ChatAntiRecallSettings.badge(chatAntiRecallBadge)
     val emotionLlm get() = intent.llm
     val canGenerateReply get() = reply.isConfigured
@@ -61,11 +60,10 @@ class RuntimeSettings(val revision: Long,
             momentsAntiDelete = momentsAntiDelete,
             chatAntiRecall = chatAntiRecall, chatAntiRecallOutgoing = chatAntiRecallOutgoing,
             chatAntiRecallBadge = chatAntiRecallBadge,
-            wechatTabBarGlassEnabled = wechatTabBarGlassEnabled,
             localFtsEnabled = localFtsEnabled,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage,
             weatherRefreshMinutes = weatherRefreshMinutes,
-            glassMaterial = glassMaterial)
+            panelStyle = panelStyle)
     }
     val canAnalyze get() = intent.llm.isConfigured
     // Media permission affects new requests, never invalidates or re-analyzes completed results.
@@ -107,8 +105,7 @@ enum class SettingsAcceptance { ADOPTED, IGNORED, NEEDS_VERIFICATION }
 
 class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
     var onCardPaletteChanged: () -> Unit = {}
-    var onGlassMaterialChanged: () -> Unit = {}
-    var onWeChatTabBarGlassChanged: () -> Unit = {}
+    var onPanelStyleChanged: () -> Unit = {}
     var onChatAntiRecallChanged: () -> Unit = {}
     private val state = MutableStateFlow<RuntimeSettings?>(null)
     val snapshots = state.asStateFlow()
@@ -125,7 +122,6 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
         if (snapshot == null) return SettingsAcceptance.IGNORED
         if (snapshot.generation in retiredGenerations) return SettingsAcceptance.IGNORED
         if (!fromProvider && pendingVerification) return SettingsAcceptance.NEEDS_VERIFICATION
-        val previousWeChatTabBarGlass = current?.wechatTabBarGlassEnabled
         // Once a signed reset invalidated this installation, even a later old read cannot revive it.
         if (pendingVerification && snapshot.generation == generation) return SettingsAcceptance.NEEDS_VERIFICATION
         if (generation != null && generation != snapshot.generation) {
@@ -144,10 +140,7 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
         if (snapshot.rolesRevision < (current?.rolesRevision ?: 0L)) return SettingsAcceptance.IGNORED
         if (snapshot.revision >= (current?.revision ?: -1L)) {
             val paletteChanged = current?.cardPalette != snapshot.cardPalette
-            val glassMaterialChanged = current?.glassMaterial != snapshot.glassMaterial
-            val wechatTabBarGlassChanged = previousWeChatTabBarGlass?.let {
-                it != snapshot.wechatTabBarGlassEnabled
-            } ?: snapshot.wechatTabBarGlassEnabled
+            val panelStyleChanged = current?.panelStyle != snapshot.panelStyle
             val recallChanged = current?.chatAntiRecall != snapshot.chatAntiRecall ||
                 current?.chatAntiRecallOutgoing != snapshot.chatAntiRecallOutgoing ||
                 current?.chatAntiRecallBadge != snapshot.chatAntiRecallBadge
@@ -159,8 +152,7 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
             }
             current = snapshot
             if (paletteChanged) onCardPaletteChanged()
-            if (glassMaterialChanged) onGlassMaterialChanged()
-            if (wechatTabBarGlassChanged) onWeChatTabBarGlassChanged()
+            if (panelStyleChanged) onPanelStyleChanged()
             if (recallChanged) onChatAntiRecallChanged()
             return SettingsAcceptance.ADOPTED
         }

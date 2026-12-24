@@ -31,30 +31,24 @@ internal object AnalysisCardBackdrop {
             rootWidth - cardLeft.toFloat(), rootHeight - cardTop.toFloat())
     }
 
-    fun colors(hasSnapshot: Boolean, opacity: Int = 80, dark: Boolean = true): Pair<Int, Int> =
-        topColor(hasSnapshot, opacity, dark) to bottomColor(hasSnapshot, opacity, dark)
+    fun colors(hasSnapshot: Boolean, transparency: Int = 20, dark: Boolean = true): Pair<Int, Int> =
+        topColor(hasSnapshot, transparency, dark) to bottomColor(hasSnapshot, transparency, dark)
 
-    fun topColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
-        (alpha(tintOpacity(hasSnapshot, opacity)) shl 24) or (if (dark) 0x2B2D34 else 0xEEF1F5)
+    fun topColor(hasSnapshot: Boolean, transparency: Int, dark: Boolean): Int =
+        (alpha(100 - transparency.coerceIn(0, 100)) shl 24) or (if (dark) 0x2B2D34 else 0xEEF1F5)
 
-    fun bottomColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
-        (alpha(tintOpacity(hasSnapshot, opacity)) shl 24) or (if (dark) 0x202229 else 0xE3E7ED)
+    fun bottomColor(hasSnapshot: Boolean, transparency: Int, dark: Boolean): Int =
+        (alpha(100 - transparency.coerceIn(0, 100)) shl 24) or (if (dark) 0x202229 else 0xE3E7ED)
 
-    private fun tintOpacity(hasSnapshot: Boolean, opacity: Int): Int =
-        if (hasSnapshot || opacity.coerceIn(0, 100) == 0) opacity.coerceIn(0, 100) else 100
+    fun momentsTopColor(hasSnapshot: Boolean, transparency: Int, dark: Boolean): Int =
+        (alpha(100 - transparency.coerceIn(0, 100)) shl 24) or (if (dark) 0x20312B else 0xFCFEFC)
 
-    fun momentsTopColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
-        (alpha(if (hasSnapshot || opacity.coerceIn(0, 100) == 0) opacity else 100) shl 24) or
-            (if (dark) 0x20312B else 0xFCFEFC)
-
-    fun momentsBottomColor(hasSnapshot: Boolean, opacity: Int, dark: Boolean): Int =
-        (alpha(if (hasSnapshot || opacity.coerceIn(0, 100) == 0) opacity else 100) shl 24) or
-            (if (dark) 0x192A24 else 0xEAF4EF)
+    fun momentsBottomColor(hasSnapshot: Boolean, transparency: Int, dark: Boolean): Int =
+        (alpha(100 - transparency.coerceIn(0, 100)) shl 24) or (if (dark) 0x192A24 else 0xEAF4EF)
 
     fun momentsStrokeColor(dark: Boolean): Int = if (dark) 0xAA8CD7C0.toInt() else 0xAAD1DDD5.toInt()
 
-    fun drawsBackdrop(hasSnapshot: Boolean, opacity: Int): Boolean =
-        hasSnapshot && opacity.coerceIn(0, 100) < 100
+    fun drawsBackdrop(hasSnapshot: Boolean, blur: Int): Boolean = hasSnapshot && blur.coerceIn(0, 100) > 0
 
     /** Existing local-snapshot mapping remains available to the canvas fallback. */
     fun mapping(imageWidth: Int, imageHeight: Int, left: Float, top: Float,
@@ -77,11 +71,11 @@ internal class AnalysisCardDrawingCache<T : Any>(private val createGradient: (Fl
     private var gradientTop = 0
     private var gradientBottom = 0
 
-    fun gradient(height: Float, hasSnapshot: Boolean, opacity: Int, dark: Boolean, momentsSurface: Boolean = false): T {
-        val top = if (momentsSurface) AnalysisCardBackdrop.momentsTopColor(hasSnapshot, opacity, dark)
-            else AnalysisCardBackdrop.topColor(hasSnapshot, opacity, dark)
-        val bottom = if (momentsSurface) AnalysisCardBackdrop.momentsBottomColor(hasSnapshot, opacity, dark)
-            else AnalysisCardBackdrop.bottomColor(hasSnapshot, opacity, dark)
+    fun gradient(height: Float, hasSnapshot: Boolean, transparency: Int, dark: Boolean, momentsSurface: Boolean = false): T {
+        val top = if (momentsSurface) AnalysisCardBackdrop.momentsTopColor(hasSnapshot, transparency, dark)
+            else AnalysisCardBackdrop.topColor(hasSnapshot, transparency, dark)
+        val bottom = if (momentsSurface) AnalysisCardBackdrop.momentsBottomColor(hasSnapshot, transparency, dark)
+            else AnalysisCardBackdrop.bottomColor(hasSnapshot, transparency, dark)
         if (gradient == null || height != gradientHeight || top != gradientTop || bottom != gradientBottom) {
             gradient = createGradient(height, top, bottom)
             gradientHeight = height; gradientTop = top; gradientBottom = bottom

@@ -15,7 +15,6 @@ object ModulePrefs {
     const val KEY_CHAT_ANTI_RECALL = "chat_anti_recall"
     const val KEY_CHAT_ANTI_RECALL_OUTGOING = "chat_anti_recall_outgoing"
     const val KEY_CHAT_ANTI_RECALL_BADGE = "chat_anti_recall_badge"
-    const val KEY_WECHAT_TAB_BAR_GLASS_ENABLED = "wechat_tab_bar_glass_enabled"
     const val KEY_LOCAL_FTS_ENABLED = "local_fts_enabled"
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     const val KEY_WEATHER_REFRESH_MINUTES = WeatherRefresh.KEY
@@ -54,15 +53,10 @@ object ModulePrefs {
                     settings?.cardPalette ?: CardPalette.DEFAULT)
             }
         }
-        onGlassMaterialChanged = {
+        onPanelStyleChanged = {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                dev.jev.wechatmood.glass.LiquidGlass.refreshAll()
-                dev.jev.wechatmood.hook.FrostedAnalysisView.refreshAttachedMaterials()
-            }
-        }
-        onWeChatTabBarGlassChanged = {
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                dev.jev.wechatmood.hook.WeChatTabBarGlassHooks.refreshAll()
+                dev.jev.wechatmood.hook.ReplyDrawerView.refreshOpenPanels()
+                dev.jev.wechatmood.hook.FrostedAnalysisView.refreshAttachedPanels()
             }
         }
     }
@@ -256,8 +250,7 @@ object ModulePrefs {
     val analysisContextEnabled get() = session.current?.analysisContextEnabled ?: AnalysisSettings.DEFAULT_CONTEXT_ENABLED
     val analysisLocationEnabled get() = session.current?.analysisLocationEnabled ?: AnalysisSettings.DEFAULT_LOCATION_ENABLED
     val weatherRefreshMinutes get() = WeatherRefresh.normalize(session.current?.weatherRefreshMinutes ?: WeatherRefresh.DEFAULT)
-    val glassMaterial get() = session.current?.glassMaterial ?: GlassMaterialSettings.DEFAULT
-    val wechatTabBarGlassEnabled get() = session.current?.wechatTabBarGlassEnabled == true
+    val panelStyle get() = session.current?.panelStyle ?: PanelStyleSettings.DEFAULT
     val localFtsEnabled: Boolean get() {
         val snapshot = session.current
         if (snapshot != null) return snapshot.localFtsEnabled

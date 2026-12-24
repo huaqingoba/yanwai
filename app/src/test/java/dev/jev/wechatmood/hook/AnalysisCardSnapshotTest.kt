@@ -72,12 +72,12 @@ class AnalysisCardSnapshotTest {
         assertTrue(source.contains("ThreadPoolExecutor(0, 1"))
         assertTrue(source.contains("ArrayBlockingQueue<Runnable>(1)"))
         assertTrue(source.contains("AnalysisCardBackdrop.captureSize(root.width, root.height)"))
-        assertTrue(source.contains("GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height, captureBuffer)"))
+        assertTrue(source.contains("snapshotAnalysisRoot(root, size.width, size.height, captureBuffer)"))
         assertTrue(source.contains("val shared = SharedAnalysisBackdrop(frame)"))
         assertTrue(source.contains("member.deliver(shared, root, it)"))
         assertTrue(source.contains("members.keys.filterNot(visible::contains).forEach { it.releaseBackdropForTrim() }"))
         assertTrue(source.contains("it.removeOnGlobalLayoutListener(layoutListener)"))
-        assertFalse(source.contains("GlassBackdrop.snapshot(root, card"))
+        assertTrue(source.contains("PanelBlur.boxBlur(pixels, bitmap.width, bitmap.height, radius)"))
 
         val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
         assertTrue(view.contains("previous?.release?.invoke()"))
@@ -85,19 +85,15 @@ class AnalysisCardSnapshotTest {
         assertTrue(view.contains("if (capturing) return"))
     }
 
-    @Test fun gpuGuardIsRetainedAndCpuSnapshotsExcludeEveryAnalysisCardFromItsRoot() {
+    @Test fun capturedRootsExcludeEveryAnalysisCardFromTheirOwnSnapshot() {
         val source = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
-        assertTrue(source.contains("isDescendant(target, root)"))
-        assertTrue(source.contains("ANALYSIS_CARD_GPU mode=cpu reason=target-in-source"))
-        assertTrue(source.contains("if (gpuBackdrop == null) startCpuCapture()"))
-        val backdrop = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
-        assertTrue(backdrop.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int,"))
-        assertTrue(backdrop.contains("source.draw(canvas)"))
-        assertTrue(backdrop.contains("FrostedAnalysisView.withGpuCaptureExcluded(source)"))
+        assertTrue(source.contains("private fun snapshotAnalysisRoot(source: View, width: Int, height: Int,"))
+        assertTrue(source.contains("FrostedAnalysisView.withCaptureExcluded { source.draw(lease.value.canvas) }"))
+        assertTrue(source.contains("AnalysisRootCaptureBuffer<AnalysisRootCaptureRaster>"))
         val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
-        val capture = view.substringAfter("internal fun withGpuCaptureExcluded(source: View, block: () -> Unit) {")
-            .substringBefore("        internal fun refreshAttachedMaterials()")
-        assertFalse(capture.contains("visibility ="))
+        val capture = view.substringAfter("internal fun withCaptureExcluded(block: () -> Unit) {")
+            .substringBefore("        internal fun refreshAttachedPanels()")
+        assertTrue(capture.contains("capturing = true"))
         assertTrue(view.contains("if (capturing) return"))
     }
 

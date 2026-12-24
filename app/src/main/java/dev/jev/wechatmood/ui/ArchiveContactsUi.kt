@@ -15,8 +15,6 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
-import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
-import dev.jev.wechatmood.glass.LiquidGlassCardView
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.ReplyContextScope
@@ -243,7 +241,7 @@ class ArchiveContactsUi(
     private fun addContactCard(contact: ArchiveContact) {
         val isExpanded = contact.key in expanded
         val query = binding.archiveSearch.text?.toString().orEmpty()
-        val card = LiquidGlassCardView(activity).apply {
+        val card = com.google.android.material.card.MaterialCardView(activity).apply {
             radius = dp(16).toFloat()
             cardElevation = 0f
             setCardBackgroundColor(ContextCompat.getColor(activity, R.color.panel_surface))
@@ -396,7 +394,7 @@ class ArchiveContactsUi(
     }
 
     private fun showExportConfirmation(contact: ArchiveContact) {
-        LiquidGlassDialogBuilder(activity)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
             .setTitle("导出口吻与档案")
             .setMessage("只导出此联系人的整理后档案事实和口吻说明。联系人标识会脱敏，不包含原始聊天消息全文或 API Key。")
             .setNegativeButton("取消", null)
@@ -447,7 +445,7 @@ class ArchiveContactsUi(
     }
 
     private fun addUsageOverview(visibleCount: Int) {
-        val card = LiquidGlassCardView(activity).apply {
+        val card = com.google.android.material.card.MaterialCardView(activity).apply {
             radius = dp(14).toFloat()
             cardElevation = 0f
             setCardBackgroundColor(ContextCompat.getColor(activity, R.color.panel_surface))
@@ -505,7 +503,7 @@ class ArchiveContactsUi(
         }
         addSwitchGroup("口吻", selectedStyle) { selectedStyle = it }
         addSwitchGroup("档案", selectedProfile) { selectedProfile = it }
-        LiquidGlassDialogBuilder(activity)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
             .setTitle("批量设置用途（全局）")
             .setMessage("口吻与档案各有聊天分析、聊天回复、朋友圈分析、朋友圈回复四个独立开关。设置对全部联系人生效；当前筛选显示 $visibleCount 位联系人仅供参考。")
             .setView(content)

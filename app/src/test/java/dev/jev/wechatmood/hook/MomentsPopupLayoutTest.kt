@@ -7,7 +7,7 @@ import org.junit.Test
 
 class MomentsPopupLayoutTest {
     @Test fun `658 by 137 extension gives both actions full weighted cells around the aligned divider`() {
-        val children = MomentsGlassBarLayout.measure(658, 137, MOMENTS_ACTION_OPTIONS.size,
+        val children = MomentsMenuBarLayout.measure(658, 137, MOMENTS_ACTION_OPTIONS.size,
             dividerWidth = 3, dividerHeight = 65, nativeDividerCenter = 329)
         val actions = children.filter { it.actionIndex != null }
         val divider = children.single { it.actionIndex == null }
@@ -20,10 +20,10 @@ class MomentsPopupLayoutTest {
         assertEquals(331, divider.right)
         assertTrue(kotlin.math.abs((divider.left + divider.right) / 2.0 - 329.0) <= 1.0)
         assertTrue(kotlin.math.abs((divider.top + divider.bottom) / 2.0 - 68.5) <= 0.5)
-        assertTrue(MomentsGlassBarLayout.fits(658, 137, children))
+        assertTrue(MomentsMenuBarLayout.fits(658, 137, children))
 
         for (width in listOf(320, 658, 1080)) {
-            val measured = MomentsGlassBarLayout.measure(width, 137, MOMENTS_ACTION_OPTIONS.size,
+            val measured = MomentsMenuBarLayout.measure(width, 137, MOMENTS_ACTION_OPTIONS.size,
                 dividerWidth = 3, dividerHeight = 65, nativeDividerCenter = width / 2)
             val cells = measured.filter { it.actionIndex != null }
             assertTrue("width=$width", cells.all { it.width > 0 })
@@ -31,7 +31,7 @@ class MomentsPopupLayoutTest {
             val divider = measured.single { it.actionIndex == null }
             assertTrue("width=$width divider=$divider", kotlin.math.abs(
                 (divider.left + divider.right) / 2.0 - width / 2.0) <= 0.5)
-            assertTrue("width=$width", MomentsGlassBarLayout.fits(width, 137, measured))
+            assertTrue("width=$width", MomentsMenuBarLayout.fits(width, 137, measured))
         }
     }
 
@@ -236,9 +236,9 @@ class MomentsPopupLayoutTest {
         assertFalse(expansion.needsRetry(request, attempt = 0, hostHeight = popup.totalHeight,
             barVisible = placement.fits))
 
-        val nativeActions = MomentsGlassBarLayout.measure(width, nativeHeight, actionCount = 2,
+        val nativeActions = MomentsMenuBarLayout.measure(width, nativeHeight, actionCount = 2,
             dividerWidth = 3).filter { it.actionIndex != null }
-        val extensionActions = MomentsGlassBarLayout.measure(width, barHeight, actionCount = 2,
+        val extensionActions = MomentsMenuBarLayout.measure(width, barHeight, actionCount = 2,
             dividerWidth = 3).filter { it.actionIndex != null }
         val hitPoints = nativeActions.map { (it.left + it.right) / 2 to (it.top + it.bottom) / 2 } +
             extensionActions.map { (it.left + it.right) / 2 to placement.top + (it.top + it.bottom) / 2 }
@@ -274,10 +274,10 @@ class MomentsPopupLayoutTest {
 
     @Test fun `narrow action cells keep an icon and four visible label characters`() {
         for (width in listOf(658, 320)) {
-            val cells = MomentsGlassBarLayout.measure(width, 137, actionCount = 2, dividerWidth = 2,
+            val cells = MomentsMenuBarLayout.measure(width, 137, actionCount = 2, dividerWidth = 2,
                 nativeDividerCenter = 0).filter { it.actionIndex != null }
             cells.forEach { cell ->
-                val content = MomentsGlassBarLayout.actionContent(cell.width, 137, 4, density = 1f)
+                val content = MomentsMenuBarLayout.actionContent(cell.width, 137, 4, density = 1f)
                 assertTrue(content.iconWidth > 0)
                 assertTrue(content.iconHeight > 0)
                 assertTrue(content.labelWidth > 0)
@@ -288,28 +288,28 @@ class MomentsPopupLayoutTest {
 
     @Test fun firstExactMeasurePreparesEveryLabelInsideItsButtonAtObservedWidths() {
         for (width in listOf(658, 320)) {
-            val firstRows = MomentsGlassBarLayout.prepareActions(width, 137, dividerWidth = 3,
+            val firstRows = MomentsMenuBarLayout.prepareActions(width, 137, dividerWidth = 3,
                 labels = listOf("分析意图", "帮我评论"), density = 3.375f)
             firstRows.forEach { prepared ->
                 val cellWidth = prepared.cellWidth
                 val first = prepared.content
-                val firstBounds = MomentsGlassBarLayout.actionLabelBounds(cellWidth, first)
+                val firstBounds = MomentsMenuBarLayout.actionLabelBounds(cellWidth, first)
                 assertTrue("first width=$width cell=$cellWidth bounds=$firstBounds", firstBounds.left >= 0)
                 assertTrue("first width=$width cell=$cellWidth bounds=$firstBounds", firstBounds.right <= cellWidth)
-                assertTrue("first text width=$width cell=$cellWidth", MomentsGlassBarLayout.labelVisible(
+                assertTrue("first text width=$width cell=$cellWidth", MomentsMenuBarLayout.labelVisible(
                     cellWidth, first, first.textSizePx * 4))
                 assertEquals(width == 320, first.vertical)
 
                 // A reused bar receives the same exact cell geometry before it is shown again.
-                val reused = MomentsGlassBarLayout.actionContent(cellWidth, 137, 4, density = 3.375f)
-                val reusedBounds = MomentsGlassBarLayout.actionLabelBounds(cellWidth, reused)
+                val reused = MomentsMenuBarLayout.actionContent(cellWidth, 137, 4, density = 3.375f)
+                val reusedBounds = MomentsMenuBarLayout.actionLabelBounds(cellWidth, reused)
                 assertEquals(firstBounds, reusedBounds)
                 assertTrue("reused width=$width cell=$cellWidth bounds=$reusedBounds",
-                    MomentsGlassBarLayout.labelVisible(cellWidth, reused, reused.textSizePx * 4))
+                    MomentsMenuBarLayout.labelVisible(cellWidth, reused, reused.textSizePx * 4))
             }
         }
 
-        val bar = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsGlassBar.kt").readText()
+        val bar = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenuBar.kt").readText()
         val measure = bar.substringAfter("override fun onMeasure(").substringBefore("private fun configureAction(")
         assertTrue(measure.contains("widthMode == MeasureSpec.EXACTLY"))
         assertTrue(measure.indexOf("applyActionGeometry") < measure.indexOf("super.onMeasure"))
@@ -317,7 +317,7 @@ class MomentsPopupLayoutTest {
         assertFalse(measure.contains("requestLayout()"))
         val applyGeometry = bar.substringAfter("private fun applyActionGeometry(")
             .substringBefore("override fun onMeasure(")
-        assertTrue(applyGeometry.contains("MomentsGlassBarLayout.prepareActions("))
+        assertTrue(applyGeometry.contains("MomentsMenuBarLayout.prepareActions("))
         assertTrue(bar.contains("val nextLabelWidth = content.labelWidth"))
         assertTrue(bar.contains("val nextLabelWeight = 0f"))
         assertTrue(bar.contains("labelInsideButton=${'$'}labelInsideButton"))
@@ -349,7 +349,7 @@ class MomentsPopupLayoutTest {
         assertTrue(detach.contains("scheduleDetailDetachCheck()"))
         assertTrue(detach.contains("else finishDismiss(\"detached\")"))
         val check = source.substringAfter("private fun scheduleDetailDetachCheck()")
-            .substringBefore("private fun glassDiagnostic()")
+            .substringBefore("private fun dpForMenu")
         assertTrue(check.contains("hasVisibleDetailNativeMenu()"))
         assertTrue(check.contains("reattachDetailOverlay(menuRoot, popupRoot)"))
         assertTrue(check.contains("dismissRequested"))
@@ -493,7 +493,7 @@ class MomentsPopupLayoutTest {
         assertTrue(position.contains("!bar.isLaidOut || bar.isLayoutRequested"))
         assertTrue(position.contains("return true"))
 
-        val bar = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsGlassBar.kt").readText()
+        val bar = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenuBar.kt").readText()
         val entrance = bar.substringAfter("fun animateDetailPopupEntrance(")
             .substringBefore("private fun newDetailPopupAnimation()")
         assertTrue(entrance.contains("val nativeAnimation = newDetailPopupAnimation()"))
@@ -524,7 +524,7 @@ class MomentsPopupLayoutTest {
         val show = menu.substringAfter("fun show() {").substringBefore("private fun applyNativeMenuBackground")
         assertTrue(show.contains("improvePopup -> bar.animateImprovePopupEntrance(height)"))
 
-        val bar = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsGlassBar.kt").readText()
+        val bar = java.io.File("src/main/java/dev/jev/wechatmood/hook/MomentsMenuBar.kt").readText()
         val animation = bar.substringAfter("fun animateImprovePopupEntrance(targetHeight: Int)")
             .substringBefore("fun ensureVisible")
         assertTrue(animation.contains("TranslateAnimation("))

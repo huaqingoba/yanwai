@@ -327,7 +327,6 @@ object MessageSniffer {
 
     fun pause(activity: Activity) {
         if (active.get() !== activity) return
-        ChatPreviewBackdrop.onActivityPaused(activity)
         clearScanCache()
         ReplyDatabaseHistory.resetAccountScope()
         main.removeCallbacks(tick)
@@ -782,7 +781,6 @@ object MessageSniffer {
         }
         val chat = chatScope.isNotEmpty()
         if (!settings && !chat) {
-            ChatPreviewBackdrop.onNoVisibleChat(activity)
             SignalAnalyzer.cancelAll()
             clearPendingCards()
             BubbleDecorator.clearAll()
@@ -793,7 +791,6 @@ object MessageSniffer {
         }
         val panel = ui ?: HostUi(activity).also { ui = it }
         if (settings) {
-            ChatPreviewBackdrop.onNoVisibleChat(activity)
             SignalAnalyzer.cancelAll()
             clearPendingCards()
             BubbleDecorator.clearAll()
@@ -805,7 +802,6 @@ object MessageSniffer {
         }
         val records = records(chatScope).distinctBy { it.first }
         val talker = conversation(activity, chatScope, records)
-        ChatPreviewBackdrop.observe(activity, talker)
         if (displayedTalker != talker) {
             ReplyDatabaseHistory.resetAccountScope()
             clearPendingCards()

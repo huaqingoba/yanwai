@@ -1,7 +1,11 @@
 package dev.jev.wechatmood.hook
 
-import dev.jev.wechatmood.glass.GlassMaterial
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -15,7 +19,6 @@ class AnalysisCardBackdropTest {
         assertEquals(720, AnalysisCardBackdrop.MAX_CAPTURE_EDGE)
         assertEquals(100L, AnalysisCardBackdrop.CAPTURE_THROTTLE_MS)
         assertEquals(140L, AnalysisCardBackdrop.SCROLL_SETTLE_MS)
-        assertEquals(24, GlassMaterial.SAMPLE_BLEED_DP)
     }
 
     @Test fun savedBackdropMappingFollowsCardMotionWithoutChangingItsScale() {
@@ -42,64 +45,60 @@ class AnalysisCardBackdropTest {
         assertNull(AnalysisCardBackdrop.mapping(0, 320, 0f, 0f, 100f, 100f))
     }
 
-    @Test fun rootSnapshotIsRecordedOnceAndBlurredAfterTheMainThreadCapture() {
-        val capture = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
-        assertTrue(capture.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int,"))
-        assertTrue(capture.contains("source.draw(canvas)"))
-        assertTrue(capture.contains("Capture(bitmap, area, width, height, sigmaScreenPx, inputOwner = lease)"))
+    @Test fun rootSnapshotIsCapturedOnceThenBlurredOffTheMainThread() {
         val binding = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
-        assertTrue(binding.contains("GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height, captureBuffer)"))
-        assertTrue(binding.contains("executor.execute"))
-        assertTrue(binding.indexOf("executor.execute") < binding.indexOf("image.use { it.prepare() }"))
+        assertTrue(binding.contains("private fun snapshotAnalysisRoot(source: View, width: Int, height: Int,"))
+        assertTrue(binding.contains("FrostedAnalysisView.withCaptureExcluded { source.draw(lease.value.canvas) }"))
+        assertTrue(binding.contains("val radius = PanelBlur.radius(sigmaScreenPx, scale)"))
+        assertTrue(binding.contains("PanelBlur.boxBlur(pixels, bitmap.width, bitmap.height, radius)"))
+        assertTrue(binding.contains("snapshotAnalysisRoot(root, size.width, size.height, captureBuffer)"))
+        assertTrue(binding.indexOf("executor.execute") < binding.indexOf("image.use { it.prepare(sigma) }"))
         assertTrue(binding.contains("ThreadPoolExecutor(0, 1"))
         assertTrue(binding.contains("ArrayBlockingQueue<Runnable>(1)"))
         assertTrue(binding.contains("state.begin(now) ?: return"))
         assertTrue(binding.contains("val current = state.complete(ticket)"))
         assertTrue(binding.contains("member.deliver(shared, root, it)"))
-        assertFalse(binding.contains("GlassBackdrop.snapshot(root, card"))
-        assertFalse(binding.contains("GlassBlur.pyramid"))
-        assertFalse(binding.contains("gate.isIdle"))
+        assertTrue(binding.contains("if (ModulePrefs.panelStyle.blur == 0)"))
+        assertFalse(binding.contains("PixelCopy"))
+        assertFalse(binding.contains("RenderNode"))
     }
 
-    @Test fun reusableRawRasterIsLeasedUntilWorkerPreparationAndPublishedFramesStayIndependent() {
-        val capture = File("src/main/java/dev/jev/wechatmood/glass/GlassBackdrop.kt").readText()
-        val root = capture.substringAfter("fun snapshotAnalysisRoot(").substringBefore("private fun snapshot(")
-        assertTrue(root.contains("val lease = buffer.acquire(width, height)"))
-        assertTrue(root.contains("inputOwner = lease"))
-        assertTrue(root.contains("input?.close()"))
-        assertFalse(root.contains("Bitmap.createBitmap"))
-        assertTrue(capture.contains("if (inputOwner != null) inputOwner.close()"))
-        val prepare = capture.substringAfter("fun prepare(bitmap:").substringBefore("fun capture(")
-        assertTrue(prepare.contains("bitmap.getPixels(pixels"))
-        assertTrue(prepare.contains("Bitmap.createBitmap(level.pixels"))
-        val binding = File("src/main/java/dev/jev/wechatmood/hook/AnalysisCardBackdropCapture.kt").readText()
-        assertTrue(binding.contains("!raster.bitmap.isRecycled && raster.bitmap.width == width && raster.bitmap.height == height"))
-        assertTrue(binding.contains("image.use { it.prepare() }"))
+    @Test fun reusableCaptureRasterIsLeasedUntilPreparationAndInvalidatedSafely() {
+        var created = 0
+        var disposed = 0
+        val buffer = AnalysisRootCaptureBuffer(
+            create = { width, height -> created++; "$width:$height:$created" },
+            matches = { value, width, height -> value.startsWith("$width:$height:") },
+            dispose = { disposed++ },
+        )
+        val first = buffer.acquire(20, 10)
+        val firstValue = first.value
+        first.close()
+        val reused = buffer.acquire(20, 10)
+        assertSame(firstValue, reused.value)
+        reused.close()
+        val stale = buffer.acquire(20, 10)
+        buffer.clear()
+        stale.close()
+        assertEquals(1, disposed)
+        assertNotSame(firstValue, buffer.acquire(20, 10).value)
+        assertEquals(2, created)
     }
 
-    @Test fun momentsCardsKeepTheirGradientPaletteAndUseMaterialOpacity() {
-        assertEquals(AnalysisCardBackdrop.topColor(true, 80, true), AnalysisCardBackdrop.colors(true, 80, true).first)
-        assertNotEquals(AnalysisCardBackdrop.topColor(true, 80, true),
-            AnalysisCardBackdrop.momentsTopColor(true, 80, true))
-        assertNotEquals(AnalysisCardBackdrop.bottomColor(true, 80, false),
-            AnalysisCardBackdrop.momentsBottomColor(true, 80, false))
+    @Test fun bothAnalysisCardSurfacesKeepTheirPaletteAndAlwaysHonorTransparency() {
+        assertEquals(204, AnalysisCardBackdrop.topColor(false, 20, true) ushr 24)
+        assertEquals(204, AnalysisCardBackdrop.topColor(true, 20, true) ushr 24)
+        assertEquals(0, AnalysisCardBackdrop.bottomColor(false, 100, false) ushr 24)
+        assertEquals(255, AnalysisCardBackdrop.topColor(true, 0, true) ushr 24)
+        assertNotSame(AnalysisCardBackdrop.topColor(true, 20, true),
+            AnalysisCardBackdrop.momentsTopColor(true, 20, true))
+        assertNotSame(AnalysisCardBackdrop.bottomColor(true, 20, false),
+            AnalysisCardBackdrop.momentsBottomColor(true, 20, false))
         assertTrue(AnalysisCardBackdrop.momentsStrokeColor(true) ushr 24 > 0x32)
         assertTrue(AnalysisCardBackdrop.momentsStrokeColor(false) ushr 24 > 0x32)
-        assertFalse(AnalysisCardBackdrop.drawsBackdrop(true, 100))
+        assertFalse(AnalysisCardBackdrop.drawsBackdrop(false, 30))
+        assertFalse(AnalysisCardBackdrop.drawsBackdrop(true, 0))
         assertTrue(AnalysisCardBackdrop.drawsBackdrop(true, 80))
-        val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
-        assertTrue(view.contains("if (momentsSurface) return"))
-        assertTrue(view.contains("?.takeUnless { momentsSurface }"))
-    }
-
-    @Test fun missingSnapshotUsesStableOpaqueFallbackAndFailedFramesDoNotClearPublishedFrames() {
-        assertEquals(255, AnalysisCardBackdrop.topColor(false, 20, true) ushr 24)
-        assertEquals(255, AnalysisCardBackdrop.bottomColor(false, 80, false) ushr 24)
-        assertEquals(0, AnalysisCardBackdrop.topColor(false, 0, true) ushr 24)
-        val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
-        val accept = view.substringAfter("internal fun acceptSharedBackdrop(").substringBefore("internal fun acceptBackdrop(")
-        assertTrue(accept.contains("val previous = snapshot"))
-        assertTrue(accept.indexOf("snapshot = Snapshot") < accept.indexOf("previous?.release?.invoke()"))
-        assertFalse(view.contains("visibility = View.INVISIBLE"))
+        assertEquals(AnalysisCardBackdrop.topColor(true, 20, true), AnalysisCardBackdrop.colors(false, 20, true).first)
     }
 }

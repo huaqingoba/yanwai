@@ -27,8 +27,6 @@ import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import dev.jev.wechatmood.core.MoodLog
-import dev.jev.wechatmood.glass.GlassMaterial
-import dev.jev.wechatmood.glass.LiquidGlass
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -93,10 +91,8 @@ internal class MomentsExportPanel private constructor(
         window?.setLayout((activity.resources.displayMetrics.widthPixels * .92f).toInt(),
             (activity.resources.displayMetrics.heightPixels * .82f).toInt())
         window?.setGravity(Gravity.CENTER)
-        val surface = LiquidGlass.surface(rootView, radiusDp = 24f, fill = MomentsGlassPalette.fill(theme.dark),
-            tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA, border = MomentsGlassPalette.border(theme.dark))
-        rootView.background = surface
-        LiquidGlass.frozenBackdrop(rootView, activity.window?.decorView ?: rootView, surface)
+        rootView.background = theme.shape(MomentsMenuPalette.fill(theme.dark), 24,
+            MomentsMenuPalette.border(theme.dark))
         render()
     }
 
@@ -431,10 +427,8 @@ internal class MomentsExportPanel private constructor(
                 setPadding(theme.dp(8), theme.dp(8), theme.dp(8), theme.dp(8))
                 layoutParams = RecyclerView.LayoutParams(-1, -2).apply { bottomMargin = theme.dp(6) }
             }
-            val rowGlass = LiquidGlass.surface(row, radiusDp = 12f, fill = MomentsGlassPalette.fill(theme.dark),
-                tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA, border = MomentsGlassPalette.border(theme.dark))
-            row.background = rowGlass
-            LiquidGlass.bindActivityBackdrop(row, rowGlass)
+            row.background = theme.shape(MomentsMenuPalette.fill(theme.dark), 12,
+                MomentsMenuPalette.border(theme.dark))
             val heading = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
             val checkmark = TextView(activity).apply {
                 gravity = Gravity.CENTER

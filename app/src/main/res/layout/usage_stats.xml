@@ -61,28 +61,28 @@
 
     <TextView android:id="@+id/usagePriceSection" style="@style/Yanwai.Section" android:text="单价（每百万 token）" />
     <TextView style="@style/Yanwai.Caption" android:text="输入和输出单价都需填写，免费请填 0。" />
-    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/usagePriceModelLayout"
+    <com.google.android.material.textfield.TextInputLayout android:id="@+id/usagePriceModelLayout"
         style="@style/Yanwai.InputDropdown"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="模型名">
-        <com.google.android.material.textfield.MaterialAutoCompleteTextView android:popupBackground="@drawable/glass_dropdown_popup" android:id="@+id/usagePriceModel"
+        <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/usagePriceModel"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="text" android:singleLine="true" android:saveEnabled="false" />
-    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
-    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout style="@style/Yanwai.InputBox"
+    </com.google.android.material.textfield.TextInputLayout>
+    <com.google.android.material.textfield.TextInputLayout style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="输入单价">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/usagePriceInput"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="numberDecimal" android:singleLine="true" android:saveEnabled="false" />
-    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
-    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout style="@style/Yanwai.InputBox"
+    </com.google.android.material.textfield.TextInputLayout>
+    <com.google.android.material.textfield.TextInputLayout style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="输出单价">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/usagePriceOutput"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="numberDecimal" android:singleLine="true" android:saveEnabled="false" />
-    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+    </com.google.android.material.textfield.TextInputLayout>
     <com.google.android.material.button.MaterialButton android:id="@+id/usageSavePrice"
         style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:enabled="false" android:text="保存单价" />
     <TextView android:id="@+id/usagePriceStatus" style="@style/Yanwai.Caption" android:layout_marginTop="8dp"
@@ -93,20 +93,20 @@
 
     <TextView android:id="@+id/usageBudgetSection" style="@style/Yanwai.Section" android:text="预算" />
     <TextView android:id="@+id/usageBudgetHint" style="@style/Yanwai.Caption" android:text="预算填 0 表示不设上限。" />
-    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout style="@style/Yanwai.InputBox"
+    <com.google.android.material.textfield.TextInputLayout style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="日预算">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/usageBudgetDaily"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="numberDecimal" android:singleLine="true" android:saveEnabled="false" />
-    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
-    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout style="@style/Yanwai.InputBox"
+    </com.google.android.material.textfield.TextInputLayout>
+    <com.google.android.material.textfield.TextInputLayout style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="月预算">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/usageBudgetMonthly"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="numberDecimal" android:singleLine="true" android:saveEnabled="false" />
-    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+    </com.google.android.material.textfield.TextInputLayout>
     <com.google.android.material.button.MaterialButton android:id="@+id/usageSaveBudget"
         style="@style/Yanwai.Button" android:layout_marginTop="12dp" android:enabled="false" android:text="保存预算" />
 

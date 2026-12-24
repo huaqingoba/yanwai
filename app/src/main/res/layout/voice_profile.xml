@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
-    <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard">
+    <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
             <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="口吻与档案" />
             <TextView style="@style/Yanwai.Caption" android:text="打开开关后，言外才会从聊天里积累你的说话方式和对方近况。积累材料和已有结果保存在本机；开启整理会调用当前回复模型。" />
@@ -26,5 +26,5 @@
             </LinearLayout>
             <LinearLayout android:id="@+id/voiceList" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
         </LinearLayout>
-    </dev.jev.wechatmood.glass.LiquidGlassCardView>
+    </com.google.android.material.card.MaterialCardView>
 </LinearLayout>

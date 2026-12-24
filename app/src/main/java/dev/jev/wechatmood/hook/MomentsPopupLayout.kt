@@ -1,6 +1,6 @@
 package dev.jev.wechatmood.hook
 
-/** Window bounds for an independent glass row hosted beside the native popup content. */
+/** Window bounds for an independent menu row hosted beside the native popup content. */
 internal object MomentsPopupLayout {
     enum class DetailDetachAction { KEEP, REATTACH_MENU, REATTACH, WAIT_FOR_HOST, RESTORE_NATIVE }
 
@@ -61,7 +61,7 @@ internal object MomentsPopupLayout {
         wrapperInHostTree: Boolean, wrapperAttached: Boolean): Boolean =
         nativeMenuVisible && menuInOverlay && wrapperVisible && wrapperInHostTree && wrapperAttached
 
-    /** Keep glass until the native menu hides; repair the child or wrapper after transient detaches. */
+    /** Keep the extension row until the native menu hides; repair the child or wrapper after transient detaches. */
     fun detailDetachAction(nativeMenuVisible: Boolean, wrapperHasParent: Boolean,
         wrapperAttached: Boolean, nativeHostAttached: Boolean, nativeMenuAttached: Boolean = true,
         activityFinishing: Boolean = false): DetailDetachAction = when {

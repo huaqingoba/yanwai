@@ -4,8 +4,8 @@ import android.graphics.Typeface
 import android.view.View
 import android.widget.TextView
 
-/** App glass palette and shared typography for both native and extension rows. */
-internal data class MomentsNativeMenuStyle(
+/** App-aligned menu colors and typography for native and extension rows. */
+internal data class MomentsMenuStyle(
     val fillColor: Int,
     val fillSource: String,
     val cornerRadiusPx: Float,
@@ -27,23 +27,23 @@ internal data class MomentsNativeMenuStyle(
             divider: View?,
             darkTheme: Boolean,
             density: Float,
-        ): MomentsNativeMenuStyle {
-            val color = MomentsGlassPalette.ink(darkTheme)
+        ): MomentsMenuStyle {
+            val color = MomentsMenuPalette.ink(darkTheme)
             val reference = commentLabel ?: likeLabel
-            val text = TextStyle(color, MomentsGlassPalette.TEXT_SIZE_SP * density,
+            val text = TextStyle(color, MomentsMenuPalette.TEXT_SIZE_SP * density,
                 reference?.typeface ?: Typeface.DEFAULT)
             val dividerParams = divider?.layoutParams
             val dividerHeight = divider?.height?.takeIf { it > 0 }
                 ?: dividerParams?.height?.takeIf { it > 0 }
                 ?: (density * 24f).toInt().coerceAtLeast(1)
-            return MomentsNativeMenuStyle(
-                fillColor = MomentsGlassPalette.fill(darkTheme),
-                fillSource = if (darkTheme) "appGlassDark" else "appGlassLight",
-                cornerRadiusPx = MomentsGlassPalette.PANEL_RADIUS_DP * density,
-                radiusSource = "appLiquidGlass",
+            return MomentsMenuStyle(
+                fillColor = MomentsMenuPalette.fill(darkTheme),
+                fillSource = if (darkTheme) "appDark" else "appLight",
+                cornerRadiusPx = MomentsMenuPalette.PANEL_RADIUS_DP * density,
+                radiusSource = "appRoundedSurface",
                 likeText = text.copy(typeface = likeLabel?.typeface ?: text.typeface),
                 commentText = text.copy(typeface = commentLabel?.typeface ?: text.typeface),
-                dividerColor = MomentsGlassPalette.divider(darkTheme),
+                dividerColor = MomentsMenuPalette.divider(darkTheme),
                 dividerSource = if (darkTheme) "appMintDark" else "appMintLight",
                 dividerWidth = (density + .5f).toInt().coerceAtLeast(1),
                 dividerHeight = dividerHeight,

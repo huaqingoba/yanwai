@@ -95,23 +95,19 @@ class ReportNavigationTest {
         assertEquals(evidence, reportReaderHtml(evidence, instant.toEpochMilli()))
     }
 
-    @Test fun readerAddsOneThemeAwareTranslucentGlassLayerOutsideReportContent() {
+    @Test fun readerDoesNotInjectAnOverlayOrChangeReportContent() {
         val instant = Instant.parse("2026-12-01T08:09:37Z")
         val html = """<html><head><style>:root{--card:#19251F}</style></head><body><header><p>报告</p></header></body></html>"""
         val first = reportReaderHtml(html, instant.toEpochMilli())
-        assertTrue(first.contains("data-yanwai-glass=\"true\""))
-        assertTrue(first.contains("background-color:rgba(25,37,31,.84)"))
-        assertTrue(first.indexOf("data-yanwai-glass") < first.indexOf("</head>"))
-        assertEquals(1, Regex("data-yanwai-glass").findAll(first).count())
-        assertEquals(first, reportReaderHtml(first, instant.toEpochMilli()))
+        assertEquals(html, first)
         val wrapped = reportReaderHtml(
             """<html><head><style>:root{--surface: #111118;}</style></head><body></body></html>""",
             instant.toEpochMilli())
-        assertTrue(wrapped.contains("background-color:rgba(17,17,24,.84)"))
+        assertTrue(wrapped.contains("--surface: #111118"))
         val light = reportReaderHtml(
             """<html><head><style>:root{--card:#FCFEFC;}</style></head><body></body></html>""",
             instant.toEpochMilli())
-        assertTrue(light.contains("background-color:rgba(252,254,252,.84)"))
+        assertTrue(light.contains("--card:#FCFEFC"))
     }
 
     @Test fun readerRetainsOpeningFailureAndSaveInProgressStates() {

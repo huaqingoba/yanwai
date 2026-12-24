@@ -9,9 +9,6 @@ import android.view.View
 import android.widget.*
 import dev.jev.wechatmood.reply.ReplyProtocol
 import dev.jev.wechatmood.search.*
-import dev.jev.wechatmood.glass.GlassMaterial
-import dev.jev.wechatmood.glass.LiquidGlass
-import dev.jev.wechatmood.glass.LiquidGlassSpinner
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -27,11 +24,8 @@ internal class ConversationSearchView(private val activity: Activity, private va
     private val original: (SearchRequest, SearchHit) -> Unit,
     private val jump: (SearchHit) -> Unit) {
     val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-    private fun glassInput(view: EditText, radiusDp: Float = 12f) {
-        val surface = LiquidGlass.surface(view, radiusDp = radiusDp, fill = theme.card,
-            tintAlpha = GlassMaterial.SURFACE_TINT_ALPHA, border = theme.border)
-        view.background = surface
-        LiquidGlass.bindActivityBackdrop(view, surface)
+    private fun roundedInput(view: EditText, radiusDp: Float = 12f) {
+        view.background = theme.shape(theme.card, radiusDp.toInt(), theme.border)
     }
     private val query = EditText(activity).apply {
         hint = "例如：她上次说的那家店叫什么？"
@@ -39,9 +33,9 @@ internal class ConversationSearchView(private val activity: Activity, private va
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         minLines = 2; maxLines = 3; filters = arrayOf(InputFilter.LengthFilter(256)); isSaveEnabled = false
         setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10))
-        glassInput(this)
+        roundedInput(this)
     }
-    private val mode = LiquidGlassSpinner(activity).apply {
+    private val mode = androidx.appcompat.widget.AppCompatSpinner(activity).apply {
         adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
             SearchMode.entries.map { if (it == SearchMode.QUESTION) "按问题找线索" else "按关键词精确搜索" })
         setSelection(SearchMode.entries.indexOf(SearchMode.QUESTION))
@@ -49,14 +43,14 @@ internal class ConversationSearchView(private val activity: Activity, private va
     private var startDate: LocalDate? = null
     private var endDate: LocalDate = LocalDate.now()
     private val dateLabel = theme.label("日期：不限 — 今天", 12f, theme.muted)
-    private val sender = LiquidGlassSpinner(activity).apply {
+    private val sender = androidx.appcompat.widget.AppCompatSpinner(activity).apply {
         adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, SearchSender.entries.map { it.label })
     }
     private val member = EditText(activity).apply {
         hint = "群成员微信 ID（可选）"; textSize = 13f; setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT; filters = arrayOf(InputFilter.LengthFilter(128)); isSaveEnabled = false
         setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8))
-        glassInput(this, 10f)
+        roundedInput(this, 10f)
         visibility = if (group) View.VISIBLE else View.GONE
     }
     private val status = theme.label("仅在当前会话、已核对的微信账号中本地搜索。关键词搜索不会发送聊天内容。", 12f, theme.muted).apply {

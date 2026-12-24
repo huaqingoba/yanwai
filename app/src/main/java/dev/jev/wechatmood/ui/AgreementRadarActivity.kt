@@ -21,8 +21,6 @@ import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
-import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
-import dev.jev.wechatmood.glass.LiquidGlassCardView
 import dev.jev.wechatmood.R
 import dev.jev.wechatmood.databinding.ReportPageBinding
 import dev.jev.wechatmood.memory.AgreementEntry
@@ -140,7 +138,7 @@ class AgreementRadarActivity : AppCompatActivity() {
             append(evidence(item.entry, compact = true))
             append("\n\n确认后只会加入本机待办；不会向聊天对象发送消息。提醒日期可之后再改，也可手动加入系统日历。")
         }
-        LiquidGlassDialogBuilder(this).setTitle("把这条事项加入待办？").setMessage(message)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("把这条事项加入待办？").setMessage(message)
             .setNegativeButton("再看看", null)
             .setPositiveButton("确认加入") { _, _ -> decide(item, AgreementStatus.TODO) }
             .show().findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
@@ -175,7 +173,7 @@ class AgreementRadarActivity : AppCompatActivity() {
             chooseDate(item)
             return
         }
-        LiquidGlassDialogBuilder(this).setTitle("打开系统日历？")
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("打开系统日历？")
             .setMessage("将事项标题和聊天证据预填到系统日历。日历不会自动保存，打开后由你核对并决定是否保存。")
             .setNegativeButton("取消", null)
             .setPositiveButton("打开日历") { _, _ ->
@@ -206,7 +204,7 @@ class AgreementRadarActivity : AppCompatActivity() {
             if (item.sourceChanged) append("\n\n聊天档案已有更新或结束记录；这里保留你原先确认的待办快照。")
             append("\n\n").append(evidence(item.entry, compact = false))
         }
-        LiquidGlassDialogBuilder(this).setTitle("原话与证据").setMessage(message)
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle("原话与证据").setMessage(message)
             .setPositiveButton("关闭", null).show()
             .findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
     }
@@ -296,7 +294,7 @@ class AgreementRadarActivity : AppCompatActivity() {
         }
 
         private fun createRow(): Holder {
-            val card = LiquidGlassCardView(this@AgreementRadarActivity).apply {
+            val card = com.google.android.material.card.MaterialCardView(this@AgreementRadarActivity).apply {
                 radius = dp(16).toFloat()
                 cardElevation = dp(1).toFloat()
                 strokeWidth = 0
@@ -342,7 +340,7 @@ class AgreementRadarActivity : AppCompatActivity() {
             setLineSpacing(dp(2).toFloat(), 1f)
         }
 
-        private inner class Holder(val root: LiquidGlassCardView, val heading: TextView, val summary: TextView,
+        private inner class Holder(val root: com.google.android.material.card.MaterialCardView, val heading: TextView, val summary: TextView,
             val source: TextView, val buttons: LinearLayout, val extra: LinearLayout) {
             var item: AgreementItem? = null
         }

@@ -48,14 +48,14 @@ class AnalysisCardConsistencyTest {
         assertEquals(CardPalette.DARK, card.palette)
     }
 
-    @Test fun rendererReadsPaletteBeforeFillAndUsesTheMaterialTintWithoutLegacyOpacity() {
+    @Test fun rendererReadsPaletteBeforeFillAndUsesTheGlobalSurfaceTransparency() {
         val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
         val draw = view.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private data class Snapshot")
         assertTrue(draw.contains("surface.readSettings(ModulePrefs.analysisSettings())"))
-        assertTrue(draw.contains("material.backgroundOpacityPercent()"))
+        assertTrue(draw.contains("val surfaceTransparency = style.transparency"))
         assertFalse(draw.contains("CardOpacity"))
         assertFalse(draw.contains("appearancePreview"))
         assertTrue(draw.indexOf("surface.readSettings") < draw.indexOf("canvas.clipPath(clip)"))
-        assertTrue(draw.indexOf("backgroundOpacityPercent()") < draw.indexOf("drawing.gradient("))
+        assertTrue(draw.indexOf("surfaceTransparency") < draw.indexOf("drawing.gradient("))
     }
 }

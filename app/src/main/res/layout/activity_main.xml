@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<dev.jev.wechatmood.glass.LiquidGlassSceneLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent">
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:layout_width="match_parent" android:layout_height="match_parent">
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
-    <dev.jev.wechatmood.glass.LiquidGlassToolbar android:id="@+id/toolbar" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="?attr/actionBarSize" app:title="@string/app_name" app:titleTextColor="@color/text_primary" />
+    <com.google.android.material.appbar.MaterialToolbar android:id="@+id/toolbar" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="?attr/actionBarSize" app:title="@string/app_name" app:titleTextColor="@color/text_primary" />
     <androidx.core.widget.NestedScrollView android:id="@+id/pageScroll" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true" android:clipToPadding="false" android:paddingBottom="108dp">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="20dp" android:paddingTop="12dp" android:paddingBottom="32dp">
             <LinearLayout android:id="@+id/homePanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
                 <TextView style="@style/Yanwai.PageTitle" android:text="今天想用什么？" />
                 <TextView style="@style/Yanwai.Body" android:text="选好功能，回到微信里使用。" />
-                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="16dp">
+                <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="16dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="微信模块" />
                         <TextView android:id="@+id/textHostBadge" style="@style/Yanwai.Badge" />
@@ -15,7 +15,7 @@
                         <com.google.android.material.button.MaterialButton android:id="@+id/buttonOpenWechat" style="@style/Yanwai.Button" android:text="打开微信" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/buttonSetupGuide" style="@style/Yanwai.Button.Text" android:text="使用指南" />
                     </LinearLayout>
-                </dev.jev.wechatmood.glass.LiquidGlassCardView>
+                </com.google.android.material.card.MaterialCardView>
                 <LinearLayout android:id="@+id/setupGuidePanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                     <TextView style="@style/Yanwai.Section" android:text="第一次使用" />
                     <TextView style="@style/Yanwai.Body" android:text="1. 在「分析」或「回复」中配置模型并检测。\n2. 在 LSPosed 启用言外，作用域勾选微信。\n3. 彻底关闭并重新打开微信，进入一个聊天。" />
@@ -24,53 +24,53 @@
                     <TextView style="@style/Yanwai.Section" android:text="消息与参考范围" />
                     <TextView style="@style/Yanwai.Body" android:text="支持文字与微信语音转写。是否分析图片、表情及聊天上下文，可在下方「聊天分析」分别设置。语音仍使用微信原生转写，可能联网。回复可选参考条数或自定义上限，以实际读到的内容为准。\n\n分析卡片固定显示「意图解析、可能在意、情绪倾向」三段。配色与玻璃材质可在「更多」中调整，拖动时实时预览。" />
                 </LinearLayout>
-                <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryAnalysis" style="@style/Yanwai.Entry" android:layout_marginTop="16dp" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="聊天分析，情绪判断 · 单条解读 · 自动分析" android:importantForAccessibility="yes">
+                <LinearLayout android:id="@+id/entryAnalysis" style="@style/Yanwai.Entry" android:layout_marginTop="16dp" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="聊天分析，情绪判断 · 单条解读 · 自动分析" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
                         <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="聊天分析" />
                         <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="情绪判断 · 单条解读 · 自动分析" />
                     </LinearLayout>
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
-                </dev.jev.wechatmood.glass.LiquidGlassEntryLayout>
+                </LinearLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
-                <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryReply" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="回复与话题，生成回复 · 找找话题 · 对方背景" android:importantForAccessibility="yes">
+                <LinearLayout android:id="@+id/entryReply" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="回复与话题，生成回复 · 找找话题 · 对方背景" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
                         <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="回复与话题" />
                         <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="生成回复 · 找找话题 · 对方背景" />
                     </LinearLayout>
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
-                </dev.jev.wechatmood.glass.LiquidGlassEntryLayout>
+                </LinearLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
-                <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryDisplay" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="卡片显示，固定三段解读 · 配色与材质" android:importantForAccessibility="yes">
+                <LinearLayout android:id="@+id/entryDisplay" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="卡片显示，固定三段解读 · 配色与材质" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
                         <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="卡片显示" />
                         <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="固定三段解读 · 配色与材质" />
                     </LinearLayout>
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
-                </dev.jev.wechatmood.glass.LiquidGlassEntryLayout>
+                </LinearLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
-                <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryUsage" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="用量与预算，查看 token 用量估算费用和预算提示" android:importantForAccessibility="yes">
+                <LinearLayout android:id="@+id/entryUsage" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="用量与预算，查看 token 用量估算费用和预算提示" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
                         <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="用量与预算" />
                         <TextView android:id="@+id/entryUsageDetail" style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="token 用量 · 费用估算 · 预算提示" />
                     </LinearLayout>
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
-                </dev.jev.wechatmood.glass.LiquidGlassEntryLayout>
+                </LinearLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
-                <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryArchive" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="档案，联系人口吻与档案 · 搜索名字" android:importantForAccessibility="yes">
+                <LinearLayout android:id="@+id/entryArchive" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="档案，联系人口吻与档案 · 搜索名字" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
                         <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="档案" />
                         <TextView style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="联系人口吻与档案 · 搜索名字" />
                     </LinearLayout>
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
-                </dev.jev.wechatmood.glass.LiquidGlassEntryLayout>
+                </LinearLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
-                <dev.jev.wechatmood.glass.LiquidGlassEntryLayout android:id="@+id/entryHealth" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="微信适配自检，查看 hook 入口命中状态" android:importantForAccessibility="yes">
+                <LinearLayout android:id="@+id/entryHealth" style="@style/Yanwai.Entry" android:orientation="horizontal" android:gravity="center_vertical" android:contentDescription="微信适配自检，查看 hook 入口命中状态" android:importantForAccessibility="yes">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:importantForAccessibility="noHideDescendants">
                         <TextView style="@style/Yanwai.Body" android:textSize="17sp" android:fontFamily="sans-serif-medium" android:textColor="@color/text_primary" android:text="微信适配自检" />
                         <TextView android:id="@+id/entryHealthDetail" style="@style/Yanwai.Caption" android:layout_marginTop="4dp" android:text="查看 hook 入口命中状态" />
                     </LinearLayout>
                     <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_marginStart="12dp" android:src="@drawable/ic_chevron" android:importantForAccessibility="no" />
-                </dev.jev.wechatmood.glass.LiquidGlassEntryLayout>
+                </LinearLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/outline_subtle" />
             </LinearLayout>
             <LinearLayout android:id="@+id/emotionPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
@@ -93,15 +93,15 @@
             </LinearLayout>
             <LinearLayout android:id="@+id/replyPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                 <TextView style="@style/Yanwai.PageTitle" android:text="回复与话题" />
-                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard">
+                <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="在微信里使用" />
                         <TextView style="@style/Yanwai.Body" android:text="在微信聊天中展开「＋」，点击「帮我回 · 找话题」。选择对方身份和参考条数，再点击生成。" />
                         <TextView android:id="@+id/replySummary" style="@style/Yanwai.Badge" android:layout_marginTop="16dp" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/openReplyModel" style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:text="配置回复模型" />
                     </LinearLayout>
-                </dev.jev.wechatmood.glass.LiquidGlassCardView>
-                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard">
+                </com.google.android.material.card.MaterialCardView>
+                <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:accessibilityHeading="true" android:text="环境与天气" />
                         <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/useLocalWeather" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="使用本地天气" android:saveEnabled="false" />
@@ -110,7 +110,7 @@
                         <com.google.android.material.button.MaterialButton android:id="@+id/refreshWeather" style="@style/Yanwai.Button.Outline" android:layout_marginTop="12dp" android:text="获取/刷新天气" android:enabled="false" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/manageWeatherPermission" style="@style/Yanwai.Button.Text" android:text="管理定位权限" />
                     </LinearLayout>
-                </dev.jev.wechatmood.glass.LiquidGlassCardView>
+                </com.google.android.material.card.MaterialCardView>
                 <include android:id="@+id/roleManager" layout="@layout/role_manager" />
             </LinearLayout>
             <LinearLayout android:id="@+id/archivePanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
@@ -134,18 +134,16 @@
             <include android:id="@+id/usageStats" layout="@layout/usage_stats" />
             <LinearLayout android:id="@+id/aboutPanel" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
                 <TextView style="@style/Yanwai.PageTitle" android:text="更多" />
-                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="16dp">
+                <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="16dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="朋友圈" />
                         <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchMomentsAntiDelete" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="朋友圈防撤回" android:saveEnabled="false" />
                         <TextView style="@style/Yanwai.Caption" android:text="好友删除的朋友圈会留在本机并标记「拦截删除」，下次刷新即可看到。" />
                     </LinearLayout>
-                </dev.jev.wechatmood.glass.LiquidGlassCardView>
-                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard">
+                </com.google.android.material.card.MaterialCardView>
+                <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="聊天" />
-                        <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchWeChatTabBarGlass" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="微信底栏液态玻璃" android:saveEnabled="false" />
-                        <TextView style="@style/Yanwai.Caption" android:text="将微信主界面底部 tab 栏渲染为悬浮液态玻璃胶囊；默认关闭，保存后即时生效。" />
                         <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchChatAntiRecall" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="聊天防撤回" android:saveEnabled="false" />
                         <TextView style="@style/Yanwai.Caption" android:text="阻止撤回消息：被撤回的消息保留在本机，并标记「已撤回」；只保留本机已收到的内容。再次进入会话仍保留。" />
                         <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchChatAntiRecallOutgoing" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="防撤回自己的消息" android:saveEnabled="false" />
@@ -156,14 +154,14 @@
                             <com.google.android.material.button.MaterialButton android:id="@+id/chatAntiRecallBadgeText" style="@style/Yanwai.ModelTab" android:text="文本" android:saveEnabled="false" />
                         </com.google.android.material.button.MaterialButtonToggleGroup>
                     </LinearLayout>
-                </dev.jev.wechatmood.glass.LiquidGlassCardView>
-                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard">
+                </com.google.android.material.card.MaterialCardView>
+                <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="本地数据工具" />
                         <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchLocalFts" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="本地全文检索（FTS5 索引）" android:saveEnabled="false" />
                         <TextView style="@style/Yanwai.Caption" android:text="在本机 App 目录建聊天记录全文索引；微信库只读。" />
                     </LinearLayout>
-                </dev.jev.wechatmood.glass.LiquidGlassCardView>
+                </com.google.android.material.card.MaterialCardView>
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAllModels" style="@style/Yanwai.Button.Outline" android:layout_marginTop="16dp" android:text="模型配置" app:icon="@drawable/ic_settings" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openReports" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="关系报告" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAgreements" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="约定雷达 · 查看待办" />
@@ -177,41 +175,25 @@
                 <TextView style="@style/Yanwai.Section" android:text="分析卡片显示" android:layout_marginTop="20dp" />
                 <TextView android:id="@+id/showIntent" style="@style/Yanwai.Body" android:text="意图解析、可能在意、情绪倾向三段固定显示。" />
                 <TextView style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="分析卡片显示情绪指标；分析失败时可点击卡片重试。" />
-                <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout style="@style/Yanwai.InputDropdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="卡片配色">
-                    <com.google.android.material.textfield.MaterialAutoCompleteTextView android:popupBackground="@drawable/glass_dropdown_popup" android:id="@+id/cardPalette" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:saveEnabled="false" />
-                </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+                <com.google.android.material.textfield.TextInputLayout style="@style/Yanwai.InputDropdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="卡片配色">
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/cardPalette" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:saveEnabled="false" />
+                </com.google.android.material.textfield.TextInputLayout>
                 <TextView android:id="@+id/cardPaletteStatus" style="@style/Yanwai.Caption" android:text="默认深色，选择后立即保存并预览。" android:accessibilityLiveRegion="polite" />
-                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="24dp">
+                <com.google.android.material.card.MaterialCardView style="@style/Yanwai.SettingsCard" android:layout_marginTop="24dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
-                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="材质参数调整" />
-                        <TextView style="@style/Yanwai.Body" android:text="按 AuraPlayer 液态玻璃标定，100 为基准：模糊半径 3dp、折射厚度 24dp、位移 24dp；按压进度会同时增强厚度与位移。背景不透明度按数值/100乘以表面基础值，通透度只调整染色层。拖动会实时预览，松手后保存。" />
-                        <dev.jev.wechatmood.glass.GlassMaterialPreviewView android:id="@+id/glassMaterialPreview" android:layout_width="match_parent" android:layout_height="220dp" android:layout_marginTop="16dp" />
-                        <TextView android:id="@+id/glassMaterialPreviewSource" style="@style/Yanwai.Caption" android:layout_marginTop="6dp" android:text="去微信打开一个聊天，聊天背景会自动同步到这里" android:accessibilityLiveRegion="polite" />
-                        <TextView android:id="@+id/glassMaterialTransparencyValue" style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="通透度：82 >" />
-                        <SeekBar android:id="@+id/glassMaterialTransparency" android:layout_width="match_parent" android:layout_height="48dp" android:max="100" android:contentDescription="通透度" android:saveEnabled="false" />
-                        <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/glassMaterialAdvanced" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:text="高级参数模式" android:saveEnabled="false" />
-                        <LinearLayout android:id="@+id/glassMaterialAdvancedGroup" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-                            <TextView style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="折射、模糊与高光参数" />
-                            <TextView android:id="@+id/glassMaterialBlurValue" style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="模糊度：100 >" />
-                            <SeekBar android:id="@+id/glassMaterialBlur" android:layout_width="match_parent" android:layout_height="48dp" android:max="300" android:contentDescription="模糊度" android:saveEnabled="false" />
-                            <TextView android:id="@+id/glassMaterialOpacityValue" style="@style/Yanwai.Body" android:text="背景不透明度：100 >" />
-                            <SeekBar android:id="@+id/glassMaterialOpacity" android:layout_width="match_parent" android:layout_height="48dp" android:max="250" android:contentDescription="背景不透明度" android:saveEnabled="false" />
-                            <TextView android:id="@+id/glassMaterialRefractionValue" style="@style/Yanwai.Body" android:text="折射强度：100 >" />
-                            <SeekBar android:id="@+id/glassMaterialRefraction" android:layout_width="match_parent" android:layout_height="48dp" android:max="200" android:contentDescription="折射强度" android:saveEnabled="false" />
-                            <TextView android:id="@+id/glassMaterialThicknessValue" style="@style/Yanwai.Body" android:text="折射厚度：100 >" />
-                            <SeekBar android:id="@+id/glassMaterialThickness" android:layout_width="match_parent" android:layout_height="48dp" android:max="200" android:contentDescription="折射厚度" android:saveEnabled="false" />
-                            <TextView android:id="@+id/glassMaterialHighlightValue" style="@style/Yanwai.Body" android:text="高光强度：100 >" />
-                            <SeekBar android:id="@+id/glassMaterialHighlight" android:layout_width="match_parent" android:layout_height="48dp" android:max="200" android:contentDescription="高光强度" android:saveEnabled="false" />
-                            <TextView android:id="@+id/glassMaterialPressValue" style="@style/Yanwai.Body" android:text="按压折射增强：100 >" />
-                            <SeekBar android:id="@+id/glassMaterialPress" android:layout_width="match_parent" android:layout_height="48dp" android:max="200" android:contentDescription="按压折射增强" android:saveEnabled="false" />
-                            <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/glassMaterialDispersion" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:text="色散" android:saveEnabled="false" />
-                        </LinearLayout>
-                        <TextView android:id="@+id/glassMaterialStatus" style="@style/Yanwai.Caption" android:text="拖动立即预览，松手保存。" android:accessibilityLiveRegion="polite" />
+                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="面板外观" />
+                        <TextView style="@style/Yanwai.Body" android:text="透明度与模糊，全局生效（微信回复面板、分析卡片）。拖动实时预览，松手保存。" />
+                        <dev.jev.wechatmood.ui.PanelAppearancePreviewView android:id="@+id/panelPreview" android:layout_width="match_parent" android:layout_height="180dp" android:layout_marginTop="12dp" />
+                        <TextView android:id="@+id/panelTransparencyValue" style="@style/Yanwai.Body" android:text="透明度：20" />
+                        <SeekBar android:id="@+id/panelTransparency" android:layout_width="match_parent" android:layout_height="48dp" android:max="100" android:contentDescription="透明度" android:saveEnabled="false" />
+                        <TextView android:id="@+id/panelBlurValue" style="@style/Yanwai.Body" android:text="模糊：30" />
+                        <SeekBar android:id="@+id/panelBlur" android:layout_width="match_parent" android:layout_height="48dp" android:max="100" android:contentDescription="模糊" android:saveEnabled="false" />
+                        <TextView android:id="@+id/panelAppearanceStatus" style="@style/Yanwai.Caption" android:text="拖动实时预览，松手保存。" android:accessibilityLiveRegion="polite" />
                     </LinearLayout>
-                </dev.jev.wechatmood.glass.LiquidGlassCardView>
-                <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout style="@style/Yanwai.InputDropdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="知识库">
-                    <com.google.android.material.textfield.MaterialAutoCompleteTextView android:popupBackground="@drawable/glass_dropdown_popup" android:id="@+id/knowledgeMode" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:singleLine="false" android:saveEnabled="false" app:simpleItemLayout="@layout/knowledge_mode_option" />
-                </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+                </com.google.android.material.card.MaterialCardView>
+                <com.google.android.material.textfield.TextInputLayout style="@style/Yanwai.InputDropdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="知识库">
+                    <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/knowledgeMode" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp" android:inputType="none" android:singleLine="false" android:saveEnabled="false" app:simpleItemLayout="@layout/knowledge_mode_option" />
+                </com.google.android.material.textfield.TextInputLayout>
                 <TextView style="@style/Yanwai.Caption" android:text="档位越高越省 token；裁剪只看当前对话的相关度，裁不动时会自动退回完整内容。" />
                 <TextView style="@style/Yanwai.Section" android:layout_marginTop="24dp" android:text="遇到问题" />
                 <TextView style="@style/Yanwai.Body" android:text="先复现一次，再导出日志。问题自行恢复后，也可以查看之前的记录。" />
@@ -243,5 +225,5 @@
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
     </LinearLayout>
-    <dev.jev.wechatmood.glass.LiquidGlassBottomNavigationView android:id="@+id/navigation" android:layout_width="match_parent" android:layout_height="72dp" android:layout_gravity="bottom" android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:layout_marginBottom="16dp" android:minHeight="72dp" app:itemIconSize="22dp" app:itemPaddingTop="8dp" app:itemPaddingBottom="8dp" app:itemTextAppearanceActive="@style/Yanwai.NavigationLabel" app:itemTextAppearanceInactive="@style/Yanwai.NavigationLabel" app:itemActiveIndicatorStyle="@style/Yanwai.NavigationIndicator" app:menu="@menu/settings_navigation" app:labelVisibilityMode="labeled" app:itemIconTint="@color/navigation_item" app:itemTextColor="@color/navigation_item" app:itemHorizontalTranslationEnabled="false" />
-</dev.jev.wechatmood.glass.LiquidGlassSceneLayout>
+    <com.google.android.material.bottomnavigation.BottomNavigationView android:id="@+id/navigation" android:layout_width="match_parent" android:layout_height="72dp" android:layout_gravity="bottom" android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:layout_marginBottom="16dp" android:minHeight="72dp" app:itemIconSize="22dp" app:itemPaddingTop="8dp" app:itemPaddingBottom="8dp" app:itemTextAppearanceActive="@style/Yanwai.NavigationLabel" app:itemTextAppearanceInactive="@style/Yanwai.NavigationLabel" app:itemActiveIndicatorStyle="@style/Yanwai.NavigationIndicator" app:menu="@menu/settings_navigation" app:labelVisibilityMode="labeled" app:itemIconTint="@color/navigation_item" app:itemTextColor="@color/navigation_item" app:itemHorizontalTranslationEnabled="false" />
+</FrameLayout>

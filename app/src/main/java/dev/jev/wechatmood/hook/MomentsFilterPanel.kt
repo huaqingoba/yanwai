@@ -21,8 +21,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import dev.jev.wechatmood.glass.GlassMaterial
-import dev.jev.wechatmood.glass.LiquidGlass
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -91,7 +89,7 @@ internal class MomentsFilterPanel private constructor(
 
     override fun show() {
         super.show()
-        styleGlassDialog(this, rootView, .92f, .76f)
+        stylePanelDialog(this, rootView, .92f, .76f)
         render()
     }
 
@@ -309,8 +307,8 @@ internal class MomentsFilterPanel private constructor(
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(theme.dp(13), theme.dp(9), theme.dp(13), theme.dp(9))
-            background = theme.shape(GlassMaterial.alpha(MomentsGlassPalette.fill(theme.dark), .48f), 14,
-                MomentsGlassPalette.border(theme.dark))
+            background = theme.shape(dev.jev.wechatmood.core.PanelColor.alpha(MomentsMenuPalette.fill(theme.dark), .48f), 14,
+                MomentsMenuPalette.border(theme.dark))
             isClickable = true
             isFocusable = true
             contentDescription = "$title，$detail，打开设置"
@@ -404,7 +402,7 @@ internal class MomentsFilterPanel private constructor(
         onConfirm: (Set<String>) -> Unit,
     ) {
         val staged = initial.toMutableSet()
-        showGlassSubdialog(title, subtitle) { body, dialog ->
+        showSubdialog(title, subtitle) { body, dialog ->
             val input = EditText(context).apply {
                 hint = "搜索$title"
                 setSingleLine(true)
@@ -470,7 +468,7 @@ internal class MomentsFilterPanel private constructor(
     private fun showDateDialog() {
         var stagedFrom = dateFrom
         var stagedTo = dateTo
-        showGlassSubdialog("日期范围", "选择快捷范围，或自定义起止日期") { body, dialog ->
+        showSubdialog("日期范围", "选择快捷范围，或自定义起止日期") { body, dialog ->
             val now = System.currentTimeMillis()
             val ranges = listOf(
                 "今天" to MomentsFilterDates.recentDays(now, 1),
@@ -540,17 +538,15 @@ internal class MomentsFilterPanel private constructor(
             picker.window?.let { window ->
                 val decor = window.decorView
                 window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
-                val surface = LiquidGlass.surface(decor, radiusDp = 22f, fill = MomentsGlassPalette.fill(theme.dark),
-                    tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA, border = MomentsGlassPalette.border(theme.dark))
-                decor.background = surface
-                LiquidGlass.frozenBackdrop(decor, hostDecor(context) ?: decor, surface)
+                decor.background = theme.shape(MomentsMenuPalette.fill(theme.dark), 22,
+                    MomentsMenuPalette.border(theme.dark))
             }
         }
         picker.show()
     }
 
     private fun showSearchDialog() {
-        showGlassSubdialog("搜索关键词", "同时搜索昵称、正文和话题") { body, dialog ->
+        showSubdialog("搜索关键词", "同时搜索昵称、正文和话题") { body, dialog ->
             val input = EditText(context).apply {
                 hint = "输入昵称、正文或话题"
                 setSingleLine(true)
@@ -571,7 +567,7 @@ internal class MomentsFilterPanel private constructor(
 
     private fun showArchiveRecordsDialog() {
         val records = archive?.records.orEmpty().let { MomentsFilterLogic.filterMoments(it, currentCriteria()) }
-        showGlassSubdialog("WeKit 保存的朋友圈", "${records.size} 条匹配记录") { body, dialog ->
+        showSubdialog("WeKit 保存的朋友圈", "${records.size} 条匹配记录") { body, dialog ->
             val scroll = ScrollView(context).apply { isFillViewport = true }
             val rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             scroll.addView(rows, ViewGroup.LayoutParams(-1, -2))
@@ -582,7 +578,7 @@ internal class MomentsFilterPanel private constructor(
         }
     }
 
-    private fun showGlassSubdialog(title: String, subtitle: String, build: (LinearLayout, Dialog) -> Unit) {
+    private fun showSubdialog(title: String, subtitle: String, build: (LinearLayout, Dialog) -> Unit) {
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setCanceledOnTouchOutside(true)
@@ -603,7 +599,7 @@ internal class MomentsFilterPanel private constructor(
         build(body, dialog)
         dialog.setContentView(root)
         dialog.show()
-        styleGlassDialog(dialog, root, .9f, .72f)
+        stylePanelDialog(dialog, root, .9f, .72f)
     }
 
     private fun addSubdialogFooter(
@@ -620,15 +616,13 @@ internal class MomentsFilterPanel private constructor(
         parent.addView(footer, LinearLayout.LayoutParams(-1, theme.dp(48)))
     }
 
-    private fun styleGlassDialog(dialog: Dialog, root: View, widthFraction: Float, heightFraction: Float) {
+    private fun stylePanelDialog(dialog: Dialog, root: View, widthFraction: Float, heightFraction: Float) {
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
             addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
             setDimAmount(.34f)
-            val surface = LiquidGlass.surface(root, radiusDp = 24f, fill = MomentsGlassPalette.fill(theme.dark),
-                tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA, border = MomentsGlassPalette.border(theme.dark))
-            root.background = surface
-            LiquidGlass.frozenBackdrop(root, hostDecor(context) ?: root, surface)
+            root.background = theme.shape(MomentsMenuPalette.fill(theme.dark), 24,
+                MomentsMenuPalette.border(theme.dark))
             setLayout((context.resources.displayMetrics.widthPixels * widthFraction).toInt(),
                 (context.resources.displayMetrics.heightPixels * heightFraction).toInt())
             setGravity(Gravity.CENTER)
@@ -657,8 +651,8 @@ internal class MomentsFilterPanel private constructor(
             minimumHeight = theme.dp(46)
             setPadding(theme.dp(4), 0, theme.dp(4), 0)
             background = theme.shape(
-                GlassMaterial.alpha(if (checked) MomentsGlassPalette.accent(theme.dark) else MomentsGlassPalette.fill(theme.dark),
-                    if (checked) .22f else .34f), 10, MomentsGlassPalette.border(theme.dark),
+                dev.jev.wechatmood.core.PanelColor.alpha(if (checked) MomentsMenuPalette.accent(theme.dark) else MomentsMenuPalette.fill(theme.dark),
+                    if (checked) .22f else .34f), 10, MomentsMenuPalette.border(theme.dark),
             )
             isClickable = true
             isFocusable = true
@@ -760,11 +754,6 @@ internal class MomentsFilterPanel private constructor(
             onApply: (MomentsFilterCriteria) -> Unit,
         ): MomentsFilterPanel = MomentsFilterPanel(activity, "WeKit 保存的朋友圈", "作者、日期、类型、标签和搜索条件同时生效；点击记录可展开全文", page.records.map { it.author },
             criteria, page.records, MomentsContactLabelSnapshot.EMPTY, page, null, false, 0, onApply).also { it.show() }
-
-        private fun hostDecor(context: Context): View? = when (context) {
-            is android.app.Activity -> context.window.decorView
-            else -> null
-        }
 
         private val timeFormat = ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
         private fun formatTime(value: Long): String = if (value <= 0L) "时间未知" else timeFormat.get()!!.format(Date(value))

@@ -3,38 +3,38 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
 
-    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/presetLayout"
+    <com.google.android.material.textfield.TextInputLayout android:id="@+id/presetLayout"
         style="@style/Yanwai.InputDropdown"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:hint="搜索或选择模型预设">
-        <com.google.android.material.textfield.MaterialAutoCompleteTextView android:popupBackground="@drawable/glass_dropdown_popup" android:id="@+id/preset"
+        <com.google.android.material.textfield.MaterialAutoCompleteTextView android:id="@+id/preset"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="textNoSuggestions" android:singleLine="true" android:selectAllOnFocus="true"
             android:completionThreshold="1" android:importantForAutofill="no" android:saveEnabled="false" />
-    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
-    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/endpointLayout"
+    </com.google.android.material.textfield.TextInputLayout>
+    <com.google.android.material.textfield.TextInputLayout android:id="@+id/endpointLayout"
         style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="API 地址">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/endpoint"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="textUri" android:maxLines="3" android:importantForAutofill="no" android:saveEnabled="false" />
-    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
-    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/modelLayout"
+    </com.google.android.material.textfield.TextInputLayout>
+    <com.google.android.material.textfield.TextInputLayout android:id="@+id/modelLayout"
         style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:hint="模型 ID">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/model"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="textVisiblePassword" android:singleLine="true" android:importantForAutofill="no" android:saveEnabled="false" />
-    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+    </com.google.android.material.textfield.TextInputLayout>
     <com.google.android.material.button.MaterialButton android:id="@+id/editPreset" style="@style/Yanwai.Button.Text" android:text="手动修改地址或模型" />
 
-    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/keyLayout"
+    <com.google.android.material.textfield.TextInputLayout android:id="@+id/keyLayout"
         style="@style/Yanwai.InputBox"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
         android:hint="API Key" app:endIconMode="password_toggle" app:helperText="API Key 请在 platform.deepseek.com 获取；其他厂商同理">
         <com.google.android.material.textfield.TextInputEditText android:id="@+id/apiKey"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
             android:inputType="textPassword" android:singleLine="true" android:importantForAutofill="no" android:saveEnabled="false" />
-    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+    </com.google.android.material.textfield.TextInputLayout>
     <TextView android:id="@+id/providerHint" style="@style/Yanwai.Caption" android:layout_marginTop="8dp" />
     <com.google.android.material.button.MaterialButton android:id="@+id/providerConsole" style="@style/Yanwai.Button.Text" android:text="去官方平台获取 Key ↗" />
     <com.google.android.material.button.MaterialButton android:id="@+id/fetchModels" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="获取账户模型列表" />

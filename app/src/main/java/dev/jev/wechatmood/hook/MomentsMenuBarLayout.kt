@@ -1,7 +1,7 @@
 package dev.jev.wechatmood.hook
 
 /** Layout contract for the extension row; native measurements never control action weights. */
-internal object MomentsGlassBarLayout {
+internal object MomentsMenuBarLayout {
     const val ROW_GAP_DP = 0
     const val TEXT_SIZE_SP = 14f
     const val ICON_SIZE_DP = 16f
@@ -37,7 +37,7 @@ internal object MomentsGlassBarLayout {
         val width get() = right - left
     }
 
-    /** Pixel-equivalent of the horizontal LinearLayout weights used by MomentsGlassBar. */
+    /** Pixel-equivalent of the horizontal LinearLayout weights used by MomentsMenuBar. */
     fun measure(width: Int, height: Int, actionCount: Int, dividerWidth: Int,
         dividerHeight: Int = height, nativeDividerCenter: Int? = null): List<ChildBounds> {
         require(width > 0 && height > 0 && actionCount > 0 && dividerWidth >= 0)

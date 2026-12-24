@@ -28,8 +28,6 @@ import dev.jev.wechatmood.core.*
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.memory.HostMemory
 import dev.jev.wechatmood.memory.HostVoiceStyle
-import dev.jev.wechatmood.glass.LiquidGlass
-import dev.jev.wechatmood.glass.LiquidGlassDrawable
 import kotlinx.coroutines.*
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
@@ -236,13 +234,13 @@ internal object MomentsMenuPopup {
                 runCatching { resizePopupDecor(decor, size, windowLeft, popupTop) }
                     .onFailure { MoodLog.w("MOMENTS_POPUP_WINDOWMANAGER_RESIZE_FAILED ${it.javaClass.simpleName}") }
             }
-            // PopupWindow.update can move the decor. Recompute the local GPU region before the next frame.
-            card.applyPopupBackdrop()
+            // PopupWindow.update can move the decor. Reapply the rounded surface after the next frame.
+            card.applyPopupSurface()
             decor.postOnAnimation {
                 if (!MomentsMenu.isAttached(menu, card) || !card.isPopupResizeReady() || !card.isPopupExpansionCurrent(request))
                     return@postOnAnimation
                 card.repositionExtension()
-                val barInPopup = card.isGlassBarInPopup(size)
+                val barInPopup = card.isMenuBarInPopup(size)
                 val hostHeight = decor.height
                 val actual = IntArray(2).also(decor::getLocationOnScreen)
                 if (hostHeight != size.totalHeight || actual[0] != windowLeft || actual[1] != popupTop) {
@@ -250,7 +248,7 @@ internal object MomentsMenuPopup {
                     // attached window using the click-time screen target on every invalid frame.
                     runCatching { resizePopupDecor(decor, size, windowLeft, popupTop) }
                         .onFailure { MoodLog.w("MOMENTS_POPUP_GEOMETRY_CORRECTION_FAILED ${it.javaClass.simpleName}") }
-                    card.applyPopupBackdrop()
+                    card.applyPopupSurface()
                 }
                 if (card.popupExpansionNeedsRetry(request, attempt, hostHeight, barInPopup)) {
                     decor.postOnAnimation { runAttempt(attempt + 1) }

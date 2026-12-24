@@ -2,6 +2,7 @@ package dev.jev.wechatmood.hook
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,20 +18,14 @@ class WeChatDataToolsLayoutTest {
         assertTrue(initialization.contains("root.addView(outer)"))
     }
 
-    @Test fun replyDrawerUsesLocalWashAndLogsBackdropEvidence() {
+    @Test fun replyDrawerUsesPlainRoundedPanelAndWindowBlurWithoutBackdropCapture() {
         val drawer = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
-        val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
-        val gpu = File("src/main/java/dev/jev/wechatmood/glass/GpuGlassBackdrop.kt").readText()
-
-        assertEquals(.60f, REPLY_DRAWER_WASH_ALPHA, 0f)
-        assertEquals(.80f, REPLY_DRAWER_MIN_HIGHLIGHT_ALPHA, 0f)
-        assertTrue(drawer.contains("minimumHighlightAlpha = REPLY_DRAWER_MIN_HIGHLIGHT_ALPHA"))
-        assertTrue(drawer.contains("washAlphaOverride = REPLY_DRAWER_WASH_ALPHA"))
-        assertTrue(drawer.contains("source = activity.window.decorView"))
-        assertTrue(drawer.contains("GLASS_DIALOG"))
-        assertTrue(drawable.contains("logDrawDiagnostics(gpuDrawn, visibleWashAlpha)"))
-        assertTrue(drawable.contains("DRAW_DIAGNOSTIC_INTERVAL_MS = 10_000L"))
-        assertTrue(gpu.contains("sourceDiagnostic()"))
-        assertTrue(gpu.contains("describeSource(source)"))
+        assertTrue(drawer.contains("GradientDrawable()"))
+        assertTrue(drawer.contains("PanelStyleSettings.BLUR_MAX_WINDOW_DP"))
+        assertTrue(drawer.contains("window.setBackgroundBlurRadius(radius)"))
+        assertTrue(drawer.contains("setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))"))
+        assertTrue(drawer.contains("cornerRadius = dp(24).toFloat()"))
+        assertFalse(drawer.contains("recordSource"))
+        assertFalse(drawer.contains("PixelCopy"))
     }
 }

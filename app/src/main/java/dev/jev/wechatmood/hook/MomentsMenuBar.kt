@@ -8,6 +8,7 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -20,10 +21,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import dev.jev.wechatmood.core.MoodLog
 
-/** Transparent lower row drawn over the one PopupDecorView glass card. */
-internal class MomentsGlassBar(
+/** Rounded lower row of the extended Moments menu. */
+internal class MomentsMenuBar(
     context: android.content.Context,
-    initialStyle: MomentsNativeMenuStyle,
+    initialStyle: MomentsMenuStyle,
     private val geometryDiagnostic: () -> String = { "" },
 ) : LinearLayout(context) {
     private var nativeStyle = initialStyle
@@ -33,7 +34,6 @@ internal class MomentsGlassBar(
     private var entranceGeneration = 0
     private var preparedWidth = 0
     private var preparedRowHeight = 0
-    internal var onTouchPressChanged: ((Boolean) -> Unit)? = null
     private var preparingGeometry = false
     private var presentationOpenPhase = "initial"
     private val layoutListener = OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -53,16 +53,7 @@ internal class MomentsGlassBar(
         addOnLayoutChangeListener(layoutListener)
     }
 
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        val handled = super.dispatchTouchEvent(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> if (handled) onTouchPressChanged?.invoke(true)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onTouchPressChanged?.invoke(false)
-        }
-        return handled
-    }
-
-    fun setNativeStyle(style: MomentsNativeMenuStyle) {
+    fun setNativeStyle(style: MomentsMenuStyle) {
         if (style == nativeStyle) return
         val surfaceChanged = style.fillColor != nativeStyle.fillColor ||
             style.cornerRadiusPx != nativeStyle.cornerRadiusPx
@@ -128,7 +119,7 @@ internal class MomentsGlassBar(
             button.height.takeIf { it > 0 }
                 ?: (button.layoutParams as? LayoutParams)?.height?.takeIf { it > 0 }
         } ?: preparedRowHeight.takeIf { it > 0 } ?: 1
-        val preparedActions = MomentsGlassBarLayout.prepareActions(width, rowHeight, dividerWidth,
+        val preparedActions = MomentsMenuBarLayout.prepareActions(width, rowHeight, dividerWidth,
             labels, resources.displayMetrics.density)
         val widths = preparedActions.map { it.cellWidth }
         val nextWeightSum = widths.sum().toFloat()
@@ -197,7 +188,7 @@ internal class MomentsGlassBar(
         if (button.tag !is Int) return
         val label = button.findViewWithTag<TextView>(LABEL_TAG) ?: return
         val icon = button.findViewWithTag<View>(ICON_TAG) ?: return
-        val content = MomentsGlassBarLayout.actionContent(cellWidth, rowHeight,
+        val content = MomentsMenuBarLayout.actionContent(cellWidth, rowHeight,
             label.text?.length?.coerceAtLeast(1) ?: 1, resources.displayMetrics.density)
         val nextOrientation = if (content.vertical) VERTICAL else HORIZONTAL
         if (button.orientation != nextOrientation) button.orientation = nextOrientation
@@ -258,8 +249,15 @@ internal class MomentsGlassBar(
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     private fun applySurface() {
-        background = ColorDrawable(Color.TRANSPARENT)
-        clipToOutline = false
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = nativeStyle.cornerRadiusPx
+            setColor(nativeStyle.fillColor)
+            setStroke(dp(1).coerceAtLeast(1), MomentsMenuPalette.border(
+                context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES))
+        }
+        clipToOutline = true
     }
 
     override fun onAttachedToWindow() {
@@ -297,14 +295,14 @@ internal class MomentsGlassBar(
             val animator = runCatching {
                 alpha = 0f
                 ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = MomentsGlassBarMotion.DURATION_MS
+                    duration = MomentsMenuBarMotion.DURATION_MS
                     interpolator = DecelerateInterpolator()
                     addUpdateListener { frame ->
                         runCatching {
                             ensureEntranceHeight(targetHeight)
                             alpha = frame.animatedValue as Float
                         }.onFailure { error ->
-                            MoodLog.w("MOMENTS_GLASS_ENTRANCE_FRAME_FAILED ${error.javaClass.simpleName}")
+                            MoodLog.w("MOMENTS_MENU_ENTRANCE_FRAME_FAILED ${error.javaClass.simpleName}")
                             if (generation == entranceGeneration && entranceAnimator === frame) {
                                 entranceAnimator = null
                                 runCatching { frame.cancel() }
@@ -314,7 +312,7 @@ internal class MomentsGlassBar(
                     }
                 }
             }.onFailure { error ->
-                MoodLog.w("MOMENTS_GLASS_ENTRANCE_CREATE_FAILED ${error.javaClass.simpleName}")
+                MoodLog.w("MOMENTS_MENU_ENTRANCE_CREATE_FAILED ${error.javaClass.simpleName}")
                 applyFinalEntranceState(targetHeight)
             }.getOrNull() ?: return@postOnAnimation
             runCatching {
@@ -336,9 +334,9 @@ internal class MomentsGlassBar(
                         applyFinalEntranceState(targetHeight)
                         logPresentation("entranceWatchdog")
                     }
-                }, MomentsGlassBarMotion.DURATION_MS + ENTRANCE_WATCHDOG_GRACE_MS)
+                }, MomentsMenuBarMotion.DURATION_MS + ENTRANCE_WATCHDOG_GRACE_MS)
             }.onFailure { error ->
-                MoodLog.w("MOMENTS_GLASS_ENTRANCE_START_FAILED ${error.javaClass.simpleName}")
+                MoodLog.w("MOMENTS_MENU_ENTRANCE_START_FAILED ${error.javaClass.simpleName}")
                 if (generation == entranceGeneration) {
                     if (entranceAnimator === animator) entranceAnimator = null
                     runCatching { animator.cancel() }
@@ -388,7 +386,7 @@ internal class MomentsGlassBar(
                 logPresentation("detailEntranceWatchdog")
             }
         }, extensionAnimation.startOffset + extensionAnimation.duration + ENTRANCE_WATCHDOG_GRACE_MS)
-        MoodLog.i("MOMENTS_GLASS_DETAIL_ENTRANCE type=ScaleAnimation " +
+        MoodLog.i("MOMENTS_MENU_DETAIL_ENTRANCE type=ScaleAnimation " +
             "startOffset=${extensionAnimation.startOffset} duration=${extensionAnimation.duration} " +
             "fromX=${MomentsDetailPopupEntrance.FROM_X} toX=${MomentsDetailPopupEntrance.TO_X} " +
             "pivotX=${MomentsDetailPopupEntrance.PIVOT_X} pivotY=${MomentsDetailPopupEntrance.PIVOT_Y} " +
@@ -453,7 +451,7 @@ internal class MomentsGlassBar(
             }
         }, MomentsImprovePopupEntrance.START_OFFSET_MS + MomentsImprovePopupEntrance.DURATION_MS +
             ENTRANCE_WATCHDOG_GRACE_MS)
-        MoodLog.i("MOMENTS_GLASS_POPUP_ENTRANCE startOffset=${MomentsImprovePopupEntrance.START_OFFSET_MS} " +
+        MoodLog.i("MOMENTS_MENU_POPUP_ENTRANCE startOffset=${MomentsImprovePopupEntrance.START_OFFSET_MS} " +
             "duration=${MomentsImprovePopupEntrance.DURATION_MS} fromX=${MomentsImprovePopupEntrance.FROM_X} " +
             "toX=${MomentsImprovePopupEntrance.TO_X} sameAsNativeImproveContent=true")
     }
@@ -535,7 +533,7 @@ internal class MomentsGlassBar(
     }
 
     private fun logPresentation(phase: String) {
-        MoodLog.i("MOMENTS_GLASS_PRESENTATION phase=$phase ${presentationState()}")
+        MoodLog.i("MOMENTS_MENU_PRESENTATION phase=$phase ${presentationState()}")
     }
 
     fun logOpened(phase: String = "opened") {

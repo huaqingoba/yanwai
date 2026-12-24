@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -30,10 +31,6 @@ import dev.jev.wechatmood.core.*
 import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.memory.HostMemory
 import dev.jev.wechatmood.memory.HostVoiceStyle
-import dev.jev.wechatmood.glass.LiquidGlass
-import dev.jev.wechatmood.glass.LiquidGlassDrawable
-import dev.jev.wechatmood.glass.GpuGlassBackdrop
-import dev.jev.wechatmood.glass.LiveGlassBackdropBinding
 import kotlinx.coroutines.*
 import org.luckypray.dexkit.DexKitBridge
 import java.lang.reflect.Field
@@ -64,19 +61,14 @@ internal class MomentsActionCard(
     private val extensionHost = popupDecor
     private val originalExtensionClipChildren = extensionHost.clipChildren
     private val originalExtensionClipToPadding = extensionHost.clipToPadding
-    private var extensionRow: MomentsGlassBar? = null
-    private var currentNativeStyle: MomentsNativeMenuStyle? = null
+    private var extensionRow: MomentsMenuBar? = null
+    private var currentNativeStyle: MomentsMenuStyle? = null
     private var originalMenuBackground: Drawable? = menuRoot.background
     private var installedMenuBackground: Drawable? = null
     private val originalMenuElevation = menuRoot.elevation
     private var originalPopupDecorBackground: Drawable? = popupDecor.background
     private val originalPopupDecorClipToOutline = popupDecor.clipToOutline
     private val originalPopupDecorElevation = popupDecor.elevation
-    private var installedPopupDecorBackground: MomentsMenuGlassDrawable? = null
-    private var glassDrawable: LiquidGlassDrawable? = null
-    private var gpuBackdrop: GpuGlassBackdrop? = null
-    private var glassBackdropBinding: LiveGlassBackdropBinding? = null
-    private var loggedBackdropMode: String? = null
     private var clickEnteredAt = SystemClock.uptimeMillis()
     private var nativeVisibility: MomentsNativeMenuVisibility? = null
     private var popupRevealObserver: ViewTreeObserver? = null
@@ -148,7 +140,7 @@ internal class MomentsActionCard(
     }
     private val geometryListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         positionExtension()
-        applyPopupBackdrop()
+        applyPopupSurface()
     }
     private var detailFirstDrawPositionListener: ViewTreeObserver.OnPreDrawListener? = null
     private var detailInitiallyPositioned = false
@@ -216,9 +208,9 @@ internal class MomentsActionCard(
                     val ready = !dismissed && !dismissRequested && size != null && bar != null &&
                         !popupDecor.isLayoutRequested && !menuRoot.isLayoutRequested && !bar.isLayoutRequested &&
                         popupDecor.isLaidOut && menuRoot.isLaidOut && bar.isLaidOut &&
-                        isGlassBarInPopup(size)
+                        isMenuBarInPopup(size)
                     if (ready) {
-                        applyPopupBackdrop()
+                        applyPopupSurface()
                         restoreNativePopupVisibility("ready")
                     }
                     ready // Cancel a native-only first draw while the synchronous resize is laying out.
@@ -250,15 +242,13 @@ internal class MomentsActionCard(
     fun show() {
         dismissed = false
         dismissRequested = false
-        glassBackdropBinding?.close()
-        glassBackdropBinding = null
         if (detailPopup) activity.window.decorView.viewTreeObserver
             .takeIf { it.isAlive }?.addOnGlobalLayoutListener(detailVisibilityListener)
         val commentCell = nativeActions.commentCell
         val likeLabel = nativeActions.likeLabel
         val commentLabel = nativeActions.commentLabel
         val dividerTemplate = nativeActions.divider
-        val style = MomentsNativeMenuStyle.read(menuRoot, likeLabel, commentLabel, dividerTemplate,
+        val style = MomentsMenuStyle.read(menuRoot, likeLabel, commentLabel, dividerTemplate,
             dark, density)
         applyNativeMenuBackground()
         if (foregroundAdapter?.matches(likeLabel, commentLabel, dividerTemplate) != true) {
@@ -266,9 +256,7 @@ internal class MomentsActionCard(
             foregroundAdapter = MomentsNativeForeground(menuRoot, likeLabel, commentLabel, dividerTemplate)
         }
         foregroundAdapter?.apply(style)
-        applyPopupGlass(style)
-        MoodLog.i("MOMENTS_GLASS_APPLIED kind=${menuKind()} ms=${SystemClock.uptimeMillis() - clickEnteredAt} " +
-            "tintAlpha=${MomentsGlassPalette.GLASS_TINT_ALPHA} liquidLens=true")
+        applyPopupSurface(style)
         currentNativeStyle = style
         val height = commentCell?.height?.takeIf { it > 0 }
             ?: commentCell?.measuredHeight?.takeIf { it > 0 }
@@ -293,13 +281,10 @@ internal class MomentsActionCard(
                 positionExtension()
                 if (improvePopup) beginPopupExpansion(measurePopupLayout().totalHeight)
                 existing.logOpened("reused")
-                MoodLog.i("MOMENTS_GLASS_CARD state=${glassDiagnostic()} ${foregroundAdapter?.diagnostic()} " +
-                    "rowsGap=0 contiguous=true ${popupGeometryState()}")
                 return
             }
         }
-        val bar = MomentsGlassBar(activity, style, ::popupGeometryState).apply {
-            onTouchPressChanged = { pressed -> installedPopupDecorBackground?.setPressed(pressed) }
+        val bar = MomentsMenuBar(activity, style, ::popupGeometryState).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
@@ -307,7 +292,7 @@ internal class MomentsActionCard(
             elevation = 0f
         }
         val actionWidths = if (menuRoot.width > 0) {
-            MomentsGlassBarLayout.actionWidths(menuRoot.width, dividerWidth)
+            MomentsMenuBarLayout.actionWidths(menuRoot.width, dividerWidth)
         } else listOf(1, 1)
         bar.weightSum = actionWidths.sum().toFloat()
         MOMENTS_ACTION_OPTIONS.forEachIndexed { index, option ->
@@ -328,7 +313,7 @@ internal class MomentsActionCard(
                 isClickable = true
                 isFocusable = true
                 contentDescription = option.label
-                val ripple = if (MomentsGlassPalette.contrastRatio(textStyle.color, style.fillColor) > 5.0) {
+                val ripple = if (MomentsMenuPalette.contrastRatio(textStyle.color, style.fillColor) > 5.0) {
                     if ((textStyle.color and 0x00FFFFFF) > 0x007F7F7F) 0x33FFFFFF else 0x22000000
                 } else 0x33000000
                 background = android.graphics.drawable.RippleDrawable(
@@ -386,8 +371,8 @@ internal class MomentsActionCard(
             "typeface=${style.likeText.typeface?.style},${style.commentText.typeface?.style} " +
             "radiusPx=${style.cornerRadiusPx} radiusSource=${style.radiusSource} " +
             "divider=${Integer.toHexString(style.dividerColor)} dividerSource=${style.dividerSource} " +
-            "dividerSize=${style.dividerWidth}x${dividerHeight} rowGap=${MomentsGlassBarLayout.ROW_GAP_DP}dp " +
-            "${foregroundAdapter?.diagnostic()} rowsGap=0 contiguous=true glass=${glassDiagnostic()} " +
+            "dividerSize=${style.dividerWidth}x${dividerHeight} rowGap=${MomentsMenuBarLayout.ROW_GAP_DP}dp " +
+            "${foregroundAdapter?.diagnostic()} rowsGap=0 contiguous=true " +
             "children=${bar.presentationState()}")
     }
 
@@ -417,114 +402,39 @@ internal class MomentsActionCard(
         installedMenuBackground = null
     }
 
-    private fun applyPopupGlass(style: MomentsNativeMenuStyle) {
-        if (installedPopupDecorBackground == null || popupDecor.background !== installedPopupDecorBackground) {
-            gpuBackdrop?.close()
-            gpuBackdrop = null
-            glassDrawable?.setGpuBackdrop(null)
-            glassBackdropBinding?.close()
-            glassBackdropBinding = null
-            glassDrawable?.setBackdropExpected(false)
-            glassDrawable?.setBackdrop(null)
+    private fun applyPopupSurface(style: MomentsMenuStyle) {
+        if (popupDecor.background !== originalPopupDecorBackground && originalPopupDecorBackground != null &&
+            popupDecor.background !== currentPopupSurface) {
             originalPopupDecorBackground = popupDecor.background
-            installedPopupDecorBackground = null
-            glassDrawable = null
         }
-        val glass = glassDrawable ?: LiquidGlass.surface(
-            popupDecor,
-            radiusDp = MomentsGlassPalette.PANEL_RADIUS_DP,
-            fill = MomentsGlassPalette.fill(dark),
-            tintAlpha = MomentsGlassPalette.GLASS_TINT_ALPHA,
-            border = MomentsGlassPalette.border(dark),
-            liquidLens = true,
-        ).also { created ->
-            glassDrawable = created
-            created.setBackdropFrost(MomentsGlassPalette.frostTop(dark), MomentsGlassPalette.frostBottom(dark))
+        currentPopupSurface = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = style.cornerRadiusPx
+            setColor(style.fillColor)
+            setStroke(dp(1).coerceAtLeast(1), MomentsMenuPalette.border(dark))
         }
-        val installed = installedPopupDecorBackground ?: MomentsMenuGlassDrawable(
-            glass = glass,
-            density = density,
-            radiusPx = style.cornerRadiusPx,
-            dividerColor = style.dividerColor,
-            geometry = {
-                val bounds = menuBoundsInPopup()
-                MomentsMenuGlassDrawable.Geometry(bounds.left + bounds.width() / 2f, bounds.bottom.toFloat())
-            },
-        ).also { installedPopupDecorBackground = it }
-        popupDecor.background = installed
-        popupDecor.clipToOutline = false
+        popupDecor.background = currentPopupSurface
+        popupDecor.clipToOutline = true
         popupDecor.elevation = if (detailPopup) originalPopupDecorElevation
             else maxOf(popupDecor.elevation, dp(4).toFloat())
-        applyPopupBackdrop()
+        extensionRow?.setNativeStyle(style)
         popupDecor.invalidate()
     }
 
-    /** PopupWindow.update can move the local RenderNode region; CPU is created only on GPU failure. */
-    internal fun applyPopupBackdrop() {
-        if (dismissed) return
-        val glass = glassDrawable ?: return
-        glass.setBackdropExpected(true)
-        if (gpuBackdrop == null && glassBackdropBinding == null) {
-            var fallbackPending: String? = null
-            val sameWindow = popupDecor.windowToken != null &&
-                popupDecor.windowToken === activity.window.decorView.windowToken
-            val gpu = LiquidGlass.gpuBackdrop(
-                target = popupDecor,
-                source = activity.window.decorView,
-                drawable = glass,
-                excludeTarget = sameWindow,
-                intervalMs = MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS,
-                onFallback = { reason ->
-                    fallbackPending = reason
-                    if (gpuBackdrop != null) switchPopupToCpu(reason)
-                },
-            )
-            gpuBackdrop = gpu
-            if (gpu == null) switchPopupToCpu(fallbackPending ?: "api31-")
-            else if (fallbackPending != null) switchPopupToCpu(fallbackPending!!)
-        }
-        gpuBackdrop?.updateVisibility()
-        glassBackdropBinding?.updateVisibility()
-        logBackdropMode(if (gpuBackdrop != null) "gpu" else "cpu", null)
-    }
+    private var currentPopupSurface: Drawable? = null
 
-    private fun switchPopupToCpu(reason: String) {
-        val glass = glassDrawable ?: return
-        gpuBackdrop?.close()
-        gpuBackdrop = null
-        glass.setGpuBackdrop(null)
-        glass.setBackdropExpected(true)
-        if (glassBackdropBinding == null) glassBackdropBinding = LiquidGlass.liveBackdrop(
-            popupDecor, activity.window.decorView, glass, MomentsGlassPalette.LIVE_BACKDROP_INTERVAL_MS)
-        glassBackdropBinding?.updateVisibility()
-        logBackdropMode("cpu", reason)
-    }
-
-    private fun logBackdropMode(mode: String, reason: String?) {
-        val key = "$mode:${reason.orEmpty()}"
-        if (loggedBackdropMode == key) return
-        loggedBackdropMode = key
-        val size = "w=${popupDecor.width} h=${popupDecor.height}"
-        MoodLog.i("MOMENTS_GLASS_GPU mode=$mode reason=${reason ?: "ready"} $size")
+    internal fun applyPopupSurface() {
+        if (!dismissed) currentNativeStyle?.let(::applyPopupSurface)
     }
 
     private fun menuKind() = if (detailPopup) MomentsMenu.HookKind.DETAIL
         else if (improvePopup) MomentsMenu.HookKind.IMPROVE else MomentsMenu.HookKind.LEGACY
 
-    private fun restorePopupGlass() {
-        restoreNativePopupVisibility("restorePopupGlass")
-        gpuBackdrop?.close()
-        gpuBackdrop = null
-        glassDrawable?.setGpuBackdrop(null)
-        glassDrawable?.setBackdropExpected(false)
-        val installed = installedPopupDecorBackground
-        if (installed != null && popupDecor.background === installed)
+    private fun restorePopupSurface() {
+        restoreNativePopupVisibility("restorePopupSurface")
+        if (currentPopupSurface != null && popupDecor.background === currentPopupSurface)
             popupDecor.background = originalPopupDecorBackground
-        glassBackdropBinding?.close()
-        glassBackdropBinding = null
-        glassDrawable?.setBackdrop(null)
-        glassDrawable = null
-        installedPopupDecorBackground = null
+        currentPopupSurface = null
         popupDecor.clipToOutline = originalPopupDecorClipToOutline
         popupDecor.elevation = originalPopupDecorElevation
     }
@@ -535,7 +445,7 @@ internal class MomentsActionCard(
         val nativeHeight = menuRoot.height.takeIf { it > 0 }
             ?: menuRoot.measuredHeight.takeIf { it > 0 } ?: nativeRowHeight
         val targetHeight = MomentsPopupLayout.twoRowHeight(nativeHeight, extensionHeight,
-            dp(MomentsGlassBarLayout.ROW_GAP_DP)) ?: return
+            dp(MomentsMenuBarLayout.ROW_GAP_DP)) ?: return
         val params = popupDecor.layoutParams ?: return
         var changed = false
         if (params.width != menuRoot.width && menuRoot.width > 0) {
@@ -636,17 +546,6 @@ internal class MomentsActionCard(
         }, DETAIL_DETACH_GRACE_MS)
     }
 
-    private fun glassDiagnostic(): String {
-        val menu = menuBoundsInPopup()
-        return "unifiedGlass=${popupDecor.background === installedPopupDecorBackground} " +
-            "backdrop=${installedPopupDecorBackground?.hasBackdrop == true} " +
-            "fill=${Integer.toHexString(MomentsGlassPalette.fill(dark))} " +
-            "border=${Integer.toHexString(MomentsGlassPalette.border(dark))} " +
-            "radiusPx=${MomentsGlassPalette.PANEL_RADIUS_DP * density} rowsGap=0 " +
-            "nativeRow=${menu.top}..${menu.bottom} hostHeight=${popupDecor.height} " +
-            "hostBackgroundRestorable=${originalPopupDecorBackground != null}"
-    }
-
     fun dismiss() {
         restoreNativePopupVisibility("dismiss")
         if (dismissed || dismissRequested) return
@@ -692,7 +591,7 @@ internal class MomentsActionCard(
         foregroundAdapter = null
         restoreNativeMenuHeight()
         restoreNativeMenuBackground()
-        restorePopupGlass()
+        restorePopupSurface()
         runCatching { afterDismiss?.invoke() }.onFailure {
             MoodLog.w("MOMENTS_DETAIL_OVERLAY_RESTORE_FAILED kind=DETAIL ${it.javaClass.simpleName}")
         }
@@ -715,8 +614,8 @@ internal class MomentsActionCard(
 
     internal fun measurePopupLayout(): MomentsPopupLayout.Size {
         check(improvePopup) { "Only Improve popup cards have a popup window layout" }
-        val bar = requireNotNull(extensionRow) { "Moments glass row is missing" }
-        check(bar.parent === popupDecor) { "Moments glass row is outside the popup decor" }
+        val bar = requireNotNull(extensionRow) { "Moments menu row is missing" }
+        check(bar.parent === popupDecor) { "Moments menu row is outside the popup decor" }
         val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         menuRoot.measure(unspecified, unspecified)
         val nativeHeight = menuRoot.measuredHeight
@@ -731,7 +630,7 @@ internal class MomentsActionCard(
             nativeWidth = width,
             nativeHeight = nativeHeight,
             barHeight = barHeight,
-            gap = dp(MomentsGlassBarLayout.ROW_GAP_DP),
+            gap = dp(MomentsMenuBarLayout.ROW_GAP_DP),
             contentHeight = contentHeight,
             contentWidth = contentWidth,
         ).also { measuredPopupSize = it }
@@ -770,7 +669,7 @@ internal class MomentsActionCard(
     internal fun isPopupResizeReady(): Boolean = !dismissed && !dismissRequested && improvePopup &&
         extensionRow?.parent === popupDecor && menuRoot.parent != null
 
-    internal fun isGlassBarInPopup(size: MomentsPopupLayout.Size): Boolean {
+    internal fun isMenuBarInPopup(size: MomentsPopupLayout.Size): Boolean {
         val bar = extensionRow ?: return false
         val visibleRect = Rect()
         val visible = bar.getGlobalVisibleRect(visibleRect) && !visibleRect.isEmpty
@@ -816,9 +715,9 @@ internal class MomentsActionCard(
             }
         return "menuTop=${menuBounds.top} menuBottom=${menuBounds.bottom} " +
             "nativeDividerCenter=${nativeDividerCenter(menuRoot.width)} dividerCenterIgnoredForWeights=true " +
-            "barTop=$barTop barBottom=$barBottom gap=$gap rowGap=${MomentsGlassBarLayout.ROW_GAP_DP}dp " +
+            "barTop=$barTop barBottom=$barBottom gap=$gap rowGap=${MomentsMenuBarLayout.ROW_GAP_DP}dp " +
             "contiguous=${gap == 0} hostHeight=${popupDecor.height} " +
-            "visibleRect=$visible:${visibleRect.toShortString()} glass={${glassDiagnostic()}} " +
+            "visibleRect=$visible:${visibleRect.toShortString()} " +
             "nativeForeground={${foregroundAdapter?.diagnostic() ?: "restored"}} menuPath=$menuPath"
     }
 
@@ -828,7 +727,7 @@ internal class MomentsActionCard(
         val reservedHeight = if (detailPopup) rowHeight.coerceAtLeast(1) else ViewGroup.LayoutParams.WRAP_CONTENT
         val params = when (val host = extensionHost) {
             is LinearLayout -> LinearLayout.LayoutParams(menuRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT,
-                reservedHeight).apply { topMargin = dp(MomentsGlassBarLayout.ROW_GAP_DP) }
+                reservedHeight).apply { topMargin = dp(MomentsMenuBarLayout.ROW_GAP_DP) }
             is FrameLayout -> FrameLayout.LayoutParams(menuRoot.width.takeIf { it > 0 } ?: ViewGroup.LayoutParams.MATCH_PARENT,
                 reservedHeight, Gravity.TOP or Gravity.START)
             is android.widget.RelativeLayout -> android.widget.RelativeLayout.LayoutParams(
@@ -854,7 +753,7 @@ internal class MomentsActionCard(
             if (menuRoot !== extensionHost) extensionHost.offsetDescendantRectToMyCoords(menuRoot, it)
         }
         val rowHeight = bar.height.takeIf { it > 0 } ?: bar.layoutParams?.height?.takeIf { it > 0 } ?: bar.measuredHeight
-        val gap = dp(MomentsGlassBarLayout.ROW_GAP_DP)
+        val gap = dp(MomentsMenuBarLayout.ROW_GAP_DP)
         if (detailPopup) {
             val targetHeight = MomentsPopupLayout.twoRowHeight(menuRoot.height, rowHeight, gap) ?: return
             val hostParams = popupDecor.layoutParams
@@ -877,7 +776,7 @@ internal class MomentsActionCard(
                 if (index >= 0 && extensionHost.indexOfChild(bar) != index + 1) {
                     (bar.parent as? ViewGroup)?.removeView(bar)
                     extensionHost.addView(bar, index + 1, LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT)
-                        .apply { topMargin = dp(MomentsGlassBarLayout.ROW_GAP_DP) })
+                        .apply { topMargin = dp(MomentsMenuBarLayout.ROW_GAP_DP) })
                     params = bar.layoutParams
                     changed = true
                 } else if (params is LinearLayout.LayoutParams && params.width != width) {
@@ -909,9 +808,9 @@ internal class MomentsActionCard(
                     params.addRule(desiredRule, branch.id)
                     params.addRule(android.widget.RelativeLayout.ALIGN_START, branch.id)
                     params.topMargin = if (placement.side == MomentsPopupLayout.Side.BELOW)
-                        dp(MomentsGlassBarLayout.ROW_GAP_DP) else 0
+                        dp(MomentsMenuBarLayout.ROW_GAP_DP) else 0
                     params.bottomMargin = if (placement.side == MomentsPopupLayout.Side.ABOVE)
-                        dp(MomentsGlassBarLayout.ROW_GAP_DP) else 0
+                        dp(MomentsMenuBarLayout.ROW_GAP_DP) else 0
                 } else {
                     params.leftMargin = menuBounds.left
                     params.topMargin = placement.top
@@ -974,7 +873,7 @@ internal class MomentsActionCard(
             !popupDecor.isLaidOut || popupDecor.isLayoutRequested ||
             !menuRoot.isLaidOut || menuRoot.isLayoutRequested || !bar.isLaidOut || bar.isLayoutRequested) return false
         val bounds = menuBoundsInPopup()
-        val gap = dp(MomentsGlassBarLayout.ROW_GAP_DP)
+        val gap = dp(MomentsMenuBarLayout.ROW_GAP_DP)
         val height = MomentsPopupLayout.twoRowHeight(bounds.height(), bar.height, gap) ?: return false
         if (bounds.left != 0 || bounds.top != 0 || popupDecor.width != bounds.width() ||
             popupDecor.height != height || bar.left != bounds.left || bar.top != bounds.bottom + gap ||

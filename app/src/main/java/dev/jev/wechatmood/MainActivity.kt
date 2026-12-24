@@ -25,14 +25,13 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import dev.jev.wechatmood.glass.LiquidGlassDialogBuilder
-import dev.jev.wechatmood.glass.LiquidGlass
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.ChatAntiRecallSettings
 import dev.jev.wechatmood.core.AnalysisSettings
 import dev.jev.wechatmood.core.CardPalette
-import dev.jev.wechatmood.core.GlassMaterialSettings
-import dev.jev.wechatmood.core.GlassMaterialEdit
+import dev.jev.wechatmood.core.PanelStyleSettings
+import dev.jev.wechatmood.core.PanelAppearanceEdit
 import dev.jev.wechatmood.core.ApiCredentials
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.LogLevelPolicy
@@ -72,7 +71,6 @@ class MainActivity : AppCompatActivity() {
     private var archiveContactsUi: dev.jev.wechatmood.ui.ArchiveContactsUi? = null
     private var intentSettingsUi: dev.jev.wechatmood.ui.IntentSettingsUi? = null
     private var usageStatsUi: dev.jev.wechatmood.ui.UsageStatsUi? = null
-    private var glassMaterialEdit: GlassMaterialEdit? = null
     private var healthJob: Job? = null
     private val backToHome = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -155,7 +153,6 @@ class MainActivity : AppCompatActivity() {
         }
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        binding.navigation.bindBackdrop(binding.pageScroll)
         binding.toolbar.title = getString(R.string.app_title_version, BuildConfig.VERSION_NAME)
         onBackPressedDispatcher.addCallback(this, backToHome)
         dev.jev.wechatmood.ui.ReplySettingsUi(this, binding.replySettings, uiScope, ::openHelp)
@@ -187,7 +184,7 @@ class MainActivity : AppCompatActivity() {
             binding.toggleSource.text = if (open) "免费与开源  ▴" else "免费与开源  ▾"
         }
         binding.knowledgeLicense.setOnClickListener {
-            LiquidGlassDialogBuilder(this).setTitle("狗头军师 · MIT License")
+            MaterialAlertDialogBuilder(this).setTitle("狗头军师 · MIT License")
                 .setMessage(assets.open("goutoujunshi/LICENSE").bufferedReader().use { it.readText() })
                 .setPositiveButton("关闭", null).show()
                 .findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
@@ -195,7 +192,6 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, 0)
-            binding.navigation.updateSystemBottomInset(bars.bottom)
             systemBottomInset = bars.bottom
             updatePageScrollBottomPadding(isPrimaryTab(currentPage))
             WindowInsetsCompat.CONSUMED
@@ -212,7 +208,7 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
         ApiCredentials.migrate(prefs)
         ModulePrefs.init(this)
-        bindGlassMaterialSettings()
+        bindPanelAppearanceSettings()
         bindWeatherSettings()
         bindAnalysisMediaSettings()
         bindLocalFtsSettings()
@@ -249,11 +245,6 @@ class MainActivity : AppCompatActivity() {
         binding.switchMomentsAntiDelete.isChecked = prefs.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false)
         binding.switchMomentsAntiDelete.setOnCheckedChangeListener { _, value ->
             if (!syncingSwitches) save(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, value)
-        }
-        binding.switchWeChatTabBarGlass.isChecked = prefs.getBoolean(
-            ModulePrefs.KEY_WECHAT_TAB_BAR_GLASS_ENABLED, false)
-        binding.switchWeChatTabBarGlass.setOnCheckedChangeListener { _, value ->
-            if (!syncingSwitches) save(ModulePrefs.KEY_WECHAT_TAB_BAR_GLASS_ENABLED, value)
         }
         syncingSwitches = true
         renderChatAntiRecallSettings(prefs)
@@ -335,7 +326,7 @@ class MainActivity : AppCompatActivity() {
             hint = "备份密码（8–256 个字符）"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        LiquidGlassDialogBuilder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(title)
             .setMessage(message)
             .setView(input)
@@ -376,7 +367,7 @@ class MainActivity : AppCompatActivity() {
             preview.encryptedCredentials -> "\n密钥区单独加密"
             else -> "\n不包含 API Key"
         }
-        LiquidGlassDialogBuilder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("导入备份 · v${preview.version}")
             .setMessage("选择要覆盖的范围。$keyLine\n\n请确认文件来自你本人并由你负责保管。")
             .setMultiChoiceItems(importEntries.toTypedArray(), importChecks) { _, which, checked ->
@@ -404,7 +395,7 @@ class MainActivity : AppCompatActivity() {
             hint = "备份密码"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        LiquidGlassDialogBuilder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("解锁 API Key")
             .setMessage("文件的普通配置可以预览；输入备份密码后才会恢复 API Key。")
             .setView(input)
@@ -475,8 +466,6 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         MoodLog.syncLevel(this)
-        binding.glassMaterialPreview.refreshBackgroundFromDisk()
-        binding.glassMaterialPreviewSource.text = binding.glassMaterialPreview.backgroundSourceLabel()
         refresh()
         if (currentPage == R.id.tabReply) roleManagerUi?.onShown()
         if (currentPage == R.id.tabArchive) { archiveContactsUi?.onShown(); voiceProfileUi?.onShown() }
@@ -506,8 +495,6 @@ class MainActivity : AppCompatActivity() {
         syncingSwitches = true
         binding.switchExplore.isChecked = prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false)
         binding.switchMomentsAntiDelete.isChecked = prefs.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false)
-        binding.switchWeChatTabBarGlass.isChecked = prefs.getBoolean(
-            ModulePrefs.KEY_WECHAT_TAB_BAR_GLASS_ENABLED, false)
         renderChatAntiRecallSettings(prefs)
         renderAnalysisSettings(prefs)
         syncingSwitches = false
@@ -590,9 +577,8 @@ class MainActivity : AppCompatActivity() {
     ))
 
     private fun updatePageScrollBottomPadding(primaryTab: Boolean) {
-        val geometry = dev.jev.wechatmood.glass.FloatingNavigationGeometry
-        val bottom = if (primaryTab) geometry.contentBottomPaddingPx(resources.displayMetrics.density, systemBottomInset)
-            else geometry.pageBottomPaddingPx(resources.displayMetrics.density, systemBottomInset)
+        val density = resources.displayMetrics.density
+        val bottom = systemBottomInset + (if (primaryTab) 96f else 24f).let { (it * density).roundToInt() }
         binding.pageScroll.setPadding(binding.pageScroll.paddingLeft, binding.pageScroll.paddingTop,
             binding.pageScroll.paddingRight, bottom)
     }
@@ -789,45 +775,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun bindGlassMaterialSettings() {
+    private fun bindPanelAppearanceSettings() {
         val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
-        val initial = GlassMaterialSettings.read { prefs.all[it] }
+        val initial = PanelStyleSettings.read { prefs.all[it] }
         var syncing = false
-        fun label(view: TextView, title: String, value: Int) { view.text = "$title：$value >" }
-        fun render(value: GlassMaterialSettings) {
+        fun render(value: PanelStyleSettings) {
             syncing = true
-            binding.glassMaterialPreview.setMaterial(value)
-            binding.navigation.setMaterial(value)
-            label(binding.glassMaterialTransparencyValue, "通透度", value.transparency)
-            label(binding.glassMaterialBlurValue, "模糊度", value.blur)
-            label(binding.glassMaterialOpacityValue, "背景不透明度", value.backgroundOpacity)
-            label(binding.glassMaterialRefractionValue, "折射强度", value.refraction)
-            label(binding.glassMaterialThicknessValue, "折射厚度", value.thickness)
-            label(binding.glassMaterialHighlightValue, "高光强度", value.highlight)
-            label(binding.glassMaterialPressValue, "按压折射增强", value.press)
-            binding.glassMaterialTransparency.progress = value.transparency
-            binding.glassMaterialBlur.progress = value.blur
-            binding.glassMaterialOpacity.progress = value.backgroundOpacity
-            binding.glassMaterialRefraction.progress = value.refraction
-            binding.glassMaterialThickness.progress = value.thickness
-            binding.glassMaterialHighlight.progress = value.highlight
-            binding.glassMaterialPress.progress = value.press
-            binding.glassMaterialDispersion.isChecked = value.dispersion
-            binding.glassMaterialAdvanced.isChecked = value.advanced
-            binding.glassMaterialAdvancedGroup.visibility = if (value.advanced) View.VISIBLE else View.GONE
+            binding.panelPreview.setStyle(value)
+            binding.panelTransparencyValue.text = "透明度：${value.transparency}"
+            binding.panelBlurValue.text = "模糊：${value.blur}"
+            binding.panelTransparency.progress = value.transparency
+            binding.panelBlur.progress = value.blur
             syncing = false
         }
-        val edit = GlassMaterialEdit(initial,
+        val edit = PanelAppearanceEdit(initial,
             save = { value -> SettingsProvider.save(this) { value.write(this) } },
             preview = ::render,
             result = { saved ->
-                SettingsStatus.show(binding.glassMaterialStatus,
-                    if (saved) "已保存，微信玻璃材质已更新。" else "保存失败，已回滚预览。",
+                SettingsStatus.show(binding.panelAppearanceStatus,
+                    if (saved) "已保存" else "保存失败，已回滚预览。",
                     if (saved) R.color.status_success else R.color.status_error)
             })
-        glassMaterialEdit = edit
         render(initial)
-        fun bindSlider(seekBar: android.widget.SeekBar, change: (GlassMaterialSettings, Int) -> GlassMaterialSettings) {
+        fun bindSlider(seekBar: android.widget.SeekBar, change: (PanelStyleSettings, Int) -> PanelStyleSettings) {
             seekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
                     if (!syncing && fromUser) edit.change(change(edit.value, progress))
@@ -836,19 +806,8 @@ class MainActivity : AppCompatActivity() {
                 override fun onStopTrackingTouch(seekBar: android.widget.SeekBar) { if (!syncing) edit.finish() }
             })
         }
-        bindSlider(binding.glassMaterialTransparency) { value, progress -> value.copy(transparency = progress) }
-        bindSlider(binding.glassMaterialBlur) { value, progress -> value.copy(blur = progress) }
-        bindSlider(binding.glassMaterialOpacity) { value, progress -> value.copy(backgroundOpacity = progress) }
-        bindSlider(binding.glassMaterialRefraction) { value, progress -> value.copy(refraction = progress) }
-        bindSlider(binding.glassMaterialThickness) { value, progress -> value.copy(thickness = progress) }
-        bindSlider(binding.glassMaterialHighlight) { value, progress -> value.copy(highlight = progress) }
-        bindSlider(binding.glassMaterialPress) { value, progress -> value.copy(press = progress) }
-        binding.glassMaterialDispersion.setOnCheckedChangeListener { _, checked ->
-            if (!syncing) edit.change(edit.value.copy(dispersion = checked))
-        }
-        binding.glassMaterialAdvanced.setOnCheckedChangeListener { _, checked ->
-            if (!syncing) edit.change(edit.value.copy(advanced = checked))
-        }
+        bindSlider(binding.panelTransparency) { value, progress -> value.copy(transparency = progress) }
+        bindSlider(binding.panelBlur) { value, progress -> value.copy(blur = progress) }
     }
 
     private fun tintStatus(view: TextView, tone: StatusTone) {

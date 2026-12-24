@@ -84,7 +84,7 @@ internal object MomentsFilterHook {
         fun setActive(active: Boolean, description: String = baseDescription) {
             val dark = root.resources.configuration.uiMode and
                 android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
-            val color = if (active) MomentsGlassPalette.accent(dark) else MomentsGlassPalette.ink(dark)
+            val color = if (active) MomentsMenuPalette.accent(dark) else MomentsMenuPalette.ink(dark)
             root.imageTintList = ColorStateList.valueOf(color)
             root.alpha = if (active) 1f else .82f
             root.contentDescription = description
@@ -657,12 +657,12 @@ internal object MomentsFilterHook {
         val root = ImageView(activity).apply {
             setImageDrawable(drawable)
             scaleType = ImageView.ScaleType.CENTER
-            imageTintList = ColorStateList.valueOf(MomentsGlassPalette.ink(dark))
+            imageTintList = ColorStateList.valueOf(MomentsMenuPalette.ink(dark))
             isClickable = true
             isFocusable = true
             contentDescription = description
             background = RippleDrawable(
-                ColorStateList.valueOf((MomentsGlassPalette.accent(dark) and 0x00FFFFFF) or 0x33000000),
+                ColorStateList.valueOf((MomentsMenuPalette.accent(dark) and 0x00FFFFFF) or 0x33000000),
                 ColorDrawable(Color.TRANSPARENT),
                 ColorDrawable(Color.WHITE),
             )

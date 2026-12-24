@@ -16,10 +16,10 @@
         <item name="colorOnPrimaryContainer">@color/status_success</item>
         <item name="colorError">@color/status_error</item>
         <item name="colorErrorContainer">@color/status_error_bg</item>
-        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Yanwai.GlassDialog</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Yanwai.Dialog</item>
         <item name="textInputStyle">@style/Yanwai.InputBox</item>
     </style>
-    <style name="ThemeOverlay.Yanwai.GlassDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+    <style name="ThemeOverlay.Yanwai.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
         <item name="shapeAppearanceSmallComponent">@style/Yanwai.DialogShape</item>
         <item name="colorSurface">@color/panel_surface</item>
         <item name="colorOnSurface">@color/text_primary</item>
