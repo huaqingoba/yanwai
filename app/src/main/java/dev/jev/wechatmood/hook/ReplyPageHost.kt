@@ -4,7 +4,7 @@ import android.content.Context
 import android.view.View
 import android.widget.FrameLayout
 
-internal enum class ReplyPage { HOME, STYLE, PROFILE, REPORT, HISTORY, SEARCH, GROUP_ROLES, DATA_TOOLS, MORE, DETAIL }
+internal enum class ReplyPage { HOME, STYLE, PROFILE, REPORT, HISTORY, SEARCH, GROUP_ROLES, DATA_TOOLS, AGENT, MORE, DETAIL }
 
 /** Secondary pages have one return destination; top-bar clicks never grow a back stack. */
 internal class ReplyPageNavigation {
@@ -27,7 +27,7 @@ internal class ReplyPageHost(context: Context) : FrameLayout(context) {
     fun addPage(page: ReplyPage, view: View) {
         check(page !in pages)
         pages[page] = view
-        addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))
+        addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL || page == ReplyPage.AGENT) -1 else -2))
         view.visibility = if (page == navigation.current) View.VISIBLE else View.GONE
     }
 

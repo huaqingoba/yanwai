@@ -267,6 +267,26 @@ object ModulePrefs {
         // 生成前再叠加一次本地条数，避免面板刚写完就点生成、快照还没刷新的竞态。
         return localVariants()?.let(current::withVariants) ?: current
     }
+    fun mcpServers() = session.current?.mcpServers.orEmpty()
+    suspend fun saveMcpServers(servers: List<dev.jev.wechatmood.mcp.McpServer>): Boolean = withContext(Dispatchers.IO) {
+        val ctx = context ?: return@withContext false
+        val extras = Bundle().apply {
+            putString(dev.jev.wechatmood.mcp.McpConfig.CONFIG_EXTRA, dev.jev.wechatmood.mcp.McpConfig.encode(servers))
+        }
+        val snapshot = SettingsTransport.call(ctx, dev.jev.wechatmood.mcp.McpConfig.METHOD_PUT, null, extras)
+            ?.let(SettingsSync::decode) ?: return@withContext false
+        session.accept(snapshot) != SettingsAcceptance.NEEDS_VERIFICATION
+    }
+    suspend fun agentHistory(): String = withContext(Dispatchers.IO) {
+        val ctx = context ?: return@withContext "[]"
+        SettingsTransport.call(ctx, SettingsProvider.AGENT_HISTORY_GET, null, null)
+            ?.getString(SettingsProvider.KEY_AGENT_HISTORY) ?: "[]"
+    }
+    suspend fun saveAgentHistory(history: String): Boolean = withContext(Dispatchers.IO) {
+        val ctx = context ?: return@withContext false
+        val extras = Bundle().apply { putString(SettingsProvider.KEY_AGENT_HISTORY, history) }
+        SettingsTransport.call(ctx, SettingsProvider.AGENT_HISTORY_PUT, null, extras)?.getBoolean("saved") == true
+    }
     val canGenerateReply get() = session.current?.canGenerateReply == true
     internal fun localWeatherEnabled(ctx: Context) =
         ctx.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE).getBoolean(KEY_WEATHER_ENABLED, false)
