@@ -480,7 +480,7 @@ internal object MomentsMenu {
         java.lang.Double.TYPE -> 0.0
         java.lang.Short.TYPE -> 0.toShort()
         java.lang.Byte.TYPE -> 0.toByte()
-        java.lang.Character.TYPE -> ' '
+        java.lang.Character.TYPE -> 0.toChar()
         else -> null
     }
 
