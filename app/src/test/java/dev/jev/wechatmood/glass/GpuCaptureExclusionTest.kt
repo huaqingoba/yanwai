@@ -19,11 +19,23 @@ class GpuCaptureExclusionTest {
         val source = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
         assertTrue(source.contains("attachedCards.add(card)"))
         assertTrue(source.contains("attachedCards.remove(card)"))
-        assertTrue(source.contains("attachedCards.toList().filter {"))
-        assertTrue(source.contains("it.isAttachedToWindow"))
-        assertTrue(source.contains("it.windowToken === sourceWindow"))
+        assertTrue(source.contains("attachedCards.toList()"))
         assertTrue(source.contains("withGpuCaptureExcluded"))
         assertTrue(source.contains("if (!excludingGpuCapture) backdropCapture?.updateVisibility()"))
+
+        val capture = source.substringAfter("internal fun withGpuCaptureExcluded(source: View, block: () -> Unit) {")
+            .substringBefore("        internal fun refreshAttachedMaterials()")
+        assertFalse(capture.contains("visibility ="))
+        assertTrue(capture.contains("val previousCapturing = capturing"))
+        assertTrue(capture.contains("capturing = true"))
+        assertTrue(capture.contains("capturing = previousCapturing"))
+        assertTrue(capture.contains("val previousExcludingGpuCapture = excludingGpuCapture"))
+        assertTrue(capture.contains("excludingGpuCapture = true"))
+        assertTrue(capture.contains("excludingGpuCapture = previousExcludingGpuCapture"))
+
+        val draw = source.substringAfter("    override fun draw(canvas: Canvas) {")
+            .substringBefore("    private data class Snapshot")
+        assertTrue(draw.trimStart().startsWith("if (capturing) return"))
     }
 
     @Test fun everySoftwareHostViewCaptureSkipsAnalysisCards() {

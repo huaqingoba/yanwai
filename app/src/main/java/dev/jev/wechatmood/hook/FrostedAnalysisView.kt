@@ -484,22 +484,14 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         )
 
         internal fun withGpuCaptureExcluded(source: View, block: () -> Unit) {
-            val sourceWindow = source.windowToken
-            val cards = synchronized(attachedCards) {
-                attachedCards.toList().filter {
-                    it.isAttachedToWindow && (sourceWindow == null || it.windowToken === sourceWindow)
-                }
-            }
-            val originalVisibility = cards.associateWith { it.visibility }
             val previousCapturing = capturing
+            val previousExcludingGpuCapture = excludingGpuCapture
             capturing = true
             excludingGpuCapture = true
             try {
-                cards.forEach { it.visibility = View.INVISIBLE }
                 block()
             } finally {
-                cards.forEach { card -> originalVisibility[card]?.let { card.visibility = it } }
-                excludingGpuCapture = false
+                excludingGpuCapture = previousExcludingGpuCapture
                 capturing = previousCapturing
             }
         }

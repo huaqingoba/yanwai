@@ -94,6 +94,11 @@ class AnalysisCardSnapshotTest {
         assertTrue(backdrop.contains("fun snapshotAnalysisRoot(source: View, width: Int, height: Int,"))
         assertTrue(backdrop.contains("source.draw(canvas)"))
         assertTrue(backdrop.contains("FrostedAnalysisView.withGpuCaptureExcluded(source)"))
+        val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
+        val capture = view.substringAfter("internal fun withGpuCaptureExcluded(source: View, block: () -> Unit) {")
+            .substringBefore("        internal fun refreshAttachedMaterials()")
+        assertFalse(capture.contains("visibility ="))
+        assertTrue(view.contains("if (capturing) return"))
     }
 
     @Test fun coordinatorIsEventDrivenAndItsScrollListenerDoesNotTraverseCardVisibility() {

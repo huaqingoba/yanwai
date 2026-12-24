@@ -90,14 +90,16 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
         category.adapter = spinner(ContactCategory.entries.map { it.label })
         kind.adapter = spinner(MessageKind.entries.map { it.label })
         range.adapter = spinner(listOf("最近 7 天", "最近 30 天", "最近 90 天", "全部时间", "自定义日期"))
+        val outer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val navigation = horizontal()
         navigation.addView(action("联系人分类") { screen = Screen.CONTACTS; contactPage = 0; renderContacts() }, weighted())
         navigation.addView(action("群聊列表") { screen = Screen.GROUPS; groupPage = 0; renderGroups() }, weighted())
         navigation.addView(action("聊天记录") { screen = Screen.MESSAGES; renderMessagesForm() }, weighted())
-        root.addView(navigation)
+        outer.addView(navigation)
         container.addView(status)
         container.addView(content, LinearLayout.LayoutParams(-1, -2))
-        root.addView(container)
+        outer.addView(container)
+        root.addView(outer)
         renderContacts()
     }
 
