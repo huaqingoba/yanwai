@@ -21,7 +21,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import dev.jev.wechatmood.core.MoodLog
 
-/** Rounded lower row of the extended Moments menu. */
+/** Transparent lower row inside the extended Moments menu's shared rounded panel. */
 internal class MomentsMenuBar(
     context: android.content.Context,
     initialStyle: MomentsMenuStyle,
@@ -63,8 +63,7 @@ internal class MomentsMenuBar(
         if (width <= 0f || height <= 0f) return
         val inset = minOf(nativeStyle.cornerRadiusPx, width / 2f).coerceAtLeast(0f)
         if (width - inset * 2f <= 0f) return
-        val base = nativeStyle.dividerColor
-        dividerLine.color = Color.argb(255, Color.red(base), Color.green(base), Color.blue(base))
+        dividerLine.color = nativeStyle.dividerColor
         dividerLine.strokeWidth = resources.displayMetrics.density.coerceAtLeast(1f)
         val y = dividerLine.strokeWidth / 2f
         canvas.drawLine(inset, y, width - inset, y, dividerLine)
@@ -79,7 +78,7 @@ internal class MomentsMenuBar(
         for (index in 0 until childCount) {
             val child = getChildAt(index)
             if (child.tag == DIVIDER_TAG) {
-                child.background = dividerBackground(nativeStyle.dividerColor)
+                child.background = dividerBackground(nativeStyle.dividerColor, resources.displayMetrics.density)
                 val params = child.layoutParams as? LayoutParams
                 if (params != null && (params.width != style.dividerWidth ||
                         params.height != style.dividerHeight.coerceAtLeast(1))) {
@@ -263,18 +262,10 @@ internal class MomentsMenuBar(
         // A narrow native menu stacks the icon but keeps the same single-line action label.
     }
 
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
     private fun applySurface() {
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = nativeStyle.cornerRadiusPx
-            setColor(nativeStyle.fillColor)
-            setStroke(dp(1).coerceAtLeast(1), MomentsMenuPalette.border(
-                context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
-                    android.content.res.Configuration.UI_MODE_NIGHT_YES))
-        }
-        clipToOutline = true
+        // MomentsActionCard owns the only fill, border and rounded outline for both rows.
+        background = ColorDrawable(Color.TRANSPARENT)
+        clipToOutline = false
     }
 
     override fun onAttachedToWindow() {

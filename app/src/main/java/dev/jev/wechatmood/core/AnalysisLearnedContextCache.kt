@@ -13,25 +13,25 @@ internal class AnalysisLearnedContextCache(
     private val values = LinkedHashMap<String, Entry>(16, 0.75f, true)
     private val loading = mutableSetOf<String>()
 
-    /** Returns null while a value is being loaded; the callback requests a fresh visible scan. */
+    /** Keep a prior value usable during refresh; notify only when a completed value actually changes. */
     fun getOrLoad(key: String, load: () -> Value): Value? {
+        val previous: Entry?
         synchronized(this) {
-            values[key]?.let { entry ->
-                if (now() < entry.expiresAt) return entry.value
-                values.remove(key)
-            }
-            if (!loading.add(key)) return null
+            previous = values[key]
+            if (previous != null && now() < previous.expiresAt) return previous.value
+            // A refresh must not temporarily erase the profile/style and change a card's key.
+            if (!loading.add(key)) return previous?.value
         }
         execute {
-            val result = runCatching(load).getOrDefault(Value())
+            val result = runCatching(load).getOrDefault(previous?.value ?: Value())
             synchronized(this) {
                 loading.remove(key)
                 values[key] = Entry(result, now() + ttlNanos)
                 while (values.size > capacity) values.remove(values.keys.first())
             }
-            onReady()
+            if (previous?.value != result) onReady()
         }
-        return null
+        return previous?.value
     }
 
     @Synchronized fun clear() {

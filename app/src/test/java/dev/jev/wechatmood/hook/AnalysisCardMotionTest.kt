@@ -5,6 +5,7 @@ import dev.jev.wechatmood.core.EmotionIndicator
 import dev.jev.wechatmood.core.Mood
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 
 class AnalysisCardMotionTest {
     private val mood = Mood("平静", 0.8, 0, "", "意图解析：说明安排\n可能在意：时间\n情绪倾向：平和")
@@ -93,6 +94,23 @@ class AnalysisCardMotionTest {
         assertEquals(AnalysisCardMotion.Change.RINGS, presentation.bind(result(42), true))
         val otherLabels = result().copy(emotions = listOf(EmotionIndicator("开心", 100, 0)))
         assertEquals(AnalysisCardMotion.Change.CONTENT, presentation.bind(otherLabels, true))
+    }
+
+    @Test fun `same row binding keeps the mounted presentation visible and only changed keys replace it`() {
+        val decorator = File("src/main/java/dev/jev/wechatmood/hook/BubbleDecorator.kt").readText()
+        val prepare = decorator.substringAfter("fun prepareForBind(row: View)")
+            .substringBefore("private fun restoreVisibility")
+        val show = decorator.substringAfter("fun show(row: View, message: AnalysisInput?)")
+            .substringBefore("private fun attach(")
+        val sniffer = File("src/main/java/dev/jev/wechatmood/hook/MessageSniffer.kt").readText()
+        assertTrue(prepare.contains("it.rebinding = true"))
+        assertFalse(prepare.contains("it.view.alpha = 0f"))
+        assertTrue(show.contains("state.key != key"))
+        assertTrue(show.contains("state.presentation.bind(content, cacheHit = cached != null)"))
+        assertTrue(sniffer.contains("BubbleDecorator.prepareForBind(row)"))
+        assertTrue(sniffer.contains("restoreBoundCard(row)"))
+        assertTrue(decorator.contains("if (cards[v]?.closing == true ||"))
+        assertTrue(decorator.contains("(!MessageSniffer.hasBoundMessage(v) && !isRebinding(v))) clear(v)"))
     }
 
     @Test fun `loading reserves the three result rows without printing fallback results`() {

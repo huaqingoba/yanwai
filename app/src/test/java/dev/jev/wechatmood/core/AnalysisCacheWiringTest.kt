@@ -101,4 +101,18 @@ class AnalysisCacheWiringTest {
         assertTrue(controller.contains("ReplyContextScope.forReply(momentsOnly)"))
         assertTrue(controller.contains("ReplyContextSwitches.routeReply(styleUsage, profileUsage, replyScope"))
     }
+
+    @Test fun `learned context refresh keeps message evidence frozen and prior values visible`() {
+        val prefs = source("core/ModulePrefs.kt")
+        val callback = prefs.substringAfter("private val learnedContexts =")
+            .substringBefore("private val session:")
+        val binding = prefs.substringAfter("fun analysisInput(")
+            .substringBefore("private fun configuredAnalysisContext(")
+        val learnedCache = source("core/AnalysisLearnedContextCache.kt")
+
+        assertFalse(callback.contains("analysisSnapshots.clear()"))
+        assertTrue(binding.indexOf("analysisSnapshots.resolve") < binding.indexOf("return enrichAnalysis(snapshot)"))
+        assertTrue(learnedCache.contains("if (!loading.add(key)) return previous?.value"))
+        assertTrue(learnedCache.contains("return previous?.value"))
+    }
 }

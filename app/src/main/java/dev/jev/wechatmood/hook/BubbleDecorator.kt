@@ -163,7 +163,8 @@ object BubbleDecorator {
             // RecyclerView temporarily detaches rows while scrolling. Keep their measured content.
             override fun onViewDetachedFromWindow(v: View) {
                 // Older ListView adapters have no verified bind hook to clear recycled content.
-                if (cards[v]?.closing == true || !MessageSniffer.hasBoundMessage(v)) clear(v)
+                if (cards[v]?.closing == true ||
+                    (!MessageSniffer.hasBoundMessage(v) && !isRebinding(v))) clear(v)
             }
         }
         row.addOnAttachStateChangeListener(detach)
@@ -215,15 +216,16 @@ object BubbleDecorator {
         }
     }
 
-    /** Hide stale data only for the synchronous host bind; same-message binding retains its root. */
+    /** Keep the sibling visible through a synchronous host bind; same-message binding retains its root. */
     fun prepareForBind(row: View) {
         cards[row]?.let {
             it.view.finishAnimations()
             it.closing = false
             it.rebinding = true
-            it.view.alpha = 0f
         }
     }
+
+    internal fun isRebinding(row: View): Boolean = cards[row]?.rebinding == true
 
     private fun restoreVisibility(state: Card) {
         if (!state.closing && !state.rebinding) return

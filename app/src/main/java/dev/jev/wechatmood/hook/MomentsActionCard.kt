@@ -407,6 +407,7 @@ internal class MomentsActionCard(
             popupDecor.background !== currentPopupSurface) {
             originalPopupDecorBackground = popupDecor.background
         }
+        // The native row and extension row share this single rounded fill and border.
         currentPopupSurface = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = style.cornerRadiusPx

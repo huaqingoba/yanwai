@@ -30,7 +30,7 @@ object ModulePrefs {
     private val analysisSnapshots = AnalysisSnapshots()
     private val learnedContextWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "yanwai-analysis-context") }
     private val learnedContexts = AnalysisLearnedContextCache({ learnedContextWorker.execute(it) }, {
-        analysisSnapshots.clear()
+        // Pending learned-context reads are not stored in AnalysisSnapshots, so a fresh scan resolves them.
         runCatching { onAnalysisInputsReady() }
     })
     private val session: SettingsSession = SettingsSession {
@@ -335,20 +335,22 @@ object ModulePrefs {
     }
     fun analysisInput(input: AnalysisInput): AnalysisInput {
         val base = configuredAnalysisContext(scoped(input))
-        val needsAnalysis = isChatEnabled(base) || manualAnalysis.selectedInput(base) != null
-        val current = if (needsAnalysis) enrichAnalysis(base)
-            else base.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = true)
-        if (!current.accountScope.startsWith("pending:")) {
-            manualAnalysis.resolveAccount(current, pendingAccountScope())
-            if (!current.accountScope.startsWith("memory:"))
-                manualAnalysis.resolveAccount(current, pendingAccountScope().replace("pending:", "memory:"))
+        if (!base.accountScope.startsWith("pending:")) {
+            manualAnalysis.resolveAccount(base, pendingAccountScope())
+            if (!base.accountScope.startsWith("memory:"))
+                manualAnalysis.resolveAccount(base, pendingAccountScope().replace("pending:", "memory:"))
         }
-        val selected = manualAnalysis.selectedInput(current)?.copy(background = current.background, backgroundReady = current.backgroundReady,
-            settingsFingerprint = current.settingsFingerprint, contactProfile = current.contactProfile,
-            contactVoiceStyle = current.contactVoiceStyle, learnedContextReady = current.learnedContextReady,
-            ambient = current.ambient)
+        val selected = manualAnalysis.selectedInput(base)?.copy(background = base.background, backgroundReady = base.backgroundReady,
+            settingsFingerprint = base.settingsFingerprint, ambient = base.ambient)
             ?.let(::configuredAnalysisContext)
-        return selected ?: if (isChatEnabled(current)) analysisSnapshots.resolve(current) else current
+        // Freeze message evidence before loading learned context. Each refresh then uses the same
+        // selected history window and can change the analysis key only if profile/style changed.
+        val snapshot = when {
+            selected != null -> analysisSnapshots.resolve(selected)
+            isChatEnabled(base) -> analysisSnapshots.resolve(base)
+            else -> return base.copy(contactProfile = "", contactVoiceStyle = "", learnedContextReady = true)
+        }
+        return enrichAnalysis(snapshot)
     }
 
     /** Re-apply live range settings to adapter-bound inputs before caching or submitting them. */

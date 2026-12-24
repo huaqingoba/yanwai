@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
@@ -60,7 +59,9 @@ internal class MomentsNativeForeground(
     private val installedImageFilters = IdentityHashMap<ImageView, android.graphics.ColorFilter>()
     private val installedWeImageColors = IdentityHashMap<ImageView, Int>()
     private val originalDividerBackground = divider?.background
-    private val transparentDivider = ColorDrawable(android.graphics.Color.TRANSPARENT)
+    private val originalDividerSize = divider?.layoutParams?.let { it.width to it.height }
+    private var installedDividerBackground: Drawable? = null
+    private var installedDividerSize: Pair<Int, Int>? = null
     private var appliedSizePx: Float? = null
     private var applied = false
     private var renderProbeGeneration = 0L
@@ -168,7 +169,22 @@ internal class MomentsNativeForeground(
             installedImageTintModes[image] = PorterDuff.Mode.SRC_IN
             image.colorFilter?.let { installedImageFilters[image] = it }
         }
-        if (divider != null) divider.background = transparentDivider
+        if (divider != null) {
+            // Keep the native ImageView's own centered dividerWidth x dividerHeight geometry.
+            val width = style.dividerWidth.coerceAtLeast(1)
+            val height = style.dividerHeight.coerceAtLeast(1)
+            divider.layoutParams?.let { params ->
+                if (params.width != width || params.height != height) {
+                    params.width = width
+                    params.height = height
+                    divider.layoutParams = params
+                }
+            }
+            installedDividerSize = width to height
+            installedDividerBackground = MomentsMenuBar.dividerBackground(style.dividerColor,
+                root.resources.displayMetrics.density)
+            divider.background = installedDividerBackground
+        }
         applied = true
         renderProbes.forEach { (image, color) -> scheduleLiveRenderProbe(image, color) }
     }
@@ -229,7 +245,22 @@ internal class MomentsNativeForeground(
                 "current=${readWeImageIconColor(image)?.let(Integer::toHexString) ?: "unavailable"} " +
                 "drawable=${image.drawable?.javaClass?.name ?: "none"}"
         }.joinToString("|")
-        if (divider?.background === transparentDivider) divider.background = originalDividerBackground
+        if (installedDividerBackground != null && divider?.background === installedDividerBackground)
+            divider?.background = originalDividerBackground
+        val installedSize = installedDividerSize
+        val originalSize = originalDividerSize
+        if (divider != null && installedSize != null && originalSize != null) {
+            divider.layoutParams?.let { params ->
+                if (params.width == installedSize.first && params.height == installedSize.second &&
+                    (params.width != originalSize.first || params.height != originalSize.second)) {
+                    params.width = originalSize.first
+                    params.height = originalSize.second
+                    divider.layoutParams = params
+                }
+            }
+        }
+        installedDividerBackground = null
+        installedDividerSize = null
         installedLikeTexts.clear()
         installedTextColors.clear()
         installedCompoundTints.clear()
@@ -284,7 +315,7 @@ internal class MomentsNativeForeground(
         return "foregroundApplied=$applied nativeInk=${Integer.toHexString(likeLabel?.currentTextColor ?: 0)}," +
             "${Integer.toHexString(commentLabel?.currentTextColor ?: 0)} " +
             "nativeIcons=[images={$imageDiagnostics};compound={$compoundDiagnostics}] " +
-            "nativeDivider=${if (divider?.background === transparentDivider) "sharedDivider" else "unadapted"} " +
+            "nativeDivider=${if (installedDividerBackground != null && divider?.background === installedDividerBackground) "paletteDivider" else "unadapted"} " +
             "nativeTextSizePx=${likeLabel?.textSize ?: 0f},${commentLabel?.textSize ?: 0f}"
     }
 
