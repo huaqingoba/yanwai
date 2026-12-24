@@ -49,6 +49,7 @@ object MessageMenu {
     private const val HISTORY_ITEM_ID = 0x4a455606
     private const val CLEAR_POST_HISTORY_ITEM_ID = 0x4a455607
     private const val CLEAR_ALL_HISTORY_ITEM_ID = 0x4a455608
+    private const val WEB_RESULT_ITEM_ID = 0x4a455609
     private const val CLOSE = "关闭卡片"
     private const val REANALYZE = "重新分析"
     private data class Target(val view: WeakReference<View>, val input: AnalysisInput? = null,
@@ -63,8 +64,13 @@ object MessageMenu {
         PopupMenu(view.context, view).apply {
             menu.add(0, ITEM_ID, 0, REANALYZE)
             menu.add(0, CLOSE_ITEM_ID, 1, CLOSE)
+            menu.add(0, WEB_RESULT_ITEM_ID, 2, "生成网页版解读")
             setOnMenuItemClickListener { item ->
-                select(item.itemId, target)
+                if (item.itemId == WEB_RESULT_ITEM_ID) {
+                    if (target.epoch == ReplyDatabaseHistory.pendingAccountScope())
+                        dev.jev.wechatmood.report.AnalysisCardExport.generate(view, input)
+                    else Toast.makeText(view.context, "消息已变化，请重新长按目标消息", Toast.LENGTH_SHORT).show()
+                } else select(item.itemId, target)
                 true
             }
             show()
