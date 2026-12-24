@@ -219,7 +219,11 @@ internal object MomentsMenu {
                             }.getOrDefault(false)
                             if (point.kind == HookKind.IMPROVE && improvePopupClosesCurrent(isShowing)) {
                                 param.setObjectExtra(CLOSE_EXTRA, true)
-                                MoodLog.i("MOMENTS_IMPROVE_DISMISS_REQUEST popupShowing=true anchor=${anchor.javaClass.name}")
+                                // The host's own click handler only (re)shows its popup; skip it so a second
+                                // tap on the anchor really closes the menu instead of leaving it stuck open.
+                                param.result = defaultHookResult((param.method as? java.lang.reflect.Method)?.returnType ?: Void.TYPE)
+                                MoodLog.i("MOMENTS_IMPROVE_DISMISS_REQUEST popupShowing=true closedByHook=true " +
+                                    "anchor=${anchor.javaClass.name}")
                                 return
                             }
                             if (point.kind == HookKind.DETAIL && isShowing) {
@@ -450,10 +454,34 @@ internal object MomentsMenu {
         }
         if (card.dismissAfterNativeClose()) {
             MoodLog.i("MOMENTS_DISMISS_CLEANUP_DONE kind=$kind snsId=${card.postId} nativeActionsPreserved=true")
+            return
+        }
+        // The host will not hide its own popup after a second tap on the anchor. Dismiss it
+        // ourselves so detachListener finishes the cleanup instead of staying deferred forever.
+        val forced = popup != null && runCatching {
+            if (popup.isShowing) popup.dismiss()
+            true
+        }.getOrDefault(false)
+        if (card.dismissAfterNativeClose()) {
+            MoodLog.i("MOMENTS_DISMISS_CLEANUP_DONE kind=$kind snsId=${card.postId} " +
+                "nativeActionsPreserved=true forcedPopupDismiss=$forced")
         } else {
             MoodLog.i("MOMENTS_DISMISS_CLEANUP_DEFERRED kind=$kind snsId=${card.postId} " +
-                "nativeStyleHeldUntilHidden=true popupResolved=${popup != null}")
+                "nativeStyleHeldUntilHidden=true popupResolved=${popup != null} forcedPopupDismiss=$forced")
         }
+    }
+
+    private fun defaultHookResult(type: Class<*>): Any? = when (type) {
+        Void.TYPE -> null
+        java.lang.Boolean.TYPE -> false
+        java.lang.Integer.TYPE -> 0
+        java.lang.Long.TYPE -> 0L
+        java.lang.Float.TYPE -> 0f
+        java.lang.Double.TYPE -> 0.0
+        java.lang.Short.TYPE -> 0.toShort()
+        java.lang.Byte.TYPE -> 0.toByte()
+        java.lang.Character.TYPE -> ' '
+        else -> null
     }
 
     fun onDismiss(menu: ViewGroup, card: MomentsActionCard) {

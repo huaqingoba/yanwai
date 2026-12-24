@@ -63,8 +63,9 @@ internal class MomentsMenuBar(
         if (width <= 0f || height <= 0f) return
         val inset = minOf(nativeStyle.cornerRadiusPx, width / 2f).coerceAtLeast(0f)
         if (width - inset * 2f <= 0f) return
-        dividerLine.color = nativeStyle.dividerColor
-        dividerLine.strokeWidth = (resources.displayMetrics.density * .65f).coerceAtLeast(1f)
+        val base = nativeStyle.dividerColor
+        dividerLine.color = Color.argb(255, Color.red(base), Color.green(base), Color.blue(base))
+        dividerLine.strokeWidth = resources.displayMetrics.density.coerceAtLeast(1f)
         val y = dividerLine.strokeWidth / 2f
         canvas.drawLine(inset, y, width - inset, y, dividerLine)
     }
