@@ -1377,12 +1377,12 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             setPadding(drawer.dp(20), drawer.dp(8), drawer.dp(20), drawer.dp(8))
         }
         root.addView(drawer.theme.label("选择保存内容（只读本机已确认发送的修改记录）", 12f, drawer.theme.muted))
-        val sourcePicker = androidx.appcompat.widget.AppCompatSpinner(activity).apply {
+        val sourcePicker = drawer.theme.spinner().apply {
             adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, sources.map { it.first })
         }
         root.addView(sourcePicker, LinearLayout.LayoutParams(-1, drawer.dp(48)))
         root.addView(drawer.theme.label("场景", 12f, drawer.theme.muted))
-        val scenePicker = androidx.appcompat.widget.AppCompatSpinner(activity).apply {
+        val scenePicker = drawer.theme.spinner().apply {
             adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, ReplyScene.entries.map { it.label })
             setSelection(ReplyScene.entries.indexOf(coach?.scene ?: ReplyScene.CONNECT).coerceAtLeast(0))
         }

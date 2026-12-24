@@ -17,7 +17,7 @@ internal class GroupRolesView(private val activity: Activity, private val theme:
     val root = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private val rangeLabels = listOf("最近 100 条", "最近 300 条", "最近 1,000 条", "全部记录")
     private val ranges = ReportRange.fixed
-    private val range = androidx.appcompat.widget.AppCompatSpinner(activity).apply {
+    private val range = theme.spinner().apply {
         adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, rangeLabels)
         setSelection(1)
         contentDescription = "选择群聊统计范围"
@@ -27,7 +27,7 @@ internal class GroupRolesView(private val activity: Activity, private val theme:
         isChecked = false
         contentDescription = "开启或关闭本地关键词话题地图"
     }
-    private val member = androidx.appcompat.widget.AppCompatSpinner(activity).apply { contentDescription = "筛选群聊成员" }
+    private val member = theme.spinner().apply { contentDescription = "筛选群聊成员" }
     private val status = theme.label("选择统计范围，结果只在本机计算。", 12f, theme.muted).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }

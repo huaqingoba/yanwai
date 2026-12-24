@@ -35,7 +35,7 @@ internal class ConversationSearchView(private val activity: Activity, private va
         setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10))
         roundedInput(this)
     }
-    private val mode = androidx.appcompat.widget.AppCompatSpinner(activity).apply {
+    private val mode = theme.spinner().apply {
         adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item,
             SearchMode.entries.map { if (it == SearchMode.QUESTION) "按问题找线索" else "按关键词精确搜索" })
         setSelection(SearchMode.entries.indexOf(SearchMode.QUESTION))
@@ -43,7 +43,7 @@ internal class ConversationSearchView(private val activity: Activity, private va
     private var startDate: LocalDate? = null
     private var endDate: LocalDate = LocalDate.now()
     private val dateLabel = theme.label("日期：不限 — 今天", 12f, theme.muted)
-    private val sender = androidx.appcompat.widget.AppCompatSpinner(activity).apply {
+    private val sender = theme.spinner().apply {
         adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, SearchSender.entries.map { it.label })
     }
     private val member = EditText(activity).apply {

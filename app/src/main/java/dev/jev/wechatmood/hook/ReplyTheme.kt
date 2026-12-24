@@ -34,6 +34,13 @@ internal class ReplyTheme(private val context: Context) : ReplyPalette(context.r
         cornerRadius = dp(radius).toFloat(); setColor(fill)
         if (stroke != null) setStroke(dp(1).coerceAtLeast(1), stroke)
     }
+    /** Platform Spinner: host-safe (no AppCompat theme attributes in the injected WeChat process). */
+    fun spinner(): android.widget.Spinner = android.widget.Spinner(context).apply {
+        background = shape(card, 14, border)
+        minimumHeight = dp(48)
+        setPaddingRelative(dp(12), 0, dp(12), 0)
+        setPopupBackgroundDrawable(shape(card, 14, border))
+    }
     fun label(value: String, size: Float = 14f, color: Int = ink, bold: Boolean = false) = TextView(context).apply {
         text = value; textSize = size; setTextColor(color); setLineSpacing(dp(2).toFloat(), 1f)
         if (bold) setTypeface(typeface, Typeface.BOLD)
