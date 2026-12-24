@@ -12,6 +12,7 @@ internal object ReplyMorePageCatalog {
         LEARNING("口吻与档案"),
         MOMENTS("朋友圈"),
         WEATHER("天气"),
+        ANALYSIS_CACHE("分析缓存"),
         LOCAL_TOOLS("本机数据 / 工具"),
     }
 
@@ -26,7 +27,9 @@ internal object ReplyMorePageCatalog {
         LEARNING_ENABLED, STYLE_USAGE, PROFILE_USAGE,
         MOMENTS_ANTI_DELETE, MOMENTS_SHOW_CACHED, MOMENTS_LOCATION, MOMENTS_LENGTH, MOMENTS_TONE, MOMENTS_DENSITY,
         WEATHER_REFRESH,
-        RESET, CLEAR_ANALYSIS_CACHE, COPY_DIAGNOSTICS, EXPORT_DIAGNOSTICS, DATA_TOOLS,
+        CACHE_CAPACITY, CACHE_CLEAR_OLDER, CACHE_KEEP_NEWEST, CACHE_CLEAR_NEWEST,
+        CLEAR_CONVERSATION, CLEAR_ANALYSIS_CACHE,
+        RESET, COPY_DIAGNOSTICS, EXPORT_DIAGNOSTICS, DATA_TOOLS,
     }
 
     data class Entry(val item: Item, val group: Group, val chat: Boolean = true, val moments: Boolean = true)
@@ -47,6 +50,8 @@ internal object ReplyMorePageCatalog {
         Entry(Item.KNOWLEDGE, Group.REPLY_SETTINGS, moments = false),
         Entry(Item.VARIANTS, Group.REPLY_SETTINGS, moments = false),
         Entry(Item.REPLY_EFFORT, Group.REPLY_SETTINGS, moments = false),
+        Entry(Item.MOMENTS_LENGTH, Group.REPLY_SETTINGS, chat = false),
+        Entry(Item.MOMENTS_TONE, Group.REPLY_SETTINGS, chat = false),
         Entry(Item.MEMORY_EFFORT, Group.ORGANIZE, moments = false),
         Entry(Item.PHRASE_LIBRARY, Group.PHRASES, moments = false),
         Entry(Item.SAVE_PHRASE, Group.PHRASES, moments = false),
@@ -57,12 +62,15 @@ internal object ReplyMorePageCatalog {
         Entry(Item.MOMENTS_ANTI_DELETE, Group.MOMENTS),
         Entry(Item.MOMENTS_SHOW_CACHED, Group.MOMENTS),
         Entry(Item.MOMENTS_LOCATION, Group.MOMENTS),
-        Entry(Item.MOMENTS_LENGTH, Group.REPLY_SETTINGS, chat = false),
-        Entry(Item.MOMENTS_TONE, Group.REPLY_SETTINGS, chat = false),
         Entry(Item.MOMENTS_DENSITY, Group.MOMENTS, chat = false),
         Entry(Item.WEATHER_REFRESH, Group.WEATHER, moments = false),
+        Entry(Item.CACHE_CAPACITY, Group.ANALYSIS_CACHE),
+        Entry(Item.CACHE_CLEAR_OLDER, Group.ANALYSIS_CACHE),
+        Entry(Item.CACHE_KEEP_NEWEST, Group.ANALYSIS_CACHE),
+        Entry(Item.CACHE_CLEAR_NEWEST, Group.ANALYSIS_CACHE),
+        Entry(Item.CLEAR_CONVERSATION, Group.ANALYSIS_CACHE, moments = false),
+        Entry(Item.CLEAR_ANALYSIS_CACHE, Group.ANALYSIS_CACHE),
         Entry(Item.RESET, Group.LOCAL_TOOLS),
-        Entry(Item.CLEAR_ANALYSIS_CACHE, Group.LOCAL_TOOLS),
         Entry(Item.COPY_DIAGNOSTICS, Group.LOCAL_TOOLS),
         Entry(Item.EXPORT_DIAGNOSTICS, Group.LOCAL_TOOLS),
         Entry(Item.DATA_TOOLS, Group.LOCAL_TOOLS, moments = false),

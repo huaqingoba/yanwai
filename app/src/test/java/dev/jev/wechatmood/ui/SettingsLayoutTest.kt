@@ -9,6 +9,58 @@ import org.junit.Test
 
 /** Semantic resource contracts, independent of source wording and container nesting. */
 class SettingsLayoutTest {
+    @Test fun morePageUsesEightConsistentCardsInReadingOrderWithEveryExistingBinding() {
+        val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(java.io.File("src/main/res/layout/activity_main.xml"))
+        fun org.w3c.dom.Element.elements() = (0 until childNodes.length)
+            .mapNotNull { childNodes.item(it) as? org.w3c.dom.Element }
+        fun org.w3c.dom.Element.descendants() = getElementsByTagName("*").let { nodes ->
+            (0 until nodes.length).map { nodes.item(it) as org.w3c.dom.Element }
+        }
+        val panel = document.documentElement.descendants().single { it.getAttribute("android:id") == "@+id/aboutPanel" }
+        val cards = panel.elements().drop(1)
+        val expected = linkedMapOf(
+            "chatReplySettingsCard" to ("聊天与回复" to listOf("switchChatAntiRecall", "switchChatAntiRecallOutgoing",
+                "chatAntiRecallBadgeGroup", "chatAntiRecallBadgeIcon", "chatAntiRecallBadgeText", "switchLocalFts")),
+            "cardPanelSettingsCard" to ("卡片与面板" to listOf("showIntent", "cardPalette", "cardPaletteStatus", "panelPreview",
+                "panelTransparencyValue", "panelTransparency", "panelBlurValue", "panelBlur", "panelAppearanceStatus")),
+            "analysisCacheCard" to ("分析缓存" to listOf("analysisCacheStats", "analysisCacheCapacity", "analysisCacheClearOlder",
+                "analysisCacheKeepNewest", "analysisCacheClearNewest", "analysisCacheActionStatus")),
+            "momentsSettingsCard" to ("朋友圈" to listOf("switchMomentsAntiDelete")),
+            "knowledgeModelSettingsCard" to ("知识与模型" to listOf("knowledgeMode", "openAllModels", "openReports", "openAgreements")),
+            "privacySettingsCard" to ("备份与隐私" to listOf("buttonExportPrivacy", "buttonExportPrivacyEncrypted",
+                "buttonExportPrivacyKeys", "buttonImportPrivacy", "privacyBackupStatus")),
+            "troubleshootingSettingsCard" to ("遇到问题" to listOf("buttonExportLog", "buttonDebug", "debugPanel", "logLevelGroup",
+                "logLevelDebug", "logLevelInfo", "logLevelOff", "switchExplore", "buttonRefreshLog", "buttonCopyLog", "textLog")),
+            "aboutSettingsCard" to ("关于" to listOf("toggleSource", "sourcePanel", "sourceDetails", "buttonOpenSource", "knowledgeLicense")),
+        )
+        assertEquals("更多", panel.elements().first().getAttribute("android:text"))
+        assertEquals(expected.keys.toList(), cards.map { it.getAttribute("android:id").substringAfterLast('/') })
+        for (card in cards) {
+            val id = card.getAttribute("android:id").substringAfterLast('/')
+            assertEquals(id, "com.google.android.material.card.MaterialCardView", card.tagName)
+            assertEquals(id, "@style/Yanwai.SettingsCard", card.getAttribute("style"))
+            val body = card.elements().single()
+            assertEquals(id, "LinearLayout", body.tagName)
+            assertEquals(id, "vertical", body.getAttribute("android:orientation"))
+            assertEquals(id, "20dp", body.getAttribute("android:padding"))
+            val title = body.elements().first()
+            assertEquals(id, "@style/Yanwai.Section", title.getAttribute("style"))
+            assertEquals(id, "0dp", title.getAttribute("android:layout_marginTop"))
+            assertEquals(id, expected.getValue(id).first, title.getAttribute("android:text"))
+            assertEquals(id, expected.getValue(id).second, body.descendants()
+                .map { it.getAttribute("android:id").substringAfterLast('/') }.filter(String::isNotBlank))
+            assertFalse(id, body.descendants().any { it.tagName == "com.google.android.material.card.MaterialCardView" })
+        }
+        val allIds = panel.descendants().map { it.getAttribute("android:id").substringAfterLast('/') }.filter(String::isNotBlank)
+        assertEquals(allIds.size, allIds.distinct().size)
+        assertEquals(expected.keys + expected.values.flatMap { it.second }, allIds.toSet())
+        for (id in listOf("debugPanel", "sourcePanel")) {
+            assertEquals(id, "gone", panel.descendants().single { it.getAttribute("android:id") == "@+id/$id" }
+                .getAttribute("android:visibility"))
+        }
+    }
+
     @Test fun panelAppearancePreviewShowsTheSimulatedBackdropAndBothGlobalControls() {
         val page = SettingsResources("activity_main", "aboutPanel")
         val preview = page.node("panelPreview")

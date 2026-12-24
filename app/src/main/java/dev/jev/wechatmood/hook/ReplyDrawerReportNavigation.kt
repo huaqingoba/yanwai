@@ -44,6 +44,9 @@ internal class ReplyDrawerReportNavigation(private val activity: Activity, priva
         reportDialog = ReportRangeDialog(activity, owner.talker, drawerScope).show(range, onSelected)
     }
     fun mountPages(drawer: ReplyDrawerView, prefs: SharedPreferences) = with(drawer) {
+        reportHistory.onContentHeightChanged = {
+            if (pageHost.navigation.current == ReplyPage.HISTORY) onContentHeightChanged?.invoke()
+        }
         detailWidth = ::setReportDetailWidth
         bindFullscreen = ::bindReportFullscreen
         bindToolbar = ::bindReportToolbar

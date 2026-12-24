@@ -15,6 +15,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputFilter
 import android.text.InputType
@@ -34,6 +35,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
 import dev.jev.wechatmood.core.KnowledgeModeProvider
 import dev.jev.wechatmood.core.AnalysisCacheKey
+import dev.jev.wechatmood.core.AnalysisCacheLimits
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.CardPalette
@@ -62,6 +64,7 @@ import dev.jev.wechatmood.usage.ModelPrice
 import dev.jev.wechatmood.usage.PriceFormatter
 import dev.jev.wechatmood.usage.PricingStorage
 import dev.jev.wechatmood.usage.ReplyUsageEstimator
+import java.util.Locale
 
 /** One mounted drawer owns its request state; the Activity supplies only host boundaries. */
 internal class ReplyDrawerController(private val activity: Activity, private val scope: CoroutineScope,
@@ -245,6 +248,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var syncingAnalysisSettings = false
     private var syncingMoreSettings = false
     private val analysisSettingsMutex = Mutex()
+    private var cacheOperationBusy = false
+    private var cacheDialog: AlertDialog? = null
+    private var cacheLimits = AnalysisCacheLimits.DEFAULT
     private val hostLayoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
         if (window.isShowing && (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)) {
             if (!drawer.homePager.isViewportInteractionActive && !drawer.isWindowHeightAnimating &&
@@ -287,16 +293,26 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             drawer.body.removeCallbacks(finishOpeningFit)
         }
         drawer.onSend { sendSelectedReply() }
+        drawer.onContentHeightChanged = {
+            val imeVisible = ViewCompat.getRootWindowInsets(drawer.body)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            if (ownsDrawer() && ReplyDrawerContentFit.shouldRequest(drawer.pageHost.navigation.current,
+                    imeVisible, drawer.reportFullscreen.isFullscreen)) {
+                requestWindowFit(reason = ReplyDrawerHeightReason.CONTENT,
+                    delayMillis = ReplyDrawerContentFit.RECHECK_DELAY_MS)
+            }
+        }
     }
 
     private fun requestWindowFit(insets: WindowInsetsCompat? = null,
-        reason: ReplyDrawerHeightReason = ReplyDrawerHeightReason.OTHER, animate: Boolean = true) {
+        reason: ReplyDrawerHeightReason = ReplyDrawerHeightReason.OTHER, animate: Boolean = true,
+        delayMillis: Long = 0L) {
         if (!window.isShowing) return
         fitRequests.request(reason, animate)
         if (insets != null) pendingFitInsets = insets
         if (!contentFitPosted) {
             contentFitPosted = true
-            drawer.body.postOnAnimation(fitAfterContentLayout)
+            if (delayMillis > 0L) drawer.body.postDelayed(fitAfterContentLayout, delayMillis)
+            else drawer.body.postOnAnimation(fitAfterContentLayout)
         }
     }
 
@@ -564,6 +580,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val imeType = WindowInsetsCompat.Type.ime()
         val imeVisible = resolvedInsets?.isVisible(imeType) == true || hostRootInsets?.isVisible(imeType) == true ||
             hostInsets?.isVisible(imeType) == true
+        if (reason == ReplyDrawerHeightReason.CONTENT && ReplyDrawerContentFit.isSecondary(page) && imeVisible) {
+            return lastAppliedFit?.let { WindowFitResult(it.surfaceHeight, it.windowHeight) }
+        }
         if (homeTransitionPages == null && reason == ReplyDrawerHeightReason.OTHER && !imeVisible &&
             ReplyDrawerFitPolicy.isNoOp(lastAppliedFit, mode, environment,
                 attributeWidth, attributeHeight)) {
@@ -589,7 +608,10 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         val windowHeight = when (ReplyDrawerFitPolicy.windowHeightMode(mode)) {
             ReplyDrawerWindowHeightMode.MATCH_PARENT -> ViewGroup.LayoutParams.MATCH_PARENT
             ReplyDrawerWindowHeightMode.FIXED -> if (expandedResults || mode.detail) surfaceHeight
-                else drawer.measureWindowHeight(width, surfaceHeight, targetHomePage)
+                else ReplyDrawerContentFit.height(page,
+                    drawer.measureWindowHeight(width, surfaceHeight, targetHomePage),
+                    (heightAnimationFit ?: lastAppliedFit)?.windowHeight ?: 0, surfaceHeight, reason,
+                    environmentUnchanged = lastAppliedFit?.environment == environment)
         }
         val safeInsets = ReplyDrawerFitInsets(safe.left, safe.top, safe.right, safe.bottom)
         val applied = ReplyDrawerAppliedFit(mode, environment, surfaceHeight,
@@ -674,6 +696,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun fitPageWindow(fromPage: ReplyPage, toPage: ReplyPage, preparePage: () -> Unit) {
         if (fromPage == toPage) {
             preparePage()
+            if (toPage == ReplyPage.MORE) refreshAnalysisCache()
             return
         }
         val panelWindow = window.window
@@ -698,6 +721,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             "REPLY_DRAWER_PAGE_FIT page=$fromPage->$toPage windowHeight=${fit?.windowHeight ?: "unavailable"} " +
                 "attrsBefore=$attrsBefore attrsAfter=$attrsAfter",
         )
+        if (toPage == ReplyPage.MORE) refreshAnalysisCache()
     }
     private fun logOpenFitAfterInsets(fit: WindowFitResult?) {
         val pending = pendingOpenFitDiagnostic ?: return
@@ -1069,32 +1093,181 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         }.getOrDefault(false)
     }
 
-    private fun confirmClearAnalysisCache() {
-        if (!ownsDrawer()) return
-        AppDialog.builder(activity, destructive = true).setTitle("清空分析缓存？")
-            .setMessage("只清空分析结果缓存和当前分析结果，不影响聊天记忆、口吻、档案或话术库。")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("清空") { _, _ ->
-                drawerScope.launch {
-                    val cleared = withContext(Dispatchers.IO) {
-                        runCatching {
-                            SettingsTransport.call(activity, "analysis_cache_clear", null, null)
-                                ?.getBoolean("cleared") == true
-                        }.getOrDefault(false)
-                    }
-                    if (!ownsDrawer()) return@launch
-                    if (cleared) {
-                        dev.jev.wechatmood.core.AnalysisResultCache.clearMemory()
-                        dev.jev.wechatmood.core.MoodStore.clear()
-                        MessageSniffer.refresh()
-                        toast("已清空分析缓存")
-                    } else toast("清空分析缓存失败，请重试")
+    private fun refreshAnalysisCache() = requestAnalysisCache("analysis_cache_stats")
+
+    private fun chooseCacheCapacity() {
+        if (!ownsDrawer() || cacheOperationBusy) return
+        val options = AnalysisCacheLimits.PRESETS
+        cacheDialog = AppDialog.builder(activity).setTitle("分析缓存容量上限")
+            .setSingleChoiceItems(options.map { it.summary }.toTypedArray(), options.indexOf(cacheLimits)) { dialog, which ->
+                dialog.dismiss()
+                val selected = options[which]
+                requestAnalysisCache("analysis_cache_settings_put", Bundle().apply {
+                    putInt("capacity", selected.capacity)
+                    putInt("max_mb", selected.maxMb)
+                })
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun chooseCacheClearOlder() {
+        if (!ownsDrawer() || cacheOperationBusy) return
+        val days = ReplyAnalysisCacheOptions.days
+        cacheDialog = AppDialog.builder(activity).setTitle("清除早于…")
+            .setItems(days.map { if (it == 0) "全部" else "$it 天" }.toTypedArray()) { _, which ->
+                val selected = days[which]
+                val target = if (selected == 0) "全部分析缓存" else "早于 $selected 天的分析缓存"
+                confirmCacheClear("清除${target}？",
+                    "将删除${target}。清空不影响聊天记忆、口吻、档案或话术库。没有有效创建时间的旧记录只参与全部清除。",
+                    "analysis_cache_clear_older", Bundle().apply { putInt("days", selected) })
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun chooseCacheKeepNewest() {
+        if (!ownsDrawer() || cacheOperationBusy) return
+        val counts = ReplyAnalysisCacheOptions.keepCounts
+        val labels = counts.map { String.format(Locale.US, "%,d 条", it) }
+        cacheDialog = AppDialog.builder(activity).setTitle("只保留最近…")
+            .setItems(labels.toTypedArray()) { _, which ->
+                confirmCacheClear("只保留最近 ${labels[which]}？",
+                    "按最近使用时间保留 ${labels[which]}分析缓存，清除其余分析缓存；不影响聊天记忆、口吻、档案或话术库。",
+                    "analysis_cache_clear_keep_newest", Bundle().apply { putInt("keep", counts[which]) })
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun chooseCacheClearNewest() {
+        if (!ownsDrawer() || cacheOperationBusy) return
+        val counts = ReplyAnalysisCacheOptions.clearCounts
+        val labels = counts.map { String.format(Locale.US, "%,d 条", it) } + "自定义…"
+        cacheDialog = AppDialog.builder(activity).setTitle("清除最近多少条")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val count = counts.getOrNull(which)
+                if (count == null) chooseCustomCacheClearCount() else confirmCacheClearNewest(count)
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun chooseCustomCacheClearCount() {
+        if (!ownsDrawer() || cacheOperationBusy) return
+        val input = EditText(activity).apply {
+            hint = "要清除的条数"
+            contentDescription = hint
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+            isSaveEnabled = false
+            style.input(this)
+        }
+        val dialog = AppDialog.builder(activity).setTitle("清除最近多少条").setView(input)
+            .setNegativeButton("取消", null).setPositiveButton("继续", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val count = ReplyAnalysisCacheOptions.clearCount(input.text.toString())
+                if (count == null) {
+                    input.error = "请输入 1～1,000,000 的整数"
+                    toast("请输入 1～1,000,000 的整数")
+                } else {
+                    dialog.dismiss()
+                    confirmCacheClearNewest(count)
                 }
+            }
+        }
+        cacheDialog = dialog
+        dialog.show()
+    }
+
+    private fun confirmCacheClearNewest(count: Int) {
+        confirmCacheClear("清除最近 $count 条分析缓存？",
+            "按最近使用时间删除最近的 $count 条分析缓存，其余保留；不影响聊天记忆、口吻、档案或话术库。",
+            "analysis_cache_clear_newest", Bundle().apply { putInt("count", count) })
+    }
+
+    private fun confirmCacheClear(title: String, message: String, method: String, extras: Bundle? = null) {
+        if (!ownsDrawer() || cacheOperationBusy) return
+        cacheDialog = AppDialog.builder(activity, destructive = true).setTitle(title).setMessage(message)
+            .setNegativeButton("取消", null).setPositiveButton("清除") { _, _ ->
+                requestAnalysisCache(method, extras)
             }.show()
     }
 
+    private fun confirmClearAnalysisCache() {
+        confirmCacheClear("清空分析缓存？", "只清空分析结果缓存和当前分析结果，不影响聊天记忆、口吻、档案或话术库。",
+            "analysis_cache_clear")
+    }
+
+    private fun requestAnalysisCache(method: String, extras: Bundle? = null) {
+        if (!ownsDrawer() || cacheOperationBusy) return
+        cacheOperationBusy = true
+        enableCacheActions(false)
+        val clearing = method.startsWith("analysis_cache_clear")
+        val saving = method == "analysis_cache_settings_put"
+        drawerScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val response = requireNotNull(SettingsTransport.call(activity, method, null, extras))
+                        if (clearing) check(response.getBoolean("cleared") && response.getInt("deleted", -1) >= 0)
+                        if (saving) check(response.getBoolean("saved"))
+                        if (clearing || saving) {
+                            dev.jev.wechatmood.core.AnalysisResultCache.clearMemory()
+                            dev.jev.wechatmood.core.MoodStore.clear()
+                        }
+                        if (clearing && (!response.containsKey("count") || !response.containsKey("bytes"))) {
+                            runCatching { SettingsTransport.call(activity, "analysis_cache_stats", null, null) }
+                                .getOrNull()?.let(response::putAll)
+                        }
+                        response
+                    }
+                }
+                if (!ownsDrawer()) return@launch
+                result.mapCatching { response ->
+                    val hasStats = response.containsKey("count") && response.containsKey("bytes")
+                    if (hasStats) renderAnalysisCache(response)
+                    else {
+                        check(clearing)
+                        showAnalysisCacheReadFailure()
+                    }
+                    if (clearing) {
+                        MessageSniffer.refresh()
+                        val current = if (hasStats) currentCache(response) else "当前统计读取失败，点击刷新"
+                        val deleted = response.getInt("deleted")
+                        if (method == "analysis_cache_clear_conversation") toast("已清空本对话 $deleted 条缓存")
+                        else toast("已清除 $deleted 条 · $current")
+                    } else if (saving) toast("已保存，缓存上限：${cacheLimits.summary}")
+                }.onFailure {
+                    MoodLog.e("ANALYSIS_CACHE_MANAGEMENT_FAILED method=$method", it)
+                    showAnalysisCacheReadFailure()
+                    toast(if (clearing) "清理失败，请重试" else if (saving) "保存失败，请重试" else "读取缓存失败，请点击刷新")
+                }
+            } finally {
+                cacheOperationBusy = false
+                if (ownsDrawer()) enableCacheActions(true)
+            }
+        }
+    }
+
+    private fun showAnalysisCacheReadFailure() {
+        drawer.cacheStats.text = "当前缓存：读取失败，点击刷新重试"
+        drawer.cacheStats.contentDescription = drawer.cacheStats.text
+    }
+
+    private fun renderAnalysisCache(response: Bundle) {
+        check(response.getInt("count", -1) >= 0 && response.getLong("bytes", -1L) >= 0L)
+        cacheLimits = AnalysisCacheLimits(response.getInt("capacity", cacheLimits.capacity),
+            response.getInt("max_mb", cacheLimits.maxMb))
+        drawer.cacheStats.text = "当前缓存：${currentCache(response).removePrefix("当前 ")}"
+        drawer.cacheStats.contentDescription = "${drawer.cacheStats.text}，点击刷新统计"
+        drawer.cacheCapacityButton.text = drawer.pickerLabel("容量上限：${cacheLimits.summary}")
+    }
+
+    private fun currentCache(response: Bundle): String = String.format(Locale.US, "当前 %d 条 / %.1f MB",
+        response.getInt("count"), response.getLong("bytes") / (1024.0 * 1024.0))
+
+    private fun enableCacheActions(enabled: Boolean) = with(drawer) {
+        listOf(cacheStats, cacheCapacityButton, cacheClearOlderButton, cacheKeepNewestButton,
+            cacheClearNewestButton, clearAnalysisCacheButton, clearConversationAnalysisCacheButton)
+            .forEach { it.isEnabled = enabled }
+    }
+
     private fun confirmClearConversationAnalysisCache() {
-        if (!ownsDrawer() || momentsOnly) return
+        if (!ownsDrawer() || momentsOnly || cacheOperationBusy) return
         val account = owner.account?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
         if (account == null) { toast("当前聊天账号尚未核对，请稍后重试"); return }
         // Reply ownership is verified from the same EnMicroMsg.db path hash as analysis accountScope.
@@ -1104,28 +1277,14 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 runCatching { ReplyDatabaseHistory.contactName(selectedTalker) }.getOrNull() ?: selectedTalker
             }
             if (!ownsDrawer()) return@launch
-            AppDialog.builder(activity, destructive = true).setTitle("清空「$name」的分析缓存？")
+            cacheDialog = AppDialog.builder(activity, destructive = true).setTitle("清空「$name」的分析缓存？")
                 .setMessage("只清空当前聊天的分析结果缓存（保留其它聊天）；不影响聊天记忆、口吻、档案或话术库。旧版未标记对话的缓存无法按对话清理。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("清空") { _, _ ->
+                .setPositiveButton("清除") { _, _ ->
                     drawerScope.launch {
                         if (!verifyAccount()) { toast("当前聊天或账号已变化，请重新打开面板"); return@launch }
-                        val deleted = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val response = requireNotNull(SettingsTransport.call(activity, "analysis_cache_clear_conversation", null,
-                                    android.os.Bundle().apply { putString("conversation", conversation) }))
-                                check(response.getBoolean("cleared"))
-                                response.getInt("deleted", -1).also { check(it >= 0) }
-                            }.onFailure { MoodLog.e("ANALYSIS_CACHE_CONVERSATION_CLEAR_FAILED", it) }.getOrNull()
-                        }
-                        if (deleted != null) {
-                            dev.jev.wechatmood.core.AnalysisResultCache.clearMemory()
-                            dev.jev.wechatmood.core.MoodStore.clear()
-                            MessageSniffer.refresh()
-                        }
-                        if (!ownsDrawer()) return@launch
-                        if (deleted != null) toast("已清空本对话 $deleted 条缓存")
-                        else toast("清空本对话分析缓存失败，请重试")
+                        requestAnalysisCache("analysis_cache_clear_conversation",
+                            Bundle().apply { putString("conversation", conversation) })
                     }
                 }.show()
         }
@@ -2014,6 +2173,11 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             resetMoreButton.setOnClickListener { confirmResetMoreSettings() }
             clearAnalysisCacheButton.setOnClickListener { confirmClearAnalysisCache() }
             clearConversationAnalysisCacheButton.setOnClickListener { confirmClearConversationAnalysisCache() }
+            cacheStats.setOnClickListener { refreshAnalysisCache() }
+            cacheCapacityButton.setOnClickListener { chooseCacheCapacity() }
+            cacheClearOlderButton.setOnClickListener { chooseCacheClearOlder() }
+            cacheKeepNewestButton.setOnClickListener { chooseCacheKeepNewest() }
+            cacheClearNewestButton.setOnClickListener { chooseCacheClearNewest() }
             copyDiagnosticsButton.setOnClickListener { copyDiagnostics() }
             exportDiagnosticsButton.setOnClickListener { exportDiagnostics() }
             conversationSearch.setOnClickListener {
@@ -2456,6 +2620,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         drawer.homePager.onTransitionPreparationCancelled = null
         drawer.homePager.onTransitionCancelled = null
         drawer.onUserInteraction = null
+        drawer.onContentHeightChanged = null
         contentFitPosted = false
         fitRequests.clear()
         pendingFitInsets = null
@@ -2470,6 +2635,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (dataToolsViewLazy.isInitialized()) dataToolsView.dispose()
         job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()
         reports.close()
+        cacheDialog?.dismiss(); cacheDialog = null
         limitDialog?.dismiss(); instructionClearDialog?.dismiss(); learning.close()
         progress.showLoading(null)
         onDismiss(this@ReplyDrawerController)

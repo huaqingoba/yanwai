@@ -398,6 +398,22 @@ class ReplyDrawerSizingTest {
         assertTrue(ReplyDrawerFitPolicy.shouldSetLayout(-1, -2, -1, 2200))
     }
 
+    @Test fun secondaryPagesAdaptToContentAndShareTheMorePageCapWithoutExpandingHomeOrDetail() {
+        val secondary = listOf(ReplyPage.STYLE, ReplyPage.PROFILE, ReplyPage.REPORT, ReplyPage.HISTORY,
+            ReplyPage.SEARCH, ReplyPage.GROUP_ROLES, ReplyPage.DATA_TOOLS, ReplyPage.MORE)
+        for (page in secondary) {
+            assertEquals(page.name, 360, ReplyDrawerSizing.height(page, 3000, 360, expandResults = true))
+            assertEquals(page.name, 2200, ReplyDrawerSizing.height(page, 3000, 2200))
+            assertEquals(page.name, 2850, ReplyDrawerSizing.height(page, 3000, 4000))
+            assertEquals(page.name, ReplyDrawerSizing.windowHeight(ReplyPage.MORE, 3168, 96, 72, false),
+                ReplyDrawerSizing.windowHeight(page, 3168, 96, 72, false))
+        }
+        assertEquals(360, ReplyDrawerSizing.height(ReplyPage.HOME, 3000, 360))
+        assertEquals(2640, ReplyDrawerSizing.height(ReplyPage.HOME, 3000, 360, expandResults = true))
+        assertEquals(3000, ReplyDrawerSizing.height(ReplyPage.DETAIL, 3000, 360))
+        assertEquals(3168, ReplyDrawerSizing.windowHeight(ReplyPage.DETAIL, 3168, 96, 72, true))
+    }
+
     @Test fun `every other page keeps short content at its natural height`() {
         for (page in ReplyPage.entries.filter { it != ReplyPage.DETAIL }) {
             for (content in listOf(0, 1, 360, 560, 720, 950)) {
@@ -621,7 +637,10 @@ class ReplyDrawerSizingTest {
         assertTrue(view.contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(view.contains("mainPageContainer.addView(scroll, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(view.contains("addView(region, LinearLayout.LayoutParams(-1, -2, 1f)"))
-        assertEquals(2, Regex("isFillViewport = false").findAll(view).count())
+        assertEquals(1, Regex("isFillViewport = false").findAll(view).count())
+        val secondary = view.substringAfter("fun secondaryPage(").substringBefore("fun mountHeading(")
+        assertTrue(secondary.contains("isFillViewport = true"))
+        assertFalse(secondary.contains("isFillViewport = false"))
         assertTrue(view.contains("val safeBottom = contentPaddingBottom + bottom"))
         assertTrue(source("ReplyPageHost").contains("addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))"))
     }

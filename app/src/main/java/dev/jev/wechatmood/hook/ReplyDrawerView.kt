@@ -21,6 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import androidx.core.view.ViewCompat
@@ -80,6 +81,29 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private var homeWindowFrameHeight: Int? = null
     val isHomeWindowHeightAnimating get() = homeWindowTransitionActive
     var onUserInteraction: (() -> Unit)? = null
+    var onContentHeightChanged: (() -> Unit)? = null
+    private var secondaryContentSignature: Pair<ReplyPage, Long>? = null
+    private val secondaryContentLayoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+        val page = pageHost.navigation.current
+        if (!ReplyDrawerContentFit.isSecondary(page)) {
+            secondaryContentSignature = null
+        } else if (!measuringWindowHeight && !isWindowHeightAnimating && !isHomeWindowHeightAnimating) {
+            val signature = page to contentHeightSignature(pageHost)
+            if (secondaryContentSignature != signature) {
+                secondaryContentSignature = signature
+                onContentHeightChanged?.invoke()
+            }
+        }
+    }
+    private fun contentHeightSignature(view: View): Long {
+        if (view.visibility == View.GONE) return 0L
+        if (view !is ViewGroup) return view.measuredHeight.toLong() + 1L
+        var signature = if (view is AdapterView<*>) view.count.toLong() + 1L else 1L
+        for (index in 0 until view.childCount) {
+            signature = signature * 31L + contentHeightSignature(view.getChildAt(index))
+        }
+        return signature
+    }
     private var homeViewportClipHeight: Int? = null
     private var homeViewportCleanupPending = false
     private var homeViewportSettlementPending = false
@@ -97,9 +121,12 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
             synchronized(activeDrawers) { activeDrawers.add(this@ReplyDrawerView) }
+            viewTreeObserver.addOnGlobalLayoutListener(secondaryContentLayoutListener)
             applyPanelStyle()
         }
         override fun onDetachedFromWindow() {
+            viewTreeObserver.removeOnGlobalLayoutListener(secondaryContentLayoutListener)
+            secondaryContentSignature = null
             synchronized(activeDrawers) { activeDrawers.remove(this@ReplyDrawerView) }
             panelWindow = null
             super.onDetachedFromWindow()
@@ -360,7 +387,13 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             body.forceLayout()
             body.measure(View.MeasureSpec.makeMeasureSpec(width.coerceAtLeast(1), View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
-            body.measuredHeight.coerceAtLeast(1)
+            if (ReplyDrawerContentFit.isSecondary(pageHost.navigation.current)) {
+                val chromeHeight = (body.measuredHeight - pageHost.measuredHeight).coerceAtLeast(0)
+                pageHost.forceLayout()
+                pageHost.measure(View.MeasureSpec.makeMeasureSpec(pageHost.measuredWidth.coerceAtLeast(1),
+                    View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                (chromeHeight + pageHost.measuredHeight).coerceIn(1, limit.coerceAtLeast(1))
+            } else body.measuredHeight.coerceAtLeast(1)
         } finally {
             measuringWindowHeight = false
             homePager.measuringWindowHeight = false
@@ -445,7 +478,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             addView(theme.label(title, 14f, bold = true), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6) })
         }
         addView(heading)
-        val region = if (scrolling) ScrollView(activity).apply { addView(content); isFillViewport = false } else content
+        val region = if (scrolling) ScrollView(activity).apply { addView(content); isFillViewport = true } else content
         addView(region, LinearLayout.LayoutParams(-1, -2, 1f).apply { topMargin = dp(6) })
     }
     fun mountHeading(reportHeading: ReplyReportHeading) {
@@ -759,8 +792,22 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val moreWeatherRefreshButton = action("天气自动刷新：每 ${ModulePrefs.weatherRefreshMinutes} 分钟",
         quiet = true, chevron = true).apply { tag = "more_weather_refresh" }
     val resetMoreButton = action("重置本页设置", quiet = true)
-    val clearAnalysisCacheButton = action("清空分析缓存", quiet = true)
-    val clearConversationAnalysisCacheButton = action("清空本对话分析缓存", quiet = true)
+    val cacheStats = theme.label("当前缓存：读取中…", 12f, theme.muted).apply {
+        minHeight = dp(44)
+        gravity = Gravity.CENTER_VERTICAL
+        isClickable = true
+        isFocusable = true
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        contentDescription = "当前缓存，点击刷新统计"
+    }
+    val cacheCapacityButton = action("容量上限：5,000 条 / 32 MB", chevron = true)
+    val cacheClearOlderButton = action("清除早于…", chevron = true)
+    val cacheKeepNewestButton = action("只保留最近…", chevron = true)
+    val cacheClearNewestButton = action("清除最近…", chevron = true)
+    val clearAnalysisCacheButton = action("清空分析缓存", destructive = true, quiet = true)
+    val clearConversationAnalysisCacheButton = action("清空本对话", quiet = true).apply {
+        contentDescription = "清空本对话分析缓存"
+    }
     val copyDiagnosticsButton = action("复制诊断日志", quiet = true)
     val exportDiagnosticsButton = action("导出运行日志", quiet = true)
     val styleThreshold = thresholdButton("口吻")
@@ -1140,9 +1187,17 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         addSection(ReplyMorePageCatalog.Group.WEATHER) {
             add(toolRow(moreWeatherRefreshButton))
         }
+        addSection(ReplyMorePageCatalog.Group.ANALYSIS_CACHE) {
+            add(theme.label("分析结果缓存在本机言外私有目录；同一消息+同一模型设置不会重复调用模型。失败结果只保留 5 分钟。清空不影响聊天记忆、口吻、档案或话术库。", 12f, theme.muted))
+            add(cacheStats, dp(2))
+            add(toolRow(cacheCapacityButton))
+            add(toolRow(cacheClearOlderButton, cacheKeepNewestButton))
+            if (momentsOnly) add(toolRow(cacheClearNewestButton))
+            else add(toolRow(cacheClearNewestButton, clearConversationAnalysisCacheButton))
+            add(toolRow(clearAnalysisCacheButton))
+        }
         addSection(ReplyMorePageCatalog.Group.LOCAL_TOOLS) {
-            add(toolRow(resetMoreButton, clearAnalysisCacheButton))
-            if (!momentsOnly) add(toolRow(clearConversationAnalysisCacheButton))
+            add(toolRow(resetMoreButton))
             add(toolRow(copyDiagnosticsButton, exportDiagnosticsButton))
             if (!momentsOnly) add(dataToolsEntry)
         }

@@ -46,6 +46,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     private val style = AppDialog(activity)
     private val theme = style.theme
     private val rows = Rows()
+    var onContentHeightChanged: (() -> Unit)? = null
     private var confirmation: AlertDialog? = null
     private var skinPicker: AlertDialog? = null
     private var savePicker: AlertDialog? = null
@@ -79,7 +80,14 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
             })
         }
         addView(filters)
-        val list = ListView(activity).apply {
+        val list = object : ListView(activity) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val height = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED)
+                    View.MeasureSpec.makeMeasureSpec(resources.displayMetrics.heightPixels.coerceAtLeast(1),
+                        View.MeasureSpec.AT_MOST) else heightMeasureSpec
+                super.onMeasure(widthMeasureSpec, height)
+            }
+        }.apply {
             adapter = rows
             dividerHeight = theme.dp(6)
             setOnItemClickListener { _, _, position, _ ->
@@ -456,6 +464,7 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
     }
 
     fun dismiss() {
+        onContentHeightChanged = null
         scope.cancel()
         confirmation?.dismiss()
         releasePage()
@@ -495,7 +504,11 @@ internal class ReportHistoryDialog(private val activity: Activity, private val t
 
     private inner class Rows : BaseAdapter() {
         private var reports = emptyList<ReportHistoryEntry>()
-        fun replace(values: List<ReportHistoryEntry>) { reports = values; notifyDataSetChanged() }
+        fun replace(values: List<ReportHistoryEntry>) {
+            reports = values
+            notifyDataSetChanged()
+            onContentHeightChanged?.invoke()
+        }
         override fun getCount() = reports.size
         override fun getItem(position: Int) = reports[position]
         override fun getItemId(position: Int) = position.toLong()
