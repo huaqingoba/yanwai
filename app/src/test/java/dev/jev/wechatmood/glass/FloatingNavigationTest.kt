@@ -30,6 +30,54 @@ class FloatingNavigationTest {
         assertEquals(34f, NavigationIndicatorMotion.HEIGHT_DP, 0f)
     }
 
+    @Test fun selectedIndicatorUsesTheSelectedNavigationItemsCenterAndWidth() {
+        val itemBounds = listOf(44 to 243, 243 to 442, 442 to 640, 640 to 838, 838 to 1036)
+        val expectedCenters = listOf(0f to 143.5f, 2f to 541f, 4f to 937f)
+
+        expectedCenters.forEach { (position, expectedCenter) ->
+            val lower = position.toInt()
+            val upper = (lower + 1).coerceAtMost(itemBounds.lastIndex)
+            val (lowerLeft, lowerRight) = itemBounds[lower]
+            val (upperLeft, upperRight) = itemBounds[upper]
+            val lowerCenter = lowerLeft + (lowerRight - lowerLeft) / 2f
+            val upperCenter = upperLeft + (upperRight - upperLeft) / 2f
+            assertEquals(expectedCenter, NavigationIndicatorMotion.centerX(lowerCenter, upperCenter, position - lower), .01f)
+            assertEquals(160, NavigationIndicatorMotion.indicatorWidthPx(lowerRight - lowerLeft, 2.75f))
+        }
+
+        assertEquals(42, NavigationIndicatorMotion.indicatorWidthPx(50, 1f))
+        assertEquals(58, NavigationIndicatorMotion.indicatorWidthPx(992, 1f))
+    }
+
+    @Test fun selectedIndicatorDrawsFromRealMenuItemsInsteadOfTheBarContainer() {
+        val views = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassViews.kt").readText()
+        val drawIndicator = views.substringAfter("private fun drawIndicator(canvas: Canvas) {")
+            .substringBefore("\n    private fun ")
+        val onSizeChanged = views.substringAfter(
+            "override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {",
+        ).substringBefore("\n    override fun onAttachedToWindow")
+
+        assertFalse(drawIndicator.contains("getChildAt(lower)"))
+        assertFalse(drawIndicator.contains("getChildAt(upper)"))
+        assertFalse(drawIndicator.contains("childCount - 1"))
+        assertTrue(views.contains("NavigationBarMenuView"))
+        assertTrue(views.contains("private fun indicatorItemViews(): List<View>"))
+        assertTrue(views.contains("private fun centerXInBar(item: View): Float"))
+        assertTrue(drawIndicator.contains("val items = indicatorItemViews()"))
+        assertTrue(drawIndicator.contains("items.isEmpty()"))
+        assertTrue(drawIndicator.contains("(items.size - 1).toFloat()"))
+        assertTrue(drawIndicator.contains("centerXInBar(items[lower])"))
+        assertTrue(drawIndicator.contains("centerXInBar(items[upper])"))
+        assertTrue(drawIndicator.contains("NavigationIndicatorMotion.centerX("))
+        assertTrue(drawIndicator.contains("NavigationIndicatorMotion.indicatorWidthPx(items[lower].width, density)"))
+        assertTrue(views.contains("child is NavigationBarMenuView && child.childCount == menu.size()"))
+        assertTrue(views.contains("parent !== this"))
+        assertTrue(views.contains("!isLaidOut || indicatorItemViews().isEmpty()"))
+        assertTrue(views.contains("if (accepted) animateIndicatorTo(item.itemId)"))
+        assertTrue(onSizeChanged.contains("indicatorAnimator?.cancel()"))
+        assertTrue(onSizeChanged.contains("itemIndex(selectedItemId)?.let { indicatorPosition = it.toFloat() }"))
+    }
+
     @Test fun mainNavigationKeepsOnlyTheFiveRootTabsAndFloatsAtAnyMaterialOpacity() {
         val layout = File("src/main/res/layout/activity_main.xml").readText()
         val navigation = Regex("<dev\\.jev\\.wechatmood\\.glass\\.LiquidGlassBottomNavigationView\\b[^>]*>")

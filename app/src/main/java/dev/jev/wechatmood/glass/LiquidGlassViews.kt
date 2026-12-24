@@ -19,6 +19,7 @@ import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.GradientDrawable
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -26,6 +27,7 @@ import android.widget.Spinner
 import androidx.core.content.ContextCompat
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.navigation.NavigationBarMenuView
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.textfield.TextInputLayout
 import dev.jev.wechatmood.R
@@ -296,17 +298,16 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
     }
 
     private fun drawIndicator(canvas: Canvas) {
-        if (childCount == 0 || width <= 0 || height <= 0) return
-        val position = indicatorPosition.coerceIn(0f, (childCount - 1).toFloat())
-        val lower = position.toInt().coerceIn(0, childCount - 1)
-        val upper = (lower + 1).coerceAtMost(childCount - 1)
-        val lowerChild = getChildAt(lower)
-        val upperChild = getChildAt(upper)
-        val lowerCenter = lowerChild.left + lowerChild.width / 2f
-        val upperCenter = upperChild.left + upperChild.width / 2f
-        val centerX = lowerCenter + (upperCenter - lowerCenter) * (position - lower)
-        val indicatorWidth = dp(NavigationIndicatorMotion.WIDTH_DP)
-            .coerceAtMost((lowerChild.width - dp(8f)).coerceAtLeast(dp(32f)))
+        if (width <= 0 || height <= 0) return
+        val items = indicatorItemViews()
+        if (items.isEmpty()) return
+        val position = indicatorPosition.coerceIn(0f, (items.size - 1).toFloat())
+        val lower = position.toInt().coerceIn(0, items.size - 1)
+        val upper = (lower + 1).coerceAtMost(items.size - 1)
+        val lowerCenter = centerXInBar(items[lower])
+        val upperCenter = centerXInBar(items[upper])
+        val centerX = NavigationIndicatorMotion.centerX(lowerCenter, upperCenter, position - lower)
+        val indicatorWidth = NavigationIndicatorMotion.indicatorWidthPx(items[lower].width, density)
         val indicatorHeight = dp(NavigationIndicatorMotion.HEIGHT_DP)
         val centerY = dp(22f)
         val bounds = RectF(centerX - indicatorWidth / 2f, centerY - indicatorHeight / 2f,
@@ -325,9 +326,33 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
         canvas.drawRoundRect(highlight, radius - density, radius - density, indicatorHighlight)
     }
 
+    private fun indicatorItemViews(): List<View> {
+        if (childCount == menu.size()) return (0 until childCount).map(::getChildAt)
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            if (child is NavigationBarMenuView && child.childCount == menu.size()) {
+                return (0 until child.childCount).map(child::getChildAt)
+            }
+            if (child is ViewGroup && child.childCount == menu.size()) {
+                return (0 until child.childCount).map(child::getChildAt)
+            }
+        }
+        return emptyList()
+    }
+
+    private fun centerXInBar(item: View): Float {
+        var centerX = item.left + item.width / 2f
+        var parent = item.parent
+        while (parent is View && parent !== this) {
+            centerX += parent.left
+            parent = parent.parent
+        }
+        return centerX
+    }
+
     private fun animateIndicatorTo(itemId: Int) {
         val target = itemIndex(itemId) ?: return
-        if (!isLaidOut || childCount == 0) {
+        if (!isLaidOut || indicatorItemViews().isEmpty()) {
             indicatorAnimator?.cancel()
             indicatorPosition = target.toFloat()
             invalidate()
@@ -375,6 +400,7 @@ internal class LiquidGlassBottomNavigationView @JvmOverloads constructor(context
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         super.onSizeChanged(width, height, oldWidth, oldHeight)
+        indicatorAnimator?.cancel()
         itemIndex(selectedItemId)?.let { indicatorPosition = it.toFloat() }
         invalidateOutline()
     }

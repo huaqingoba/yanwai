@@ -6,6 +6,16 @@ internal object NavigationIndicatorMotion {
     const val HEIGHT_DP = 34f
     const val CORNER_RADIUS_DP = 17f
 
+    fun centerX(lowerCenter: Float, upperCenter: Float, fraction: Float): Float =
+        lowerCenter + (upperCenter - lowerCenter) * fraction
+
+    fun indicatorWidthPx(itemWidthPx: Int, density: Float): Int {
+        val desiredWidthPx = (WIDTH_DP * density + .5f).toInt()
+        val horizontalInsetPx = (8f * density + .5f).toInt()
+        val minimumWidthPx = (32f * density + .5f).toInt()
+        return desiredWidthPx.coerceAtMost((itemWidthPx - horizontalInsetPx).coerceAtLeast(minimumWidthPx))
+    }
+
     fun interpolate(start: Float, end: Float, fraction: Float): Float {
         val clamped = fraction.coerceIn(0f, 1f)
         val eased = clamped * clamped * (3f - 2f * clamped)
