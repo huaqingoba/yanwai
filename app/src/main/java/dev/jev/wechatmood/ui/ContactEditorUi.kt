@@ -294,13 +294,19 @@ internal class ContactEditorUi(
             editor.setTitle("${editor.heading}（${if (filtered) visibleCount else rows.size} 条）")
         }
         fun heading(fact: MemoryFact): String {
-            val topic = if (fact.speaker.startsWith("群成员 · ")) "${profileFactTopic(fact)}（${fact.speaker}）"
+            val topic = if (fact.speaker.startsWith("群成员 · ")) "${profileFactTopic(fact)}（群成员 · ${
+                fact.memberName.takeIf(String::isNotBlank)?.let { "$it · " }.orEmpty()
+            }${fact.wxid ?: fact.speaker.removePrefix("群成员 · ")})"
                 else profileFactTopic(fact)
             val labels = listOfNotNull(if (fact.important) "重要" else null,
                 if (fact.entryId.isNotBlank()) "用户新增事实" else null).joinToString(" · ")
             val freshness = MemoryFreshness.info(fact)
             val dateKind = if (fact.entryId.isNotBlank()) "录入" else "来源"
-            return "${labels.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()}$topic\n${freshness.label} · $dateKind ${MemoryFreshness.dateLabel(fact.time)}"
+            val sources = fact.origins.map { it.label }.distinct()
+            val conflict = fact.conflicts.takeIf { it.isNotEmpty() }
+                ?.let { "\n另有 ${it.size} 条群/私聊来源存在不同结论，编辑后会统一覆盖" }.orEmpty()
+            return "${labels.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()}$topic\n${freshness.label} · $dateKind ${MemoryFreshness.dateLabel(fact.time)}" +
+                sources.takeIf { it.isNotEmpty() }?.let { "\n来源：${it.joinToString("；")}" }.orEmpty() + conflict
         }
         var refreshRows: () -> Unit = {}
         fun filterChip(label: String, selected: Boolean, onClick: () -> Unit) =
@@ -375,7 +381,12 @@ internal class ContactEditorUi(
                 row.view.visibility = if (row.fact in visibleFacts) View.VISIBLE else View.GONE
                 val topic = profileFactDisplayTopic(row.fact, selectedMember)
                 val freshness = MemoryFreshness.info(row.fact)
-                row.label.text = "$topic\n${freshness.label} · 来源 ${MemoryFreshness.dateLabel(row.fact.time)}"
+                row.label.text = "$topic\n${freshness.label} · 来源 ${MemoryFreshness.dateLabel(row.fact.time)}" +
+                    row.fact.origins.map { it.label }.distinct().takeIf { it.isNotEmpty() }
+                        ?.let { "\n来源：${it.joinToString("；")}" }.orEmpty() +
+                    row.fact.conflicts.takeIf { it.isNotEmpty() }?.let { conflicts ->
+                        "\n存在不同来源结论：${conflicts.joinToString("；") { "${it.source} · ${it.text}" }}"
+                    }.orEmpty()
                 row.input.contentDescription = topic
             }
             updateReview()

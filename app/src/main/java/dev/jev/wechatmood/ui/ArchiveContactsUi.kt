@@ -99,7 +99,9 @@ class ArchiveContactsUi(
                     val styleUpdatedAt = MemoryStorage.contacts(activity, LearningTrack.STYLE)
                         .associate { it.key to it.lastOrganized }
                     val archives = ContactArchivePresentation.aggregate(rows.map { contact ->
-                        val facts = contact.book.facts.values.map { ArchiveFact(it.topic, it.text, it.time) }
+                        val facts = contact.book.facts.values.map { fact ->
+                            ArchiveFact(fact.topic, fact.text, fact.time, fact.origins.map { it.label }.distinct())
+                        }
                         ArchiveContactSource(
                             key = contact.key,
                             label = contact.label,
@@ -349,6 +351,8 @@ class ArchiveContactsUi(
                 content.addView(text(topic, 14f, R.color.text_primary, medium = true,
                     top = if (index == 0) 6 else 12, query = query))
                 content.addView(text(fact.text, 14f, R.color.text_secondary, top = 3, query = query))
+                if (fact.sources.isNotEmpty()) content.addView(text("来源：${fact.sources.joinToString("；")}",
+                    11f, R.color.text_secondary, top = 2))
             }
         }
 

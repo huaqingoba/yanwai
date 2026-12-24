@@ -79,6 +79,17 @@ object MemoryStorage {
     }
     @Synchronized fun migrateIfNeeded(ctx: Context) { storage(ctx).migrateIfNeeded() }
     @Synchronized internal fun contactKeys(ctx: Context): List<String> = storage(ctx).keys()
+    @Synchronized internal fun profileDocuments(ctx: Context, key: String, row: JSONObject,
+        additional: Set<String> = emptySet()): List<ProfileDocument> {
+        val ids = WxidProfiles.members(row, additional)
+        val account = row.optString("account")
+        val related = if (ids.isEmpty() || account.isBlank()) emptyList() else storage(ctx).rowsForWxids(account, ids)
+        return (related.map { (contactKey, contactRow) -> ProfileDocument(contactKey, contactRow) } +
+            ProfileDocument(key, row)).distinctBy { it.key }
+    }
+    @Synchronized internal fun saveDocuments(ctx: Context, rows: Map<String, JSONObject>) {
+        check(storage(ctx).saveAll(rows)) { "写入本地存储失败" }
+    }
     /** Snapshot used by the portable privacy backup. Keys are opaque hashes, never filesystem paths. */
     @Synchronized internal fun backupRows(ctx: Context): List<Pair<String, JSONObject>> =
         contactKeys(ctx).mapNotNull { key -> row(ctx, key)?.let { key to JSONObject(it.toString()) } }
@@ -176,6 +187,11 @@ object MemoryStorage {
         row.remove(LEGACY_CAPTURE)
         row.remove("unprocessedRanges")
         row.optJSONObject("styleProcessed")?.remove("unprocessedRanges")
+        row.optString("book").takeIf { it.isNotEmpty() }?.let {
+            val current = book(row)
+            current.facts.replaceAll { _, fact -> WxidProfiles.bind(row, fact) }
+            storeBook(row, current)
+        }
     }
 
     @Synchronized internal fun save(ctx: Context, key: String, row: JSONObject) {
@@ -198,7 +214,8 @@ object MemoryStorage {
         reviews: List<FactReviewDecision> = emptyList(), batchId: String = ""): List<MemoryChange> {
         val book = book(row)
         val replay = !fromStart && consumed.isNotEmpty() && consumed.all { it in book.processed }
-        val applied = book.apply(changes, consumed, fromStart, now, batchId)
+        val attributed = changes.map { change -> change.copy(fact = WxidProfiles.bind(row, change.fact)) }
+        val applied = book.apply(attributed, consumed, fromStart, now, batchId)
         book.applyReviews(reviews, now)
         if (!replay || applied.isNotEmpty()) book.compact(now, isGroup)
         storeBook(row, book)
@@ -264,11 +281,15 @@ object MemoryStorage {
         val talker = row.optString("talker")
         val rawName = row.optString("name")
         val label = row.optString("alias").ifBlank { rawName.ifBlank { talker } }
-        val contact = Contact(key, label, row.getString("account"), book, pending, own,
+        val visibleBook = if (track == LearningTrack.PROFILE) {
+            val documents = profileDocuments(ctx, key, row)
+            MemoryBook(WxidProfiles.aggregate(key, row, documents).associateBy { it.key }.toMutableMap())
+        } else book
+        val contact = Contact(key, label, row.getString("account"), visibleBook, pending, own,
             preview?.let { "待确认写入 · ${it.summary}" } ?: learning?.optString("status").orEmpty(),
             lastOrganized, supplements > 0, captureSince(track, since(ctx), row) > 0,
             talker.endsWith("@chatroom"), FullTidy.notice(row, track), talker, rawName, preview?.id.orEmpty())
-        contact to maxOf(row.optLong("updated"), book.facts.values.maxOfOrNull { it.time } ?: 0)
+        contact to maxOf(row.optLong("updated"), visibleBook.facts.values.maxOfOrNull { it.time } ?: 0)
     }.sortedByDescending { it.second }.map { it.first }
 
     @Synchronized fun rename(ctx: Context, key: String, name: String) {
@@ -399,12 +420,14 @@ object MemoryStorage {
     @Synchronized internal fun edit(ctx: Context, key: String, method: String, args: Bundle,
         newRow: () -> JSONObject? = { null }): Bundle {
         val row = row(ctx, key) ?: newRow() ?: error("聊天记录已移除，请刷新列表")
+        val profileDocuments = if (args.getString("track") == LearningTrack.PROFILE.name)
+            profileDocuments(ctx, key, row) else emptyList()
         return Bundle().apply {
             when (method) {
                 "memory_edit_get" -> when (LearningTrack.valueOf(requireNotNull(args.getString("track")))) {
                     LearningTrack.STYLE -> putString("style", row.optString("ownStyle"))
                     LearningTrack.PROFILE -> {
-                        putString("facts", JSONArray(book(row).facts.values.map { it.json() }).toString())
+                        putString("facts", JSONArray(WxidProfiles.aggregate(key, row, profileDocuments).map { it.json() }).toString())
                         putString("unconfirmed", JSONArray(ProfileFactReview.candidates(row).map { it.json() }).toString())
                     }
                 }
@@ -414,8 +437,8 @@ object MemoryStorage {
                     putString("style", value)
                 }
                 "memory_facts_save" -> {
-                    applyFactEdits(row, requireNotNull(args.getString("edits")))
-                    save(ctx, key, row)
+                    val edits = JSONArray(requireNotNull(args.getString("edits"))).objects().map(FactEdit::read)
+                    saveDocuments(ctx, WxidProfiles.edit(key, row, profileDocuments, edits))
                     putBoolean("saved", true)
                 }
                 "memory_fact_add" -> {
@@ -440,27 +463,32 @@ object MemoryStorage {
                 "memory_profile_evidence" -> {
                     val fact = args.getString("fact")?.let { MemoryFact.read(JSONObject(it)) }
                     val candidate = args.getString("candidate")?.let { UnconfirmedProfileFact.read(JSONObject(it)) }
-                    putString("evidence", ProfileFactReview.evidence(row, fact, candidate).json().toString())
+                    val evidence = if (fact != null && fact.origins.isNotEmpty()) WxidProfiles.evidence(key, row, profileDocuments, fact)
+                        else ProfileFactReview.evidence(row, fact, candidate)
+                    putString("evidence", evidence.json().toString())
                 }
                 "memory_fact_keep" -> {
                     val expected = MemoryFact.read(JSONObject(requireNotNull(args.getString("expected"))))
-                    val book = book(row)
-                    val kept = checkNotNull(book.keepValid(expected)) {
-                        "这条档案已更新或删除，请重新查看后再保存"
+                    val changed = WxidProfiles.change(key, row, profileDocuments, listOf(expected)) { book, original, _ ->
+                        checkNotNull(book.keepValid(original)) { "这条档案已更新或删除，请重新查看后再保存" }
                     }
-                    save(ctx, key, storeBook(row, book))
-                    putString("fact", kept.json().toString())
+                    saveDocuments(ctx, changed)
+                    putString("fact", expected.copy(manual = true, longTerm = true, validUntil = Long.MAX_VALUE).json().toString())
                     putBoolean("saved", true)
                 }
                 "memory_fact_restore" -> {
                     val expected = MemoryFact.read(JSONObject(requireNotNull(args.getString("expected"))))
                     val versionId = requireNotNull(args.getString("versionId"))
-                    val book = book(row)
-                    val restored = checkNotNull(book.restoreVersion(expected, versionId)) {
-                        "这条档案或历史版本已变化，请重新查看"
+                    var restored: MemoryFact? = null
+                    val changed = WxidProfiles.change(key, row, profileDocuments, listOf(expected)) { book, original, _ ->
+                        if (original.historyWithCurrent().any { it.id == versionId })
+                            restored = checkNotNull(book.restoreVersion(original, versionId)) {
+                                "这条档案或历史版本已变化，请重新查看"
+                            }
                     }
-                    save(ctx, key, storeBook(row, book))
-                    putString("fact", restored.json().toString())
+                    checkNotNull(restored) { "这条档案或历史版本已变化，请重新查看" }
+                    saveDocuments(ctx, changed)
+                    putString("fact", requireNotNull(restored).copy(origins = expected.origins).json().toString())
                     putBoolean("saved", true)
                 }
                 else -> error("未知的编辑操作")
@@ -482,13 +510,16 @@ object MemoryStorage {
         require(method == "memory_read")
         if (!enabled(ctx)) return Bundle()
         val args = requireNotNull(extras)
-        val talker = args.getString("talker")
-        val row = row(ctx, key(uid, account, talker)) ?: return Bundle()
+        val talker = args.getString("talker") ?: return Bundle()
+        val contactKey = runCatching { key(uid, account, talker) }.getOrNull() ?: return Bundle()
+        val row = row(ctx, contactKey) ?: ContactLearning.newContact(uid, requireNotNull(account), talker, Bundle())
         val at = args.getLong("at")
         val includeStyle = args.getBoolean("includeStyle", true)
         // Expired automatic facts remain available in the editor and for the next tidy run, but
         // must not be presented as current background to a reply until the user confirms them.
-        val allEligible = book(row).facts.values.filter { it.time <= at && MemoryFreshness.usable(it, at) }
+        val documents = profileDocuments(ctx, contactKey, row)
+        val allEligible = WxidProfiles.aggregate(contactKey, row, documents)
+            .filter { it.time <= at && MemoryFreshness.usable(it, at) }
         val selected = if (allEligible.size <= MemoryTurn.STABLE_FACT_LIMIT) {
             allEligible.sortedWith(compareBy({ it.speaker }, { it.topic.trim().lowercase() }, { it.messageId }))
         } else {
@@ -515,7 +546,8 @@ object MemoryStorage {
             ?: return Bundle().apply { putBoolean("enabled", true); putString("facts", "[]") }
         val contactKey = runCatching { key(uid, account, talker) }.getOrNull()
             ?: return Bundle().apply { putBoolean("enabled", true); putString("facts", "[]") }
-        val facts = row(ctx, contactKey)?.let(::book)?.facts?.values.orEmpty()
+        val source = row(ctx, contactKey)
+        val facts = source?.let { WxidProfiles.aggregate(contactKey, it, profileDocuments(ctx, contactKey, it)) }.orEmpty()
         return Bundle().apply {
             putBoolean("enabled", true)
             putString("facts", JSONArray(facts.map(MemoryFact::json)).toString())
@@ -529,7 +561,8 @@ object MemoryStorage {
             ?: return Bundle().apply { putBoolean("enabled", true); putString("facts", "[]") }
         val contactKey = runCatching { key(uid, account, talker) }.getOrNull()
             ?: return Bundle().apply { putBoolean("enabled", true); putString("facts", "[]") }
-        val facts = row(ctx, contactKey)?.let(::book)?.facts?.values.orEmpty()
+        val source = row(ctx, contactKey)
+        val facts = source?.let { WxidProfiles.aggregate(contactKey, it, profileDocuments(ctx, contactKey, it)) }.orEmpty()
         return Bundle().apply {
             putBoolean("enabled", true)
             putString("facts", JSONArray(facts.map(MemoryFact::json)).toString())

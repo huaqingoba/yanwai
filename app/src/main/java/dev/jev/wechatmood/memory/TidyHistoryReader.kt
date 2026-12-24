@@ -17,7 +17,8 @@ internal object TidyHistoryReader {
 
     fun read(talker: String, track: LearningTrack, limit: Int, reserved: Set<Long>, source: ReplyHistoryQuery,
         fills: FilledReplyEvidence, voiceText: (VoiceSource) -> String?, after: Long = 0, through: Long = Long.MAX_VALUE,
-        sizesOnly: Boolean = false, checkActive: () -> Unit = {}): Result {
+        sizesOnly: Boolean = false, memberLabels: (Set<String>) -> Map<String, String> = { emptyMap() },
+        checkActive: () -> Unit = {}): Result {
         require(limit in 1..ManualTidy.MAX_MESSAGES)
         val pageSize = minOf(100, limit)
         val eligible = if (track == LearningTrack.STYLE) "type = 1 AND isSend = 1 AND msgSvrId != 0"
@@ -28,6 +29,8 @@ internal object TidyHistoryReader {
         val seen = hashSetOf<Long>()
         val rows = mutableListOf<ContactSample>()
         val sizes = if (sizesOnly) mutableListOf<TidySize>() else null
+        val labels = linkedMapOf<String, String>()
+        val checkedNames = hashSetOf<String>()
         fun result(ok: Boolean) = Result(rows, ok, sizeRows = sizes)
         var upper = through
         while (seen.size < limit && upper > after) {
@@ -39,7 +42,11 @@ internal object TidyHistoryReader {
                 }
             if (page.isEmpty()) break
             if (page.any { it.talker != talker || it.messageId <= after || it.messageId > upper }) return result(false)
-            for (row in samples(talker, track, page, reserved, fills, voiceText)) {
+            val names = page.mapNotNull { it.speaker().takeIf { speaker -> speaker != "对方（群成员未知）" } }.toSet()
+            val unresolved = names - checkedNames
+            checkedNames += unresolved
+            labels.putAll(memberLabels(unresolved))
+            for (row in samples(talker, track, page, reserved, fills, voiceText, labels)) {
                 if (!seen.add(row.sent.id)) continue
                 if (sizes != null) sizes += TidySize.of(row.sent, track, row.authored) else rows += row
                 if (seen.size == limit) break
@@ -51,12 +58,14 @@ internal object TidyHistoryReader {
     }
 
     fun samples(talker: String, track: LearningTrack, records: List<MessageMetadata>, reserved: Set<Long>,
-        fills: FilledReplyEvidence, voiceText: (VoiceSource) -> String?): List<ContactSample> {
+        fills: FilledReplyEvidence, voiceText: (VoiceSource) -> String?,
+        memberLabels: Map<String, String> = emptyMap()): List<ContactSample> {
         val matches = fills.match(talker, 1, records)
         val candidates = records.filter { it.talker == talker && it.messageId !in reserved &&
             (track == LearningTrack.PROFILE || (it.type == 1 && it.isSend == 1)) }.map { message ->
             // The query omits intervening media, so adapter adjacency is unknown.
-            ConversationCapture.Row(null, message, voiceText = message.voiceSource()?.let(voiceText))
+            ConversationCapture.Row(null, message, speakerLabel = memberLabels[message.speaker()].orEmpty(),
+                voiceText = message.voiceSource()?.let(voiceText))
         }
         val authored = candidates.filter { it.message.isSend == 1 }.mapTo(hashSetOf()) { it.message.messageId }
         val encoded = ConversationCapture.encode(talker, "", candidates, 1, authored, filled = matches, textLimit = TidyEstimate.BATCH_CHARS)

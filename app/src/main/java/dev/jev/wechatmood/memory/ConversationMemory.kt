@@ -11,7 +11,7 @@ import java.time.format.DateTimeFormatter
 
 data class MemoryMessage(val id: Long, val time: Long, val speaker: String, val text: String,
     val previousId: Long = 0, val complete: Boolean = true, val image: String? = null, val voice: Boolean = false,
-    val candidateBeforeEdit: String? = null)
+    val candidateBeforeEdit: String? = null, val memberName: String = "")
 
 enum class FactRelation(val label: String) {
     REINFORCEMENT("重复印证"), SUPPLEMENT("补充"), STATE_UPDATE("状态更新"), CONTRADICTION("明确矛盾"),
@@ -76,7 +76,13 @@ data class MemoryFact(val topic: String, val text: String, val quote: String, va
     /** A suggested event date, model-derived only when the source uses an ambiguous expression. */
     val dueAt: Long = 0,
     val dueAtFromModel: Boolean = false,
-    val dueAllDay: Boolean? = null) {
+    val dueAllDay: Boolean? = null,
+    /** Account-scoped username, derived from verified source attribution rather than model output. */
+    val wxid: String? = if (proposal == null) memberWxid(speaker) else null,
+    val memberName: String = "",
+    /** Read projections carry source snapshots; these are never copied into a stored fact. */
+    val origins: List<ProfileFactOrigin> = emptyList(),
+    val conflicts: List<ProfileFactConflict> = emptyList()) {
     internal val sources get() = (supportIds + messageId).filter { it > 0 }.toSet()
     internal val lastReview get() = reviews.lastOrNull()
     val isLongTerm get() = longTerm ?: (manual || validUntil == Long.MAX_VALUE)
@@ -112,6 +118,10 @@ data class MemoryFact(val topic: String, val text: String, val quote: String, va
             if (dueAt > 0) put("due_at", dueAt)
             if (dueAtFromModel) put("due_at_model", true)
             dueAllDay?.let { put("due_all_day", it) }
+            wxid?.let { put("wxid", it) }
+            if (memberName.isNotBlank()) put("memberName", memberName)
+            if (origins.isNotEmpty()) put("origins", JSONArray(origins.map { it.json() }))
+            if (conflicts.isNotEmpty()) put("conflicts", JSONArray(conflicts.map { it.json() }))
             if (validUntil > 0) put("validUntil", validUntil)
             if (reviews.isNotEmpty()) put("reviews", JSONArray(reviews.map { it.json() }))
             fun attach(key: String, source: MemoryMessage?) {
@@ -134,7 +144,10 @@ data class MemoryFact(val topic: String, val text: String, val quote: String, va
             FactValidity.fromModel(j.optString("validity")), FactRelation.fromModel(j.optString("relation")),
             j.optJSONArray("versions")?.objects().orEmpty().map(FactVersion::read),
             j.optString("split_from"), j.optInt("split_count"), j.optLong("due_at"),
-            j.optBoolean("due_at_model"), if (j.opt("due_all_day") is Boolean) j.getBoolean("due_all_day") else null)
+            j.optBoolean("due_at_model"), if (j.opt("due_all_day") is Boolean) j.getBoolean("due_all_day") else null,
+            if (j.optJSONObject("proposal") != null) null else normalizeWxid(j.optString("wxid")) ?: memberWxid(j.getString("speaker")),
+            j.optString("memberName"), j.optJSONArray("origins")?.objects().orEmpty().map(ProfileFactOrigin::read),
+            j.optJSONArray("conflicts")?.objects().orEmpty().map(ProfileFactConflict::read))
 
         private fun source(j: JSONObject, key: String) = j.optJSONObject(key)?.let {
             MemoryMessage(it.getLong("id"), it.getLong("time"), it.getString("speaker"), it.getString("quote"))
@@ -469,7 +482,7 @@ class MemoryBook(val facts: MutableMap<String, MemoryFact> = mutableMapOf(),
             val processed = ProcessedMessages.profile(contact) { j }
             if (j == null) return MemoryBook(processed = processed)
             val array = j.getJSONArray("facts")
-            val facts = (0 until array.length()).map { index -> MemoryFact.read(array.getJSONObject(index)) }
+            val facts = (0 until array.length()).map { index -> WxidProfiles.bind(contact, MemoryFact.read(array.getJSONObject(index))) }
             val retired = j.optJSONObject("retired") ?: JSONObject()
             val savedSplits = j.optJSONObject("splits")
             val splits = savedSplits?.keys()?.asSequence()?.associateWith { key ->
@@ -511,7 +524,9 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
         for (index in 0 until minOf(maxFacts, source.length())) {
             val fact = source.optJSONObject(index) ?: continue
             compact.put(org.json.JSONObject().put("topic", fact.optString("topic").take(80))
-                .put("text", fact.optString("text").take(240)))
+                .put("text", fact.optString("text").take(240)).apply {
+                    for (field in listOf("wxid", "source_speaker", "sources")) if (fact.has(field)) put(field, fact.get(field))
+                })
         }
         return org.json.JSONObject().put("contact_memory", compact).toString()
     }
@@ -534,6 +549,8 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
                     .put("important", fact.important)
                     .apply {
                         if (fact.speaker != "对方") put("source_speaker", fact.speaker)
+                        fact.wxid?.let { put("wxid", it) }
+                        if (fact.origins.isNotEmpty()) put("sources", fact.origins.map { it.label }.distinct())
                         if (fact.proposal != null) put("subject", "shared")
                     }
             })
@@ -554,6 +571,8 @@ class MemoryTurn(val known: List<MemoryFact>, private val examined: List<MemoryM
                 .put("validity", (it.validity ?: MemoryFreshness.classify(it)).name.lowercase())
                 .put("as_of", formatMemoryDate(it.time)).put("important", it.important).apply {
                     if (it.speaker != "对方") put("source_speaker", it.speaker)
+                    it.wxid?.let { id -> put("wxid", id) }
+                    if (it.origins.isNotEmpty()) put("sources", JSONArray(it.origins.map { source -> source.label }.distinct()))
                     if (it.proposal != null) put("subject", "shared")
                 }
         }))

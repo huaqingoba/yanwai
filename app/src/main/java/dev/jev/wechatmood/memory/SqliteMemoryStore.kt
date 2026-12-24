@@ -56,19 +56,31 @@ internal class SqliteMemoryStore(private val db: MemorySqlConnection) : Closeabl
             putMeta("backup_cleaned", "0")
             MemoryMigrationState(now, false)
         } else MemoryMigrationState(imported, meta("backup_cleaned") == "1")
-        migrateFactSemantics()
+        migrateFactSemantics(global)
         state
     }
 
     /** Record the additive fact payload contract atomically; old facts derive metadata on read. */
-    private fun migrateFactSemantics() {
+    private fun migrateFactSemantics(global: Long) {
         if ((meta("fact_semantics")?.toIntOrNull() ?: 0) >= FACT_SEMANTICS_VERSION) return
+        val keys = db.query("SELECT talkerHash FROM contact ORDER BY talkerHash").map { requireNotNull(it[0]) }
+        for (key in keys) readInTransaction(key)?.let { write(key, it, global) }
         putMeta("fact_semantics", FACT_SEMANTICS_VERSION.toString())
     }
 
     fun markBackupCleaned() = db.transaction { putMeta("backup_cleaned", "1") }
     fun keys(): List<String> = db.transaction {
         db.query("SELECT talkerHash FROM contact ORDER BY talkerHash").map { requireNotNull(it[0]) }
+    }
+
+    /** Only account-matched source documents with facts for these identifiers are loaded. */
+    fun rowsForWxids(account: String, wxids: Set<String>): List<Pair<String, JSONObject>> = db.transaction {
+        if (wxids.isEmpty()) return@transaction emptyList()
+        val placeholders = wxids.joinToString(",") { "?" }
+        val keys = db.query("SELECT DISTINCT c.talkerHash FROM contact c JOIN fact f ON f.contact = c.talkerHash " +
+            "WHERE c.account = ? AND f.wxid IN ($placeholders) ORDER BY c.talkerHash", listOf(account) + wxids.sorted())
+            .map { requireNotNull(it[0]) }
+        keys.mapNotNull { key -> readInTransaction(key)?.let { key to it } }
     }
 
     fun read(key: String): JSONObject? = db.transaction { readInTransaction(key) }
@@ -94,6 +106,10 @@ internal class SqliteMemoryStore(private val db: MemorySqlConnection) : Closeabl
     }
 
     fun save(key: String, row: JSONObject, global: Long) = db.transaction { write(key, row, global) }
+
+    fun saveAll(rows: Map<String, JSONObject>, global: Long) = db.transaction {
+        rows.forEach { (key, row) -> write(key, row, global) }
+    }
 
     /** Opt-out clears queues and drafts atomically across every contact, including their indexes. */
     fun updateAll(global: Long, transform: (JSONObject) -> Unit) = db.transaction {
@@ -151,14 +167,16 @@ internal class SqliteMemoryStore(private val db: MemorySqlConnection) : Closeabl
         val oldFacts = db.query("SELECT factKey, payload, position FROM fact WHERE contact = ?", listOf(key))
             .associate { requireNotNull(it[0]) to (requireNotNull(it[1]) to requireNotNull(it[2]).toInt()) }.toMutableMap()
         facts.forEachIndexed { position, payload ->
-            val fact = parsed[position]
+            val sourceFact = parsed[position]
+            val fact = sourceFact.copy(wxid = WxidProfiles.wxid(row, sourceFact))
+            fact.wxid?.let { payload.put("wxid", it) } ?: payload.remove("wxid")
             val factKey = factKeys[position]
             val raw = payload.toString()
             if (oldFacts.remove(factKey) != (raw to position)) db.execute("""INSERT OR REPLACE INTO fact(
-                contact, factKey, topic, text, manual, time, messageId, support, payload, position, important, longTerm)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                contact, factKey, topic, text, manual, time, messageId, support, payload, position, important, longTerm, wxid)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 listOf(key, factKey, fact.topic, fact.text, if (fact.manual) 1 else 0, fact.time, fact.messageId, fact.support, raw, position,
-                    if (fact.important) 1 else 0, fact.longTerm?.let { if (it) 1 else 0 }))
+                    if (fact.important) 1 else 0, fact.longTerm?.let { if (it) 1 else 0 }, fact.wxid))
         }
         oldFacts.keys.forEach { db.execute("DELETE FROM fact WHERE contact = ? AND factKey = ?", listOf(key, it)) }
 
@@ -193,5 +211,5 @@ internal class SqliteMemoryStore(private val db: MemorySqlConnection) : Closeabl
 
     override fun close() = db.close()
 
-    private companion object { const val FACT_SEMANTICS_VERSION = 2 }
+    private companion object { const val FACT_SEMANTICS_VERSION = 3 }
 }

@@ -3,7 +3,7 @@ package dev.jev.wechatmood.ui
 import dev.jev.wechatmood.memory.MemoryContactSummary
 import java.util.Locale
 
-data class ArchiveFact(val topic: String, val text: String, val updatedAt: Long = 0)
+data class ArchiveFact(val topic: String, val text: String, val updatedAt: Long = 0, val sources: List<String> = emptyList())
 
 /** A read-only contact snapshot, independent of Android views and storage. */
 data class ArchiveContactSource(

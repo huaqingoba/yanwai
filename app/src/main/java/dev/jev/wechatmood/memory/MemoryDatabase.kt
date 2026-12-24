@@ -13,15 +13,22 @@ internal interface MemorySqlConnection : Closeable {
 }
 
 internal object MemorySql {
-    const val VERSION = 2
+    const val VERSION = 3
     val upgradeTo2 = listOf(
         "ALTER TABLE fact ADD COLUMN important INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE fact ADD COLUMN longTerm INTEGER",
     )
+    val upgradeTo3 = listOf(
+        "ALTER TABLE fact ADD COLUMN wxid TEXT",
+        "CREATE INDEX IF NOT EXISTS fact_wxid ON fact(wxid, time)",
+    )
 
     fun upgrade(oldVersion: Int, newVersion: Int): List<String> {
         require(oldVersion in 1..VERSION && newVersion in oldVersion..VERSION)
-        return if (oldVersion < 2 && newVersion >= 2) upgradeTo2 else emptyList()
+        return buildList {
+            if (oldVersion < 2 && newVersion >= 2) addAll(upgradeTo2)
+            if (oldVersion < 3 && newVersion >= 3) addAll(upgradeTo3)
+        }
     }
 
     val create = listOf(
@@ -36,9 +43,10 @@ internal object MemorySql {
             factKey TEXT NOT NULL, topic TEXT NOT NULL, text TEXT NOT NULL, manual INTEGER NOT NULL,
             time INTEGER NOT NULL, messageId INTEGER NOT NULL, support INTEGER NOT NULL,
             payload TEXT NOT NULL, position INTEGER NOT NULL, important INTEGER NOT NULL DEFAULT 0,
-            longTerm INTEGER, PRIMARY KEY(contact, factKey))""",
+            longTerm INTEGER, wxid TEXT, PRIMARY KEY(contact, factKey))""",
         "CREATE INDEX IF NOT EXISTS fact_contact_time ON fact(contact, time)",
         "CREATE INDEX IF NOT EXISTS fact_contact_topic ON fact(contact, topic)",
+        "CREATE INDEX IF NOT EXISTS fact_wxid ON fact(wxid, time)",
         // talkerHash's primary-key index is the required unique contact(talkerHash) index.
         "CREATE INDEX IF NOT EXISTS contact_list_order ON contact(visible, sortAt DESC, talkerHash)",
         """CREATE TABLE IF NOT EXISTS style (

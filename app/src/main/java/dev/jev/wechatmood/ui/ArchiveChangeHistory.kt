@@ -69,6 +69,7 @@ object ArchiveChangeHistory {
     fun encode(snapshot: ArchiveHistorySnapshot): String = JSONObject()
         .put("facts", JSONArray(snapshot.facts.map { fact ->
             JSONObject().put("topic", fact.topic).put("text", fact.text).put("updatedAt", fact.updatedAt)
+                .put("sources", JSONArray(fact.sources))
         }))
         .put("records", JSONArray(snapshot.records.takeLast(MAX_RECORDS_PER_CONTACT).map { record ->
             JSONObject().put("at", record.at).put("changes", JSONArray(record.changes.map { change ->
@@ -81,7 +82,8 @@ object ArchiveChangeHistory {
         val root = JSONObject(value ?: return null)
         val facts = root.optJSONArray("facts")?.let { rows ->
             (0 until rows.length()).mapNotNull { index -> rows.optJSONObject(index)?.let { row ->
-                ArchiveFact(row.optString("topic"), row.optString("text"), row.optLong("updatedAt"))
+                ArchiveFact(row.optString("topic"), row.optString("text"), row.optLong("updatedAt"),
+                    row.optJSONArray("sources")?.let { values -> (0 until values.length()).map { values.getString(it) } }.orEmpty())
             } }
         }.orEmpty()
         val records = root.optJSONArray("records")?.let { rows ->

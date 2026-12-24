@@ -80,7 +80,7 @@ internal object ProfileEvidence {
             if (quote.isBlank() || quote.length > 160 || !msg.text.contains(quote)) return null
             val member = msg.speaker.removePrefix("群成员 · ").trim()
             val eligible = when (value.optString("subject")) {
-                "contact" -> msg.speaker == "对方" || (msg.speaker.startsWith("群成员 · ") && member.isNotEmpty() && member != "未知")
+                "contact" -> msg.speaker == "对方" || (msg.speaker.startsWith("群成员 · ") && member.isNotEmpty() && member !in setOf("未知", "未知成员"))
                 "shared" -> msg.speaker == "我" || msg.speaker == "对方"
                 else -> false
             }
@@ -102,7 +102,9 @@ internal object ProfileEvidence {
         normalized.put("support_ids", JSONArray(support.sorted()))
         val requestedIdentity = (value.opt("fact_id") as? String)?.trim().orEmpty()
         val topicMatch = known.firstOrNull { it.topic.equals(value.getString("topic"), true) && it.speaker == source.message.speaker }
-        val old = if (requestedIdentity.isNotBlank()) known.firstOrNull { it.identity == requestedIdentity } ?: topicMatch else topicMatch
+        val old = if (requestedIdentity.isNotBlank()) known.firstOrNull {
+            it.identity == requestedIdentity && it.speaker == source.message.speaker
+        } ?: topicMatch else topicMatch
         if (requestedIdentity.isNotBlank() && old === topicMatch && topicMatch != null &&
             topicMatch.identity != requestedIdentity && value.optString("split_from").isBlank()) return null
         val relationLabel = value.optString("relation")

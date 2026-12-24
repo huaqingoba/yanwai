@@ -8,6 +8,7 @@ import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.memory.LearningTrack
 import dev.jev.wechatmood.memory.MemoryStorage
 import dev.jev.wechatmood.memory.TidyHistoryReader
+import dev.jev.wechatmood.memory.normalizeWxid
 import dev.jev.wechatmood.reply.FilledReplyEvidence
 import dev.jev.wechatmood.reply.ReplyContext
 import dev.jev.wechatmood.reply.ReplyHistoryQuery
@@ -36,6 +37,9 @@ import dev.jev.wechatmood.search.ConversationSearchReader
 import dev.jev.wechatmood.datatools.DataRow
 import dev.jev.wechatmood.datatools.DataSourceUnavailable
 import dev.jev.wechatmood.datatools.WeChatReadSource
+import dev.jev.wechatmood.datatools.WeChatDataReader
+import dev.jev.wechatmood.datatools.contactLabels
+import dev.jev.wechatmood.datatools.members
 
 /** Reuses WeChat's open WCDB handle. Never opens files, obtains keys, writes, or closes its database. */
 object ReplyDatabaseHistory {
@@ -232,6 +236,25 @@ object ReplyDatabaseHistory {
             if (names.keys.containsAll(requested)) break
         }
         return names
+    }
+
+    /** Account-scoped group display name, then local contact remark/nickname, then wxid. */
+    internal fun groupMemberLabels(account: String, talker: String, usernames: Set<String>): Map<String, String> {
+        if (usernames.isEmpty() || !talker.endsWith("@chatroom")) return emptyMap()
+        return runCatching {
+            val reader = WeChatDataReader(dataToolsSource(account))
+            val labels = linkedMapOf<String, String>()
+            var offset = 0
+            do {
+                val page = reader.members(talker, offset, WeChatDataReader.MAX_PAGE)
+                page.items.filter { it.username in usernames }.forEach { member ->
+                    member.displayName?.takeIf(String::isNotBlank)?.let { labels[member.username] = it }
+                }
+                offset = page.nextCursor ?: break
+            } while (page.hasMore && !labels.keys.containsAll(usernames))
+            for ((id, label) in reader.contactLabels(usernames)) labels.putIfAbsent(id, label)
+            labels
+        }.getOrDefault(emptyMap())
     }
 
     /** Returns cached wxids immediately; the first lookup runs on a worker and refreshes active filters. */
@@ -573,12 +596,16 @@ object ReplyDatabaseHistory {
                 .onFailure { failure = ChatHistoryUnavailable.readFailure(it).message }.getOrNull() ?: continue else null
             val result = TidyHistoryReader.read(talker, track, limit, reserved,
                 source(db, limit) { active.ensureActive() }, FilledReplyEvidence.snapshot(ctx, account),
-                { voice -> storedTranscript(db, voice) }, after, snapshot?.second ?: through, sizesOnly) { active.ensureActive() }
+                { voice -> storedTranscript(db, voice) }, after, snapshot?.second ?: through, sizesOnly,
+                memberLabels = { usernames -> groupMemberLabels(account, talker, usernames) }) { active.ensureActive() }
             if (result.available) return result.copy(chatCount = snapshot?.first)
             result.failure?.let { failure = it }
         }
-        val visible = TidyHistoryReader.samples(talker, track, visibleRecords.filter { it.messageId > after && it.messageId <= through }, reserved,
-            FilledReplyEvidence.snapshot(ctx, account)) { voice -> databases.firstNotNullOfOrNull { storedTranscript(it, voice) } }
+        val selectedVisible = visibleRecords.filter { it.messageId > after && it.messageId <= through }
+        val visible = TidyHistoryReader.samples(talker, track, selectedVisible, reserved,
+            FilledReplyEvidence.snapshot(ctx, account),
+            { voice -> databases.firstNotNullOfOrNull { storedTranscript(it, voice) } },
+            groupMemberLabels(account, talker, selectedVisible.mapNotNull { normalizeWxid(it.speaker()) }.toSet()))
         return TidyHistoryReader.Result(visible.sortedByDescending { it.sent.id }.take(limit), false, failure = failure)
     }
 
