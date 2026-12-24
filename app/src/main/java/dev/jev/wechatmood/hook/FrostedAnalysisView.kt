@@ -34,6 +34,8 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     private val clip = Path()
     private val glassEdges = GlassEdges()
     private val snapshotMatrix = Matrix()
+    private val snapshotRootOrigin = IntArray(2)
+    private val snapshotCardOrigin = IntArray(2)
     private var backdropShader: BitmapShader? = null
     private var shaderBackdrop: Snapshot? = null
     private val lensShader = GlassLensShader()
@@ -348,14 +350,15 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
     }
 
     /** Publish one prepared frame atomically. Failed/obsolete captures never clear the visible frame. */
-    internal fun acceptSharedBackdrop(value: GlassBackdrop, area: RectF, release: () -> Unit) {
+    internal fun acceptSharedBackdrop(value: GlassBackdrop, area: RectF, root: View,
+        capturedLeft: Int, capturedTop: Int, release: () -> Unit) {
         if (momentsSurface || !isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE ||
             value.image.isRecycled) {
             release()
             return
         }
         val previous = snapshot
-        snapshot = Snapshot(value.image, RectF(area), release)
+        snapshot = Snapshot(value.image, RectF(area), release, WeakReference(root), capturedLeft, capturedTop)
         backdropShader = null
         shaderBackdrop = null
         previous?.release?.invoke()
@@ -373,7 +376,7 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             return
         }
         val previous = snapshot
-        snapshot = Snapshot(value.image, RectF(value.area)) { value.recycle() }
+        snapshot = Snapshot(value.image, RectF(value.area), { value.recycle() }, null, 0, 0)
         backdropShader = null
         shaderBackdrop = null
         previous?.release?.invoke()
@@ -432,15 +435,29 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
             val current = requireNotNull(frame)
             if (shaderBackdrop !== current || backdropShader == null) {
                 val texture = BitmapShader(current.image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
-                snapshotMatrix.setScale(current.area.width() / current.image.width,
-                    current.area.height() / current.image.height)
-                snapshotMatrix.postTranslate(current.area.left, current.area.top)
-                texture.setLocalMatrix(snapshotMatrix)
                 backdropShader = texture
                 shaderBackdrop = current
             }
             paint.color = Color.WHITE
             val texture = requireNotNull(backdropShader)
+            val mapping = AnalysisCardBackdrop.mapping(current.image.width, current.image.height,
+                current.area.left, current.area.top, current.area.width(), current.area.height())
+            if (mapping != null) {
+                var deltaX = 0f
+                var deltaY = 0f
+                current.root?.get()?.let { root ->
+                    runCatching {
+                        root.getLocationOnScreen(snapshotRootOrigin)
+                        getLocationOnScreen(snapshotCardOrigin)
+                        deltaX = (snapshotCardOrigin[0] - snapshotRootOrigin[0] - current.capturedLeft).toFloat()
+                        deltaY = (snapshotCardOrigin[1] - snapshotRootOrigin[1] - current.capturedTop).toFloat()
+                    }
+                }
+                val followed = AnalysisCardBackdrop.followOffset(mapping, deltaX, deltaY)
+                snapshotMatrix.setScale(followed.scaleX, followed.scaleY)
+                snapshotMatrix.postTranslate(followed.translateX, followed.translateY)
+                texture.setLocalMatrix(snapshotMatrix)
+            }
             if (lensShader.draw(canvas, bounds, paint, texture, current.image, current.area,
                     radius, resources.displayMetrics.density, material)) {
                 // The Aura lens runs after the matrix/blur prepared in the shared backdrop.
@@ -474,7 +491,8 @@ class FrostedAnalysisView @JvmOverloads constructor(context: Context, private va
         super.draw(canvas)
     }
 
-    private data class Snapshot(val image: Bitmap, val area: RectF, val release: (() -> Unit)?)
+    private data class Snapshot(val image: Bitmap, val area: RectF, val release: (() -> Unit)?,
+        val root: WeakReference<View>?, val capturedLeft: Int, val capturedTop: Int)
 
     companion object {
         internal var capturing = false

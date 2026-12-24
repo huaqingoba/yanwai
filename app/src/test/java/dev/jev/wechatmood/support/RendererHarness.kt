@@ -75,7 +75,7 @@ class RendererHarness(dark: Boolean = true, fontScale: Float = 1f,
         val snapshot = type.declaredClasses.single { it.simpleName == "Snapshot" }
         val constructor = snapshot.declaredConstructors.single()
         constructor.isAccessible = true
-        val frame = constructor.newInstance(image, area, null)
+        val frame = constructor.newInstance(image, area, null, null, 0, 0)
         type.getDeclaredField("snapshot").apply { isAccessible = true }.set(view, frame)
     }
     fun captureFrame(frame: Long) {

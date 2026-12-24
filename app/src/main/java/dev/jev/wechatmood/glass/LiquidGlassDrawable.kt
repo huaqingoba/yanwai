@@ -258,8 +258,9 @@ internal class LiquidGlassDrawable(
         val gpuDrawn = gpuBackdrop?.draw(canvas) == true
         val sampled = if (gpuDrawn) null else sample()
         val hasBackdrop = sampled != null || gpuDrawn
+        val visibleWashAlpha = GlassTintPolicy.visibleWashAlpha(washAlpha, backdropExpected, hasBackdrop)
         val hasGlassBackdrop = hasBackdrop || gpuBackdrop != null || backdropExpected
-        logDrawDiagnostics(gpuDrawn, washAlpha)
+        logDrawDiagnostics(gpuDrawn, visibleWashAlpha)
         if (sampled != null && lens?.draw(canvas, box, paint, sampled, requireNotNull(frame).image,
                 requireNotNull(frame).area, radius, density, material, pressProgress) != true) {
             paint.shader = sampled
@@ -269,12 +270,12 @@ internal class LiquidGlassDrawable(
             if (backdropFrost == null) backdropFrost = LinearGradient(0f, 0f, 0f, box.height(),
                 colors[0], colors[1], Shader.TileMode.CLAMP)
             paint.shader = backdropFrost
-            paint.alpha = (opacity * washAlpha + .5f).toInt()
+            paint.alpha = (opacity * visibleWashAlpha + .5f).toInt()
             canvas.drawRect(box, paint)
         }
         val color = fills.getColorForState(state, fills.defaultColor)
         if (!decorationOnly && Color.alpha(color) > 0) {
-            val alpha = if (hasGlassBackdrop) washAlpha else maxOf(washAlpha, .94f)
+            val alpha = if (hasGlassBackdrop) visibleWashAlpha else maxOf(washAlpha, .94f)
             val gradientKey = GlassMaterialCacheState.GradientKey(color, hasGlassBackdrop, alpha)
             val changedGradientKey = materialCache.needsGradient(gradientKey)
             if (gradient == null || changedGradientKey) {

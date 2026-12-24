@@ -164,7 +164,7 @@ class GlassMaterialTest {
         assertTrue(draw.contains("lens?.draw(canvas, box, paint, sampled, requireNotNull(frame).image"))
         assertTrue(draw.contains("val hasGlassBackdrop = hasBackdrop || gpuBackdrop != null || backdropExpected"))
         assertTrue(draw.contains("if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas)"))
-        assertTrue(draw.contains("if (hasGlassBackdrop) washAlpha else maxOf(washAlpha, .94f)"))
+        assertTrue(draw.contains("if (hasGlassBackdrop) visibleWashAlpha else maxOf(washAlpha, .94f)"))
         assertTrue(draw.contains("if (!decorationOnly && washAlpha == 0f && !liquidLens) return"))
         assertTrue(draw.contains("if (dark) .08f else .18f"))
         assertTrue(draw.contains("if (dark) .03f else .06f"))
@@ -291,12 +291,27 @@ class GlassMaterialTest {
     @Test fun dialogWashOverrideLeavesTheSharedTransparencyPolicyUnchanged() {
         assertEquals(.144f, GlassTintPolicy.washAlpha(.8f, .82f), .0001f)
         assertEquals(.6f, GlassTintPolicy.washAlpha(.8f, .82f, .6f), 0f)
+        assertEquals(0f, GlassTintPolicy.visibleWashAlpha(.6f, true, false), 0f)
+        assertEquals(.6f, GlassTintPolicy.visibleWashAlpha(.6f, true, true), 0f)
     }
 
     @Test fun dialogHighlightMinimumOnlyRaisesTheLocalConfiguredHighlight() {
         assertEquals(.4f, GlassTintPolicy.highlightAlpha(.4f), 0f)
         assertEquals(.8f, GlassTintPolicy.highlightAlpha(0f, .8f), 0f)
         assertEquals(1f, GlassTintPolicy.highlightAlpha(1f, .8f), 0f)
+    }
+
+    @Test fun previewTintRespondsClearlyToTransparencyAndBackgroundOpacity() {
+        val transparent = GlassMaterialPreviewPolicy.tintAlpha(
+            dev.jev.wechatmood.core.GlassMaterialSettings(transparency = 0))
+        val translucent = GlassMaterialPreviewPolicy.tintAlpha(
+            dev.jev.wechatmood.core.GlassMaterialSettings(transparency = 100))
+        assertTrue(transparent - translucent >= .3f)
+        val noBackground = GlassMaterialPreviewPolicy.tintAlpha(
+            dev.jev.wechatmood.core.GlassMaterialSettings(transparency = 0, backgroundOpacity = 0))
+        val fullBackground = GlassMaterialPreviewPolicy.tintAlpha(
+            dev.jev.wechatmood.core.GlassMaterialSettings(transparency = 0, backgroundOpacity = 100))
+        assertTrue(fullBackground - noBackground >= .3f)
     }
 
     private fun sourceLastIndex(width: Int, height: Int) = width * height - 1

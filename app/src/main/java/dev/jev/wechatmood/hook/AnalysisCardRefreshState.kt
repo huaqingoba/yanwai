@@ -1,6 +1,6 @@
 package dev.jev.wechatmood.hook
 
-/** Main-thread event policy: throttle captures during motion and sleep when no changes remain. */
+/** Main-thread event policy: coalesce motion into one trailing capture and sleep when clean. */
 internal class AnalysisCardRefreshState(
     private val minCaptureIntervalMs: Long = AnalysisCardBackdrop.CAPTURE_THROTTLE_MS,
 ) {
@@ -12,6 +12,7 @@ internal class AnalysisCardRefreshState(
     private var request: Long? = null
     private var requestGeneration = 0L
     private var dirty = true
+    private var scrollReadyAt: Long? = null
     var running = false
         private set
     val inFlight get() = request != null
@@ -33,18 +34,32 @@ internal class AnalysisCardRefreshState(
         return true
     }
 
-    /** Scroll/layout events merge into one trailing request without rejecting the frame being blurred. */
+    /** Layout events merge into the next capture without rejecting the frame being blurred. */
     fun requestFrame() {
         if (running) dirty = true
+    }
+
+    fun requestScrollFrame(now: Long) {
+        if (!running) return
+        dirty = true
+        scrollReadyAt = if (now > Long.MAX_VALUE - AnalysisCardBackdrop.SCROLL_SETTLE_MS) Long.MAX_VALUE
+            else now + AnalysisCardBackdrop.SCROLL_SETTLE_MS
     }
 
     fun delay(now: Long): Long? {
         if (!running || inFlight || !dirty) return null
         val last = lastCaptureAt ?: return 0L
         // Changes never move this deadline: it is anchored to the last capture start, not a scroll.
-        if (now < last) return minCaptureIntervalMs
         val elapsed = now - last
-        return if (elapsed < 0L || elapsed >= minCaptureIntervalMs) 0L else minCaptureIntervalMs - elapsed
+        val throttleRemaining = when {
+            now < last -> minCaptureIntervalMs
+            elapsed < 0L || elapsed >= minCaptureIntervalMs -> 0L
+            else -> minCaptureIntervalMs - elapsed
+        }
+        val readyAt = scrollReadyAt
+        val scrollRemaining = if (readyAt == null || now >= readyAt) 0L else
+            (readyAt - now).takeIf { it >= 0L } ?: Long.MAX_VALUE
+        return maxOf(throttleRemaining, scrollRemaining)
     }
 
     fun begin(now: Long): Long? {

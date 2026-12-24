@@ -85,10 +85,6 @@ object SettingsSync {
                 .getOrElse { dev.jev.wechatmood.reply.ReplySettings.empty(
                     dev.jev.wechatmood.reply.ReplySettings.readEffort { bundle.getString(it) }, variants) },
             replyConsent = bundle.getBoolean(dev.jev.wechatmood.reply.ReplySettings.KEY_CONSENT, false),
-            polish = dev.jev.wechatmood.reply.PolishConfig.load(
-                read = { bundle.getString(it) },
-                readBoolean = { key, default -> bundle.getBoolean(key, default) },
-                readInt = { key, default -> bundle.getInt(key, default) }),
             intent = IntentSettings.load { key -> if (key == IntentSettings.KEY_THINKING_EFFORT) intentEffort.name else bundle.getString(key) },
             cardDisplay = CardDisplaySettings.load { bundle.getBoolean(it, true) }, emotion = emotion,
             rolesRevision = bundle.getLong(ReplyIdentityProvider.KEY_ROLE_REVISION, 0),
@@ -109,7 +105,6 @@ object SettingsSync {
             chatAntiRecallBadge = ChatAntiRecallSettings.badge(bundle.get(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE)),
             memoryEffort = memoryEffort, styleUsage = usages.style, profileUsage = usages.profile,
             weatherRefreshMinutes = WeatherRefresh.normalize(bundle.getInt(WeatherRefresh.KEY, WeatherRefresh.DEFAULT)),
-            glassMaterial = GlassMaterialSettings.read { bundle.get(it) },
-            mcpServers = dev.jev.wechatmood.mcp.McpConfig.decode(bundle.getString(dev.jev.wechatmood.mcp.McpConfig.KEY_SERVERS)))
+            glassMaterial = GlassMaterialSettings.read { bundle.get(it) })
     }.getOrNull()
 }

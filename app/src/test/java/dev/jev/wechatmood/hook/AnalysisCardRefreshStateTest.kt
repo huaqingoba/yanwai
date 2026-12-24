@@ -7,30 +7,30 @@ class AnalysisCardRefreshStateTest {
     private fun visible(interval: Long = AnalysisCardBackdrop.CAPTURE_THROTTLE_MS) =
         AnalysisCardRefreshState(interval).also { it.updateVisibility(true, true, true) }
 
-    @Test fun continuousScrollEventsProduceCapturesEveryHundredMilliseconds() {
+    @Test fun continuousScrollDefersCaptureUntilOneHundredFortyMillisecondsAfterTheLastEvent() {
         val state = visible()
-        val starts = mutableListOf<Long>()
-        for (now in 0L..1_000L) {
-            if (now % 16L == 0L) state.requestFrame()
-            val ticket = state.begin(now) ?: continue
-            starts += now
-            assertTrue(state.complete(ticket))
+        assertTrue(state.complete(requireNotNull(state.begin(0))))
+        for (now in 16L..1_008L step 16) {
+            state.requestScrollFrame(now)
+            assertEquals(140L, state.delay(now))
+            assertNull(state.begin(now + 1))
         }
-        assertEquals((0L..1_000L step 100).toList(), starts)
+        assertEquals(140L, state.delay(1_008))
+        assertTrue(state.complete(requireNotNull(state.begin(1_148))))
         assertNull("the last event at 992ms was included in the final 1000ms frame", state.delay(60_000))
     }
 
-    @Test fun lastScrollSchedulesOneFinalFrameWithoutAnIdleTimerOrAnotherEvent() {
+    @Test fun lastScrollSchedulesOneTrailingFrameAfterTheIdleWindow() {
         val state = visible()
         assertTrue(state.complete(requireNotNull(state.begin(1_000))))
         for (now in 1_016L..1_096L step 16) {
-            state.requestFrame()
-            assertEquals(1_100L - now, state.delay(now))
+            state.requestScrollFrame(now)
+            assertEquals(140L, state.delay(now))
         }
-        assertEquals(1L, state.delay(1_099))
-        val final = requireNotNull(state.begin(1_100))
+        assertEquals(1L, state.delay(1_235))
+        val final = requireNotNull(state.begin(1_236))
         assertTrue(state.complete(final))
-        assertNull(state.begin(1_200))
+        assertNull(state.begin(1_336))
         assertNull(state.delay(Long.MAX_VALUE))
     }
 
@@ -38,29 +38,29 @@ class AnalysisCardRefreshStateTest {
         val state = visible()
         val first = requireNotNull(state.begin(0))
         for (now in 1L..350L) {
-            state.requestFrame()
+            state.requestScrollFrame(now)
             assertNull(state.begin(now))
             assertNull(state.delay(now))
         }
         assertTrue("motion must not invalidate every in-flight frame", state.complete(first))
-        assertEquals(0L, state.delay(350))
-        val next = requireNotNull(state.begin(350))
+        assertEquals(140L, state.delay(350))
+        val next = requireNotNull(state.begin(490))
         assertNull(state.begin(450))
         assertTrue(state.complete(next))
-        assertNull("missed windows are not queued or replayed", state.delay(450))
+        assertNull("missed windows are not queued or replayed", state.delay(590))
     }
 
     @Test fun lastScrollDuringTheFinalBlurStillGetsItsOwnTrailingFrame() {
         val state = visible()
         val first = requireNotNull(state.begin(0))
-        state.requestFrame()
+        state.requestScrollFrame(16)
         assertTrue(state.complete(first))
-        val second = requireNotNull(state.begin(100))
-        state.requestFrame() // The last scroll happens after the snapshot, before blur completes.
+        val second = requireNotNull(state.begin(156))
+        state.requestScrollFrame(200) // The last scroll happens after the snapshot, before blur completes.
         assertTrue(state.complete(second))
-        assertEquals(1L, state.delay(199))
-        assertTrue(state.complete(requireNotNull(state.begin(200))))
-        assertNull(state.delay(300))
+        assertEquals(140L, state.delay(200))
+        assertTrue(state.complete(requireNotNull(state.begin(340))))
+        assertNull(state.delay(440))
     }
 
     @Test fun multipleChangesAtTheSameUptimeAreNotLost() {

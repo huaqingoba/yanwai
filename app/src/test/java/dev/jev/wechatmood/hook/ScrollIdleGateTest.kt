@@ -61,12 +61,12 @@ class ScrollIdleGateTest {
         assertTrue(analysis.complete(requireNotNull(analysis.begin(0))))
         for (now in 16L..96L step 16) {
             otherGlass.onScroll(now)
-            analysis.requestFrame()
-            assertEquals(100L - now, analysis.delay(now))
+            analysis.requestScrollFrame(now)
+            assertEquals(140L, analysis.delay(now))
         }
         assertFalse(otherGlass.isIdle(100))
         assertEquals(246L, otherGlass.remaining(100))
-        assertTrue(analysis.complete(requireNotNull(analysis.begin(100))))
+        assertTrue(analysis.complete(requireNotNull(analysis.begin(236))))
         assertNull(analysis.delay(10_000))
     }
 }

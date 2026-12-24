@@ -11,13 +11,11 @@ import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
 import dev.jev.wechatmood.reply.ReplyKnowledgeMode
-import dev.jev.wechatmood.reply.PolishConfig
 import dev.jev.wechatmood.report.ReportBridge
 import dev.jev.wechatmood.report.ReportJobBridge
 import dev.jev.wechatmood.report.ReportHistoryBridge
 import java.util.UUID
 import dev.jev.wechatmood.timeline.TimelineStore
-import dev.jev.wechatmood.mcp.McpConfig
 import java.io.File
 import java.io.FileOutputStream
 
@@ -45,12 +43,6 @@ class SettingsProvider : ContentProvider() {
                     WeatherRefresh::normalize)
                 "glass_material_put" -> saveGlassMaterialSetting(ctx, requireNotNull(extras))
                 "glass_preview_bg_put" -> saveGlassPreviewBackdrop(ctx, requireNotNull(extras))
-                McpConfig.METHOD_PUT -> saveMcpConfig(ctx, requireNotNull(extras))
-                AGENT_HISTORY_GET -> Bundle().apply {
-                    putString(KEY_AGENT_HISTORY, ctx.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
-                        .getString(KEY_AGENT_HISTORY, "[]"))
-                }
-                AGENT_HISTORY_PUT -> saveAgentHistory(ctx, requireNotNull(extras))
                 REPLY_WEATHER -> Bundle().apply {
                     val enabled = ModulePrefs.localWeatherEnabled(ctx)
                     putBoolean(ModulePrefs.KEY_WEATHER_ENABLED, enabled)
@@ -177,10 +169,6 @@ class SettingsProvider : ContentProvider() {
         const val RUNTIME_FILE = "wechat_runtime"
         const val KEY_REVISION = "settings_revision"
         const val KEY_GENERATION = "settings_generation"
-        const val KEY_AGENT_HISTORY = "agent_history_json"
-        const val AGENT_HISTORY_GET = "agent_history_get"
-        const val AGENT_HISTORY_PUT = "agent_history_put"
-        private const val AGENT_HISTORY_MAX_CHARS = 100_000
         internal const val REPLY_WEATHER = "reply_weather_get"
         internal const val REPLY_EFFORT_PUT = "reply_effort_put"
         internal const val INTENT_EFFORT_PUT = "intent_effort_put"
@@ -188,34 +176,6 @@ class SettingsProvider : ContentProvider() {
         /** 对话记忆学习的总开关；默认关闭（只有 opt-in 后 since>0 才算开启）。 */
         const val CONVERSATION_LEARNING = "conversation_learning"
         private var lastGlassPreviewLogAt = -60_000L
-
-        private fun readMcpServers(prefs: SharedPreferences) = runCatching {
-            McpConfig.decode(prefs.getString(McpConfig.KEY_SERVERS, "[]")).map { server ->
-                server.copy(bearerToken = ApiCredentials.getString(prefs, McpConfig.tokenKey(server.id), "").orEmpty())
-            }
-        }.getOrDefault(emptyList())
-
-        private fun saveMcpConfig(context: Context, extras: Bundle): Bundle {
-            val servers = McpConfig.decode(extras.getString(McpConfig.CONFIG_EXTRA))
-            val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0)
-            val oldServers = runCatching { McpConfig.decode(prefs.getString(McpConfig.KEY_SERVERS, "[]")) }
-                .getOrDefault(emptyList())
-            check(save(context) {
-                putString(McpConfig.KEY_SERVERS, McpConfig.encode(servers, includeTokens = false))
-                oldServers.filterNot { old -> servers.any { it.id == old.id } }
-                    .forEach { remove(McpConfig.tokenKey(it.id)) }
-                servers.forEach { putString(McpConfig.tokenKey(it.id), it.bearerToken) }
-            }) { "MCP 配置保存失败" }
-            return snapshot(context)
-        }
-
-        private fun saveAgentHistory(context: Context, extras: Bundle): Bundle {
-            val history = extras.getString(KEY_AGENT_HISTORY).orEmpty()
-            if (history.length > AGENT_HISTORY_MAX_CHARS) return Bundle().apply { putBoolean("saved", false) }
-            val saved = context.getSharedPreferences(ModulePrefs.FILE_NAME, 0).edit()
-                .putString(KEY_AGENT_HISTORY, history).commit()
-            return Bundle().apply { putBoolean("saved", saved) }
-        }
 
         @Synchronized private fun logGlassPreviewFailure(stage: String, error: Throwable) {
             val now = SystemClock.elapsedRealtime()
@@ -256,7 +216,6 @@ class SettingsProvider : ContentProvider() {
                 putString(KEY_GENERATION, generation)
                 putBoolean(CONVERSATION_LEARNING, dev.jev.wechatmood.memory.MemoryStorage.enabled(context))
                 putLong(KEY_REVISION, prefs.getLong(KEY_REVISION, 0L))
-                putString(McpConfig.KEY_SERVERS, McpConfig.encode(readMcpServers(prefs)))
                 putLong(ReplyIdentityProvider.KEY_ROLE_REVISION, ReplyIdentityProvider.rolesRevision(context))
                 putBoolean(ModulePrefs.KEY_EXPLORE, prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false))
                 putBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE,
@@ -307,20 +266,6 @@ class SettingsProvider : ContentProvider() {
                     putString(it, ApiCredentials.getString(prefs, it, ""))
                 }
                 putString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, replyEffort.name)
-                val polish = PolishConfig.load(
-                    read = { key -> if (key == PolishConfig.KEY_JEV_KEY) ApiCredentials.getString(prefs, key, "")
-                        else prefs.getString(key, null) },
-                    readBoolean = { key, default -> runCatching { prefs.getBoolean(key, default) }.getOrDefault(default) },
-                    readInt = { key, default -> runCatching { prefs.getInt(key, default) }.getOrDefault(default) })
-                putBoolean(PolishConfig.KEY_ENABLED, polish.enabled)
-                putBoolean(PolishConfig.KEY_DIRECT_SEND, polish.directSend)
-                putInt(PolishConfig.KEY_VARIANT_COUNT, polish.variantCount)
-                putString(PolishConfig.KEY_PROMPT, polish.prompt)
-                putString(PolishConfig.KEY_PRESET, polish.preset)
-                putBoolean(PolishConfig.KEY_JEV_ENABLED, polish.jevEnabled)
-                putString(PolishConfig.KEY_JEV_ENDPOINT, polish.jevEndpoint)
-                putString(PolishConfig.KEY_JEV_KEY, polish.jevKey)
-                putString(PolishConfig.KEY_JEV_MODEL, polish.jevModel)
                 putString(IntentSettings.KEY_ENDPOINT, prefs.getString(IntentSettings.KEY_ENDPOINT, ""))
                 putString(IntentSettings.KEY_API_KEY, ApiCredentials.getString(prefs, IntentSettings.KEY_API_KEY, ""))
                 putString(IntentSettings.KEY_MODEL, prefs.getString(IntentSettings.KEY_MODEL, ""))

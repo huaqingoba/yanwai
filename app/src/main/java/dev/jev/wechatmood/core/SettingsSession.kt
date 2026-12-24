@@ -2,14 +2,12 @@ package dev.jev.wechatmood.core
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import dev.jev.wechatmood.mcp.McpServer
 
 // Transport values stay in memory; only adopted raw snapshots may enter the encrypted cache.
 class RuntimeSettings(val revision: Long,
     val exploreMode: Boolean, val generation: String,
     val reply: dev.jev.wechatmood.reply.ReplySettings = dev.jev.wechatmood.reply.ReplySettings.empty(),
     val replyConsent: Boolean = false, // Legacy wire field; manual generation no longer depends on it.
-    val polish: dev.jev.wechatmood.reply.PolishConfig = dev.jev.wechatmood.reply.PolishConfig(),
     val intent: IntentSettings = IntentSettings(),
     val cardDisplay: CardDisplaySettings = CardDisplaySettings(),
     val emotion: EmotionSettings = EmotionSettings(), val rolesRevision: Long = 0,
@@ -36,8 +34,7 @@ class RuntimeSettings(val revision: Long,
     /** Learned contact-profile destinations; legacy snapshots migrate to all four switches. */
     val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE,
     weatherRefreshMinutes: Int = WeatherRefresh.DEFAULT,
-    glassMaterial: GlassMaterialSettings = GlassMaterialSettings.DEFAULT,
-    val mcpServers: List<McpServer> = emptyList()) {
+    glassMaterial: GlassMaterialSettings = GlassMaterialSettings.DEFAULT) {
 
     val weatherRefreshMinutes: Int = WeatherRefresh.normalize(weatherRefreshMinutes)
 
@@ -53,7 +50,7 @@ class RuntimeSettings(val revision: Long,
         val normalized = dev.jev.wechatmood.reply.ReplySettings.variantsOf(variants)
         if (normalized == reply.variants) return this
         return RuntimeSettings(revision = revision, exploreMode = exploreMode, generation = generation,
-            reply = reply.withVariants(normalized), replyConsent = replyConsent, polish = polish, intent = intent,
+            reply = reply.withVariants(normalized), replyConsent = replyConsent, intent = intent,
             cardDisplay = cardDisplay, emotion = emotion, rolesRevision = rolesRevision,
             cardPalette = cardPalette, conversationLearning = conversationLearning,
             analysisMediaEnabled = analysisMediaEnabled, analysisImageEnabled = analysisImageEnabled,
@@ -68,7 +65,7 @@ class RuntimeSettings(val revision: Long,
             localFtsEnabled = localFtsEnabled,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage,
             weatherRefreshMinutes = weatherRefreshMinutes,
-            glassMaterial = glassMaterial, mcpServers = mcpServers)
+            glassMaterial = glassMaterial)
     }
     val canAnalyze get() = intent.llm.isConfigured
     // Media permission affects new requests, never invalidates or re-analyzes completed results.

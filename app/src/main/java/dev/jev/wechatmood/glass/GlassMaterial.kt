@@ -58,7 +58,7 @@ internal object GlassMaterial {
 /** The preview follows the same material mapping as injected surfaces. */
 internal object GlassMaterialPreviewPolicy {
     fun tintAlpha(material: dev.jev.wechatmood.core.GlassMaterialSettings): Float =
-        GlassTintPolicy.alpha(.34f, material.normalized.backgroundOpacity) *
+        GlassTintPolicy.alpha(.8f, material.normalized.backgroundOpacity) *
             GlassTintPolicy.glassVeilScale(material.normalized.transparencyAmount())
 
     fun glassFraction(material: dev.jev.wechatmood.core.GlassMaterialSettings): Float =
@@ -90,6 +90,9 @@ internal object GlassTintPolicy {
     /** Transparency controls only the post-lens tint wash; backdrop pixels keep full contrast. */
     fun washAlpha(surfaceAlpha: Float, transparency: Float, override: Float? = null): Float =
         override?.coerceIn(0f, 1f) ?: surfaceAlpha.coerceIn(0f, 1f) * (1f - transparency.coerceIn(0f, 1f))
+
+    fun visibleWashAlpha(requested: Float, backdropExpected: Boolean, hasBackdrop: Boolean): Float =
+        if (backdropExpected && !hasBackdrop) 0f else requested.coerceIn(0f, 1f)
 
     fun highlightAlpha(configured: Float, minimum: Float = 0f): Float =
         maxOf(configured.coerceIn(0f, 1f), minimum.coerceIn(0f, 1f))

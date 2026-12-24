@@ -53,8 +53,6 @@ import dev.jev.wechatmood.ui.AnalysisContextSelectionUi
 import dev.jev.wechatmood.ui.GroupRolesView
 import dev.jev.wechatmood.glass.LiquidGlassSpinner
 import dev.jev.wechatmood.datatools.WeChatWriteActions
-import dev.jev.wechatmood.mcp.McpClient
-import dev.jev.wechatmood.mcp.McpToolRegistry
 import dev.jev.wechatmood.datatools.canSendReply
 import dev.jev.wechatmood.report.ReportRange
 import kotlinx.coroutines.*
@@ -85,11 +83,6 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var historyJob: Job? = null
     private var searchJob: Job? = null
     private var searchAnswerJob: Job? = null
-    private var polishJob: Job? = null
-    private var polishing = false
-    private var polishedResult: PolishResult? = null
-    private var selectedPolishIndex: Int? = null
-    private var polishMessage = ""
     private var groupRolesJob: Job? = null
     private var searchReader: ConversationSearchReader? = null
     private var searchRequest: SearchRequest? = null
@@ -168,10 +161,6 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val groupRolesView = GroupRolesView(activity, drawer.theme)
     private val dataToolsViewLazy = lazy { WeChatDataToolsView(activity, owner.account) }
     private val dataToolsView by dataToolsViewLazy
-    private val mcpClient = McpClient()
-    private val mcpRegistry = McpToolRegistry(mcpClient, ModulePrefs::mcpServers)
-    private val agentViewLazy = lazy { WeChatAgentView(activity, owner.account, mcpRegistry, mcpClient, ModulePrefs::replySettings) }
-    private val agentView by agentViewLazy
     private val writeActions = WeChatWriteActions.inWeChat(owner.account)
     private var sendingReply = false
     private var limitDialog: AlertDialog? = null
@@ -299,7 +288,6 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             drawer.body.removeCallbacks(finishOpeningFit)
         }
         drawer.onSend { sendSelectedReply() }
-        drawer.onPolish { polishSelectedReply() }
     }
 
     private fun requestWindowFit(insets: WindowInsetsCompat? = null,
@@ -1295,16 +1283,13 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         focusAfterPicker.text = pickerLabel(focusAfterLabel())
         focusBeforePicker.contentDescription = "选择长按消息前面的上下文条数，当前向上 ${composition.focusRange.beforeCount} 条"
         focusAfterPicker.contentDescription = "选择长按消息后面的上下文条数，当前向下 ${composition.focusRange.afterCount} 条"
-        val selectedText = selectedPolishText() ?: composition.selectedText
-        copy.isEnabled = !generating && !reading && composition.canUse && !selectedText.isNullOrBlank()
+        copy.isEnabled = !generating && !reading && composition.canUse
         clearResults.isEnabled = !applyingRole && !identitySaving
         copy.text = "复制这条"
         setSendState(
-            canSendReply(generating, reading, composition.canUse,
-                selectedText?.takeUnless { polishing }, sendingReply),
+            canSendReply(generating, reading, composition.canUse, composition.selectedText, sendingReply),
             sendingReply
         )
-        renderPolishState()
         footerActions.visibility = if (composition.result == null) View.GONE else View.VISIBLE
         footerHint.visibility = footerActions.visibility
         footerHint.text = if (!composition.canUse) "身份、背景或参考范围已改变，请重新生成"
@@ -1328,23 +1313,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         if (lastContentResult !== composition.result) {
             lastContentResult = composition.result
             contentFitReason = ReplyDrawerHeightReason.RESULT
-            polishJob?.cancel()
-            polishJob = null
-            polishing = false
-            polishedResult = null
-            selectedPolishIndex = null
-            polishMessage = ""
         }
         renderParts { index -> composition.select(index); renderParts(); controls(busy) }
-        renderPolishState()
-    }
-    private fun ReplyDrawerView.renderPolishState() {
-        renderPolish(ModulePrefs.polishConfig(), polishing, polishedResult, selectedPolishIndex, polishMessage) { index ->
-            selectedPolishIndex = index
-            polishMessage = ""
-            renderPolishState()
-            controls(busy)
-        }
     }
     private fun ReplyDrawerView.saveIdentity() {
         if (group || !ownsDrawer()) return
@@ -1927,7 +1897,6 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 pageHost.addPage(ReplyPage.SEARCH, secondaryPage("对话搜索", searchView.root))
                 pageHost.addPage(ReplyPage.GROUP_ROLES, secondaryPage("群聊分工图", groupRolesView.root))
                 pageHost.addPage(ReplyPage.DATA_TOOLS, secondaryPage("微信数据工具", dataToolsView.root, scrolling = false))
-                pageHost.addPage(ReplyPage.AGENT, secondaryPage("AI Agent（工具）", agentView.root, scrolling = false))
             }
             pageHost.addPage(ReplyPage.MORE, secondaryPage("更多", moreResults))
             reports.mountPages(drawer, prefs)
@@ -2014,12 +1983,6 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             dataToolsEntry.setOnClickListener {
                 if (ownsDrawer() && !busy && !momentsOnly) showPage(ReplyPage.DATA_TOOLS)
             }
-            agentEntry.setOnClickListener {
-                if (ownsDrawer() && !busy && !momentsOnly) {
-                    showPage(ReplyPage.AGENT)
-                    agentView.onOpened()
-                }
-            }
             bindAnalysisSettings()
             groupRolesView.setReader { range, topics ->
                 if (ownsDrawer() && pageHost.navigation.current == ReplyPage.GROUP_ROLES)
@@ -2072,9 +2035,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 }
             }
             onCopy {
-                val polishedText = selectedPolishText()
-                val polishedIndex = selectedPolishIndex.takeIf { polishedText != null }
-                (polishedText ?: composition.selectedText)?.let { text ->
+                composition.selectedText?.let { text ->
                     (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                         .setPrimaryClip(ClipData.newPlainText("言外回复建议", text))
                     runCatching {
@@ -2085,11 +2046,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                         input.addTextChangedListener(watcher)
                         watchDraft { input.removeTextChangedListener(watcher) }
                     }
-                    toast(when {
-                        polishedIndex != null -> "已复制第 ${polishedIndex + 1} 条润色候选"
-                        momentsOnly -> "已复制第 ${composition.selectedPart + 1} 条，请粘贴到朋友圈评论框发送"
-                        else -> "已复制第 ${composition.selectedPart + 1} 条，请自行粘贴发送"
-                    })
+                    toast(if (momentsOnly) "已复制第 ${composition.selectedPart + 1} 条，请粘贴到朋友圈评论框发送"
+                        else "已复制第 ${composition.selectedPart + 1} 条，请自行粘贴发送")
                 }
             }
             phraseLibraryButton.setOnClickListener { openPhraseLibrary() }
@@ -2417,58 +2375,9 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         }
     }
 
-    private fun selectedPolishText(): String? {
-        if (!ModulePrefs.polishConfig().enabled) return null
-        return selectedPolishIndex?.let { polishedResult?.candidates?.getOrNull(it)?.text }
-    }
-
-    private fun polishSelectedReply() {
-        val config = ModulePrefs.polishConfig()
-        if (!config.enabled || polishing || !ownsDrawer() || !composition.canUse) return
-        val text = composition.selectedText?.takeIf(String::isNotBlank) ?: return
-        val settings = ModulePrefs.replySettings()
-        if (!settings.isConfigured) { toast("请先在言外回复设置中配置模型"); return }
-        val sourceResult = composition.result
-        polishedResult = null
-        selectedPolishIndex = null
-        polishMessage = ""
-        polishing = true
-        val launched = drawerScope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val result = ReplyPolish().polish(PolishRequest(text, settings, config))
-                if (!ownsDrawer() || !window.isShowing || composition.result !== sourceResult) return@launch
-                polishedResult = result
-                selectedPolishIndex = if (config.directSend) result.bestIndex else null
-                polishMessage = ""
-                if (result.warnings.isNotEmpty()) toast(result.warnings.joinToString("；"))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (ownsDrawer() && window.isShowing && composition.result === sourceResult) {
-                    polishMessage = error.message ?: "润色失败，请重试"
-                    toast("润色失败：$polishMessage")
-                }
-            } finally {
-                if (polishJob === currentCoroutineContext()[Job]) {
-                    polishJob = null
-                    polishing = false
-                    if (ownsDrawer() && window.isShowing) {
-                        drawer.renderPolishState()
-                        drawer.controls(false)
-                    }
-                }
-            }
-        }
-        polishJob = launched
-        drawer.renderPolishState()
-        drawer.controls(false)
-        launched.start()
-    }
-
     private fun sendSelectedReply() {
         if (momentsOnly || sendingReply || !ownsDrawer() || generating || reference.loading || !composition.canUse) return
-        if (polishing) return
-        val text = (selectedPolishText() ?: composition.selectedText)?.takeIf(String::isNotBlank) ?: return
+        val text = composition.selectedText?.takeIf(String::isNotBlank) ?: return
         val target = ownerTalker().takeIf { it == selectedTalker } ?: run {
             toast("当前会话已变化，请关闭抽屉后重试")
             return
@@ -2518,11 +2427,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         searchRequest = null
         searchJob = null
         searchAnswerJob = null
-        polishJob?.cancel(); polishJob = null
-        polishing = false
         groupRolesJob?.cancel(); groupRolesJob = null
         if (dataToolsViewLazy.isInitialized()) dataToolsView.dispose()
-        if (agentViewLazy.isInitialized()) agentView.dispose()
         job?.cancel(); historyJob?.cancel(); reference.cancel(); session.cancel()
         reports.close()
         limitDialog?.dismiss(); instructionClearDialog?.dismiss(); learning.close()

@@ -6,9 +6,10 @@ import kotlin.math.ceil
 
 /** Android-free surface colors, shared-root capture sizing and crop coordinates. */
 internal object AnalysisCardBackdrop {
-    const val MAX_CAPTURE_EDGE = 360
+    const val MAX_CAPTURE_EDGE = 720
     // Start-to-start throttle shared by every card in one root, including during scrolling.
     const val CAPTURE_THROTTLE_MS = 100L
+    const val SCROLL_SETTLE_MS = 140L
 
     data class PixelSize(val width: Int, val height: Int)
     data class Area(val left: Float, val top: Float, val right: Float, val bottom: Float)
@@ -62,6 +63,9 @@ internal object AnalysisCardBackdrop {
             !areaWidth.isFinite() || !areaHeight.isFinite() || areaWidth <= 0f || areaHeight <= 0f) return null
         return Mapping(areaWidth / imageWidth, areaHeight / imageHeight, left, top)
     }
+
+    fun followOffset(mapping: Mapping, deltaX: Float, deltaY: Float): Mapping =
+        mapping.copy(translateX = mapping.translateX - deltaX, translateY = mapping.translateY - deltaY)
 
     private fun alpha(percent: Int): Int = ((percent.coerceIn(0, 100) * 255) + 50) / 100
 }

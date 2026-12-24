@@ -28,7 +28,7 @@ class WeChatDataToolsLayoutTest {
         assertTrue(drawer.contains("washAlphaOverride = REPLY_DRAWER_WASH_ALPHA"))
         assertTrue(drawer.contains("source = activity.window.decorView"))
         assertTrue(drawer.contains("GLASS_DIALOG"))
-        assertTrue(drawable.contains("logDrawDiagnostics(gpuDrawn, washAlpha)"))
+        assertTrue(drawable.contains("logDrawDiagnostics(gpuDrawn, visibleWashAlpha)"))
         assertTrue(drawable.contains("DRAW_DIAGNOSTIC_INTERVAL_MS = 10_000L"))
         assertTrue(gpu.contains("sourceDiagnostic()"))
         assertTrue(gpu.contains("describeSource(source)"))

@@ -22,6 +22,10 @@ internal object GpuGlassGeometry {
 
     data class NodeSize(val width: Int, val height: Int)
 
+    fun contains(outer: Rect, inner: Rect): Boolean =
+        inner.left >= outer.left && inner.top >= outer.top &&
+            inner.right <= outer.right && inner.bottom <= outer.bottom
+
     data class Uniforms(
         val sizeWidth: Float,
         val sizeHeight: Float,

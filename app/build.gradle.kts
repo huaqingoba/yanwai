@@ -1,5 +1,4 @@
 import java.util.Properties
-import org.gradle.api.tasks.compile.JavaCompile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -125,19 +124,11 @@ dependencies {
 
 // Live tests are opt-in, never part of a normal build and never store credentials in BuildConfig.
 tasks.withType<Test>().configureEach {
-    jvmArgs("--add-modules=jdk.httpserver")
     if (providers.gradleProperty("analysisLiveTest").orNull == "true") {
         include("**/LiveAnalysisSmokeTest*")
         outputs.upToDateWhen { false }
         testLogging.showStandardStreams = true
     } else {
         exclude("**/LiveAnalysisSmokeTest*")
-    }
-}
-
-tasks.withType<JavaCompile>().configureEach {
-    if (name.contains("UnitTest")) {
-        val httpServerModule = javaCompiler.get().metadata.installationPath.file("jmods/jdk.httpserver.jmod")
-        options.compilerArgs.addAll(listOf("--module-path", httpServerModule.asFile.absolutePath, "--add-modules=jdk.httpserver"))
     }
 }

@@ -68,7 +68,7 @@ class GlassIntegrationTest {
         assertTrue(views.contains("if (android.os.Build.VERSION.SDK_INT < 33) return null"))
         assertTrue(backdrop.contains("MIN_CAPTURE_BLEED_DP = 24f"))
         assertTrue(backdrop.contains("source.draw(recordingCanvas)"))
-        assertTrue(backdrop.contains("if (source.isDirty)"))
+        assertTrue(backdrop.contains("if (source.isDirty && !settlingTarget)"))
         assertTrue(backdrop.contains("targetTree.addOnPreDrawListener(targetPreDrawListener)"))
         assertFalse(backdrop.contains("targetTree.addOnScrollChangedListener"))
         assertTrue(backdrop.contains("RECORD_THROTTLE_MS = 150L"))

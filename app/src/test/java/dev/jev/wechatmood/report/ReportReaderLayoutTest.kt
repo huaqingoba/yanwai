@@ -86,8 +86,7 @@ class ReportReaderLayoutTest {
 
     @Test fun readerFillsTheRemainingDrawerHeightWithoutMeasuringHomeContent() {
         val host = source("hook/ReplyPageHost.kt")
-        assertTrue(host.contains(
-            "addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL || page == ReplyPage.AGENT) -1 else -2))"))
+        assertTrue(host.contains("addView(view, LayoutParams(-1, if (page == ReplyPage.DETAIL) -1 else -2))"))
         assertFalse(host.contains("measureChild(home,") || host.contains("home.measuredHeight"))
         assertTrue(source("hook/ReplyDrawerView.kt").contains("body.addView(pageHost, LinearLayout.LayoutParams(-1, -2, 1f))"))
         assertTrue(drawer().contains("detail.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))"))

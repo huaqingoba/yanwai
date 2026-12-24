@@ -6,15 +6,25 @@ import org.junit.Test
 import java.io.File
 
 class AnalysisCardBackdropTest {
-    @Test fun sharedRootRasterIsCappedAtThreeHundredSixtyPixelsWithoutUpscaling() {
-        assertEquals(AnalysisCardBackdrop.PixelSize(164, 360), AnalysisCardBackdrop.captureSize(1440, 3168))
-        assertEquals(AnalysisCardBackdrop.PixelSize(360, 203), AnalysisCardBackdrop.captureSize(1920, 1080))
+    @Test fun sharedRootRasterIsCappedAtSevenHundredTwentyPixelsWithoutUpscaling() {
+        assertEquals(AnalysisCardBackdrop.PixelSize(328, 720), AnalysisCardBackdrop.captureSize(1440, 3168))
+        assertEquals(AnalysisCardBackdrop.PixelSize(720, 405), AnalysisCardBackdrop.captureSize(1920, 1080))
         assertEquals(AnalysisCardBackdrop.PixelSize(320, 180), AnalysisCardBackdrop.captureSize(320, 180))
         assertNull(AnalysisCardBackdrop.captureSize(0, 180))
         assertNull(AnalysisCardBackdrop.captureSize(320, 0))
-        assertEquals(360, AnalysisCardBackdrop.MAX_CAPTURE_EDGE)
+        assertEquals(720, AnalysisCardBackdrop.MAX_CAPTURE_EDGE)
         assertEquals(100L, AnalysisCardBackdrop.CAPTURE_THROTTLE_MS)
+        assertEquals(140L, AnalysisCardBackdrop.SCROLL_SETTLE_MS)
         assertEquals(24, GlassMaterial.SAMPLE_BLEED_DP)
+    }
+
+    @Test fun savedBackdropMappingFollowsCardMotionWithoutChangingItsScale() {
+        val mapping = requireNotNull(AnalysisCardBackdrop.mapping(400, 320, -100f, -200f, 1_000f, 800f))
+        val moved = AnalysisCardBackdrop.followOffset(mapping, -18f, 24f)
+        assertEquals(mapping.scaleX, moved.scaleX, 0f)
+        assertEquals(mapping.scaleY, moved.scaleY, 0f)
+        assertEquals(-82f, moved.translateX, 0f)
+        assertEquals(-224f, moved.translateY, 0f)
     }
 
     @Test fun cropCoordinatesMapOneSharedRootTextureIntoEachCardsLocalCanvas() {
@@ -45,7 +55,7 @@ class AnalysisCardBackdropTest {
         assertTrue(binding.contains("ArrayBlockingQueue<Runnable>(1)"))
         assertTrue(binding.contains("state.begin(now) ?: return"))
         assertTrue(binding.contains("val current = state.complete(ticket)"))
-        assertTrue(binding.contains("members.keys.filter { it.isCardVisible(root) }.toList().forEach"))
+        assertTrue(binding.contains("member.deliver(shared, root, it)"))
         assertFalse(binding.contains("GlassBackdrop.snapshot(root, card"))
         assertFalse(binding.contains("GlassBlur.pyramid"))
         assertFalse(binding.contains("gate.isIdle"))
@@ -80,5 +90,16 @@ class AnalysisCardBackdropTest {
         val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
         assertTrue(view.contains("if (momentsSurface) return"))
         assertTrue(view.contains("?.takeUnless { momentsSurface }"))
+    }
+
+    @Test fun missingSnapshotUsesStableOpaqueFallbackAndFailedFramesDoNotClearPublishedFrames() {
+        assertEquals(255, AnalysisCardBackdrop.topColor(false, 20, true) ushr 24)
+        assertEquals(255, AnalysisCardBackdrop.bottomColor(false, 80, false) ushr 24)
+        assertEquals(0, AnalysisCardBackdrop.topColor(false, 0, true) ushr 24)
+        val view = File("src/main/java/dev/jev/wechatmood/hook/FrostedAnalysisView.kt").readText()
+        val accept = view.substringAfter("internal fun acceptSharedBackdrop(").substringBefore("internal fun acceptBackdrop(")
+        assertTrue(accept.contains("val previous = snapshot"))
+        assertTrue(accept.indexOf("snapshot = Snapshot") < accept.indexOf("previous?.release?.invoke()"))
+        assertFalse(view.contains("visibility = View.INVISIBLE"))
     }
 }

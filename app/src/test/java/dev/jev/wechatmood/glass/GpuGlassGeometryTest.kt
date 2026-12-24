@@ -41,6 +41,16 @@ class GpuGlassGeometryTest {
         assertEquals(20f, geometry.drawY, 0f)
     }
 
+    @Test fun recordedRegionCoversClippedBleedAtSourceEdgesAndReusesContainedTargets() {
+        val source = GpuGlassGeometry.Rect(0f, 0f, 1_440f, 3_168f)
+        val edgeTarget = requireNotNull(GpuGlassGeometry.compute(1_440, 3_168, 1_440, 3_168,
+            0f, 0f, 300f)).region
+        assertEquals(source, edgeTarget)
+        assertEquals(true, GpuGlassGeometry.contains(source, edgeTarget))
+        assertEquals(false, GpuGlassGeometry.contains(
+            GpuGlassGeometry.Rect(0f, 0f, 1_000f, 2_000f), edgeTarget))
+    }
+
     @Test fun emptyAndInvalidRegionsAreRejected() {
         assertNull(GpuGlassGeometry.compute(0, 100, 20, 20, 0f, 0f, 24f))
         assertNull(GpuGlassGeometry.compute(100, 100, 20, 20, 200f, 0f, 24f))

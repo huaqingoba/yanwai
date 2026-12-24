@@ -74,6 +74,7 @@ internal class GpuGlassBackdrop(
     private var pressProgress = 0f
     private var pendingRecordReason = "attach"
     private var lastRecordLogAt = -RECORD_LOG_INTERVAL_MS
+    private var targetGeometryChangedAt = 0L
 
     private val sourcePreDrawListener = ViewTreeObserver.OnPreDrawListener {
         onPreDraw(sourceFrame = true)
@@ -84,9 +85,18 @@ internal class GpuGlassBackdrop(
         true
     }
     private val sourceScrollListener = ViewTreeObserver.OnScrollChangedListener { requestRecord("source-scroll") }
-    private val targetLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-        geometryDirty = true
+    private val settledTargetLayout = Runnable {
+        targetGeometryChangedAt = 0L
         targetReference.get()?.invalidate()
+    }
+    private val targetLayoutListener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+        geometryDirty = true
+        if (lastRecordedRegion != null) {
+            targetGeometryChangedAt = SystemClock.uptimeMillis()
+            view.removeCallbacks(settledTargetLayout)
+            view.postDelayed(settledTargetLayout, TARGET_GEOMETRY_SETTLE_MS)
+        }
+        view.invalidate()
     }
     private val sourceLayoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
         geometryDirty = true
@@ -158,6 +168,7 @@ internal class GpuGlassBackdrop(
         target?.removeOnAttachStateChangeListener(targetAttachListener)
         source?.removeOnAttachStateChangeListener(sourceAttachListener)
         target?.removeOnLayoutChangeListener(targetLayoutListener)
+        target?.removeCallbacks(settledTargetLayout)
         source?.removeOnLayoutChangeListener(sourceLayoutListener)
         backend?.close()
         backend = null
@@ -318,7 +329,9 @@ internal class GpuGlassBackdrop(
         }
         registerObservers()
         if (sourceFrame) {
-            if (source.isDirty) {
+            val settlingTarget = targetGeometryChangedAt != 0L &&
+                SystemClock.uptimeMillis() - targetGeometryChangedAt < TARGET_GEOMETRY_SETTLE_MS
+            if (source.isDirty && !settlingTarget) {
                 if (!sourceDirtyLatched) {
                     sourceNeedsRecord = true
                     pendingRecordReason = "source-dirty"
@@ -337,7 +350,7 @@ internal class GpuGlassBackdrop(
             return
         } ?: return
         val recordedRegion = lastRecordedRegion
-        val canReuse = recordedRegion != null && coversTarget(geometry, target, recordedRegion)
+        val canReuse = recordedRegion != null && coversTarget(geometry, recordedRegion)
         val drawGeometry = if (canReuse) geometry.copy(
             region = requireNotNull(recordedRegion),
             drawX = recordedRegion.left - geometry.targetLeftInSource,
@@ -350,6 +363,8 @@ internal class GpuGlassBackdrop(
         }
         if (sourceNeedsRecord) {
             val now = SystemClock.uptimeMillis()
+            if (pendingRecordReason == "target-outside-capture" && targetGeometryChangedAt != 0L &&
+                now - targetGeometryChangedAt < TARGET_GEOMETRY_SETTLE_MS) return
             if (now - lastRecordAt >= RECORD_THROTTLE_MS &&
                 recordSource(source, target, geometry, pendingRecordReason)) {
                 sourceNeedsRecord = false
@@ -368,7 +383,7 @@ internal class GpuGlassBackdrop(
                 logRecord(installedRegion, pendingRecordReason, source.isDirty, source)
             }
         } else if (changed || geometryDirty) {
-            val next = if (coversTarget(geometry, target, requireNotNull(recordedRegion))) drawGeometry else return
+            val next = if (coversTarget(geometry, requireNotNull(recordedRegion))) drawGeometry else return
             try {
                 backend?.updateEffect(GpuGlassGeometry.uniforms(
                     target.width, target.height, next, radiusPx, density, scaleFactor,
@@ -503,15 +518,8 @@ internal class GpuGlassBackdrop(
         )
     }
 
-    private fun coversTarget(geometry: GpuGlassGeometry.Geometry, target: View,
-        region: GpuGlassGeometry.Rect): Boolean {
-        val bleed = GpuGlassGeometry.requiredCaptureBleedPx(
-            density, materialProvider(), minimumBleedPx = MIN_CAPTURE_BLEED_DP * density,
-        )
-        return geometry.targetLeftInSource - bleed >= region.left &&
-            geometry.targetTopInSource - bleed >= region.top &&
-            geometry.targetLeftInSource + target.width + bleed <= region.right &&
-            geometry.targetTopInSource + target.height + bleed <= region.bottom
+    private fun coversTarget(geometry: GpuGlassGeometry.Geometry, region: GpuGlassGeometry.Rect): Boolean {
+        return GpuGlassGeometry.contains(region, geometry.region)
     }
 
     private fun geometryChanged(target: View): Boolean {
@@ -742,6 +750,7 @@ internal class GpuGlassBackdrop(
         const val MIN_CAPTURE_BLEED_DP = 24f
         const val CAPTURE_POSITION_SLACK_DP = 160f
         const val RECORD_THROTTLE_MS = 150L
+        const val TARGET_GEOMETRY_SETTLE_MS = 140L
         const val RECORD_LOG_INTERVAL_MS = 5_000L
         const val UNIFORM_LOG_INTERVAL_MS = 500L
         const val EFFECT_LOG_INTERVAL_MS = 5_000L

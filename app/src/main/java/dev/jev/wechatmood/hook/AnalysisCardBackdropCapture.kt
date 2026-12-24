@@ -154,19 +154,30 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
     }
 
     internal fun deliver(frame: SharedAnalysisBackdrop, root: View) {
-        val card = cardReference.get() as? FrostedAnalysisView ?: return
-        if (!isCardVisible(root) || !frame.retain()) return
+        deliver(frame, root, capturePosition(root) ?: return)
+    }
+
+    internal fun capturePosition(root: View): AnalysisCardCapturePosition? {
+        val card = cardReference.get() as? FrostedAnalysisView ?: return null
+        if (!isCardVisible(root)) return null
         try {
             root.getLocationOnScreen(rootOrigin)
             card.getLocationOnScreen(cardOrigin)
-            val area = AnalysisCardBackdrop.cardArea(root.width, root.height,
-                cardOrigin[0] - rootOrigin[0], cardOrigin[1] - rootOrigin[1], card.width, card.height)
-            if (area == null) frame.release()
-            else card.acceptSharedBackdrop(frame.backdrop,
-                RectF(area.left, area.top, area.right, area.bottom), frame::release)
+            return AnalysisCardCapturePosition(cardOrigin[0] - rootOrigin[0], cardOrigin[1] - rootOrigin[1],
+                card.width, card.height)
         } catch (_: Throwable) {
-            frame.release()
+            return null
         }
+    }
+
+    internal fun deliver(frame: SharedAnalysisBackdrop, root: View, position: AnalysisCardCapturePosition) {
+        val card = cardReference.get() as? FrostedAnalysisView ?: return
+        if (!isCardVisible(root) || !frame.retain()) return
+        val area = AnalysisCardBackdrop.cardArea(root.width, root.height,
+            position.left, position.top, position.width, position.height)
+        if (area == null) frame.release()
+        else card.acceptSharedBackdrop(frame.backdrop,
+            RectF(area.left, area.top, area.right, area.bottom), root, position.left, position.top, frame::release)
     }
 
     fun close() {
@@ -187,6 +198,8 @@ internal class AnalysisCardBackdropCapture(target: View, root: View) {
         val coordinators = WeakHashMap<View, RootBackdropCoordinator>()
     }
 }
+
+internal data class AnalysisCardCapturePosition(val left: Int, val top: Int, val width: Int, val height: Int)
 
 /** A root frame is shared by visible cards and recycled only after the last card releases it. */
 internal class SharedAnalysisBackdrop(val backdrop: GlassBackdrop) {
@@ -230,8 +243,8 @@ private class RootBackdropCoordinator(root: View) {
         captureFrame()
     }
     private val scrollListener = ViewTreeObserver.OnScrollChangedListener {
-        state.requestFrame()
-        schedule()
+        state.requestScrollFrame(SystemClock.uptimeMillis())
+        schedule(restartDeadline = true)
     }
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
         state.requestFrame()
@@ -314,13 +327,13 @@ private class RootBackdropCoordinator(root: View) {
         unlisten()
     }
 
-    private fun schedule() {
+    private fun schedule(restartDeadline: Boolean = false) {
         val main = handler ?: return
         val now = SystemClock.uptimeMillis()
         val delay = state.delay(now) ?: run { cancelCapture(); return }
         val dueAt = now + delay
         // Keep an already queued deadline; a stream of scroll callbacks must not postpone it.
-        if (scheduledAt?.let { it <= dueAt } == true) return
+        if (!restartDeadline && scheduledAt?.let { it <= dueAt } == true) return
         cancelCapture()
         scheduledAt = dueAt
         if (!main.postAtTime(capture, dueAt)) scheduledAt = null
@@ -337,6 +350,9 @@ private class RootBackdropCoordinator(root: View) {
         val now = SystemClock.uptimeMillis()
         val ticket = state.begin(now) ?: return
         cancelCapture()
+        val positions = members.keys.mapNotNull { member ->
+            member.capturePosition(root)?.let { member to it }
+        }.toMap()
         val size = AnalysisCardBackdrop.captureSize(root.width, root.height)
         val image = if (size != null) {
             GlassBackdrop.snapshotAnalysisRoot(root, size.width, size.height, captureBuffer)
@@ -347,11 +363,11 @@ private class RootBackdropCoordinator(root: View) {
                 lastSnapshotNullAt = time
                 MoodLog.w("ANALYSIS_CARD_SHARED_SNAPSHOT_NULL")
             }
-            accept(ticket, null)
+            accept(ticket, null, positions)
             return
         }
         val reference = WeakReference(this)
-        val main = handler ?: run { image.close(); accept(ticket, null); return }
+        val main = handler ?: run { image.close(); accept(ticket, null, positions); return }
         try {
             val executor = worker ?: ThreadPoolExecutor(0, 1, 1L, TimeUnit.SECONDS,
                 ArrayBlockingQueue<Runnable>(1), { task ->
@@ -364,18 +380,18 @@ private class RootBackdropCoordinator(root: View) {
                 val frame = try { image.use { it.prepare() } }
                     catch (_: Exception) { null }
                     catch (_: OutOfMemoryError) { null }
-                main.post { reference.get()?.accept(ticket, frame) ?: frame?.recycle() }
+                main.post { reference.get()?.accept(ticket, frame, positions) ?: frame?.recycle() }
             }
         } catch (_: Exception) {
             image.close()
-            accept(ticket, null)
+            accept(ticket, null, positions)
         } catch (_: OutOfMemoryError) {
             image.close()
-            accept(ticket, null)
+            accept(ticket, null, positions)
         }
     }
 
-    private fun accept(ticket: Long, frame: GlassBackdrop?) {
+    private fun accept(ticket: Long, frame: GlassBackdrop?, positions: Map<AnalysisCardBackdropCapture, AnalysisCardCapturePosition>) {
         if (closed) { state.complete(ticket); frame?.recycle(); return }
         updateVisibility()
         val current = state.complete(ticket)
@@ -387,7 +403,7 @@ private class RootBackdropCoordinator(root: View) {
         val root = rootReference.get()
         if (root == null) { frame.recycle(); stop(); return }
         val shared = SharedAnalysisBackdrop(frame)
-        members.keys.filter { it.isCardVisible(root) }.toList().forEach { it.deliver(shared, root) }
+        members.keys.toList().forEach { member -> positions[member]?.let { member.deliver(shared, root, it) } }
         shared.release() // Card owners now hold the same immutable, blurred texture.
         schedule()
     }
