@@ -119,10 +119,71 @@ class SqliteAnalysisCacheTest {
         }
     }
 
-    @Test fun `invalid keep counts and empty conversation never delete anything`() {
+    @Test fun `clear newest zero preserves entries bytes and access order`() {
+        SqliteAnalysisCache(jdbc(), now = { 1L }).use { store ->
+            (0..2).forEach { store.save(key("$it"), mood, "{}") }
+            val before = store.stats()
+            assertEquals(0, store.clearNewest(0))
+            assertEquals(before, store.stats())
+            assertEquals(1, store.clearNewest(1))
+            assertNull(store.find(key("2")))
+            assertNotNull(store.find(key("0")))
+            assertNotNull(store.find(key("1")))
+        }
+    }
+
+    @Test fun `clear newest deletes at most the requested rows including equal and surplus counts`() {
+        for (count in listOf(1, 3, 10)) {
+            SqliteAnalysisCache(jdbc(), now = { 1L }).use { store ->
+                (0..2).forEach { store.save(key("$it"), mood, "{}") }
+                val deleted = minOf(count, 3)
+                assertEquals(deleted, store.clearNewest(count))
+                assertEquals(3 - deleted, store.stats().count)
+                (0 until 3 - deleted).forEach { assertNotNull(store.find(key("$it"))) }
+                (3 - deleted..2).forEach { assertNull(store.find(key("$it"))) }
+                if (count >= 3) {
+                    assertEquals(0, store.clearNewest(count))
+                    assertEquals(0, store.clearNewest(0))
+                    assertEquals(AnalysisCacheStats(0, 0), store.stats())
+                }
+            }
+        }
+    }
+
+    @Test fun `clear newest orders by last access rather than insertion or creation`() {
+        var now = 1L
+        SqliteAnalysisCache(jdbc(), now = { now }).use { store ->
+            listOf(30L, 10L, 20L).forEachIndexed { index, accessed ->
+                now = accessed
+                store.save(key("$index"), CachedAnalysisResult(mood, "{}", 100L + index))
+            }
+            assertEquals(2, store.clearNewest(2))
+            assertNull(store.find(key("0")))
+            assertNull(store.find(key("2")))
+            assertNotNull(store.find(key("1")))
+        }
+    }
+
+    @Test fun `clear newest deletes a freshly accessed entry before rowid tie winners`() {
+        var now = 1L
+        SqliteAnalysisCache(jdbc(), now = { now }).use { store ->
+            (0..3).forEach { store.save(key("$it"), mood, "{}") }
+            now = 2L
+            assertNotNull(store.find(key("0")))
+            assertEquals(2, store.clearNewest(2))
+            assertNull(store.find(key("0")))
+            assertNull(store.find(key("3")))
+            assertNotNull(store.find(key("1")))
+            assertNotNull(store.find(key("2")))
+        }
+    }
+
+    @Test fun `invalid purge counts and empty conversation never delete anything`() {
         SqliteAnalysisCache(jdbc()).use { store ->
             store.save(key("a"), mood, "{}", "a")
             assertTrue(runCatching { store.keepNewest(-1) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { store.clearNewest(-1) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { store.clearNewest(Int.MIN_VALUE) }.exceptionOrNull() is IllegalArgumentException)
             assertTrue(runCatching { store.clearConversation("") }.exceptionOrNull() is IllegalArgumentException)
             assertEquals(0, store.clearConversation("' OR 1=1 --"))
             assertEquals(1, store.stats().count)

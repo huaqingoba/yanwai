@@ -69,6 +69,7 @@ class AnalysisCacheWiringTest {
         assertTrue(provider.contains("analysis_cache_clear_conversation"))
         assertTrue(provider.contains("analysis_cache_clear_older"))
         assertTrue(provider.contains("analysis_cache_clear_keep_newest"))
+        assertTrue(provider.contains("analysis_cache_clear_newest"))
         assertTrue(provider.contains("analysis_cache_stats"))
         val cacheProvider = source("core/AnalysisCacheProvider.kt")
         assertTrue(cacheProvider.contains("KEY_ANALYSIS_CACHE_CAPACITY"))
@@ -77,6 +78,23 @@ class AnalysisCacheWiringTest {
         val service = source("core/SettingsConnectionService.kt")
         assertTrue(service.contains("SettingsProvider.dispatch(this@SettingsConnectionService, Binder.getCallingUid()"))
         assertFalse(service.contains("clearCallingIdentity"))
+    }
+
+    @Test fun `newest purge rejects missing or invalid counts before the shared epoch invalidation path`() {
+        val provider = source("core/AnalysisCacheProvider.kt")
+        val purge = provider.substringAfter("\"analysis_cache_clear_newest\" -> {")
+            .substringBefore("\n            }")
+        assertTrue(purge.contains("requireNotNull(extras).getInt(\"count\", -1)"))
+        assertTrue(purge.contains("require(count >= 0)"))
+        assertTrue(purge.indexOf("require(count >= 0)") < purge.indexOf("purged(context)"))
+        assertTrue(purge.contains("purged(context) { storage(context).clearNewest(count) }"))
+        assertFalse(purge.contains("storage(context).clear()"))
+        val sharedPurge = provider.substringAfter("private fun purged(").substringBefore("private fun statistics(")
+        assertTrue(sharedPurge.indexOf("advanceEpoch(context)") < sharedPurge.indexOf("val deleted = delete()"))
+        assertTrue(sharedPurge.contains("AnalysisResultCache.clearMemory()"))
+        assertTrue(sharedPurge.contains("MoodStore.clear()"))
+        assertTrue(sharedPurge.contains("statistics(context)"))
+        assertTrue(sharedPurge.contains("putInt(\"deleted\", deleted)"))
     }
 
     @Test fun `host checks shared epoch before content memory and visible analysis cache hits`() {

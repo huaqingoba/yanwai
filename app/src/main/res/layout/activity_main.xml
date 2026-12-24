@@ -171,6 +171,7 @@
                         <TextView style="@style/Yanwai.Caption" android:text="降低上限会自动清理超出的缓存；占用统计为分析结果内容大小。" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/analysisCacheClearOlder" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:text="清除早于…" android:saveEnabled="false" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/analysisCacheKeepNewest" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:text="只保留最近…" android:saveEnabled="false" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/analysisCacheClearNewest" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:text="清除最近…" android:saveEnabled="false" />
                         <TextView style="@style/Yanwai.Caption" android:text="最近按使用时间计算。旧版未标记对话的缓存无法按对话清理；没有有效创建时间的旧记录不参与按时间清理，可选择全部清除。" />
                         <TextView android:id="@+id/analysisCacheActionStatus" style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="选择清理范围后会再次确认。" android:accessibilityLiveRegion="polite" />
                     </LinearLayout>

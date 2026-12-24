@@ -178,6 +178,15 @@ class SqliteAnalysisCache(private val db: AnalysisCacheDatabase,
             listOf(keep.toString()))
     }
 
+    /** Delete the most recently accessed entries; rowid breaks ties like keepNewest. */
+    @Synchronized fun clearNewest(count: Int): Int {
+        require(count >= 0) { "Clear count must not be negative" }
+        if (count == 0) return 0
+        return delete("DELETE FROM analysis_results WHERE cache_key IN " +
+            "(SELECT cache_key FROM analysis_results ORDER BY accessed DESC, rowid DESC LIMIT ?)",
+            listOf(count.toString()))
+    }
+
     /** Also used immediately after reopening with smaller limits. */
     @Synchronized fun trim(): Int {
         db.execute("BEGIN IMMEDIATE")

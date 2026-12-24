@@ -125,7 +125,8 @@ class SettingsProvider : ContentProvider() {
                 "memory_learning_put" -> saveMemoryLearning(ctx, requireNotNull(extras))
                 "analysis_cache_clear" -> clearAnalysisCache(ctx)
                 "analysis_cache_stats", "analysis_cache_epoch", "analysis_cache_settings_put",
-                "analysis_cache_clear_conversation", "analysis_cache_clear_older", "analysis_cache_clear_keep_newest" ->
+                "analysis_cache_clear_conversation", "analysis_cache_clear_older", "analysis_cache_clear_keep_newest",
+                "analysis_cache_clear_newest" ->
                     AnalysisCacheProvider.call(ctx, caller, method, arg, extras)
                 "diag_text_get" -> Bundle().apply { putString("text", Diagnostics.collect(ctx)) }
                 "diag_export" -> Bundle().apply { putString("path", Diagnostics.exportForHost(ctx)) }

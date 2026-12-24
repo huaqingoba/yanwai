@@ -80,6 +80,11 @@ object AnalysisCacheProvider {
                 require(keep >= 0) { "Invalid keep count" }
                 purged(context) { storage(context).keepNewest(keep) }
             }
+            "analysis_cache_clear_newest" -> {
+                val count = requireNotNull(extras).getInt("count", -1)
+                require(count >= 0) { "Invalid clear count" }
+                purged(context) { storage(context).clearNewest(count) }
+            }
             else -> throw IllegalArgumentException("Unknown cache method")
         }
     }

@@ -2,6 +2,9 @@ package dev.jev.wechatmood.ui
 
 import android.content.DialogInterface
 import android.os.Bundle
+import android.text.InputType
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -27,6 +30,7 @@ class AnalysisCacheSettingsUi(private val activity: AppCompatActivity, private v
         binding.analysisCacheCapacity.setOnClickListener { chooseCapacity() }
         binding.analysisCacheClearOlder.setOnClickListener { chooseAge() }
         binding.analysisCacheKeepNewest.setOnClickListener { chooseKeepCount() }
+        binding.analysisCacheClearNewest.setOnClickListener { chooseClearNewest() }
     }
 
     fun onShown() {
@@ -73,6 +77,53 @@ class AnalysisCacheSettingsUi(private val activity: AppCompatActivity, private v
                     "按最近使用时间保留 ${labels[which]}分析缓存，清除其余分析缓存；不影响聊天记忆、口吻、档案或话术库。",
                     "analysis_cache_clear_keep_newest", Bundle().apply { putInt("keep", counts[which]) })
             }.setNegativeButton("取消", null).show()
+    }
+
+    private fun chooseClearNewest() {
+        if (busy) return
+        val counts = listOf(100, 500, 1000, 5000)
+        val labels = counts.map { String.format(Locale.US, "%,d 条", it) } + "自定义…"
+        MaterialAlertDialogBuilder(activity).setTitle("清除最近多少条")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val count = counts.getOrNull(which)
+                if (count == null) chooseCustomClearNewestCount() else confirmClearNewest(count)
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun chooseCustomClearNewestCount() {
+        if (busy) return
+        val input = EditText(activity).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+            hint = "要清除的条数"
+            contentDescription = hint
+            isSaveEnabled = false
+        }
+        val padding = (24 * activity.resources.displayMetrics.density).toInt()
+        val content = LinearLayout(activity).apply {
+            setPadding(padding, 0, padding, 0)
+            addView(input, LinearLayout.LayoutParams(-1, -2))
+        }
+        val dialog = MaterialAlertDialogBuilder(activity).setTitle("清除最近多少条")
+            .setView(content).setNegativeButton("取消", null).setPositiveButton("继续", null).show()
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val count = analysisCacheClearCount(input.text.toString())
+            if (count == null) {
+                val message = "请输入 1～1,000,000 的整数"
+                input.error = message
+                SettingsStatus.show(binding.analysisCacheActionStatus, message, R.color.status_error)
+                Toast.makeText(activity, message, Toast.LENGTH_SHORT).show()
+            } else {
+                dialog.dismiss()
+                confirmClearNewest(count)
+            }
+        }
+    }
+
+    private fun confirmClearNewest(count: Int) {
+        confirm("清除最近 $count 条分析缓存？",
+            "按最近使用时间删除最近的 $count 条分析缓存，其余保留；不影响聊天记忆、口吻、档案或话术库。",
+            "analysis_cache_clear_newest", Bundle().apply { putInt("count", count) })
     }
 
     private fun confirm(title: String, message: String, method: String, extras: Bundle) {
@@ -130,5 +181,9 @@ class AnalysisCacheSettingsUi(private val activity: AppCompatActivity, private v
         binding.analysisCacheCapacity.isEnabled = enabled
         binding.analysisCacheClearOlder.isEnabled = enabled
         binding.analysisCacheKeepNewest.isEnabled = enabled
+        binding.analysisCacheClearNewest.isEnabled = enabled
     }
 }
+
+internal fun analysisCacheClearCount(value: String): Int? =
+    value.trim().toIntOrNull()?.takeIf { it in 1..1_000_000 }

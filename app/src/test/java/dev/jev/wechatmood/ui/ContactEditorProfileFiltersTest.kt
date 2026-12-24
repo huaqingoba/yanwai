@@ -96,6 +96,38 @@ class ContactEditorProfileFiltersTest {
         assertEquals("居住地（群成员 · 阿青 · $member）", profileFactDisplayTopic(saved))
     }
 
+    @Test fun memberOptionsRetainAKnownNicknameWhenTheNewestFactHasNoLabel() {
+        val speaker = "群成员 · wxid_lin"
+        val named = fact("居住地", 1, now - day).copy(speaker = speaker, memberName = "小林")
+        val unlabeled = fact("饮食偏好", 2, now).copy(speaker = speaker)
+
+        val member = profileFactMembers(listOf(named, unlabeled)).single()
+
+        assertEquals("小林 · wxid_lin", member.name)
+        assertEquals(2, member.count)
+        assertTrue(profileMemberQueryMatches("小林", member.name, unlabeled.speaker, false))
+    }
+
+    @Test fun nicknameQueryIntersectsMemberTopicAndFreshnessFilters() {
+        val lin = "群成员 · wxid_lin"
+        val zhou = "群成员 · wxid_zhou"
+        val facts = listOf(
+            fact("饮食偏好", 1, now - day).copy(speaker = lin, memberName = "小林"),
+            fact("饮食偏好", 2, now - day).copy(speaker = zhou, memberName = "小周"),
+            fact("作息习惯", 3, now - day).copy(speaker = lin, memberName = "小林"),
+            fact("饮食偏好", 4, now - 200 * day).copy(speaker = lin, memberName = "小林"),
+        )
+        val selected = filterProfileFacts(facts, "饮食偏好", FactFreshness.FRESH, now, lin)
+
+        assertEquals(listOf(1L), selected.filter {
+            profileMemberQueryMatches("小林", it.memberName, it.speaker, false)
+        }.map { it.messageId })
+        assertTrue(selected.none { profileMemberQueryMatches("小周", it.memberName, it.speaker, false) })
+        assertEquals(listOf(1L), selected.filter {
+            profileMemberQueryMatches("xidln", it.memberName, it.speaker, true)
+        }.map { it.messageId })
+    }
+
     @Test fun memberTopicAndFreshnessFiltersReturnTheirIntersection() {
         val ownExpired = memberFact("饮食偏好", 1, now - 200 * day, "小林")
         val ownFresh = memberFact("饮食偏好", 2, now - day, "小林")
@@ -173,5 +205,26 @@ class ContactEditorProfileFiltersTest {
         assertTrue(source.contains("val label: TextView get() = header"))
         assertEquals(1, Regex("view\\.addView\\(header\\)").findAll(profile).count())
         assertFalse(profile.contains("addView(row.label)"))
+    }
+
+    @Test fun memberSearchKeepsInputsOutsideRebuiltChipsAndShowsVisibleCounts() {
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/ui/ContactEditorUi.kt").readText()
+        val profile = source.substringAfter("private fun profile").substringBefore("private inner class Editor")
+        val rebuild = profile.substringAfter("fun rebuildFilters()").substringBefore("refreshRows = {")
+
+        assertTrue(profile.contains("var memberQuery = \"\""))
+        assertTrue(profile.contains("var fuzzy = false"))
+        assertTrue(profile.contains("搜索成员昵称 / wxid"))
+        assertTrue(profile.contains("模糊搜索"))
+        assertTrue(profile.contains("editor.body.addView(memberSearch)"))
+        assertTrue(profile.contains("memberSearchInput.doAfterTextChanged"))
+        assertTrue(profile.contains("fuzzySwitch.setOnCheckedChangeListener"))
+        assertTrue(profile.contains("profileMemberQueryMatches(memberQuery"))
+        assertTrue(profile.contains("matches(selectedMember, memberQuery, fuzzy, memberNames)"))
+        assertTrue(profile.contains("当前显示 $"))
+        assertTrue(rebuild.contains("filterBar.removeAllViews()"))
+        assertFalse(rebuild.contains("memberSearch"))
+        assertFalse(rebuild.contains("EditText("))
+        assertFalse(profile.contains("memberSearchInput.setText("))
     }
 }

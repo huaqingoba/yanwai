@@ -164,9 +164,38 @@ internal class ContactEditorUi(
         var selectedMember: String? = null
         var selectedTopic: String? = null
         var selectedFreshness: FactFreshness? = null
+        var memberQuery = ""
+        var fuzzy = false
+        var memberNames = profileFactMembers(facts).associate { it.speaker to it.name }
+        // Keep these inputs outside filterBar: rebuilding chips must never replace a focused input.
+        val memberSearchInput = editor.input("", 256, "搜索成员昵称 / wxid").apply {
+            hint = "搜索成员昵称 / wxid"
+            inputType = InputType.TYPE_CLASS_TEXT
+            isSingleLine = true
+            minHeight = dp(48)
+        }
+        val fuzzySwitch = Switch(editor.context).apply {
+            text = "模糊搜索"
+            isChecked = false
+            isSaveEnabled = false
+            minHeight = dp(48)
+            editor.style?.bodyText(this)
+        }
+        val memberSearch = LinearLayout(editor.context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (memberNames.isNotEmpty()) View.VISIBLE else View.GONE
+            addView(memberSearchInput, LinearLayout.LayoutParams(-1, -2))
+            addView(fuzzySwitch, LinearLayout.LayoutParams(-1, -2))
+        }
+        editor.body.addView(memberSearch)
         val filterBar = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
         editor.body.addView(filterBar)
-        val groupProfile = profileFactMembers(facts).isNotEmpty()
+        val filterCount = TextView(editor.context).apply {
+            editor.style?.bodyText(this, secondary = true)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        editor.body.addView(filterCount)
+        val groupProfile = memberNames.isNotEmpty()
         val candidateCards = linkedMapOf<UnconfirmedProfileFact, LinearLayout>()
         val candidateLabels = mutableMapOf<UnconfirmedProfileFact, TextView>()
         val candidateMembers = mutableMapOf<UnconfirmedProfileFact, ProfileCandidateMembers>()
@@ -176,7 +205,9 @@ internal class ContactEditorUi(
         editor.body.addView(review)
         fun updateReview() {
             candidateCards.forEach { (candidate, card) ->
-                card.visibility = if (candidateMembers[candidate]?.matches(selectedMember) != false) View.VISIBLE else View.GONE
+                val matches = candidateMembers[candidate]?.matches(selectedMember, memberQuery, fuzzy, memberNames)
+                    ?: memberQuery.isBlank()
+                card.visibility = if (matches) View.VISIBLE else View.GONE
             }
             val visibleCount = candidateCards.values.count { it.visibility == View.VISIBLE }
             reviewTitle.text = "待确认 · $visibleCount 条\n以下候选未写入档案，请核对聊天原文。"
@@ -290,7 +321,9 @@ internal class ContactEditorUi(
             empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
             filteredEmpty.visibility = if (rows.isEmpty() || visibleCount > 0) View.GONE else View.VISIBLE
             filterBar.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
-            val filtered = selectedMember != null || selectedTopic != null || selectedFreshness != null
+            filterCount.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
+            filterCount.text = "当前显示 $visibleCount / ${rows.size} 条"
+            val filtered = selectedMember != null || selectedTopic != null || selectedFreshness != null || memberQuery.isNotBlank()
             editor.setTitle("${editor.heading}（${if (filtered) visibleCount else rows.size} 条）")
         }
         fun heading(fact: MemoryFact): String {
@@ -375,8 +408,12 @@ internal class ContactEditorUi(
         }
         refreshRows = {
             val currentFacts = rows.map { it.fact }
+            memberNames = profileFactMembers(currentFacts).associate { it.speaker to it.name }
+            memberSearch.visibility = if (memberNames.isNotEmpty()) View.VISIBLE else View.GONE
             if (selectedMember != null && currentFacts.none { it.speaker == selectedMember }) selectedMember = null
-            val visibleFacts = filterProfileFacts(currentFacts, selectedTopic, selectedFreshness, member = selectedMember).toSet()
+            val visibleFacts = filterProfileFacts(currentFacts, selectedTopic, selectedFreshness, member = selectedMember)
+                .filter { fact -> profileMemberQueryMatches(memberQuery,
+                    fact.memberName.takeIf(String::isNotBlank) ?: memberNames[fact.speaker], fact.speaker, fuzzy) }.toSet()
             rows.forEach { row ->
                 row.view.visibility = if (row.fact in visibleFacts) View.VISIBLE else View.GONE
                 val topic = profileFactDisplayTopic(row.fact, selectedMember)
@@ -392,6 +429,14 @@ internal class ContactEditorUi(
             updateReview()
             updateCount()
             rebuildFilters()
+        }
+        memberSearchInput.doAfterTextChanged {
+            memberQuery = it?.toString().orEmpty()
+            refreshRows()
+        }
+        fuzzySwitch.setOnCheckedChangeListener { _, checked ->
+            fuzzy = checked
+            refreshRows()
         }
         fun commit(edits: List<FactEdit>) {
             editor.write({
