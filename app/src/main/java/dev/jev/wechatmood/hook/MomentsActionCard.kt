@@ -299,7 +299,7 @@ internal class MomentsActionCard(
             if (index > 0) {
                 bar.addView(View(activity).apply {
                     tag = "moments-native-divider"
-                    background = ColorDrawable(Color.TRANSPARENT)
+                    background = MomentsMenuBar.dividerBackground(style.dividerColor, density)
                     isClickable = false
                     isFocusable = false
                 }, LinearLayout.LayoutParams(dividerWidth, dividerHeight))

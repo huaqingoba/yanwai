@@ -53,6 +53,22 @@ internal class MomentsMenuBar(
         addOnLayoutChangeListener(layoutListener)
     }
 
+    private val dividerLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    /** Restore the thin horizontal seam the glass drawable used to paint between the native and extension rows. */
+    override fun dispatchDraw(canvas: Canvas) {
+        super.dispatchDraw(canvas)
+        val width = width.toFloat()
+        val height = height.toFloat()
+        if (width <= 0f || height <= 0f) return
+        val inset = minOf(nativeStyle.cornerRadiusPx, width / 2f).coerceAtLeast(0f)
+        if (width - inset * 2f <= 0f) return
+        dividerLine.color = nativeStyle.dividerColor
+        dividerLine.strokeWidth = (resources.displayMetrics.density * .65f).coerceAtLeast(1f)
+        val y = dividerLine.strokeWidth / 2f
+        canvas.drawLine(inset, y, width - inset, y, dividerLine)
+    }
+
     fun setNativeStyle(style: MomentsMenuStyle) {
         if (style == nativeStyle) return
         val surfaceChanged = style.fillColor != nativeStyle.fillColor ||
@@ -62,7 +78,7 @@ internal class MomentsMenuBar(
         for (index in 0 until childCount) {
             val child = getChildAt(index)
             if (child.tag == DIVIDER_TAG) {
-                child.background = ColorDrawable(Color.TRANSPARENT)
+                child.background = dividerBackground(nativeStyle.dividerColor)
                 val params = child.layoutParams as? LayoutParams
                 if (params != null && (params.width != style.dividerWidth ||
                         params.height != style.dividerHeight.coerceAtLeast(1))) {
@@ -544,11 +560,18 @@ internal class MomentsMenuBar(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val LABEL_TAG = "moments-native-label"
         const val ICON_TAG = "moments-native-icon"
         const val DIVIDER_TAG = "moments-native-divider"
         const val ENTRANCE_WATCHDOG_GRACE_MS = 250L
+
+        /** Thin rounded capsule used as the vertical separator between the two action cells. */
+        fun dividerBackground(color: Int, density: Float = 1f): GradientDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = density * 2f
+            setColor(color)
+        }
     }
 }
 
