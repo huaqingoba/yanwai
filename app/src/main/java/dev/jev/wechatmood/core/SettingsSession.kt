@@ -26,6 +26,7 @@ class RuntimeSettings(val revision: Long,
     val chatAntiRecall: Boolean = false,
     val chatAntiRecallOutgoing: Boolean = false,
     chatAntiRecallBadge: String = "icon",
+    val wechatTabBarGlassEnabled: Boolean = false,
     val memoryEffort: dev.jev.wechatmood.reply.ThinkingEffort = dev.jev.wechatmood.reply.ThinkingEffort.MINIMAL,
     /** Learned voice-style destinations; legacy snapshots migrate to chat/Moments reply switches. */
     val styleUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_STYLE,
@@ -59,6 +60,7 @@ class RuntimeSettings(val revision: Long,
             momentsAntiDelete = momentsAntiDelete,
             chatAntiRecall = chatAntiRecall, chatAntiRecallOutgoing = chatAntiRecallOutgoing,
             chatAntiRecallBadge = chatAntiRecallBadge,
+            wechatTabBarGlassEnabled = wechatTabBarGlassEnabled,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage,
             weatherRefreshMinutes = weatherRefreshMinutes,
             glassMaterial = glassMaterial)
@@ -104,6 +106,7 @@ enum class SettingsAcceptance { ADOPTED, IGNORED, NEEDS_VERIFICATION }
 class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
     var onCardPaletteChanged: () -> Unit = {}
     var onGlassMaterialChanged: () -> Unit = {}
+    var onWeChatTabBarGlassChanged: () -> Unit = {}
     var onChatAntiRecallChanged: () -> Unit = {}
     private val state = MutableStateFlow<RuntimeSettings?>(null)
     val snapshots = state.asStateFlow()
@@ -120,6 +123,7 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
         if (snapshot == null) return SettingsAcceptance.IGNORED
         if (snapshot.generation in retiredGenerations) return SettingsAcceptance.IGNORED
         if (!fromProvider && pendingVerification) return SettingsAcceptance.NEEDS_VERIFICATION
+        val previousWeChatTabBarGlass = current?.wechatTabBarGlassEnabled
         // Once a signed reset invalidated this installation, even a later old read cannot revive it.
         if (pendingVerification && snapshot.generation == generation) return SettingsAcceptance.NEEDS_VERIFICATION
         if (generation != null && generation != snapshot.generation) {
@@ -139,6 +143,9 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
         if (snapshot.revision >= (current?.revision ?: -1L)) {
             val paletteChanged = current?.cardPalette != snapshot.cardPalette
             val glassMaterialChanged = current?.glassMaterial != snapshot.glassMaterial
+            val wechatTabBarGlassChanged = previousWeChatTabBarGlass?.let {
+                it != snapshot.wechatTabBarGlassEnabled
+            } ?: snapshot.wechatTabBarGlassEnabled
             val recallChanged = current?.chatAntiRecall != snapshot.chatAntiRecall ||
                 current?.chatAntiRecallOutgoing != snapshot.chatAntiRecallOutgoing ||
                 current?.chatAntiRecallBadge != snapshot.chatAntiRecallBadge
@@ -151,6 +158,7 @@ class SettingsSession(private val onAnalysisChanged: () -> Unit = {}) {
             current = snapshot
             if (paletteChanged) onCardPaletteChanged()
             if (glassMaterialChanged) onGlassMaterialChanged()
+            if (wechatTabBarGlassChanged) onWeChatTabBarGlassChanged()
             if (recallChanged) onChatAntiRecallChanged()
             return SettingsAcceptance.ADOPTED
         }
