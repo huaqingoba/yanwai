@@ -1,6 +1,7 @@
 package dev.jev.wechatmood.hook
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -28,6 +29,10 @@ import dev.jev.wechatmood.datatools.MessageOrder
 import dev.jev.wechatmood.datatools.QueryPage
 import dev.jev.wechatmood.datatools.WeChatDataExport
 import dev.jev.wechatmood.datatools.WeChatDataRepository
+import dev.jev.wechatmood.datatools.WeChatWriteActions
+import dev.jev.wechatmood.datatools.WriteResult
+import dev.jev.wechatmood.datatools.remarkConfirmationText
+import dev.jev.wechatmood.datatools.sendConfirmationText
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.glass.LiquidGlassSpinner
 import dev.jev.wechatmood.reply.ReplyProtocol
@@ -41,16 +46,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
-/** A read-only, native in-chat screen. Every database and export operation runs off the UI thread. */
+/** A native in-chat screen. Database reads and confirmed write operations run off the UI thread. */
 internal class WeChatDataToolsView(private val activity: Activity, account: String?) {
     private val theme = ReplyTheme(activity)
     private val repository = WeChatDataRepository.inWeChat(account)
+    private val writeActions = WeChatWriteActions.inWeChat(account)
+    private val writeNotice = "查询只读；写操作（发送消息、修改备注）只在你在确认弹窗点确认后才执行。"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var activeTask: Job? = null
     private val container = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     val root = ScrollView(activity).apply { isFillViewport = false }
     private val content = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(theme.dp(2), 0, theme.dp(2), theme.dp(12)) }
-    private val status = theme.label("仅查询本机已打开的微信数据库，不会修改联系人或发送消息。", 12f, theme.muted).apply {
+    private val status = theme.label(writeNotice, 12f, theme.muted).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         setPadding(0, theme.dp(4), 0, theme.dp(7))
     }
@@ -65,6 +72,11 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
     private val fromLabel = theme.label("自定义起始日期：不限", 12f, theme.muted)
     private val toLabel = theme.label("自定义结束日期：今天", 12f, theme.muted)
     private val queryStatus = theme.label("", 12f, theme.muted)
+    private val writeTalker = input("会话 ID（支持 wxid / @chatroom）", 256)
+    private val writeMessage = input("消息文本（可多行）", 8192).apply { maxLines = 6; minLines = 3 }
+    private val remarkUsername = input("联系人 username / wxid", 256)
+    private val newRemark = input("新备注名", 128)
+    private val currentRemark = theme.label("当前备注：未在本页读取", 12f, theme.muted)
     private var screen = Screen.CONTACTS
     private var contactPage = 0
     private var groupPage = 0
@@ -84,7 +96,10 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
     private var selectedGroupActivity: GroupActivity? = null
     private var groupMemberOffset = 0
 
-    private enum class Screen { CONTACTS, GROUPS, GROUP_DETAIL, MESSAGES }
+    private var writeBusy = false
+    private var sendButton: TextView? = null
+    private var remarkButton: TextView? = null
+    private enum class Screen { CONTACTS, GROUPS, GROUP_DETAIL, MESSAGES, WRITE }
 
     init {
         category.adapter = spinner(ContactCategory.entries.map { it.label })
@@ -94,6 +109,7 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
         navigation.addView(action("联系人分类") { screen = Screen.CONTACTS; contactPage = 0; renderContacts() }, weighted())
         navigation.addView(action("群聊列表") { screen = Screen.GROUPS; groupPage = 0; renderGroups() }, weighted())
         navigation.addView(action("聊天记录") { screen = Screen.MESSAGES; renderMessagesForm() }, weighted())
+        navigation.addView(action("发送与备注") { screen = Screen.WRITE; renderWriteForm() }, weighted())
         root.addView(navigation)
         container.addView(status)
         container.addView(content, LinearLayout.LayoutParams(-1, -2))
@@ -149,7 +165,7 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
         if (!page.available) { showFailure(page.error.orEmpty()); return@runTask }
         lastContacts = page.items
         page.warnings.forEach(::warning)
-        status.text = "${selectedCategory.label}：${page.total} 条 · ${page.offset + 1}–${page.offset + page.items.size}"
+        setStatus("${selectedCategory.label}：${page.total} 条 · ${page.offset + 1}–${page.offset + page.items.size}")
         page.items.forEach { contact ->
             list.addView(row(contact.displayName, listOfNotNull(contact.nickname?.let { "昵称：$it" },
                 contact.remark?.let { "备注：$it" }, "微信号：${contact.alias.orEmpty().ifBlank { "未知" }}", "ID：${contact.username}").joinToString("\n")) {
@@ -168,6 +184,9 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
         list.addView(theme.label("显示名：${contact.displayName}\n昵称：${contact.nickname.orEmpty()}\n备注名：${contact.remark.orEmpty()}\n微信号：${contact.alias.orEmpty()}\n微信 ID：${contact.username}\n本机好友标记：${contact.isFriend?.let { if (it) "是（候选）" else "否 / 未知" } ?: "未知"}\n黑名单标记：${contact.isBlacklisted?.let { if (it) "是" else "否（本地 type）" } ?: "未知"}\n来源：${contact.source}\n\n远端「我关注 / 关注我」关系无法由本机联系人表确认。", 14f))
         list.addView(action("查此联系人的聊天记录") {
             prefillTalker(contact.username)
+        }, spaced())
+        list.addView(action("发消息给 TA") {
+            prefillWriteTalker(contact.username, contact.remark)
         }, spaced())
         list.addView(action("返回联系人分类") { renderContacts() }, spaced())
         content.addView(list)
@@ -192,7 +211,7 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
         if (!page.available) { showFailure(page.error.orEmpty()); return@runTask }
         lastGroups = page.items
         page.warnings.forEach(::warning)
-        status.text = "群聊：${page.total} 个 · 群成员与活跃度只按本地可读数据统计"
+        setStatus("群聊：${page.total} 个 · 群成员与活跃度只按本地可读数据统计")
         page.items.forEach { group -> row(group.displayName, "群 ID：${group.chatroomId}\n成员数：${group.memberCount?.toString() ?: "未知"}\n群主：${group.owner ?: "未知"}") {
             openGroup(group)
         }.also(list::addView) }
@@ -218,6 +237,9 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
         list.addView(action("查询此群聊天记录") {
             prefillTalker(group.chatroomId)
         }, spaced())
+        list.addView(action("发消息到此群") {
+            prefillWriteTalker(group.chatroomId)
+        }, spaced())
         list.addView(action("读取最近 7 天活跃度") { loadGroupDetails(group) }, spaced())
         list.addView(action("重新读取成员列表") { loadGroupDetails(group) }, spaced())
         list.addView(action("查此群最近消息") {
@@ -232,7 +254,9 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
             lastMembers = members.items
             list.addView(theme.label("成员 ${members.total} 人 · 当前显示 ${groupMemberOffset + 1}–${groupMemberOffset + members.items.size}", 13f, bold = true), spaced())
             members.items.forEach { member -> list.addView(row(member.displayName ?: member.username,
-                "微信 ID：${member.username}\n群主：${member.isOwner?.let { if (it) "是" else "否" } ?: "未知"}") {}) }
+                "微信 ID：${member.username}\n群主：${member.isOwner?.let { if (it) "是" else "否" } ?: "未知"}") {
+                prefillWriteTalker(member.username)
+            }) }
             members.warnings.forEach(::warning)
             if (members.hasMore) list.addView(action("下一页群成员") {
                 groupMemberOffset += 100; loadGroupDetails(group)
@@ -255,7 +279,7 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
             list.removeAllViews()
             val page = repository.activity(7, limit = 50)
             if (!page.available) { showFailure(page.error.orEmpty()); return@runTask }
-            status.text = "按本机近 7 天消息条数降序排列 · 群聊 ${page.total} 个"
+            setStatus("按本机近 7 天消息条数降序排列 · 群聊 ${page.total} 个")
             page.warnings.forEach(::warning)
             page.items.forEach { active ->
                 row("${active.displayName} · ${active.messageCount} 条",
@@ -277,6 +301,103 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
         currentResults = emptyList()
         totalMessages = 0
         renderMessagesForm()
+    }
+
+    private fun prefillWriteTalker(value: String, remark: String? = null) {
+        writeTalker.setText(value)
+        remarkUsername.setText(value)
+        currentRemark.text = "当前备注：${remark?.ifBlank { "无" } ?: "未在本页读取"}"
+        screen = Screen.WRITE
+        renderWriteForm()
+    }
+
+    private fun renderWriteForm() {
+        screen = Screen.WRITE
+        clear("发送与备注")
+        status.text = "查询只读；写操作（发送消息、修改备注）只在你在确认弹窗点确认后才执行。"
+        list.addView(theme.label("所有写操作都会先显示确认弹窗；取消或返回不会执行写入。", 12f, theme.muted))
+        list.addView(theme.label("发送消息", 15f, bold = true), spaced())
+        list.addView(writeTalker, spaced())
+        list.addView(writeMessage, spaced())
+        sendButton = action("发送") { confirmSendText() }
+        list.addView(sendButton, spaced())
+        list.addView(theme.label("消息发送失败会显示微信返回的结构化原因；本页不支持引用、群 @、图片、文件或名片发送。", 11.5f, theme.muted), spaced())
+        list.addView(theme.label("修改联系人备注名", 15f, bold = true), spaced())
+        list.addView(remarkUsername, spaced())
+        list.addView(currentRemark, spaced())
+        list.addView(newRemark, spaced())
+        remarkButton = action("修改备注") { confirmRemark() }
+        list.addView(remarkButton, spaced())
+        setWriteBusy(writeBusy)
+        content.addView(list, spaced())
+    }
+
+    private fun setWriteBusy(busy: Boolean) {
+        writeBusy = busy
+        sendButton?.isEnabled = !busy
+        remarkButton?.isEnabled = !busy
+    }
+
+    private fun setStatus(message: String) {
+        status.text = if (message.isBlank()) writeNotice else "$message\n$writeNotice"
+    }
+
+    private fun confirmSendText() {
+        if (writeBusy) return
+        val target = writeTalker.text.toString().trim()
+        val text = writeMessage.text.toString()
+        if (target.isBlank() || text.isBlank()) {
+            showFailure("请输入接收人和消息内容")
+            return
+        }
+        setWriteBusy(true)
+        val preview = ScrollView(activity).apply {
+            isFillViewport = true
+            addView(theme.label(sendConfirmationText(target, text).let { if (it.length > 200) it.take(200) + "…" else it }, 14f))
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("确认发送")
+            .setView(preview)
+            .setNegativeButton("取消") { _, _ -> setWriteBusy(false) }
+            .setPositiveButton("确认发送") { _, _ -> runWriteTask("正在发送消息…") { writeActions.sendText(target, text) } }
+            .setOnCancelListener { setWriteBusy(false) }
+            .show()
+    }
+
+    private fun confirmRemark() {
+        if (writeBusy) return
+        val username = remarkUsername.text.toString().trim()
+        val remark = newRemark.text.toString()
+        if (username.isBlank()) {
+            showFailure("请输入联系人 username / wxid")
+            return
+        }
+        setWriteBusy(true)
+        AlertDialog.Builder(activity)
+            .setTitle("确认修改备注")
+            .setMessage(remarkConfirmationText(username, remark))
+            .setNegativeButton("取消") { _, _ -> setWriteBusy(false) }
+            .setPositiveButton("确认修改") { _, _ -> runWriteTask("正在保存联系人备注…") { writeActions.updateRemark(username, remark) } }
+            .setOnCancelListener { setWriteBusy(false) }
+            .show()
+    }
+
+    private fun runWriteTask(label: String, block: suspend () -> WriteResult) {
+        setStatus(label)
+        activeTask?.cancel()
+        activeTask = scope.launch {
+            try {
+                val result = block()
+                setStatus(result.message)
+                Toast.makeText(activity, result.message, Toast.LENGTH_SHORT).show()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                showFailure(error.message ?: "微信写操作失败，请重试")
+            } finally {
+                setWriteBusy(false)
+            }
+        }
     }
 
     private fun renderMessagesForm() {
@@ -362,7 +483,7 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
         snapshot = page.snapshot
         currentResults = page.items
         totalMessages = page.total
-        status.text = "聊天消息：共 ${page.total} 条 · 本页 ${page.offset + 1}–${page.offset + page.items.size}"
+        setStatus("聊天消息：共 ${page.total} 条 · 本页 ${page.offset + 1}–${page.offset + page.items.size}")
         queryStatus.text = "匹配 ${page.total} 条 · 第 ${page.offset / 50 + 1} 页${if (page.hasMore) " · 还有下一页" else ""}"
         messageResults.removeAllViews()
         messageResults.addView(theme.label("匹配 ${page.total} 条；每页最多 200 条。点消息可查看完整可读正文并复制。", 12f, theme.muted))
@@ -416,7 +537,7 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
         val subject = first.talker.ifBlank { "全部会话" }
         val result = WeChatDataExport.save(activity, rows, format, subject, first.startTimeSec, first.endTimeSec)
         if (result.error != null || result.path == null) { showFailure(result.error ?: "导出失败"); return@runTask }
-        status.text = "已导出 ${result.rows} 条 · ${result.bytes} 字节 · ${if (result.usedFallback) "应用私有目录" else "下载目录"}"
+        setStatus("已导出 ${result.rows} 条 · ${result.bytes} 字节 · ${if (result.usedFallback) "应用私有目录" else "下载目录"}")
         AppDialog.builder(activity).setTitle("${format.label} 导出完成")
             .setMessage("${result.rows} 条记录\n\n${result.path}")
             .setPositiveButton("复制保存路径") { _, _ -> copy(result.path, "导出路径") }
@@ -456,7 +577,7 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
     }
 
     private fun showFailure(message: String) {
-        status.text = message
+        setStatus(message)
         queryStatus.text = message
         list.addView(theme.label(message.ifBlank { "微信数据暂不可用，请先在微信打开聊天或联系人页后再试。" }, 13f, theme.error))
         MoodLog.w("WECHAT_DATA_UI query_unavailable")
@@ -464,7 +585,7 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
 
     private fun runTask(label: String, block: suspend () -> Unit) {
         activeTask?.cancel()
-        status.text = label
+        setStatus(label)
         activeTask = scope.launch {
             try { block() }
             catch (cancelled: CancellationException) { throw cancelled }

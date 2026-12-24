@@ -1192,8 +1192,17 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         homePager.showPage(ReplyHomePage.MAIN, smooth = false)
     }
     val copy = action("复制这条", primary = true)
-    val footerActions = LinearLayout(activity).apply { setPadding(0, dp(16), 0, 0) }.also { it.addView(copy, LinearLayout.LayoutParams(-1, -2)) }
-    val footerHint = theme.label(if (momentsOnly) "复制后粘贴到朋友圈评论框发送" else "复制后，请自行粘贴到聊天框发送", 12f, theme.muted).apply {
+    val send = action("一键发送", primary = true).apply {
+        visibility = if (momentsOnly) View.GONE else View.VISIBLE
+    }
+    val footerActions = LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        setPadding(0, dp(16), 0, 0)
+    }.also {
+        it.addView(copy, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+        it.addView(send, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+    val footerHint = theme.label(if (momentsOnly) "朋友圈评论请复制后发送" else "已选中的那条可一键发送，或复制后自行粘贴发送", 12f, theme.muted).apply {
         gravity = Gravity.CENTER; setPadding(0, gap, 0, dp(4))
     }
     init {
@@ -1250,5 +1259,13 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         phraseLibraryButton.isEnabled = true
         savePhraseButton.isEnabled = result != null && composition.canUse
         phraseActions.visibility = if (momentsOnly) View.GONE else View.VISIBLE
+    }
+
+    fun onSend(click: () -> Unit) { send.setOnClickListener { attempt(click) } }
+
+    fun setSendState(enabled: Boolean, sending: Boolean) {
+        send.visibility = if (momentsOnly) View.GONE else View.VISIBLE
+        send.isEnabled = enabled
+        send.text = if (sending) "发送中…" else "一键发送"
     }
 }
