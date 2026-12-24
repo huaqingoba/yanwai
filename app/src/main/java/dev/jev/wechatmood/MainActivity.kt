@@ -215,6 +215,7 @@ class MainActivity : AppCompatActivity() {
         bindGlassMaterialSettings()
         bindWeatherSettings()
         bindAnalysisMediaSettings()
+        bindLocalFtsSettings()
         SettingsProvider.publish(this)
         roleManagerUi = dev.jev.wechatmood.ui.ReplyRoleManagerUi(this, binding.roleManager, uiScope, ::scrollTo)
         voiceProfileUi = dev.jev.wechatmood.ui.VoiceProfileUi(this, binding.voiceProfile, uiScope, ::scrollTo)
@@ -615,6 +616,21 @@ class MainActivity : AppCompatActivity() {
             AnalysisContextSelectionUi.show(this, binding.analysisContextAfter, "往下", current) { count ->
                 saveAnalysisCount(AnalysisSettings.CONTEXT_AFTER_KEY, count)
             }
+        }
+    }
+
+    private fun bindLocalFtsSettings() {
+        val prefs = getSharedPreferences(ModulePrefs.FILE_NAME, MODE_PRIVATE)
+        binding.switchLocalFts.isChecked = prefs.getBoolean(ModulePrefs.KEY_LOCAL_FTS_ENABLED, false)
+        binding.switchLocalFts.setOnCheckedChangeListener { _, enabled ->
+            if (syncingSwitches || enabled == prefs.getBoolean(ModulePrefs.KEY_LOCAL_FTS_ENABLED, false)) return@setOnCheckedChangeListener
+            if (!SettingsProvider.save(this) { putBoolean(ModulePrefs.KEY_LOCAL_FTS_ENABLED, enabled) }) {
+                syncingSwitches = true
+                binding.switchLocalFts.isChecked = prefs.getBoolean(ModulePrefs.KEY_LOCAL_FTS_ENABLED, false)
+                syncingSwitches = false
+                Toast.makeText(this, "本地全文检索开关保存失败，请重试", Toast.LENGTH_SHORT).show()
+            }
+            ModulePrefs.reload(force = true)
         }
     }
 

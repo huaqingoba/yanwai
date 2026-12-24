@@ -157,6 +157,13 @@
                         </com.google.android.material.button.MaterialButtonToggleGroup>
                     </LinearLayout>
                 </dev.jev.wechatmood.glass.LiquidGlassCardView>
+                <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="本地数据工具" />
+                        <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchLocalFts" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="本地全文检索（FTS5 索引）" android:saveEnabled="false" />
+                        <TextView style="@style/Yanwai.Caption" android:text="在本机 App 目录建聊天记录全文索引；微信库只读。" />
+                    </LinearLayout>
+                </dev.jev.wechatmood.glass.LiquidGlassCardView>
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAllModels" style="@style/Yanwai.Button.Outline" android:layout_marginTop="16dp" android:text="模型配置" app:icon="@drawable/ic_settings" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openReports" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="关系报告" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAgreements" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="约定雷达 · 查看待办" />

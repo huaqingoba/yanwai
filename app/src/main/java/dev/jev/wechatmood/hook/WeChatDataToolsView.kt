@@ -6,7 +6,11 @@ import android.app.DatePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Typeface
 import android.text.InputType
+import android.text.SpannableString
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import android.widget.ArrayAdapter
@@ -33,9 +37,12 @@ import dev.jev.wechatmood.datatools.WeChatWriteActions
 import dev.jev.wechatmood.datatools.WriteResult
 import dev.jev.wechatmood.datatools.remarkConfirmationText
 import dev.jev.wechatmood.datatools.sendConfirmationText
+import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.glass.LiquidGlassSpinner
 import dev.jev.wechatmood.reply.ReplyProtocol
+import dev.jev.wechatmood.search.FtsHit
+import dev.jev.wechatmood.search.LocalFtsIndex
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +84,11 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
     private val remarkUsername = input("联系人 username / wxid", 256)
     private val newRemark = input("新备注名", 128)
     private val currentRemark = theme.label("当前备注：未在本页读取", 12f, theme.muted)
+    private val ftsKeyword = input("全文关键词", 256)
+    private val ftsTalker = input("可选会话 ID（群以 @chatroom 结尾）", 256)
+    private val ftsRange = LiquidGlassSpinner(activity)
+    private val ftsStatus = theme.label("", 12f, theme.muted)
+    private val ftsResults = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     private var screen = Screen.CONTACTS
     private var contactPage = 0
     private var groupPage = 0
@@ -95,22 +107,27 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
     private var selectedGroup: GroupRecord? = null
     private var selectedGroupActivity: GroupActivity? = null
     private var groupMemberOffset = 0
+    private var ftsPage = 0
+    private var ftsTotal = 0L
+    private var ftsIndex: LocalFtsIndex? = null
 
     private var writeBusy = false
     private var sendButton: TextView? = null
     private var remarkButton: TextView? = null
-    private enum class Screen { CONTACTS, GROUPS, GROUP_DETAIL, MESSAGES, WRITE }
+    private enum class Screen { CONTACTS, GROUPS, GROUP_DETAIL, MESSAGES, WRITE, FULL_TEXT }
 
     init {
         category.adapter = spinner(ContactCategory.entries.map { it.label })
         kind.adapter = spinner(MessageKind.entries.map { it.label })
         range.adapter = spinner(listOf("最近 7 天", "最近 30 天", "最近 90 天", "全部时间", "自定义日期"))
+        ftsRange.adapter = spinner(listOf("最近 7 天", "最近 30 天", "最近 90 天", "全部时间"))
         val outer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         val navigation = horizontal()
         navigation.addView(action("联系人分类") { screen = Screen.CONTACTS; contactPage = 0; renderContacts() }, weighted())
         navigation.addView(action("群聊列表") { screen = Screen.GROUPS; groupPage = 0; renderGroups() }, weighted())
         navigation.addView(action("聊天记录") { screen = Screen.MESSAGES; renderMessagesForm() }, weighted())
         navigation.addView(action("发送与备注") { screen = Screen.WRITE; renderWriteForm() }, weighted())
+        navigation.addView(action("全文检索") { screen = Screen.FULL_TEXT; ftsPage = 0; renderFtsForm() }, weighted())
         outer.addView(navigation)
         container.addView(status)
         container.addView(content, LinearLayout.LayoutParams(-1, -2))
@@ -332,6 +349,138 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
         list.addView(remarkButton, spaced())
         setWriteBusy(writeBusy)
         content.addView(list, spaced())
+    }
+
+    private fun renderFtsForm() {
+        screen = Screen.FULL_TEXT
+        clear("全文检索")
+        list.addView(theme.label("本机 FTS5 索引；微信库只读，首次使用需先建立索引。", 12f, theme.muted))
+        list.addView(ftsKeyword, spaced())
+        list.addView(ftsTalker, spaced())
+        list.addView(ftsRange, spaced())
+        list.addView(horizontal().apply {
+            addView(action("搜索") { ftsPage = 0; runFtsSearch() }, weighted())
+            addView(action("建立索引") { runFtsRebuild() }, weighted())
+            addView(action("取消") { activeTask?.cancel(); setStatus("已请求取消当前操作") }, weighted())
+        }, spaced())
+        list.addView(ftsStatus, spaced())
+        list.addView(horizontal().apply {
+            addView(action("上一页") { if (ftsPage >= 20) { ftsPage -= 20; runFtsSearch() } }, weighted())
+            addView(action("下一页") { if ((ftsPage + 20).toLong() < ftsTotal) { ftsPage += 20; runFtsSearch() } }, weighted())
+        }, spaced())
+        list.addView(ftsResults, spaced())
+        content.addView(list, spaced())
+        if (!ModulePrefs.localFtsEnabled) {
+            ftsStatus.text = "请先在言外 App 设置里开启本地全文检索"
+        }
+    }
+
+    private fun runFtsSearch() {
+        if (!ModulePrefs.localFtsEnabled) {
+            ftsStatus.text = "请先在言外 App 设置里开启本地全文检索"
+            Toast.makeText(activity, "请先在言外 App 设置里开启本地全文检索", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val query = ftsKeyword.text.toString().trim()
+        if (query.isBlank()) {
+            ftsStatus.text = "请输入全文关键词"
+            return
+        }
+        runTask("正在搜索本地全文索引…") {
+            val index = openFtsIndex()
+            if (withContext(Dispatchers.IO) { index.documentCount() } == 0L) {
+                ftsResults.removeAllViews()
+                ftsTotal = 0
+                ftsStatus.text = "索引为空，请先点击“建立索引”"
+                setStatus("索引为空，请先建立索引")
+                return@runTask
+            }
+            val page = withContext(Dispatchers.IO) {
+                index.search(query, talker = ftsTalker.text.toString().trim().takeIf(String::isNotBlank),
+                    limit = 20, offset = ftsPage)
+            }
+            ftsTotal = page.total
+            ftsResults.removeAllViews()
+            page.items.forEach { ftsResults.addView(ftsRow(it)) }
+            ftsStatus.text = if (page.total == 0L) "没有匹配结果" else
+                "共 ${page.total} 条 · 当前 ${page.offset + 1}–${page.offset + page.items.size} 条"
+            setStatus("本地全文检索完成：${page.total} 条")
+            if (page.items.isEmpty()) ftsResults.addView(theme.label("没有匹配结果。", 13f, theme.muted))
+        }
+    }
+
+    private fun runFtsRebuild() {
+        if (!ModulePrefs.localFtsEnabled) {
+            ftsStatus.text = "请先在言外 App 设置里开启本地全文检索"
+            Toast.makeText(activity, "请先在言外 App 设置里开启本地全文检索", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val talker = ftsTalker.text.toString().trim().takeIf(String::isNotBlank)
+        val nowSec = System.currentTimeMillis() / 1000
+        val startTimeSec = when (ftsRange.selectedItemPosition) {
+            0 -> nowSec - 7 * 24 * 60 * 60
+            1 -> nowSec - 30 * 24 * 60 * 60
+            2 -> nowSec - 90 * 24 * 60 * 60
+            else -> null
+        }
+        runTask("正在从微信只读读取消息并建立索引…") {
+            val index = openFtsIndex()
+            val result = index.rebuildFromWeChatMessages(repository, talker = talker, startTimeSec = startTimeSec,
+                endTimeSec = nowSec, batchSize = 100) { progress ->
+                activity.runOnUiThread {
+                    ftsStatus.text = "已读取 ${progress.read} 条，已建立 ${progress.indexed} 条"
+                }
+            }
+            ftsPage = 0
+            ftsTotal = 0
+            ftsResults.removeAllViews()
+            ftsStatus.text = "索引建立完成：${result.indexed} 条"
+            setStatus("索引建立完成：${result.indexed} 条")
+        }
+    }
+
+    private suspend fun openFtsIndex(): LocalFtsIndex = withContext(Dispatchers.IO) {
+        ftsIndex ?: LocalFtsIndex.open(activity).also {
+            it.ensureSchema()
+            ftsIndex = it
+        }
+    }
+
+    private fun ftsRow(hit: FtsHit): LinearLayout = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(theme.dp(11), theme.dp(9), theme.dp(11), theme.dp(9))
+        background = theme.shape(theme.card, 11, theme.border)
+        isClickable = true
+        isFocusable = true
+        addView(theme.label("${hit.doc.talker} · ${ReplyProtocol.formatTime(hit.doc.ts * 1000)}", 14f, bold = true))
+        addView(theme.label(hit.snippet, 12f, theme.muted).apply {
+            text = highlighted(hit.snippet)
+            setPadding(0, theme.dp(3), 0, 0)
+        })
+        setOnClickListener { showFtsDocument(hit) }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = theme.dp(5) }
+    }
+
+    private fun highlighted(value: String): SpannableString {
+        val result = SpannableString(value)
+        var start = value.indexOf('[')
+        while (start >= 0) {
+            val end = value.indexOf(']', start + 1)
+            if (end < 0) break
+            result.setSpan(ForegroundColorSpan(theme.accent), start, end + 1, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+            result.setSpan(StyleSpan(Typeface.BOLD), start, end + 1, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE)
+            start = value.indexOf('[', end + 1)
+        }
+        return result
+    }
+
+    private fun showFtsDocument(hit: FtsHit) {
+        AlertDialog.Builder(activity)
+            .setTitle("${hit.doc.talker} · ${ReplyProtocol.formatTime(hit.doc.ts * 1000)}")
+            .setMessage(hit.doc.text)
+            .setNegativeButton("关闭", null)
+            .setPositiveButton("复制全文") { _, _ -> copy(hit.doc.text, "聊天记录") }
+            .show()
     }
 
     private fun setWriteBusy(busy: Boolean) {
@@ -607,5 +756,5 @@ internal class WeChatDataToolsView(private val activity: Activity, account: Stri
             .onFailure { showFailure("复制失败，请长按文本手动选择") }
     }
 
-    fun dispose() { activeTask?.cancel(); activeTask = null; scope.cancel() }
+    fun dispose() { activeTask?.cancel(); activeTask = null; ftsIndex?.close(); ftsIndex = null; scope.cancel() }
 }
