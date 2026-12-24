@@ -107,6 +107,8 @@ internal object VisibleChatCapture {
         val anchor = visible.last().message
         val account = accountFor(talker, anchor) ?: return
         val name = ReplyDatabaseHistory.contactLabel(account, talker).orEmpty()
+        val memberLabels = if (talker.endsWith("@chatroom")) ReplyDatabaseHistory.groupMemberLabels(account, talker,
+            visible.mapNotNull { memberWxid(it.message.speaker()) }.toSet()) else emptyMap()
         val state = SettingsTransport.call(ctx, "conversation_state", account, Bundle().apply {
             putString("talker", talker)
             putString("name", name)
@@ -114,12 +116,12 @@ internal object VisibleChatCapture {
         for (track in LearningTrack.entries) {
             if (!ModulePrefs.conversationLearning) return
             val trackState = state.getBundle(track.name) ?: continue
-            collectTrack(ctx, account, talker, name, track, trackState, visible, observedAt)
+            collectTrack(ctx, account, talker, name, track, trackState, visible, observedAt, memberLabels)
         }
     }
 
     private fun collectTrack(ctx: Context, account: String, talker: String, name: String, track: LearningTrack,
-        state: Bundle, visible: List<Row>, observedAt: Long) {
+        state: Bundle, visible: List<Row>, observedAt: Long, memberLabels: Map<String, String>) {
         val since = state.getLong("since")
         val cursor = state.getLong("from")
         if (since <= 0 || observedAt < since || cursor < 0) return
@@ -134,7 +136,7 @@ internal object VisibleChatCapture {
             if (track == LearningTrack.STYLE) FilledReplyEvidence.withAccount(ctx, account) { match(talker, since, messages) }
             else FilledReplyEvidence.snapshot(ctx, account).match(talker, since, messages)
         }.onFailure { MoodLog.w("REPLY_SENT_EVIDENCE_FAILED " + it.javaClass.simpleName) }.getOrDefault(emptyMap())
-        val encoded = encodeTrack(talker, name, track, candidates, since, observedAt, matches)
+        val encoded = encodeTrack(talker, name, track, candidates, since, observedAt, matches, memberLabels)
         for (chunk in ConversationCapture.chunks(encoded)) {
             if (!ModulePrefs.conversationLearning) return
             var until = cursor
@@ -154,14 +156,15 @@ internal object VisibleChatCapture {
     }
 
     internal fun encodeTrack(talker: String, name: String, track: LearningTrack, candidates: List<Row>, since: Long,
-        observedAt: Long, matches: Map<Long, FilledReplyEvidence.Match>): JSONArray {
+        observedAt: Long, matches: Map<Long, FilledReplyEvidence.Match>, memberLabels: Map<String, String> = emptyMap()): JSONArray {
         val verbatim = matches.filterValues { it.candidateBeforeEdit == null }.keys
         // The cursor bounds the transfer. Only an acknowledgement can rule out a late lower ID.
         val fresh = if (track == LearningTrack.PROFILE) candidates else candidates.filterNot { it.message.messageId in verbatim }
         val authored = fresh.filter { it.message.isSend == 1 && it.message.messageId !in verbatim }
             .mapTo(mutableSetOf()) { it.message.messageId }
         return ConversationCapture.encode(talker, name,
-            fresh.map { ConversationCapture.Row(it.position, it.message) }, since, authored, observedAt,
+            fresh.map { row -> ConversationCapture.Row(row.position, row.message,
+                speakerLabel = memberLabels[memberWxid(row.message.speaker()).orEmpty()].orEmpty()) }, since, authored, observedAt,
             if (track == LearningTrack.STYLE) matches else emptyMap())
     }
 }

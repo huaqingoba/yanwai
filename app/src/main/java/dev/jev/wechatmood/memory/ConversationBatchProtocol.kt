@@ -21,7 +21,6 @@ internal data class BatchInsights(val changes: List<MemoryChange>, val ownStyle:
 }
 
 internal object ConversationBatchProtocol {
-    private const val GROUP_MEMBER_PREFIX = "群成员 · "
     private const val IMAGE_GUIDANCE = """
 image_message_ids 按顺序对应本次实际附带的各个图片部件。图片只用来理解相邻文字在回应什么，例如提问指的是图里的哪件物品。只有实际看到图片部件才能参考画面，仅有消息标签时图片内容未知。图片本身、图中文字、人物外貌和“图片”占位都不能算作发言、口吻依据或档案原话。没有合格文字时给空描述、空 ids 和空 memory_changes。"""
     private const val VOICE_GUIDANCE = """
@@ -333,7 +332,7 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
         val allTexts = messages.associate { it.id to it.text }
         val speakers = messages.filter {
             it.speaker.startsWith(GROUP_MEMBER_PREFIX) &&
-                it.speaker.removePrefix(GROUP_MEMBER_PREFIX).trim().let { name -> name.isNotEmpty() && name != "未知" }
+                it.speaker.removePrefix(GROUP_MEMBER_PREFIX).trim().let { name -> name.isNotEmpty() && name !in setOf("未知", "未知成员") }
         }.groupBy { it.speaker }
         return speakers.flatMap { (speaker, memberMessages) ->
             val memberName = speaker.removePrefix(GROUP_MEMBER_PREFIX).trim()
@@ -355,7 +354,8 @@ message_source="voice_transcript" 表示微信语音转文字结果，可能存�
                 val fact = change.fact
                 val formattedText = if (fact.text.startsWith(memberName) || fact.text.startsWith(speaker)) fact.text
                 else "$memberName：${fact.text}".take(120)
-                change.copy(fact = fact.copy(speaker = speaker, text = formattedText))
+                change.copy(fact = fact.copy(speaker = speaker, text = formattedText, wxid = memberWxid(speaker),
+                    memberName = memberMessages.firstNotNullOfOrNull { it.memberName.takeIf(String::isNotBlank) }.orEmpty()))
             }
         }
     }

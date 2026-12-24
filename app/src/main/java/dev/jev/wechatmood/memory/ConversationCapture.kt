@@ -57,9 +57,8 @@ internal object ConversationCapture {
             val speaker = when {
                 m.isSend == 1 -> "我"
                 !talker.endsWith("@chatroom") -> "对方"
-                else -> "群成员 · " + row.speakerLabel.trim().ifBlank {
-                    m.speaker().takeUnless { it == "对方（群成员未知）" } ?: "未知"
-                }.take(64)
+                // field_content contains the sender username. A remark is display metadata only.
+                else -> GROUP_MEMBER_PREFIX + (m.speaker().takeUnless { it == "对方（群成员未知）" } ?: "未知")
             }
             val previous = row.position?.let { positions[it - 1] }?.takeIf { it.messageId < m.messageId && it.createdAt <= m.createdAt }
             val ownText = m.type == 1 && m.isSend == 1 && m.messageId in authored
@@ -70,6 +69,8 @@ internal object ConversationCapture {
                 .put("previousId", previous?.messageId ?: 0).put("kind", kind)
                 .put("authored", ownText && (match == null || match.candidateBeforeEdit != null))
                 .apply {
+                    if (memberWxid(speaker) != null && row.speakerLabel.isNotBlank())
+                        put("memberName", row.speakerLabel.trim().take(64))
                     if (isImage) put("image", row.image)
                     if (ownText && body.length <= 2000) match?.candidateBeforeEdit?.let { put("candidateBeforeEdit", it) }
                 }

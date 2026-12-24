@@ -195,7 +195,7 @@ class MemoryDatabaseTest {
         assertEquals(original.reviews, restored.reviews)
         assertEquals(FactFreshness.STALE, MemoryFreshness.info(restored, 90_000).state)
         assertEquals(FactValidity.PLAN, MemoryFreshness.classify(restored))
-        assertEquals("2", db.query("SELECT value FROM memory_meta WHERE key='fact_semantics'").single().single())
+        assertEquals("3", db.query("SELECT value FROM memory_meta WHERE key='fact_semantics'").single().single())
         store.close()
     }
 
@@ -239,10 +239,50 @@ class MemoryDatabaseTest {
 
         MemorySql.upgrade(1, MemorySql.VERSION).forEach(db::execute)
 
-        assertEquals(listOf("0", null), db.query("SELECT important, longTerm FROM fact WHERE factKey='legacy'").single())
-        assertEquals(listOf("important", "longTerm"), db.query("PRAGMA table_info(fact)")
-            .mapNotNull { it[1] }.filter { it in setOf("important", "longTerm") })
+        assertEquals(listOf("0", null, null), db.query("SELECT important, longTerm, wxid FROM fact WHERE factKey='legacy'").single())
+        assertEquals(listOf("important", "longTerm", "wxid"), db.query("PRAGMA table_info(fact)")
+            .mapNotNull { it[1] }.filter { it in setOf("important", "longTerm", "wxid") })
+        assertTrue(db.query("SELECT name FROM sqlite_master WHERE type='index' AND name='fact_wxid'").isNotEmpty())
         db.close()
+    }
+
+    @Test fun v2SqliteUpgradeAddsWxidWithoutChangingExistingFactRows() {
+        val db = Jdbc(folder.newFile(), initialize = false)
+        db.execute("""CREATE TABLE fact (
+            contact TEXT NOT NULL, factKey TEXT NOT NULL, topic TEXT NOT NULL, text TEXT NOT NULL,
+            manual INTEGER NOT NULL, time INTEGER NOT NULL, messageId INTEGER NOT NULL,
+            support INTEGER NOT NULL, payload TEXT NOT NULL, position INTEGER NOT NULL,
+            important INTEGER NOT NULL DEFAULT 0, longTerm INTEGER, PRIMARY KEY(contact, factKey))""")
+        db.execute("""INSERT INTO fact(contact, factKey, topic, text, manual, time, messageId, support, payload, position)
+            VALUES ('book.1', 'legacy', '饮食', '喜欢清淡', 0, 1234, 5, 2, '{}', 0)""")
+
+        MemorySql.upgrade(2, MemorySql.VERSION).forEach(db::execute)
+
+        assertEquals(listOf("喜欢清淡", null), db.query("SELECT text, wxid FROM fact WHERE factKey='legacy'").single())
+        assertTrue(db.query("SELECT name FROM sqlite_master WHERE type='index' AND name='fact_wxid'").isNotEmpty())
+        db.close()
+    }
+
+    @Test fun legacyGroupFactWithoutWxidIsBackfilledAndReadableAfterImport() {
+        val legacy = MemoryFact("居住地", "wxid_member_1234：现居杭州", "我现在住杭州",
+            "群成员 · wxid_member_1234", 17, 17_000, factId = "member-home")
+        val row = JSONObject().put("talker", "room@chatroom").put("account", "account-scope").put("name", "老群")
+        MemoryStorage.storeBook(row, MemoryBook(mutableMapOf(legacy.key to legacy)))
+        val root = JSONObject(row.getString("book"))
+        root.getJSONArray("facts").getJSONObject(0).remove("wxid")
+        row.put("book", root.toString())
+        val prefs = Prefs(mapOf(key to row.toString()))
+        val db = Jdbc(folder.newFile())
+
+        backend(prefs, db).also { store ->
+            store.migrateIfNeeded()
+            val restored = requireNotNull(store.row(key))
+            val fact = MemoryStorage.book(restored).facts.values.single()
+            assertEquals("wxid_member_1234", fact.wxid)
+            assertEquals("wxid_member_1234", db.query("SELECT wxid FROM fact WHERE contact=?", listOf(key)).single().single())
+            assertEquals("老群", restored.getString("name"))
+            store.close()
+        }
     }
 
     @Test fun manuallyCreatedPriorityFieldsRoundTripThroughSqliteFactRows() {

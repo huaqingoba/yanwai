@@ -85,6 +85,17 @@ class ContactEditorProfileFiltersTest {
         assertTrue(profileFactMembers(emptyList()).isEmpty())
     }
 
+    @Test fun wxidRemainsTheGroupFilterKeyWhileLocalNicknameIsShown() {
+        val member = "wxid_member_1234"
+        val saved = fact("居住地", 10, now).copy(speaker = "群成员 · $member", memberName = "阿青",
+            wxid = member)
+        val option = profileFactMembers(listOf(saved)).single()
+
+        assertEquals("群成员 · $member", option.speaker)
+        assertEquals("阿青 · $member", option.name)
+        assertEquals("居住地（群成员 · 阿青 · $member）", profileFactDisplayTopic(saved))
+    }
+
     @Test fun memberTopicAndFreshnessFiltersReturnTheirIntersection() {
         val ownExpired = memberFact("饮食偏好", 1, now - 200 * day, "小林")
         val ownFresh = memberFact("饮食偏好", 2, now - day, "小林")
@@ -142,6 +153,7 @@ class ContactEditorProfileFiltersTest {
         assertTrue(profile.contains("editor.button(\"确认写入\")"))
         assertTrue(profile.contains("editor.button(\"忽略\""))
         assertTrue(profile.contains("editor.readCandidateMembers(unconfirmed)"))
+        assertTrue(profile.contains("fact.origins.map { it.label }"))
     }
 
     @Test fun flagChipsKeepTheirStateAndActionButtonsWrapWithoutReusingLabels() {

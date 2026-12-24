@@ -24,14 +24,17 @@ internal data class ProfileSource(val id: Long, val speaker: String = "", val ti
 }
 
 internal data class ProfileFactEvidence(val topic: String, val sources: List<ProfileSource>, val reason: String = "",
-    val supportCount: Int = 0, val evidenceType: String = "", val evidenceIds: Set<Long> = emptySet()) {
+    val supportCount: Int = 0, val evidenceType: String = "", val evidenceIds: Set<Long> = emptySet(),
+    val sourceLabels: List<String> = emptyList()) {
     fun json() = JSONObject().put("topic", topic).put("reason", reason).put("sources", JSONArray(sources.map { it.json() }))
         .put("supportCount", supportCount).put("evidenceType", evidenceType).put("evidenceIds", JSONArray(evidenceIds.sorted()))
+        .put("sourceLabels", JSONArray(sourceLabels))
 
     companion object {
         fun read(row: JSONObject) = ProfileFactEvidence(row.getString("topic"),
             row.getJSONArray("sources").objects().map(ProfileSource::read), row.optString("reason"),
-            row.optInt("supportCount"), row.optString("evidenceType"), row.optJSONArray("evidenceIds")?.ids()?.toSet().orEmpty())
+            row.optInt("supportCount"), row.optString("evidenceType"), row.optJSONArray("evidenceIds")?.ids()?.toSet().orEmpty(),
+            row.optJSONArray("sourceLabels")?.let { values -> (0 until values.length()).map { values.getString(it) } }.orEmpty())
     }
 }
 

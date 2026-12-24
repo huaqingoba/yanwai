@@ -89,8 +89,9 @@ class ConversationBatchProtocolTest {
             row(2, false, "wxid_b:\n好", room).copy(speakerLabel = "我"), row(3, true, "收到", room),
             row(5, false, "没有相邻气泡", room))
         val events = ConversationCapture.encode(room, "朋友群", rows, 1000, setOf(1, 2, 3), observedAt = 60_000)
-        assertEquals(listOf("群成员 · 小林", "群成员 · 我", "我", "群成员 · 未知"),
+        assertEquals(listOf("群成员 · wxid_a", "群成员 · wxid_b", "我", "群成员 · 未知"),
             events.objects().map { it.getString("speaker") })
+        assertEquals(listOf("小林", "我", "", ""), events.objects().map { it.optString("memberName") })
         assertEquals("来了", events.getJSONObject(0).getString("text"))
         assertEquals(listOf(false, false, true, false), events.objects().map { it.getBoolean("authored") })
         assertEquals(listOf(0L, 1L, 2L, 0L), events.objects().map { it.getLong("previousId") })
@@ -218,7 +219,8 @@ class ConversationBatchProtocolTest {
             MessageMetadata(34, 0, "wxid_member:3000:0", room, 20, 20_000, imagePath = "voice_20"),
             speakerLabel = "阿青", voiceText = "我下周去上海出差")
         val groupEvents = ConversationCapture.encode(room, "朋友群", listOf(groupVoice), 1000, emptySet(), observedAt = 60_000)
-        assertEquals("群成员 · 阿青", groupEvents.getJSONObject(0).getString("speaker"))
+        assertEquals("群成员 · wxid_member", groupEvents.getJSONObject(0).getString("speaker"))
+        assertEquals("阿青", groupEvents.getJSONObject(0).getString("memberName"))
         assertEquals("我下周去上海出差", groupEvents.getJSONObject(0).getString("text"))
     }
 

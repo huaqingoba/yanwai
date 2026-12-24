@@ -7,6 +7,7 @@ internal interface LegacyMemoryStore {
     fun rows(): Map<String, String>
     fun read(key: String): String?
     fun write(key: String, raw: String): Boolean
+    fun writeAll(rows: Map<String, String>): Boolean
     fun dirtyKeys(): Set<String>
     fun acknowledgeDirty(): Boolean
     fun clearBackup(): Boolean
@@ -20,6 +21,10 @@ internal class PreferenceMemoryStore(private val prefs: SharedPreferences) : Leg
     override fun dirtyKeys() = prefs.getStringSet(DIRTY, emptySet()).orEmpty().toSet()
     override fun write(key: String, raw: String): Boolean = prefs.edit().putString(key, raw)
         .putStringSet(DIRTY, dirtyKeys() + key).commit()
+    override fun writeAll(rows: Map<String, String>): Boolean = prefs.edit().apply {
+        rows.forEach { (key, raw) -> putString(key, raw) }
+        putStringSet(DIRTY, dirtyKeys() + rows.keys)
+    }.commit()
     override fun acknowledgeDirty() = prefs.edit().remove(DIRTY).commit()
     override fun clearBackup(): Boolean {
         val edit = prefs.edit()
@@ -95,9 +100,31 @@ internal class MemoryBackend(
         return if (db != null) { db.save(key, row, global); true } else legacy.write(key, row.toString())
     }
 
+    fun saveAll(rows: Map<String, JSONObject>): Boolean {
+        migrateIfNeeded()
+        val global = global()
+        rows.values.forEach { MemoryStorage.normalizeRow(it, global) }
+        val db = sqlite
+        return if (db != null) { db.saveAll(rows, global); true }
+        else legacy.writeAll(rows.mapValues { it.value.toString() })
+    }
+
     fun keys(): List<String> {
         migrateIfNeeded()
         return sqlite?.keys() ?: legacy.rows().keys.sorted()
+    }
+
+    fun rowsForWxids(account: String, wxids: Set<String>): List<Pair<String, JSONObject>> {
+        migrateIfNeeded()
+        val db = sqlite
+        if (db != null) return db.rowsForWxids(account, wxids)
+        return legacy.rows().mapNotNull { (key, raw) ->
+            val row = JSONObject(raw)
+            if (row.optString("account") != account) null else {
+                val matches = MemoryStorage.book(row).facts.values.any { WxidProfiles.wxid(row, it) in wxids }
+                if (matches) key to row else null
+            }
+        }
     }
 
     fun summaries(track: LearningTrack): List<MemoryContactSummary> {

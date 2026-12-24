@@ -17,6 +17,7 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
         .put("complete", message.complete).put("previousId", message.previousId).apply {
             message.image?.let { put("image", it) }
             message.candidateBeforeEdit?.let { put("candidateBeforeEdit", it) }
+            if (message.memberName.isNotBlank()) put("memberName", message.memberName)
         }
 
     fun json() = messageJson(sent).put("authored", authored).apply {
@@ -80,7 +81,7 @@ internal data class ContactSample(val sent: MemoryMessage, val authored: Boolean
                     complete = row.optBoolean("complete", true) && raw.length <= textLimit, image = image,
                     voice = kind == "voice", candidateBeforeEdit = (row.opt("candidateBeforeEdit") as? String)?.takeIf {
                         kind == "text" && speaker == "我" && row.optBoolean("authored") && it.isNotBlank() && it.length <= 2000
-                    })
+                    }, memberName = row.optString("memberName").trim().take(64))
                 return ContactSample(message, kind != "voice" && speaker == "我" && row.optBoolean("authored", false),
                     null, null, kind, observedAt)
             }

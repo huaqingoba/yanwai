@@ -17,14 +17,20 @@ internal fun profileMemberName(speaker: String): String? =
         speaker.removePrefix(PROFILE_MEMBER_PREFIX).trim().ifBlank { "未知成员" }
     } else null
 
+private fun profileMemberDisplay(fact: MemoryFact): String = profileMemberName(fact.speaker)?.let { id ->
+    fact.memberName.takeIf(String::isNotBlank)?.let { "$it · $id" } ?: id
+}.orEmpty()
+
 internal fun profileFactMembers(facts: List<MemoryFact>): List<ProfileFactMember> =
     sortProfileFacts(facts).filter { profileMemberName(it.speaker) != null }
         .groupBy { it.speaker }
-        .map { (speaker, memberFacts) -> ProfileFactMember(speaker, requireNotNull(profileMemberName(speaker)), memberFacts.size) }
+        .map { (speaker, memberFacts) -> ProfileFactMember(speaker,
+            memberFacts.firstNotNullOfOrNull { profileMemberDisplay(it).takeIf(String::isNotBlank) }
+                ?: requireNotNull(profileMemberName(speaker)), memberFacts.size) }
 
 internal fun profileFactDisplayTopic(fact: MemoryFact, member: String? = null): String =
     if (profileMemberName(fact.speaker) != null && member != fact.speaker) {
-        "${profileFactTopic(fact)}（${fact.speaker}）"
+        "${profileFactTopic(fact)}（群成员 · ${profileMemberDisplay(fact)}）"
     } else profileFactTopic(fact)
 
 /** Candidates save source IDs, not a subject. Missing/ambiguous attribution must remain reviewable. */

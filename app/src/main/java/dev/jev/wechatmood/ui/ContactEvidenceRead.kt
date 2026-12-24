@@ -15,6 +15,7 @@ internal fun ProfileFactEvidence.description(): String = buildString {
     append(topic)
     val manualEntry = evidenceType == "用户手动录入"
     if (evidenceType.isNotBlank()) append("\n证据类型：").append(evidenceType)
+    if (sourceLabels.isNotEmpty()) append("\n档案来源：").append(sourceLabels.distinct().joinToString("；"))
     if (supportCount > 0) append("\n出现情况：").append(if (supportCount == 1) "单次表达" else "多次提及")
         .append("（整理记录的支持数：").append(supportCount).append("；不代表概率或置信度）")
     if (reason.isNotBlank()) append("\n待确认原因：").append(reason)
