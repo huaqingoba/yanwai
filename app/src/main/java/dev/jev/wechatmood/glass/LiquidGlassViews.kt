@@ -432,14 +432,19 @@ internal object LiquidGlass {
     }
 
     fun surface(view: View, radiusDp: Float = 20f, fill: Int? = null, tintAlpha: Float = GlassMaterial.SURFACE_TINT_ALPHA,
-        border: Int? = null, liquidLens: Boolean = false, minimumTintAlpha: Float = 0f): LiquidGlassDrawable =
-        drawable(view.context, radiusDp, fill, tintAlpha, border, liquidLens, minimumTintAlpha).also { it.owner = view }
+        border: Int? = null, liquidLens: Boolean = false, minimumTintAlpha: Float = 0f,
+        washAlphaOverride: Float? = null, minimumHighlightAlpha: Float = 0f): LiquidGlassDrawable =
+        drawable(view.context, radiusDp, fill, tintAlpha, border, liquidLens, minimumTintAlpha, washAlphaOverride,
+            minimumHighlightAlpha)
+            .also { it.owner = view }
 
     fun drawable(context: Context, radiusDp: Float = 20f, fill: Int? = null, tintAlpha: Float = GlassMaterial.SURFACE_TINT_ALPHA,
-        border: Int? = null, liquidLens: Boolean = false, minimumTintAlpha: Float = 0f) = LiquidGlassDrawable(context.glassDark(), context.resources.displayMetrics.density,
+        border: Int? = null, liquidLens: Boolean = false, minimumTintAlpha: Float = 0f,
+        washAlphaOverride: Float? = null, minimumHighlightAlpha: Float = 0f) = LiquidGlassDrawable(context.glassDark(), context.resources.displayMetrics.density,
         context.resources.displayMetrics.density * radiusDp,
         ColorStateList.valueOf(fill ?: if (context.glassDark()) 0xFF192A24.toInt() else 0xFFF8FFFC.toInt()),
-        tintAlpha, border, liquidLens = liquidLens, minimumTintAlpha = minimumTintAlpha).also { register(it) }
+        tintAlpha, border, liquidLens = liquidLens, minimumTintAlpha = minimumTintAlpha,
+        washAlphaOverride = washAlphaOverride, minimumHighlightAlpha = minimumHighlightAlpha).also { register(it) }
 
     /** Dialog and Activity use different windows, so this snapshot cannot include its glass. */
     fun frozenBackdrop(target: View, source: View, drawable: LiquidGlassDrawable) {
@@ -471,6 +476,7 @@ internal object LiquidGlass {
         intervalMs: Long = 0L,
         onFallback: ((String) -> Unit)? = null,
         materialProvider: () -> GlassMaterialSettings = { ModulePrefs.glassMaterial },
+        diagnosticTag: String? = null,
     ): GpuGlassBackdrop? {
         @Suppress("UNUSED_VARIABLE")
         val ignoredIntervalMs = intervalMs
@@ -484,6 +490,7 @@ internal object LiquidGlass {
                 excludeTarget = excludeTarget,
                 materialProvider = materialProvider,
                 onFallback = onFallback,
+                diagnosticTag = diagnosticTag,
             ).also {
                 drawable.setGpuBackdrop(it)
                 it.attach()

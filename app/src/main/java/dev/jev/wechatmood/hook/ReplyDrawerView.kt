@@ -31,6 +31,9 @@ import dev.jev.wechatmood.reply.*
 import dev.jev.wechatmood.report.ReportSkin
 import kotlinx.coroutines.CoroutineScope
 
+internal const val REPLY_DRAWER_WASH_ALPHA = .60f
+internal const val REPLY_DRAWER_MIN_HIGHLIGHT_ALPHA = .80f
+
 /** Native widget assembly only. The owner retains request state and registers business callbacks. */
 internal class ReplyDrawerView(private val activity: Activity, private val style: AppDialog,
     private val composition: ReplyComposition, private val instructionDraft: ReplyInstructionDraft,
@@ -141,7 +144,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         orientation = LinearLayout.VERTICAL
         style.padContent(this)
         val glass = LiquidGlass.surface(this, radiusDp = 24f, fill = theme.dialogSurface,
-            tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA, border = theme.border, liquidLens = true)
+            tintAlpha = GlassMaterial.DIALOG_TINT_ALPHA, border = theme.border, liquidLens = true,
+            minimumHighlightAlpha = REPLY_DRAWER_MIN_HIGHLIGHT_ALPHA,
+            washAlphaOverride = REPLY_DRAWER_WASH_ALPHA).apply { diagnosticTag = "GLASS_DIALOG" }
         background = glass
         outlineProvider = homeViewportOutlineProvider
         clipToOutline = true
@@ -160,6 +165,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             source = activity.window.decorView,
             drawable = glass,
             intervalMs = 600L,
+            diagnosticTag = "GLASS_DIALOG",
             onFallback = { reason ->
                 fallbackPending = reason
                 if (gpuBackdrop != null) switchBodyToCpu(reason)

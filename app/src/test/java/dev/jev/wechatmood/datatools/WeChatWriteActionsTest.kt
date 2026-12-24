@@ -35,6 +35,59 @@ class WeChatWriteActionsTest {
         assertEquals("internal failure", result?.message)
     }
 
+    @Test fun hostClassResolverTriesCandidatesInOrderAndSkipsMissingDependencies() {
+        val attempted = mutableListOf<String>()
+        val provider = ClassProvider { className ->
+            attempted += className
+            when (className) {
+                "missing.first" -> throw NoClassDefFoundError(className)
+                "missing.second" -> throw ClassNotFoundException(className)
+                else -> String::class.java
+            }
+        }
+
+        val resolved = resolveHostClassCandidates(listOf("missing.first", "missing.second", "java.lang.String"), provider)
+
+        assertEquals(String::class.java, resolved)
+        assertEquals(listOf("missing.first", "missing.second", "java.lang.String"), attempted)
+    }
+
+    @Test fun missingWriteClassesReturnFailureWithEverySendEntryCandidate() {
+        val attempted = mutableListOf<String>()
+        val gateway = ReflectionWriteGateway(null, ClassProvider { className ->
+            attempted += className
+            throw ClassNotFoundException(className)
+        })
+
+        val result = gateway.sendText("wxid-alice", "hello")
+
+        assertFalse(result.ok)
+        assertTrue(result.message.contains("oh0.c"))
+        assertTrue(result.message.contains("v51.s1"))
+        assertEquals(listOf("b41.d2", "oh0.c", "v51.s1"), attempted)
+    }
+
+    @Test fun missingHostLoaderReturnsStructuredFailure() {
+        val previousLoader = WeChatHostLoader.classLoader
+        try {
+            WeChatHostLoader.classLoader = null
+            val result = ReflectionWriteGateway(null).sendText("wxid-alice", "hello")
+
+            assertFalse(result.ok)
+            assertEquals("宿主类加载器未就绪", result.message)
+        } finally {
+            WeChatHostLoader.classLoader = previousLoader
+        }
+    }
+
+    @Test fun providerExceptionsBecomeWriteFailures() {
+        val result = ReflectionWriteGateway(null, ClassProvider { throw IllegalStateException("provider failure") })
+            .sendText("wxid-alice", "hello")
+
+        assertFalse(result.ok)
+        assertEquals("provider failure", result.message)
+    }
+
     @Test fun secondClickIsIgnoredWhileFirstSendIsInFlight() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)

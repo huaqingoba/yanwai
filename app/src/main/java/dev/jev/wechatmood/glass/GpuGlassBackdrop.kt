@@ -39,6 +39,8 @@ internal fun <T : Any> isInAncestorChain(target: T, source: T, parent: (T) -> T?
 internal fun isDescendant(target: View, source: View): Boolean =
     isInAncestorChain(target, source) { it.parent as? View }
 
+private const val DEFAULT_GPU_RECORD_LOG_PREFIX = "GLASS_GPU_RECORD count="
+
 /** Local RenderNode backdrop. It never owns a Window, Drawable, Activity or worker thread. */
 internal class GpuGlassBackdrop(
     target: View,
@@ -49,6 +51,7 @@ internal class GpuGlassBackdrop(
     private val scaleFactor: Float = 1f,
     private val materialProvider: () -> GlassMaterialSettings = { ModulePrefs.glassMaterial },
     private val onFallback: ((String) -> Unit)? = null,
+    private val diagnosticTag: String? = null,
 ) : AutoCloseable {
     private val targetReference = WeakReference(target)
     private val sourceReference = WeakReference(source)
@@ -362,7 +365,7 @@ internal class GpuGlassBackdrop(
                 lastTargetHeight = target.height
                 target.invalidate()
                 logReady(requireNotNull(lastGeometry), target)
-                logRecord(installedRegion, pendingRecordReason, source.isDirty)
+                logRecord(installedRegion, pendingRecordReason, source.isDirty, source)
             }
         } else if (changed || geometryDirty) {
             val next = if (coversTarget(geometry, target, requireNotNull(recordedRegion))) drawGeometry else return
@@ -601,13 +604,23 @@ internal class GpuGlassBackdrop(
         )
     }
 
-    private fun logRecord(region: GpuGlassGeometry.Rect, reason: String, sourceDirtyAfter: Boolean) {
+    internal fun sourceDiagnostic(): String {
+        val source = sourceReference.get() ?: return "released"
+        return describeSource(source)
+    }
+
+    private fun describeSource(source: View): String =
+        "${source.javaClass.name}:${source.width}x${source.height}:shown=${source.isShown}:" +
+            "windowVisible=${source.windowVisibility == View.VISIBLE}:attached=${source.isAttachedToWindow}"
+
+    private fun logRecord(region: GpuGlassGeometry.Rect, reason: String, sourceDirtyAfter: Boolean, source: View) {
         recordCount++
         val now = SystemClock.uptimeMillis()
         if (now - lastRecordLogAt < RECORD_LOG_INTERVAL_MS) return
         lastRecordLogAt = now
-        MoodLog.i("GLASS_GPU_RECORD count=$recordCount reason=$reason region=${region.width}x${region.height} " +
-            "sourceDirtyAfterDraw=$sourceDirtyAfter")
+        val prefix = diagnosticTag?.let { "${it}_RECORD count=" } ?: DEFAULT_GPU_RECORD_LOG_PREFIX
+        MoodLog.i("$prefix$recordCount reason=$reason region=${region.width}x${region.height} " +
+            "source=${describeSource(source)} sourceDirtyAfterDraw=$sourceDirtyAfter")
     }
 
     private fun logFailure(stage: String, error: Throwable) {

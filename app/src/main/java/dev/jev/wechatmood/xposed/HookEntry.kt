@@ -14,6 +14,7 @@ import dev.jev.wechatmood.BuildConfig
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.Diagnostics
+import dev.jev.wechatmood.datatools.WeChatHostLoader
 import dev.jev.wechatmood.hook.MessageSniffer
 import dev.jev.wechatmood.hook.ReplyDatabaseHistory
 import dev.jev.wechatmood.report.ReportBridge
@@ -29,6 +30,7 @@ class HookEntry : IXposedHookLoadPackage {
 
     override fun handleLoadPackage(param: XC_LoadPackage.LoadPackageParam) {
         if (param.packageName != "com.tencent.mm" || param.processName != "com.tencent.mm") return
+        WeChatHostLoader.classLoader = param.classLoader
         MoodLog.frameworkSink = { XposedBridge.log(it) }
         XposedBridge.log("WeChatMood ${BuildConfig.VERSION_NAME}: entered WeChat main process")
         XposedHelpers.findAndHookMethod(Application::class.java, "attach", Context::class.java,
@@ -63,6 +65,7 @@ class HookEntry : IXposedHookLoadPackage {
     }
 
     @Synchronized private fun initialize(context: Context) {
+        WeChatHostLoader.classLoader = context.classLoader
         if (installed) return
         initialization.run("MoodLog.init") { MoodLog.init(context) }
         initialization.run("ENVIRONMENT") {
