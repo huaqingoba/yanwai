@@ -249,6 +249,11 @@ class MainActivity : AppCompatActivity() {
         binding.switchMomentsAntiDelete.setOnCheckedChangeListener { _, value ->
             if (!syncingSwitches) save(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, value)
         }
+        binding.switchWeChatTabBarGlass.isChecked = prefs.getBoolean(
+            ModulePrefs.KEY_WECHAT_TAB_BAR_GLASS_ENABLED, false)
+        binding.switchWeChatTabBarGlass.setOnCheckedChangeListener { _, value ->
+            if (!syncingSwitches) save(ModulePrefs.KEY_WECHAT_TAB_BAR_GLASS_ENABLED, value)
+        }
         syncingSwitches = true
         renderChatAntiRecallSettings(prefs)
         syncingSwitches = false
@@ -500,6 +505,8 @@ class MainActivity : AppCompatActivity() {
         syncingSwitches = true
         binding.switchExplore.isChecked = prefs.getBoolean(ModulePrefs.KEY_EXPLORE, false)
         binding.switchMomentsAntiDelete.isChecked = prefs.getBoolean(ModulePrefs.KEY_MOMENTS_ANTI_DELETE, false)
+        binding.switchWeChatTabBarGlass.isChecked = prefs.getBoolean(
+            ModulePrefs.KEY_WECHAT_TAB_BAR_GLASS_ENABLED, false)
         renderChatAntiRecallSettings(prefs)
         renderAnalysisSettings(prefs)
         syncingSwitches = false

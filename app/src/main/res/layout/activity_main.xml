@@ -144,6 +144,8 @@
                 <dev.jev.wechatmood.glass.LiquidGlassCardView style="@style/Yanwai.SettingsCard">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
                         <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:text="聊天" />
+                        <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchWeChatTabBarGlass" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="微信底栏液态玻璃" android:saveEnabled="false" />
+                        <TextView style="@style/Yanwai.Caption" android:text="将微信主界面底部 tab 栏渲染为悬浮液态玻璃胶囊；默认关闭，保存后即时生效。" />
                         <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchChatAntiRecall" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="聊天防撤回" android:saveEnabled="false" />
                         <TextView style="@style/Yanwai.Caption" android:text="阻止撤回消息：被撤回的消息保留在本机，并标记「已撤回」；只保留本机已收到的内容。再次进入会话仍保留。" />
                         <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchChatAntiRecallOutgoing" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:text="防撤回自己的消息" android:saveEnabled="false" />
