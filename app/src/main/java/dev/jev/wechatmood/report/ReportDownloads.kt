@@ -40,7 +40,7 @@ internal object ReportDownloads {
     }
 
     @RequiresApi(29)
-    private fun publish(context: Context, html: String, name: String): String {
+    internal fun publish(context: Context, html: String, name: String): String {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
