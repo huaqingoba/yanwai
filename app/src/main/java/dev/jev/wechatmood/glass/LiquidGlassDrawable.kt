@@ -16,9 +16,13 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.SystemClock
 import android.view.View
 import dev.jev.wechatmood.core.GlassMaterialSettings
+import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
+
+private const val DRAW_DIAGNOSTIC_INTERVAL_MS = 10_000L
 
 /** View material, also safe with an injected host Context: it uses no module resources. */
 internal class LiquidGlassDrawable(
@@ -31,8 +35,13 @@ internal class LiquidGlassDrawable(
     private val decorationOnly: Boolean = false,
     private val liquidLens: Boolean = false,
     private val minimumTintAlpha: Float = 0f,
+    private val washAlphaOverride: Float? = null,
+    private val minimumHighlightAlpha: Float = 0f,
 ) : Drawable() {
     var owner: View? = null
+    internal var diagnosticTag: String? = null
+    private var lastDiagnosticAt = 0L
+    private var hasLoggedDiagnostic = false
     private val path = Path()
     private val box = RectF()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -239,7 +248,7 @@ internal class LiquidGlassDrawable(
         if (box.width() <= 0 || box.height() <= 0 || opacity == 0) return
         val material = material()
         val materialTintAlpha = GlassTintPolicy.alpha(tintAlpha, material.backgroundOpacity, minimumTintAlpha)
-        val washAlpha = GlassTintPolicy.washAlpha(materialTintAlpha, material.transparencyAmount())
+        val washAlpha = GlassTintPolicy.washAlpha(materialTintAlpha, material.transparencyAmount(), washAlphaOverride)
         if (!decorationOnly && washAlpha == 0f && !liquidLens) return
         val checkpoint = canvas.save()
         canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
@@ -250,6 +259,7 @@ internal class LiquidGlassDrawable(
         val sampled = if (gpuDrawn) null else sample()
         val hasBackdrop = sampled != null || gpuDrawn
         val hasGlassBackdrop = hasBackdrop || gpuBackdrop != null || backdropExpected
+        logDrawDiagnostics(gpuDrawn, washAlpha)
         if (sampled != null && lens?.draw(canvas, box, paint, sampled, requireNotNull(frame).image,
                 requireNotNull(frame).area, radius, density, material, pressProgress) != true) {
             paint.shader = sampled
@@ -283,7 +293,9 @@ internal class LiquidGlassDrawable(
         }
         if (hasGlassBackdrop && liquidLens) drawInnerShadow(canvas)
         paint.shader = null
-        val edgeAlpha = if (decorationOnly) 1f else if (liquidLens) material.highlightAmount() else materialTintAlpha
+        val edgeAlpha = if (decorationOnly) 1f else if (liquidLens) {
+            GlassTintPolicy.highlightAlpha(material.highlightAmount(), minimumHighlightAlpha)
+        } else materialTintAlpha
         val strokeColor = border
         if (strokeColor != null) {
             paint.color = GlassMaterial.alpha(strokeColor, .7f)
@@ -299,6 +311,15 @@ internal class LiquidGlassDrawable(
     }
 
     /** Cached top-edge approximation to WeKit's clipped, downward-offset blurred inner shadow. */
+    private fun logDrawDiagnostics(gpuDrawn: Boolean, washAlpha: Float) {
+        val tag = diagnosticTag ?: return
+        val now = SystemClock.uptimeMillis()
+        if (hasLoggedDiagnostic && now - lastDiagnosticAt < DRAW_DIAGNOSTIC_INTERVAL_MS) return
+        hasLoggedDiagnostic = true
+        lastDiagnosticAt = now
+        MoodLog.i("${tag}_DRAW gpuDrawn=$gpuDrawn washAlpha=$washAlpha source=${gpuBackdrop?.sourceDiagnostic() ?: "none"}")
+    }
+
     private fun drawInnerShadow(canvas: Canvas) {
         if (innerShadow == null) {
             shadowHeight = minOf(24f * density, box.height() / 4f)

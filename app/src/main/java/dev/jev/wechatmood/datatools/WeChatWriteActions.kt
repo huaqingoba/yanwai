@@ -65,24 +65,38 @@ internal class WeChatWriteActions private constructor(private val gateway: WeCha
     }
 }
 
-private class ReflectionWriteGateway(private val expectedAccount: String?) : WeChatWriteGateway {
+internal class ReflectionWriteGateway(
+    private val expectedAccount: String?,
+    private val classProvider: ClassProvider = WeChatHostClassProvider,
+) : WeChatWriteGateway {
     override fun sendText(talker: String, text: String): WriteResult {
         val target = validateTextTarget(talker)
         val content = validateText(text)
         ensureAccount()
         val messageType = messageType(target)
-        return runCatching {
-            invokeStatic(
-                "oh0.c", "a", arrayOf(
-                    String::class.java, String::class.java, Int::class.javaPrimitiveType!!,
-                    Int::class.javaPrimitiveType!!, Map::class.java, String::class.java, String::class.java
-                ), arrayOf(target, content, messageType, 0, null, null, null)
-            )
-            WriteResult(true, "消息已提交到微信发送队列")
-        }.recoverCatching { error ->
-            if (!isMissingApi(error)) throw error
-            sendWithLegacyCgi(target, content, messageType)
-        }.getOrElse { error ->
+        return try {
+            try {
+                invokeStatic(
+                    WeChatWriteClassNames.TEXT_SEND, "a", arrayOf(
+                        String::class.java, String::class.java, Int::class.javaPrimitiveType!!,
+                        Int::class.javaPrimitiveType!!, Map::class.java, String::class.java, String::class.java
+                    ), arrayOf(target, content, messageType, 0, null, null, null), classProvider,
+                )
+                WriteResult(true, "消息已提交到微信发送队列")
+            } catch (newApiError: Throwable) {
+                if (!isMissingApi(newApiError)) throw newApiError
+                try {
+                    sendWithLegacyCgi(target, content, messageType)
+                } catch (legacyError: Throwable) {
+                    if (!isMissingApi(legacyError)) throw legacyError
+                    throw ClassNotFoundException(
+                        "${newApiError.message ?: newApiError.javaClass.simpleName}; " +
+                            (legacyError.message ?: legacyError.javaClass.simpleName),
+                        legacyError,
+                    )
+                }
+            }
+        } catch (error: Throwable) {
             WeChatWriteLog.failure(error)
             WriteResult(false, writeFailure(error))
         }
@@ -93,7 +107,9 @@ private class ReflectionWriteGateway(private val expectedAccount: String?) : WeC
         val remark = validateRemark(newRemark)
         ensureAccount()
         return runCatching {
-            val host = requireNotNull(invokeStatic("b41.h9", "b", emptyArray(), emptyArray()))
+            val host = requireNotNull(invokeStatic(
+                WeChatWriteClassNames.CONTACT_MANAGER, "b", emptyArray(), emptyArray(), classProvider,
+            ))
             val contacts = requireNotNull(invokeNoArg(host, "r"))
             val contact = invoke(contacts, "n", arrayOf(String::class.java, Boolean::class.javaPrimitiveType!!),
                 arrayOf(target, true)) ?: return@runCatching WriteResult(false, "未找到联系人：$target")
@@ -102,8 +118,10 @@ private class ReflectionWriteGateway(private val expectedAccount: String?) : WeC
             } ?: return@runCatching WriteResult(false, "微信联系人备注保存方法不可用")
             setter.invoke(contact, remark)
             val stranger = requireNotNull(invokeNoArg(host, "C"))
-            val strangerContact = Class.forName("com.tencent.mm.storage.xa")
-                .getConstructor(String::class.java, String::class.java).newInstance(target, remark)
+            val strangerContactConstructor = resolveHostClassMember(
+                WeChatWriteClassNames.STRANGER_CONTACT, classProvider,
+            ) { it.getConstructor(String::class.java, String::class.java) }
+            val strangerContact = strangerContactConstructor.newInstance(target, remark)
             invokeCompatible(stranger, "replace", arrayOf(strangerContact))
             val saved = invokeCompatible(contacts, "l0", arrayOf(contact)) as? Boolean ?: false
             if (!saved) return@runCatching WriteResult(false, "\u5fae\u4fe1\u8054\u7cfb\u4eba\u5907\u6ce8\u4fdd\u5b58\u5931\u8d25")
@@ -115,7 +133,9 @@ private class ReflectionWriteGateway(private val expectedAccount: String?) : WeC
     }
 
     private fun sendWithLegacyCgi(talker: String, text: String, messageType: Int): WriteResult {
-        val builder = requireNotNull(invokeStatic("v51.s1", "a", arrayOf(String::class.java), arrayOf(talker)))
+        val builder = requireNotNull(invokeStatic(
+            WeChatWriteClassNames.LEGACY_CGI, "a", arrayOf(String::class.java), arrayOf(talker), classProvider,
+        ))
         invoke(builder, "i", arrayOf(Int::class.javaPrimitiveType!!), arrayOf(messageType))
         invoke(builder, "e", arrayOf(String::class.java), arrayOf(text))
         invoke(builder, "h", arrayOf(String::class.java), arrayOf(talker))
@@ -127,7 +147,9 @@ private class ReflectionWriteGateway(private val expectedAccount: String?) : WeC
     }
 
     private fun messageType(talker: String): Int = runCatching {
-        invokeStatic("b41.d2", "C", arrayOf(String::class.java), arrayOf(talker)) as Int
+        (invokeStatic(
+            WeChatWriteClassNames.MESSAGE_TYPE, "C", arrayOf(String::class.java), arrayOf(talker), classProvider,
+        ) as? Number)?.toInt() ?: 1
     }.getOrDefault(1)
 
     private fun ensureAccount() {
@@ -159,6 +181,14 @@ private class ReflectionWriteGateway(private val expectedAccount: String?) : WeC
     }
 }
 
+internal object WeChatWriteClassNames {
+    val TEXT_SEND = listOf("oh0.c")
+    val LEGACY_CGI = listOf("v51.s1")
+    val CONTACT_MANAGER = listOf("b41.h9")
+    val MESSAGE_TYPE = listOf("b41.d2")
+    val STRANGER_CONTACT = listOf("com.tencent.mm.storage.xa")
+}
+
 private object WeChatWriteLog {
     private var lastFailure = 0L
     private const val TAG = "WECHAT_WRITE_ACTION"
@@ -168,12 +198,15 @@ private object WeChatWriteLog {
         val now = System.currentTimeMillis()
         if (now - lastFailure < 60_000L) return
         lastFailure = now
-        MoodLog.w("$TAG failed=${error.javaClass.simpleName}")
+        val classResolution = error.message?.takeIf { error is ClassNotFoundException || error is NoClassDefFoundError }
+        MoodLog.w("$TAG failed=${error.javaClass.simpleName}${classResolution?.let { " detail=$it" } ?: ""}")
     }
 }
 
-private fun invokeStatic(className: String, methodName: String, parameterTypes: Array<Class<*>>,
-    arguments: Array<Any?>): Any? = Class.forName(className).getMethod(methodName, *parameterTypes).invoke(null, *arguments)
+private fun invokeStatic(classNames: List<String>, methodName: String, parameterTypes: Array<Class<*>>,
+    arguments: Array<Any?>, classProvider: ClassProvider): Any? = resolveHostClassMember(
+        classNames, classProvider,
+    ) { it.getMethod(methodName, *parameterTypes) }.invoke(null, *arguments)
 
 private fun invoke(receiver: Any, methodName: String, parameterTypes: Array<Class<*>>,
     arguments: Array<Any?>): Any? = receiver.javaClass.getMethod(methodName, *parameterTypes).invoke(receiver, *arguments)
@@ -202,6 +235,9 @@ private fun writeFailure(error: Throwable): String {
         is IllegalArgumentException -> cause.message ?: "写入参数无效"
         is IllegalStateException -> cause.message ?: "微信当前状态不允许写操作"
         is SecurityException -> "微信写入权限不可用，请确认微信已解锁后重试"
+        is ClassNotFoundException -> "微信宿主类加载失败，已尝试：${cause.message ?: cause.javaClass.simpleName}"
+        is NoClassDefFoundError -> "微信宿主依赖缺失：${cause.message ?: cause.javaClass.simpleName}"
+        is NoSuchMethodException -> "微信宿主方法不可用：${cause.message ?: cause.javaClass.simpleName}"
         else -> "微信写操作失败，请打开当前聊天或联系人页后重试（${cause.javaClass.simpleName}）"
     }
 }

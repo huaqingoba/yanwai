@@ -88,8 +88,11 @@ internal object GlassTintPolicy {
             minimum.coerceIn(0f, 1f)).coerceAtMost(1f)
 
     /** Transparency controls only the post-lens tint wash; backdrop pixels keep full contrast. */
-    fun washAlpha(surfaceAlpha: Float, transparency: Float): Float =
-        surfaceAlpha.coerceIn(0f, 1f) * (1f - transparency.coerceIn(0f, 1f))
+    fun washAlpha(surfaceAlpha: Float, transparency: Float, override: Float? = null): Float =
+        override?.coerceIn(0f, 1f) ?: surfaceAlpha.coerceIn(0f, 1f) * (1f - transparency.coerceIn(0f, 1f))
+
+    fun highlightAlpha(configured: Float, minimum: Float = 0f): Float =
+        maxOf(configured.coerceIn(0f, 1f), minimum.coerceIn(0f, 1f))
 
     fun glassVeilScale(transparency: Float): Float = 1f - transparency.coerceIn(0f, 1f)
 }

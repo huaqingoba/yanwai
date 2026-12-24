@@ -217,7 +217,7 @@ class GlassMaterialTest {
         val drawable = File("src/main/java/dev/jev/wechatmood/glass/LiquidGlassDrawable.kt").readText()
         val draw = drawable.substringAfter("override fun draw(canvas: Canvas)").substringBefore("private fun drawInnerShadow")
         assertTrue(draw.indexOf("val washAlpha = GlassTintPolicy.washAlpha") < draw.indexOf("val sampled = if (gpuDrawn)"))
-        assertTrue(draw.contains("val edgeAlpha = if (decorationOnly) 1f else if (liquidLens) material.highlightAmount()"))
+        assertTrue(draw.contains("GlassTintPolicy.highlightAlpha(material.highlightAmount(), minimumHighlightAlpha)"))
         assertTrue(draw.contains("edgeAlpha * opacity / 255f"))
         assertTrue(draw.contains("liquid = liquidLens"))
         val shadow = drawable.substringAfter("private fun drawInnerShadow").substringBefore("override fun getOutline")
@@ -286,6 +286,17 @@ class GlassMaterialTest {
         assertTrue(backdrop.contains("logSnapshotFailure(\"render\", error)"))
         assertTrue(File("src/main/java/dev/jev/wechatmood/core/MoodLog.kt").readText()
             .contains("private const val TAG = \"WeChatMood\""))
+    }
+
+    @Test fun dialogWashOverrideLeavesTheSharedTransparencyPolicyUnchanged() {
+        assertEquals(.144f, GlassTintPolicy.washAlpha(.8f, .82f), .0001f)
+        assertEquals(.6f, GlassTintPolicy.washAlpha(.8f, .82f, .6f), 0f)
+    }
+
+    @Test fun dialogHighlightMinimumOnlyRaisesTheLocalConfiguredHighlight() {
+        assertEquals(.4f, GlassTintPolicy.highlightAlpha(.4f), 0f)
+        assertEquals(.8f, GlassTintPolicy.highlightAlpha(0f, .8f), 0f)
+        assertEquals(1f, GlassTintPolicy.highlightAlpha(1f, .8f), 0f)
     }
 
     private fun sourceLastIndex(width: Int, height: Int) = width * height - 1
