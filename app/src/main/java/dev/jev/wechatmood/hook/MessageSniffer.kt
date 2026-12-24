@@ -769,6 +769,7 @@ object MessageSniffer {
     }
 
     private fun scan(activity: Activity) {
+        dev.jev.wechatmood.core.AnalysisResultCache.refreshEpoch()
         // Embedded ChattingUILayout is a sibling of LauncherUI's content frame.
         val root = activity.window.decorView as? ViewGroup ?: return
         updateScanNodes(root)

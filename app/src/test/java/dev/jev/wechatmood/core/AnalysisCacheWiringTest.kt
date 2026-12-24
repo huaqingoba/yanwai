@@ -66,9 +66,42 @@ class AnalysisCacheWiringTest {
         assertTrue(provider.contains("AnalysisCacheProvider.clear(context)"))
         assertTrue(provider.contains("AnalysisResultCache.clearMemory()"))
         assertTrue(provider.contains("MoodStore.clear()"))
+        assertTrue(provider.contains("analysis_cache_clear_conversation"))
+        assertTrue(provider.contains("analysis_cache_clear_older"))
+        assertTrue(provider.contains("analysis_cache_clear_keep_newest"))
+        assertTrue(provider.contains("analysis_cache_stats"))
+        val cacheProvider = source("core/AnalysisCacheProvider.kt")
+        assertTrue(cacheProvider.contains("KEY_ANALYSIS_CACHE_CAPACITY"))
+        assertTrue(cacheProvider.contains("KEY_ANALYSIS_CACHE_MAX_MB"))
+        assertTrue(cacheProvider.contains("KEY_ANALYSIS_CACHE_EPOCH"))
         val service = source("core/SettingsConnectionService.kt")
         assertTrue(service.contains("SettingsProvider.dispatch(this@SettingsConnectionService, Binder.getCallingUid()"))
         assertFalse(service.contains("clearCallingIdentity"))
+    }
+
+    @Test fun `host checks shared epoch before content memory and visible analysis cache hits`() {
+        val resultCache = source("core/AnalysisResultCache.kt")
+        assertTrue(resultCache.contains("SettingsTransport.call(requireNotNull(context), \"analysis_cache_epoch\""))
+        assertTrue(resultCache.contains("if (context == null || !epoch.needsRefresh()) return"))
+        assertTrue(resultCache.contains("clearMemory()"))
+        assertTrue(resultCache.contains("MoodStore.clear()"))
+        assertTrue(resultCache.contains("onInvalidated()"))
+        assertTrue(resultCache.contains("Looper.getMainLooper()"))
+        assertTrue(source("analysis/SignalAnalyzer.kt").contains("AnalysisResultCache.refreshEpoch()"))
+        assertTrue(source("hook/MessageSniffer.kt").contains("AnalysisResultCache.refreshEpoch()"))
+    }
+
+    @Test fun `conversation metadata uses the canonical verified account and talker hash on each cache write`() {
+        val key = source("core/SqliteAnalysisCache.kt")
+        assertTrue(key.contains("fun conversationKey(input: AnalysisInput): String = conversationKey(input.accountScope, input.talker)"))
+        val client = source("core/AnalysisResultCache.kt")
+        assertTrue(client.contains("putString(\"conversation\", conversation)"))
+        assertTrue(client.contains("AnalysisCacheKey.conversationKey(input)"))
+        val drawer = source("hook/ReplyDrawerController.kt")
+        assertTrue(drawer.contains("AnalysisCacheKey.conversationKey(account, selectedTalker)"))
+        assertTrue(drawer.contains("ReplyDatabaseHistory.contactName(selectedTalker)"))
+        assertTrue(drawer.contains("analysis_cache_clear_conversation"))
+        assertTrue(drawer.contains("已清空本对话 ${'$'}deleted 条缓存"))
     }
 
     @Test fun `disk cache cannot bypass account verification and cancellation checks`() {

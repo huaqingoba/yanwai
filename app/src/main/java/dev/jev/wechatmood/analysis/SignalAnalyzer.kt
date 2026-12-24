@@ -23,6 +23,7 @@ object SignalAnalyzer {
     private val forced = ConcurrentHashMap.newKeySet<String>()
     private var prefetchJob: Job? = null
     private var prefetchedKey: AnalysisCacheKey? = null
+    private var prefetchedMemoryRevision = -1L
     private val queue = AnalysisQueue(scope, ModulePrefs::canAnalyze, { input ->
         ModulePrefs.requestReload()
         analyze(input) {
@@ -40,6 +41,7 @@ object SignalAnalyzer {
     fun failure(key: String): String? = queue.failure(key)
     fun retryFailure(key: String) { MoodStore.retryIntent(key); queue.retryFailure(key); NativeVoiceBridge.retryFailures() }
     fun cachedMood(input: AnalysisInput): Mood? {
+        AnalysisResultCache.refreshEpoch()
         if (!ambientReady) return null
         MoodStore.get(input.key)?.let { return it }
         if (input.key in forced || stages.containsKey(input.key)) return null
@@ -67,13 +69,16 @@ object SignalAnalyzer {
     }
     /** Cache-only IO: entering a chat with auto analysis disabled never starts a model request. */
     fun prefetch(input: AnalysisInput) {
+        AnalysisResultCache.refreshEpoch()
         if (!ambientCanRun()) return
         if (input.hasFreshAmbient()) return
         val settings = ModulePrefs.analysisSettings() ?: return
         val key = AnalysisCacheKey.of(input, settings) ?: return
-        if (key == prefetchedKey || input.key in forced) return
+        val memoryRevision = AnalysisResultCache.memoryRevision
+        if ((key == prefetchedKey && prefetchedMemoryRevision == memoryRevision) || input.key in forced) return
         prefetchJob?.cancel()
         prefetchedKey = key
+        prefetchedMemoryRevision = memoryRevision
         prefetchJob = scope.launch {
             if (!dev.jev.wechatmood.hook.ReplyDatabaseHistory.matchesAnalysisAccount(input)) return@launch
             val result = AnalysisResultCache.find(input, settings)

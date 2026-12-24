@@ -162,6 +162,19 @@
                         <TextView style="@style/Yanwai.Caption" android:text="在本机 App 目录建聊天记录全文索引；微信库只读。" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
+                <com.google.android.material.card.MaterialCardView android:id="@+id/analysisCacheCard" style="@style/Yanwai.SettingsCard">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:accessibilityHeading="true" android:text="分析缓存" />
+                        <TextView style="@style/Yanwai.Caption" android:text="分析结果缓存在本机言外私有目录；同一消息+同一模型设置不会重复调用模型。失败结果只保留 5 分钟。清空不影响聊天记忆、口吻、档案或话术库。" />
+                        <TextView android:id="@+id/analysisCacheStats" style="@style/Yanwai.Body" android:layout_marginTop="12dp" android:text="当前缓存：读取中…" android:accessibilityLiveRegion="polite" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/analysisCacheCapacity" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:layout_marginTop="12dp" android:text="容量上限：5,000 条 / 32 MB" android:saveEnabled="false" />
+                        <TextView style="@style/Yanwai.Caption" android:text="降低上限会自动清理超出的缓存；占用统计为分析结果内容大小。" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/analysisCacheClearOlder" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:text="清除早于…" android:saveEnabled="false" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/analysisCacheKeepNewest" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:text="只保留最近…" android:saveEnabled="false" />
+                        <TextView style="@style/Yanwai.Caption" android:text="最近按使用时间计算。旧版未标记对话的缓存无法按对话清理；没有有效创建时间的旧记录不参与按时间清理，可选择全部清除。" />
+                        <TextView android:id="@+id/analysisCacheActionStatus" style="@style/Yanwai.Caption" android:layout_marginTop="8dp" android:text="选择清理范围后会再次确认。" android:accessibilityLiveRegion="polite" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAllModels" style="@style/Yanwai.Button.Outline" android:layout_marginTop="16dp" android:text="模型配置" app:icon="@drawable/ic_settings" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openReports" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="关系报告" />
                 <com.google.android.material.button.MaterialButton android:id="@+id/openAgreements" style="@style/Yanwai.Button.Outline" android:layout_marginTop="8dp" android:text="约定雷达 · 查看待办" />

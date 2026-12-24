@@ -760,6 +760,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         quiet = true, chevron = true).apply { tag = "more_weather_refresh" }
     val resetMoreButton = action("重置本页设置", quiet = true)
     val clearAnalysisCacheButton = action("清空分析缓存", quiet = true)
+    val clearConversationAnalysisCacheButton = action("清空本对话分析缓存", quiet = true)
     val copyDiagnosticsButton = action("复制诊断日志", quiet = true)
     val exportDiagnosticsButton = action("导出运行日志", quiet = true)
     val styleThreshold = thresholdButton("口吻")
@@ -1141,6 +1142,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
         addSection(ReplyMorePageCatalog.Group.LOCAL_TOOLS) {
             add(toolRow(resetMoreButton, clearAnalysisCacheButton))
+            if (!momentsOnly) add(toolRow(clearConversationAnalysisCacheButton))
             add(toolRow(copyDiagnosticsButton, exportDiagnosticsButton))
             if (!momentsOnly) add(dataToolsEntry)
         }

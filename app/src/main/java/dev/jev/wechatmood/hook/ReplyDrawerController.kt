@@ -1086,10 +1086,49 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                     if (cleared) {
                         dev.jev.wechatmood.core.AnalysisResultCache.clearMemory()
                         dev.jev.wechatmood.core.MoodStore.clear()
+                        MessageSniffer.refresh()
                         toast("已清空分析缓存")
                     } else toast("清空分析缓存失败，请重试")
                 }
             }.show()
+    }
+
+    private fun confirmClearConversationAnalysisCache() {
+        if (!ownsDrawer() || momentsOnly) return
+        val account = owner.account?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+        if (account == null) { toast("当前聊天账号尚未核对，请稍后重试"); return }
+        // Reply ownership is verified from the same EnMicroMsg.db path hash as analysis accountScope.
+        val conversation = AnalysisCacheKey.conversationKey(account, selectedTalker)
+        drawerScope.launch {
+            val name = withContext(Dispatchers.IO) {
+                runCatching { ReplyDatabaseHistory.contactName(selectedTalker) }.getOrNull() ?: selectedTalker
+            }
+            if (!ownsDrawer()) return@launch
+            AppDialog.builder(activity, destructive = true).setTitle("清空「$name」的分析缓存？")
+                .setMessage("只清空当前聊天的分析结果缓存（保留其它聊天）；不影响聊天记忆、口吻、档案或话术库。旧版未标记对话的缓存无法按对话清理。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("清空") { _, _ ->
+                    drawerScope.launch {
+                        if (!verifyAccount()) { toast("当前聊天或账号已变化，请重新打开面板"); return@launch }
+                        val deleted = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val response = requireNotNull(SettingsTransport.call(activity, "analysis_cache_clear_conversation", null,
+                                    android.os.Bundle().apply { putString("conversation", conversation) }))
+                                check(response.getBoolean("cleared"))
+                                response.getInt("deleted", -1).also { check(it >= 0) }
+                            }.onFailure { MoodLog.e("ANALYSIS_CACHE_CONVERSATION_CLEAR_FAILED", it) }.getOrNull()
+                        }
+                        if (deleted != null) {
+                            dev.jev.wechatmood.core.AnalysisResultCache.clearMemory()
+                            dev.jev.wechatmood.core.MoodStore.clear()
+                            MessageSniffer.refresh()
+                        }
+                        if (!ownsDrawer()) return@launch
+                        if (deleted != null) toast("已清空本对话 $deleted 条缓存")
+                        else toast("清空本对话分析缓存失败，请重试")
+                    }
+                }.show()
+        }
     }
 
     private fun copyDiagnostics() {
@@ -1974,6 +2013,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             bindMomentsDensity(moreMomentsDensityButton)
             resetMoreButton.setOnClickListener { confirmResetMoreSettings() }
             clearAnalysisCacheButton.setOnClickListener { confirmClearAnalysisCache() }
+            clearConversationAnalysisCacheButton.setOnClickListener { confirmClearConversationAnalysisCache() }
             copyDiagnosticsButton.setOnClickListener { copyDiagnostics() }
             exportDiagnosticsButton.setOnClickListener { exportDiagnostics() }
             conversationSearch.setOnClickListener {

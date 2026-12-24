@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
     private var archiveContactsUi: dev.jev.wechatmood.ui.ArchiveContactsUi? = null
     private var intentSettingsUi: dev.jev.wechatmood.ui.IntentSettingsUi? = null
     private var usageStatsUi: dev.jev.wechatmood.ui.UsageStatsUi? = null
+    private var analysisCacheSettingsUi: dev.jev.wechatmood.ui.AnalysisCacheSettingsUi? = null
     private var healthJob: Job? = null
     private val backToHome = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -212,6 +213,8 @@ class MainActivity : AppCompatActivity() {
         bindWeatherSettings()
         bindAnalysisMediaSettings()
         bindLocalFtsSettings()
+        analysisCacheSettingsUi = dev.jev.wechatmood.ui.AnalysisCacheSettingsUi(this, binding, uiScope)
+        if (currentPage == R.id.tabAbout) analysisCacheSettingsUi?.onShown()
         SettingsProvider.publish(this)
         roleManagerUi = dev.jev.wechatmood.ui.ReplyRoleManagerUi(this, binding.roleManager, uiScope, ::scrollTo)
         voiceProfileUi = dev.jev.wechatmood.ui.VoiceProfileUi(this, binding.voiceProfile, uiScope, ::scrollTo)
@@ -469,6 +472,7 @@ class MainActivity : AppCompatActivity() {
         refresh()
         if (currentPage == R.id.tabReply) roleManagerUi?.onShown()
         if (currentPage == R.id.tabArchive) { archiveContactsUi?.onShown(); voiceProfileUi?.onShown() }
+        if (currentPage == R.id.tabAbout) analysisCacheSettingsUi?.onShown()
     }
 
     override fun onStart() {
@@ -556,6 +560,7 @@ class MainActivity : AppCompatActivity() {
         if (id == R.id.tabEmotion) intentSettingsUi?.onShown()
         if (id == R.id.tabReply) roleManagerUi?.onShown()
         if (id == R.id.tabArchive) { archiveContactsUi?.onShown(); voiceProfileUi?.onShown() }
+        if (id == R.id.tabAbout) analysisCacheSettingsUi?.onShown()
         binding.homePanel.visibility = if (id == R.id.tabHome) View.VISIBLE else View.GONE
         binding.emotionPanel.visibility = if (id == R.id.tabEmotion) View.VISIBLE else View.GONE
         binding.replyPanel.visibility = if (id == R.id.tabReply) View.VISIBLE else View.GONE

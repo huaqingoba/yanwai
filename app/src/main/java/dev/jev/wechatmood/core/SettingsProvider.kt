@@ -124,6 +124,9 @@ class SettingsProvider : ContentProvider() {
                 "chat_anti_recall_put" -> saveChatAntiRecallSetting(ctx, requireNotNull(arg), requireNotNull(extras))
                 "memory_learning_put" -> saveMemoryLearning(ctx, requireNotNull(extras))
                 "analysis_cache_clear" -> clearAnalysisCache(ctx)
+                "analysis_cache_stats", "analysis_cache_epoch", "analysis_cache_settings_put",
+                "analysis_cache_clear_conversation", "analysis_cache_clear_older", "analysis_cache_clear_keep_newest" ->
+                    AnalysisCacheProvider.call(ctx, caller, method, arg, extras)
                 "diag_text_get" -> Bundle().apply { putString("text", Diagnostics.collect(ctx)) }
                 "diag_export" -> Bundle().apply { putString("path", Diagnostics.exportForHost(ctx)) }
                 "conversation_state", "conversation_collect" -> dev.jev.wechatmood.memory.ContactLearning.dispatch(ctx, caller, method, arg, extras)
@@ -443,10 +446,10 @@ class SettingsProvider : ContentProvider() {
         }
 
         private fun clearAnalysisCache(context: Context): Bundle {
-            AnalysisCacheProvider.clear(context)
+            val deleted = AnalysisCacheProvider.clear(context)
             AnalysisResultCache.clearMemory()
             MoodStore.clear()
-            return Bundle().apply { putBoolean("cleared", true) }
+            return Bundle().apply { putBoolean("cleared", true); putInt("deleted", deleted) }
         }
 
         @Synchronized private fun saveContextUsage(context: Context, extras: Bundle): Bundle {

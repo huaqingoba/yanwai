@@ -16,6 +16,9 @@ object ModulePrefs {
     const val KEY_CHAT_ANTI_RECALL_OUTGOING = "chat_anti_recall_outgoing"
     const val KEY_CHAT_ANTI_RECALL_BADGE = "chat_anti_recall_badge"
     const val KEY_LOCAL_FTS_ENABLED = "local_fts_enabled"
+    const val KEY_ANALYSIS_CACHE_CAPACITY = "analysis_cache_capacity"
+    const val KEY_ANALYSIS_CACHE_MAX_MB = "analysis_cache_max_mb"
+    const val KEY_ANALYSIS_CACHE_EPOCH = "analysis_cache_epoch"
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     const val KEY_WEATHER_REFRESH_MINUTES = WeatherRefresh.KEY
     @Volatile private var context: Context? = null
@@ -129,7 +132,9 @@ object ModulePrefs {
         val app = context.applicationContext ?: context
         this.context = app
         dev.jev.wechatmood.usage.TokenUsageMonitor.init(app)
-        AnalysisResultCache.init(app)
+        AnalysisResultCache.init(app) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { onAnalysisInputsReady() }
+        }
         // 记忆子系统只在被显式开启后才会读写；这里仅缓存 applicationContext，不触发任何整理。
         dev.jev.wechatmood.memory.HostMemory.init(app)
         if (app.packageName == "com.tencent.mm" && conversations == null) {
