@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
 import dev.jev.wechatmood.reply.ReplyKnowledgeMode
+import dev.jev.wechatmood.reply.PolishConfig
 import dev.jev.wechatmood.report.ReportBridge
 import dev.jev.wechatmood.report.ReportJobBridge
 import dev.jev.wechatmood.report.ReportHistoryBridge
@@ -264,6 +265,20 @@ class SettingsProvider : ContentProvider() {
                     putString(it, ApiCredentials.getString(prefs, it, ""))
                 }
                 putString(dev.jev.wechatmood.reply.ReplySettings.KEY_THINKING_EFFORT, replyEffort.name)
+                val polish = PolishConfig.load(
+                    read = { key -> if (key == PolishConfig.KEY_JEV_KEY) ApiCredentials.getString(prefs, key, "")
+                        else prefs.getString(key, null) },
+                    readBoolean = { key, default -> runCatching { prefs.getBoolean(key, default) }.getOrDefault(default) },
+                    readInt = { key, default -> runCatching { prefs.getInt(key, default) }.getOrDefault(default) })
+                putBoolean(PolishConfig.KEY_ENABLED, polish.enabled)
+                putBoolean(PolishConfig.KEY_DIRECT_SEND, polish.directSend)
+                putInt(PolishConfig.KEY_VARIANT_COUNT, polish.variantCount)
+                putString(PolishConfig.KEY_PROMPT, polish.prompt)
+                putString(PolishConfig.KEY_PRESET, polish.preset)
+                putBoolean(PolishConfig.KEY_JEV_ENABLED, polish.jevEnabled)
+                putString(PolishConfig.KEY_JEV_ENDPOINT, polish.jevEndpoint)
+                putString(PolishConfig.KEY_JEV_KEY, polish.jevKey)
+                putString(PolishConfig.KEY_JEV_MODEL, polish.jevModel)
                 putString(IntentSettings.KEY_ENDPOINT, prefs.getString(IntentSettings.KEY_ENDPOINT, ""))
                 putString(IntentSettings.KEY_API_KEY, ApiCredentials.getString(prefs, IntentSettings.KEY_API_KEY, ""))
                 putString(IntentSettings.KEY_MODEL, prefs.getString(IntentSettings.KEY_MODEL, ""))

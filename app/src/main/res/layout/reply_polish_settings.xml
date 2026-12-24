@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/polishSettings" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:orientation="vertical">
+
+    <TextView style="@style/Yanwai.Section" android:layout_marginTop="20dp" android:text="发送前润色" />
+    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/polishEnabled"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="52dp"
+        android:text="启用发送前 AI 润色" android:saveEnabled="false" />
+    <TextView style="@style/Yanwai.Caption" android:text="只发送当前选中的结果文本给已配置模型，不读取聊天历史；请求可能产生 API 费用。润色不会自动发送。" />
+    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/polishDirectSend"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="52dp"
+        android:text="直接选用最佳候选" android:saveEnabled="false" />
+    <TextView style="@style/Yanwai.Caption" android:text="开启后润色完成会选中最佳候选；仍需你点击「一键发送」才会发送。" />
+
+    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/polishVariantCountLayout"
+        style="@style/Yanwai.InputDropdown" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" android:hint="候选数量（2–5）">
+        <com.google.android.material.textfield.MaterialAutoCompleteTextView android:popupBackground="@drawable/glass_dropdown_popup" android:id="@+id/polishVariantCount"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
+            android:inputType="none" android:saveEnabled="false" />
+    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/polishPresetLayout"
+        style="@style/Yanwai.InputDropdown" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" android:hint="润色预设">
+        <com.google.android.material.textfield.MaterialAutoCompleteTextView android:popupBackground="@drawable/glass_dropdown_popup" android:id="@+id/polishPreset"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
+            android:inputType="none" android:saveEnabled="false" />
+    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/polishPromptLayout"
+        style="@style/Yanwai.InputBox" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" android:hint="自定义提示词（选填）">
+        <com.google.android.material.textfield.TextInputEditText android:id="@+id/polishPrompt"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="88dp"
+            android:gravity="top" android:inputType="textCapSentences|textMultiLine" android:maxLength="4000"
+            android:importantForAutofill="no" android:saveEnabled="false" />
+    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+
+    <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/polishJevEnabled"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
+        android:minHeight="52dp" android:text="启用 JEV 候选优选" android:saveEnabled="false" />
+    <TextView style="@style/Yanwai.Caption" android:text="JEV 仅评估本次润色候选。模型 ID 按服务账户可用名称填写；测试只发送固定示例，不发送微信消息。" />
+    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/polishJevEndpointLayout"
+        style="@style/Yanwai.InputBox" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" android:hint="JEV API 地址">
+        <com.google.android.material.textfield.TextInputEditText android:id="@+id/polishJevEndpoint"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
+            android:inputType="textUri" android:singleLine="true" android:importantForAutofill="no" android:saveEnabled="false" />
+    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/polishJevModelLayout"
+        style="@style/Yanwai.InputBox" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" android:hint="JEV 模型 ID">
+        <com.google.android.material.textfield.TextInputEditText android:id="@+id/polishJevModel"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
+            android:inputType="textVisiblePassword" android:singleLine="true" android:importantForAutofill="no" android:saveEnabled="false" />
+    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+    <dev.jev.wechatmood.glass.LiquidGlassTextInputLayout android:id="@+id/polishJevKeyLayout"
+        style="@style/Yanwai.InputBox" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="12dp" android:hint="JEV API Key" app:endIconMode="password_toggle">
+        <com.google.android.material.textfield.TextInputEditText android:id="@+id/polishJevKey"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
+            android:inputType="textPassword" android:singleLine="true" android:importantForAutofill="no" android:saveEnabled="false" />
+    </dev.jev.wechatmood.glass.LiquidGlassTextInputLayout>
+    <com.google.android.material.button.MaterialButton android:id="@+id/polishTest"
+        style="@style/Yanwai.Button" android:layout_marginTop="12dp" android:text="保存并测试 JEV" />
+    <com.google.android.material.button.MaterialButton android:id="@+id/polishSave"
+        style="@style/Yanwai.Button.Text" android:text="仅保存润色配置" />
+    <com.google.android.material.progressindicator.LinearProgressIndicator android:id="@+id/polishProgress"
+        android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="8dp"
+        android:indeterminate="true" android:visibility="gone" android:contentDescription="正在测试 JEV" />
+    <TextView android:id="@+id/polishStatus" style="@style/Yanwai.Badge" android:layout_marginTop="10dp" />
+    <TextView android:id="@+id/polishResult" style="@style/Yanwai.Body" android:layout_marginTop="8dp"
+        android:padding="16dp" android:background="@drawable/status_pill" android:visibility="gone"
+        android:accessibilityLiveRegion="polite" android:textIsSelectable="true" />
+</LinearLayout>

@@ -8,6 +8,7 @@ class RuntimeSettings(val revision: Long,
     val exploreMode: Boolean, val generation: String,
     val reply: dev.jev.wechatmood.reply.ReplySettings = dev.jev.wechatmood.reply.ReplySettings.empty(),
     val replyConsent: Boolean = false, // Legacy wire field; manual generation no longer depends on it.
+    val polish: dev.jev.wechatmood.reply.PolishConfig = dev.jev.wechatmood.reply.PolishConfig(),
     val intent: IntentSettings = IntentSettings(),
     val cardDisplay: CardDisplaySettings = CardDisplaySettings(),
     val emotion: EmotionSettings = EmotionSettings(), val rolesRevision: Long = 0,
@@ -49,7 +50,7 @@ class RuntimeSettings(val revision: Long,
         val normalized = dev.jev.wechatmood.reply.ReplySettings.variantsOf(variants)
         if (normalized == reply.variants) return this
         return RuntimeSettings(revision = revision, exploreMode = exploreMode, generation = generation,
-            reply = reply.withVariants(normalized), replyConsent = replyConsent, intent = intent,
+            reply = reply.withVariants(normalized), replyConsent = replyConsent, polish = polish, intent = intent,
             cardDisplay = cardDisplay, emotion = emotion, rolesRevision = rolesRevision,
             cardPalette = cardPalette, conversationLearning = conversationLearning,
             analysisMediaEnabled = analysisMediaEnabled, analysisImageEnabled = analysisImageEnabled,

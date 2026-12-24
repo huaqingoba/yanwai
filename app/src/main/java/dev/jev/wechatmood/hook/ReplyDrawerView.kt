@@ -1034,6 +1034,16 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val topicTitle = theme.label("", 14f, bold = true).also { results.addView(it) }
     val parts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }.also { results.addView(it) }
     val topicHint = theme.label("", 12f, theme.muted).apply { setPadding(0, dp(6), 0, dp(4)) }.also { results.addView(it) }
+    val polishAction = action("润色", primary = true)
+    val polishStatus = theme.label("", 12f, theme.muted).apply { visibility = View.GONE }
+    val polishCandidates = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private val polishArea = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(polishAction, LinearLayout.LayoutParams(-1, -2))
+        addView(polishStatus, LinearLayout.LayoutParams(-1, -2))
+        addView(polishCandidates, LinearLayout.LayoutParams(-1, -2))
+        visibility = View.GONE
+    }.also { results.addView(it) }
     val reasonToggle = action("为什么这样回", quiet = true, chevron = true)
     val reason = theme.label("", 12f, theme.muted).apply { visibility = View.GONE }
     fun reasonLabel() = pickerLabel(when {
@@ -1259,6 +1269,48 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         phraseLibraryButton.isEnabled = true
         savePhraseButton.isEnabled = result != null && composition.canUse
         phraseActions.visibility = if (momentsOnly) View.GONE else View.VISIBLE
+    }
+
+    fun onPolish(click: () -> Unit) { polishAction.setOnClickListener { attempt(click) } }
+
+    fun renderPolish(config: PolishConfig, busy: Boolean, result: PolishResult?, selectedIndex: Int?,
+        message: String = "", onSelect: (Int) -> Unit) {
+        val visible = config.enabled && composition.result != null
+        polishArea.visibility = if (visible) View.VISIBLE else View.GONE
+        polishAction.isEnabled = visible && !busy
+        polishAction.text = if (busy) "润色中…" else "润色"
+        val status = message.ifBlank { result?.warnings?.joinToString("；").orEmpty() }
+        polishStatus.text = if (busy) "正在生成并校验候选…" else status
+        polishStatus.visibility = if (busy || status.isNotBlank()) View.VISIBLE else View.GONE
+        polishCandidates.removeAllViews()
+        result?.candidates?.forEachIndexed { index, candidate ->
+            val selected = selectedIndex == index
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                minimumHeight = dp(48)
+                background = theme.shape(if (selected) theme.soft else theme.card, 12,
+                    if (selected) theme.accent else theme.border)
+                addView(theme.label("${index + 1} / ${result.candidates.size}" +
+                    "${if (index == result.bestIndex) " · JEV 最优" else ""}" +
+                    "${if (selected) " · 已选" else " · 点选"}", 12f, theme.muted))
+                addView(theme.label(candidate.text, 14f).apply {
+                    setPadding(0, dp(4), 0, 0)
+                    setLineSpacing(dp(3).toFloat(), 1f)
+                })
+                if (config.jevEnabled) {
+                    val probability = candidate.probability?.let { "${(it * 100).toInt()}%" } ?: "未返回"
+                    addView(theme.label("Jev 概率 $probability", 11f, theme.muted).apply { setPadding(0, dp(4), 0, 0) })
+                }
+                isClickable = true
+                isFocusable = true
+                contentDescription = "第 ${index + 1} 条润色候选${if (selected) "，已选" else "，点选"}，${candidate.text}"
+                setOnClickListener { onSelect(index) }
+            }
+            polishCandidates.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                if (index > 0) topMargin = dp(7)
+            })
+        }
     }
 
     fun onSend(click: () -> Unit) { send.setOnClickListener { attempt(click) } }

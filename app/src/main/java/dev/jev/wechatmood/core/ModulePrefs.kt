@@ -267,6 +267,8 @@ object ModulePrefs {
         // 生成前再叠加一次本地条数，避免面板刚写完就点生成、快照还没刷新的竞态。
         return localVariants()?.let(current::withVariants) ?: current
     }
+    fun polishConfig(): dev.jev.wechatmood.reply.PolishConfig =
+        session.current?.polish ?: dev.jev.wechatmood.reply.PolishConfig()
     val canGenerateReply get() = session.current?.canGenerateReply == true
     internal fun localWeatherEnabled(ctx: Context) =
         ctx.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE).getBoolean(KEY_WEATHER_ENABLED, false)

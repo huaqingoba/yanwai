@@ -15,6 +15,7 @@ class ReplySettingsUi(private val activity: AppCompatActivity, private val bindi
     private val scope: CoroutineScope, openUrl: (String) -> Unit) {
     private val prefs = activity.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
     private var checking = false
+    private var checkingPolish = false
     private val connection: ModelConnectionForm
 
     init {
@@ -34,6 +35,7 @@ class ReplySettingsUi(private val activity: AppCompatActivity, private val bindi
             }
         }
         binding.testReply.setOnClickListener { test() }
+        bindPolishSettings()
     }
 
     private fun markDirty() {
@@ -89,5 +91,105 @@ class ReplySettingsUi(private val activity: AppCompatActivity, private val bindi
     private fun result(text: String, error: Boolean = false) {
         binding.replyResult.visibility = View.VISIBLE; binding.replyResult.text = text
         SettingsStatus.show(binding.replyResult, text, if (error) R.color.status_error else R.color.status_neutral)
+    }
+
+    private fun bindPolishSettings() {
+        val fields = binding.polishSettings
+        val config = PolishConfig.load(
+            read = { key -> if (key == PolishConfig.KEY_JEV_KEY) ApiCredentials.getString(prefs, key, "")
+                else prefs.getString(key, null) },
+            readBoolean = { key, default -> runCatching { prefs.getBoolean(key, default) }.getOrDefault(default) },
+            readInt = { key, default -> runCatching { prefs.getInt(key, default) }.getOrDefault(default) },
+        )
+        fields.polishVariantCount.setAdapter(android.widget.ArrayAdapter(activity,
+            android.R.layout.simple_list_item_1, (PolishConfig.MIN_VARIANTS..PolishConfig.MAX_VARIANTS).map(Int::toString)))
+        fields.polishPreset.setAdapter(android.widget.ArrayAdapter(activity,
+            android.R.layout.simple_list_item_1, PolishConfig.PRESETS.keys.toList()))
+        fields.polishEnabled.isChecked = config.enabled
+        fields.polishDirectSend.isChecked = config.directSend
+        fields.polishVariantCount.setText(config.variantCount.toString(), false)
+        fields.polishPreset.setText(config.preset, false)
+        fields.polishPrompt.setText(config.prompt)
+        fields.polishJevEnabled.isChecked = config.jevEnabled
+        fields.polishJevEndpoint.setText(config.jevEndpoint)
+        fields.polishJevModel.setText(config.jevModel)
+        fields.polishJevKey.setText(config.jevKey)
+        fields.polishSave.setOnClickListener {
+            if (savePolish() != null) android.widget.Toast.makeText(activity,
+                "发送前润色配置已保存", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        fields.polishTest.setOnClickListener { testPolish() }
+    }
+
+    private fun readPolishConfig(): PolishConfig {
+        val fields = binding.polishSettings
+        return PolishConfig(
+            enabled = fields.polishEnabled.isChecked,
+            directSend = fields.polishDirectSend.isChecked,
+            variantCount = fields.polishVariantCount.text?.toString()?.toIntOrNull() ?: PolishConfig.DEFAULT_VARIANTS,
+            prompt = fields.polishPrompt.text?.toString().orEmpty(),
+            preset = fields.polishPreset.text?.toString().orEmpty(),
+            jevEnabled = fields.polishJevEnabled.isChecked,
+            jevEndpoint = fields.polishJevEndpoint.text?.toString().orEmpty(),
+            jevKey = fields.polishJevKey.text?.toString().orEmpty(),
+            jevModel = fields.polishJevModel.text?.toString().orEmpty(),
+        ).normalized()
+    }
+
+    private fun savePolish(): PolishConfig? {
+        val config = readPolishConfig()
+        val saved = SettingsProvider.save(activity) {
+            putBoolean(PolishConfig.KEY_ENABLED, config.enabled)
+            putBoolean(PolishConfig.KEY_DIRECT_SEND, config.directSend)
+            putInt(PolishConfig.KEY_VARIANT_COUNT, config.variantCount)
+            putString(PolishConfig.KEY_PROMPT, config.prompt)
+            putString(PolishConfig.KEY_PRESET, config.preset)
+            putBoolean(PolishConfig.KEY_JEV_ENABLED, config.jevEnabled)
+            putString(PolishConfig.KEY_JEV_ENDPOINT, config.jevEndpoint)
+            putString(PolishConfig.KEY_JEV_KEY, config.jevKey)
+            putString(PolishConfig.KEY_JEV_MODEL, config.jevModel)
+        }
+        if (!saved) {
+            polishResult("润色配置保存失败，请重试", true)
+            return null
+        }
+        ModulePrefs.reload(force = true)
+        return config
+    }
+
+    private fun testPolish() {
+        val fields = binding.polishSettings
+        if (checkingPolish) return
+        val config = savePolish() ?: return
+        checkingPolish = true
+        fields.polishTest.isEnabled = false
+        fields.polishSave.isEnabled = false
+        fields.polishProgress.visibility = View.VISIBLE
+        SettingsStatus.show(fields.polishStatus, "正在发送固定示例测试 JEV", R.color.status_info)
+        polishResult("测试只发送固定示例，不读取或发送微信消息。", false)
+        scope.launch {
+            try {
+                val message = ReplyPolish().testJev(config)
+                SettingsStatus.show(fields.polishStatus, "JEV 测试完成", R.color.status_success)
+                polishResult(message)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                SettingsStatus.show(fields.polishStatus, "JEV 测试失败", R.color.status_error)
+                polishResult(error.message ?: "JEV 测试失败，请检查地址、模型 ID 和 Key", true)
+            } finally {
+                checkingPolish = false
+                fields.polishTest.isEnabled = true
+                fields.polishSave.isEnabled = true
+                fields.polishProgress.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun polishResult(text: String, error: Boolean = false) {
+        val view = binding.polishSettings.polishResult
+        view.visibility = View.VISIBLE
+        view.text = text
+        SettingsStatus.show(view, text, if (error) R.color.status_error else R.color.status_neutral)
     }
 }

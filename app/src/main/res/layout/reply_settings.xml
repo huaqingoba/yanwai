@@ -11,4 +11,5 @@
     <com.google.android.material.progressindicator.LinearProgressIndicator android:id="@+id/progressReply" android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="8dp" android:indeterminate="true" android:visibility="gone" android:contentDescription="正在检测回复模型" />
     <TextView android:id="@+id/replyStatus" style="@style/Yanwai.Badge" android:layout_marginTop="12dp" />
     <TextView android:id="@+id/replyResult" style="@style/Yanwai.Body" android:layout_marginTop="8dp" android:padding="16dp" android:background="@drawable/status_pill" android:visibility="gone" android:accessibilityLiveRegion="polite" android:textIsSelectable="true" />
+    <include android:id="@+id/polishSettings" layout="@layout/reply_polish_settings" />
 </LinearLayout>
