@@ -226,6 +226,8 @@ class SettingsProvider : ContentProvider() {
                     prefs.getBoolean(ModulePrefs.KEY_CHAT_ANTI_RECALL_OUTGOING, false))
                 putBoolean(ModulePrefs.KEY_WECHAT_TAB_BAR_GLASS_ENABLED,
                     prefs.getBoolean(ModulePrefs.KEY_WECHAT_TAB_BAR_GLASS_ENABLED, false))
+                putBoolean(ModulePrefs.KEY_LOCAL_FTS_ENABLED,
+                    prefs.getBoolean(ModulePrefs.KEY_LOCAL_FTS_ENABLED, false))
                 putString(ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE,
                     ChatAntiRecallSettings.badge(prefs.all[ModulePrefs.KEY_CHAT_ANTI_RECALL_BADGE]))
                 putBoolean(AnalysisMedia.KEY, AnalysisMedia.enabled { prefs.all[it] })

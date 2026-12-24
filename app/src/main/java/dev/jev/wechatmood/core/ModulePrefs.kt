@@ -16,6 +16,7 @@ object ModulePrefs {
     const val KEY_CHAT_ANTI_RECALL_OUTGOING = "chat_anti_recall_outgoing"
     const val KEY_CHAT_ANTI_RECALL_BADGE = "chat_anti_recall_badge"
     const val KEY_WECHAT_TAB_BAR_GLASS_ENABLED = "wechat_tab_bar_glass_enabled"
+    const val KEY_LOCAL_FTS_ENABLED = "local_fts_enabled"
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     const val KEY_WEATHER_REFRESH_MINUTES = WeatherRefresh.KEY
     @Volatile private var context: Context? = null
@@ -257,6 +258,13 @@ object ModulePrefs {
     val weatherRefreshMinutes get() = WeatherRefresh.normalize(session.current?.weatherRefreshMinutes ?: WeatherRefresh.DEFAULT)
     val glassMaterial get() = session.current?.glassMaterial ?: GlassMaterialSettings.DEFAULT
     val wechatTabBarGlassEnabled get() = session.current?.wechatTabBarGlassEnabled == true
+    val localFtsEnabled: Boolean get() {
+        val snapshot = session.current
+        if (snapshot != null) return snapshot.localFtsEnabled
+        val ctx = context ?: return false
+        return ctx.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LOCAL_FTS_ENABLED, false)
+    }
     val momentsLocationEnabled get() = session.current?.momentsLocationEnabled ?: AnalysisSettings.DEFAULT_MOMENTS_LOCATION_ENABLED
     val analysisContextBefore get() = (session.current?.analysisContextBefore ?: AnalysisSettings.DEFAULT_CONTEXT_BEFORE)
         .coerceIn(0, AnalysisSettings.MAX_CONTEXT_COUNT)
