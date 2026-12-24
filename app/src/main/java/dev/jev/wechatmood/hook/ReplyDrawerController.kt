@@ -52,6 +52,8 @@ import dev.jev.wechatmood.ui.messageCountDialog
 import dev.jev.wechatmood.ui.AnalysisContextSelectionUi
 import dev.jev.wechatmood.ui.GroupRolesView
 import dev.jev.wechatmood.glass.LiquidGlassSpinner
+import dev.jev.wechatmood.datatools.WeChatWriteActions
+import dev.jev.wechatmood.datatools.canSendReply
 import dev.jev.wechatmood.report.ReportRange
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -159,6 +161,8 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private val groupRolesView = GroupRolesView(activity, drawer.theme)
     private val dataToolsViewLazy = lazy { WeChatDataToolsView(activity, owner.account) }
     private val dataToolsView by dataToolsViewLazy
+    private val writeActions = WeChatWriteActions.inWeChat(owner.account)
+    private var sendingReply = false
     private var limitDialog: AlertDialog? = null
     private var roleExpanded = composition.relationship == ReplyRelationship.OTHER && composition.customRelationship.isBlank()
     private var instructionExpanded = false
@@ -283,6 +287,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             openingFit.end()
             drawer.body.removeCallbacks(finishOpeningFit)
         }
+        drawer.onSend { sendSelectedReply() }
     }
 
     private fun requestWindowFit(insets: WindowInsetsCompat? = null,
@@ -1281,11 +1286,15 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         copy.isEnabled = !generating && !reading && composition.canUse
         clearResults.isEnabled = !applyingRole && !identitySaving
         copy.text = "复制这条"
+        setSendState(
+            canSendReply(generating, reading, composition.canUse, composition.selectedText, sendingReply),
+            sendingReply
+        )
         footerActions.visibility = if (composition.result == null) View.GONE else View.VISIBLE
         footerHint.visibility = footerActions.visibility
         footerHint.text = if (!composition.canUse) "身份、背景或参考范围已改变，请重新生成"
-            else if (momentsOnly) "复制后粘贴到朋友圈评论框发送"
-            else "复制后，请自行粘贴到聊天框发送"
+            else if (momentsOnly) "朋友圈评论请复制后发送"
+            else "已选中的那条可一键发送，或复制后自行粘贴发送"
         state.visibility = if (state.text.isBlank()) View.GONE else View.VISIBLE
         refreshUsageEstimate()
         body.requestLayout()
@@ -2363,6 +2372,28 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 if (ownsDrawer()) searchView.showMessage(if (found) "已定位到微信原消息" else
                     "微信列表暂未加载该条位置。原文时间：${ReplyProtocol.formatTime(hit.message.time)} · 消息 #${hit.message.id}")
             }
+        }
+    }
+
+    private fun sendSelectedReply() {
+        if (momentsOnly || sendingReply || !ownsDrawer() || generating || reference.loading || !composition.canUse) return
+        val text = composition.selectedText?.takeIf(String::isNotBlank) ?: return
+        val target = ownerTalker().takeIf { it == selectedTalker } ?: run {
+            toast("当前会话已变化，请关闭抽屉后重试")
+            return
+        }
+        sendingReply = true
+        drawer.controls(false)
+        drawerScope.launch {
+            val result = if (ownsDrawer() && ownerTalker() == target && window.isShowing) {
+                writeActions.sendText(target, text)
+            } else {
+                return@launch
+            }
+            if (!ownsDrawer() || ownerTalker() != target || !window.isShowing) return@launch
+            sendingReply = false
+            drawer.controls(false)
+            toast(if (result.ok) "已发送" else "发送失败：${result.message}")
         }
     }
 
