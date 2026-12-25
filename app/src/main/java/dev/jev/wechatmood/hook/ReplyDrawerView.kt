@@ -6,7 +6,6 @@ import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.view.Window
 import android.view.WindowManager
@@ -165,12 +164,16 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private data class PanelBlurDiagnostic(
         val radius: Int, val maximum: Int, val density: Float, val transparency: Int, val blur: Int,
         val crossEnabled: Boolean, val backgroundSet: Boolean, val blurBehindRadius: Int?, val flags: Int,
+        val windowWidth: Int, val windowHeight: Int,
     )
 
     fun bindPanelWindow(window: Window) {
         panelWindow = WeakReference(window)
         lastPanelBlurDiagnostic = null
-        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        // Android background blur follows the dialog window's background mask. Keep the
+        // floating window at its measured drawer height and give the blur a rounded mask.
+        window.setBackgroundDrawable(panelBlurMask())
+        window.setClipToOutline(true)
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.setDimAmount(0f)
         applyPanelStyle()
@@ -187,7 +190,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         var radius = 0
         var crossEnabled = false
         var backgroundSet = false
-        var blurBehindRadius: Int? = null
+        var blurBehindRadius: Int? = 0
         var flags = window.attributes.flags
         runCatching {
             val manager = window.context.getSystemService(WindowManager::class.java)
@@ -197,20 +200,14 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
                     .getOrDefault(maximum)
             } ?: maximum
             radius = if (fullscreen || !crossEnabled) 0 else value.windowBlurRadiusPx(density, maximum)
-            // ColorOS exposes the legacy blur-behind radius even when the newer background
-            // blur setter is accepted. Set both paths so the same panel works on either server.
+            // BLUR_BEHIND blurs the surface behind the entire dialog footprint. Background
+            // blur is the panel-only path; the rounded window drawable clips its visible area.
             val attributes = window.attributes
-            if (radius > 0 && crossEnabled) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.setFormat(PixelFormat.TRANSLUCENT)
-                attributes.setBlurBehindRadius(radius)
-                flags = attributes.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-            } else {
-                attributes.setBlurBehindRadius(0)
-                flags = attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-            }
-            attributes.flags = flags
+            attributes.setBlurBehindRadius(0)
+            attributes.flags = attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            flags = attributes.flags
             window.attributes = attributes
+            if (radius > 0 && crossEnabled) window.setFormat(PixelFormat.TRANSLUCENT)
             window.setBackgroundBlurRadius(radius)
             backgroundSet = true
             blurBehindRadius = runCatching { window.attributes.getBlurBehindRadius() }.getOrNull()
@@ -219,14 +216,23 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             blurBehindRadius = runCatching { window.attributes.getBlurBehindRadius() }.getOrNull()
             flags = window.attributes.flags
         }
+        val attributes = window.attributes
         val diagnostic = PanelBlurDiagnostic(radius, maximum, density, value.transparency, value.blur,
-            crossEnabled, backgroundSet, blurBehindRadius, flags)
+            crossEnabled, backgroundSet, blurBehindRadius, flags, attributes.width, attributes.height)
         if (diagnostic != lastPanelBlurDiagnostic) {
             lastPanelBlurDiagnostic = diagnostic
             MoodLog.i("PANEL_BLUR_APPLY radius=$radius max=$maximum density=$density " +
                 "transparency=${value.transparency} blur=${value.blur} crossEnabled=$crossEnabled " +
-                "backgroundSet=$backgroundSet blurBehindRadius=${blurBehindRadius ?: "?"} flags=$flags")
+                "backgroundSet=$backgroundSet blurBehindRadius=${blurBehindRadius ?: "?"} flags=$flags " +
+                "blurScope=rounded-window-background windowWidth=${attributes.width} " +
+                "windowHeight=${attributes.height} maskRadiusDp=24")
         }
+    }
+
+    private fun panelBlurMask() = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(24).toFloat()
+        setColor(Color.TRANSPARENT)
     }
 
     private fun panelBackground() = GradientDrawable().apply {
@@ -929,11 +935,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         profileTidy.tag = "reply_profile_tidy"
         profileClear.tag = "reply_profile_clear"
     }
-    private fun learningSection(label: String, accent: Int, fill: Int, capture: TextView, tidy: TextView,
+    private fun learningSection(label: String, accent: Int, capture: TextView, tidy: TextView,
         clear: TextView, threshold: TextView, usage: View) = LinearLayout(activity).apply {
         isBaselineAligned = false
         setPadding(dp(4), dp(4), dp(4), dp(4))
-        background = theme.shape(fill, 12, theme.border)
+        background = theme.shape(Color.TRANSPARENT, 12, theme.border)
         addView(theme.label(label, 12f, accent, bold = true).apply {
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(dp(30), -1))
@@ -972,9 +978,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
     init {
         pageHost.addPage(ReplyPage.STYLE, learningPage(LearningTrack.STYLE, "口吻",
-            learningSection("口吻", theme.accent, theme.soft, styleCapture, styleTidy, styleClear, styleThreshold, styleUsage)))
+            learningSection("口吻", theme.accent, styleCapture, styleTidy, styleClear, styleThreshold, styleUsage)))
         pageHost.addPage(ReplyPage.PROFILE, learningPage(LearningTrack.PROFILE, "档案",
-            learningSection("档案", theme.muted, theme.card, profileCapture, profileTidy, profileClear, profileThreshold, profileUsage)))
+            learningSection("档案", theme.muted, profileCapture, profileTidy, profileClear, profileThreshold, profileUsage)))
     }
     val roleToggle = action("角色背景", quiet = true, chevron = true)
     val instructionToggle = action("本次补充", quiet = true, chevron = true)

@@ -19,6 +19,8 @@ import android.view.ViewGroup
 import android.widget.*
 import androidx.core.widget.doAfterTextChanged
 import dev.jev.wechatmood.hook.AppDialog
+import dev.jev.wechatmood.core.MoodLog
+import dev.jev.wechatmood.core.PanelColor
 import dev.jev.wechatmood.memory.FactFreshness
 import dev.jev.wechatmood.memory.FactEdit
 import dev.jev.wechatmood.memory.LearningTrack
@@ -95,7 +97,24 @@ internal class ContactEditorUi(
 
     fun dismiss() { ++readRevision; reading?.cancel(); dialog?.close() }
 
-    private suspend fun request(method: String, args: Bundle) = store(method, args) ?: error("设置服务暂时不可用")
+    private suspend fun request(method: String, args: Bundle): Bundle = try {
+        val result = store(method, args) ?: error("设置服务暂时不可用")
+        if (method == "memory_profile_review_all") {
+            val candidateCount = args.getString("candidates")?.toByteArray(Charsets.UTF_8)?.size ?: 0
+            val sourceCount = args.getString("sources")?.toByteArray(Charsets.UTF_8)?.size ?: 0
+            val confirmed = result.getString("confirmed")?.let(::JSONArray)?.length() ?: 0
+            val failures = result.getString("failures")?.let(::JSONArray)?.length() ?: 0
+            MoodLog.i("CONTACT_EDITOR_BATCH_REVIEW_RESPONSE saved=${result.getBoolean("saved")} " +
+                "count=${result.getInt("count")} confirmed=$confirmed failures=$failures " +
+                "candidateBytes=$candidateCount sourceBytes=$sourceCount")
+        }
+        result
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        MoodLog.w("CONTACT_EDITOR_WRITE_FAILED method=$method error=${error.javaClass.simpleName}")
+        throw error
+    }
 
     private suspend fun evidence(fact: MemoryFact? = null, candidate: UnconfirmedProfileFact? = null): ProfileFactEvidence {
         require((fact == null) != (candidate == null))
@@ -236,9 +255,11 @@ internal class ContactEditorUi(
         confirmVisible = {
             val selected = visibleCandidates()
             if (selected.isNotEmpty()) {
+                MoodLog.i("CONTACT_EDITOR_BATCH_REVIEW_OPEN candidates=${selected.size}")
                 val summary = selected.take(6).joinToString("\n") { "${it.topic}：${it.text}" } +
                     if (selected.size > 6) "\n另有 ${selected.size - 6} 条" else ""
                 editor.confirm("一键写入 ${selected.size} 条待确认档案？", summary, "全部写入") {
+                    MoodLog.i("CONTACT_EDITOR_BATCH_REVIEW_CONFIRMED candidates=${selected.size}")
                     editor.write({
                         val originals = evidenceSources(selected)
                         val result = request("memory_profile_review_all", Bundle().apply {
@@ -417,7 +438,8 @@ internal class ContactEditorUi(
                 setPadding(horizontal, vertical, horizontal, vertical)
                 if (theme != null) {
                     editor.style?.bodyText(this, secondary = !selected)
-                    background = theme.shape(if (selected) theme.soft else theme.card, 12, theme.border)
+                    background = theme.shape(if (selected) PanelColor.alpha(theme.soft, 0x99 / 255f) else Color.TRANSPARENT,
+                        12, PanelColor.alpha(theme.border, 0x99 / 255f))
                 }
                 setOnClickListener { onClick() }
             }

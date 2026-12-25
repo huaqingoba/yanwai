@@ -2,6 +2,7 @@ package dev.jev.wechatmood.hook
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -9,6 +10,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.Toast
+import dev.jev.wechatmood.core.PanelColor
 import dev.jev.wechatmood.core.ReplyWeatherBridge
 import dev.jev.wechatmood.reply.ReplyWeatherStatus
 import kotlinx.coroutines.CancellationException
@@ -44,7 +46,8 @@ internal class ReplyWeatherRow(context: Context, theme: ReplyTheme, private val 
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
         setPadding(theme.dp(10), 0, theme.dp(6), 0)
-        background = RippleDrawable(ColorStateList.valueOf(theme.soft), theme.shape(theme.card, 10), null)
+        background = RippleDrawable(ColorStateList.valueOf(theme.soft),
+            theme.shape(Color.TRANSPARENT, 10, PanelColor.alpha(theme.border, 0x99 / 255f)), theme.shape(Color.WHITE, 10))
         addView(label, LayoutParams(0, MATCH_PARENT, 1f))
         addView(action, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = theme.dp(6) })
         // The whole row, including the visible action, is one touch and accessibility target.

@@ -25,20 +25,22 @@ class ReplyAppearanceWeatherWiringTest {
         }
     }
 
-    @Test fun applyPanelStyleKeepsBothWindowBlurPathsAndDiagnosticsWithNoPanelTint() {
+    @Test fun applyPanelStyleUsesOnlyRoundedWindowBackgroundBlurAndDiagnostics() {
         val view = source("hook/ReplyDrawerView.kt")
         val apply = view.substringAfter("    fun applyPanelStyle() {").substringBefore("    private fun panelBackground()")
         assertTrue(apply.contains("val value = ModulePrefs.panelStyle.normalized"))
         assertTrue(apply.contains("if (!fullscreen) body.background = panelBackground()"))
         for (call in listOf("value.windowBlurRadiusPx(density, maximum)",
-            "window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)",
-            "window.setFormat(PixelFormat.TRANSLUCENT)", "attributes.setBlurBehindRadius(radius)",
-            "window.attributes = attributes", "window.setBackgroundBlurRadius(radius)", "PANEL_BLUR_APPLY"))
+            "attributes.setBlurBehindRadius(0)", "FLAG_BLUR_BEHIND.inv()",
+            "window.setFormat(PixelFormat.TRANSLUCENT)", "window.attributes = attributes",
+            "window.setBackgroundBlurRadius(radius)", "blurScope=rounded-window-background", "maskRadiusDp=24", "PANEL_BLUR_APPLY"))
             assertTrue("Missing blur application: $call", apply.contains(call))
+        assertFalse(apply.contains("window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)"))
+        assertFalse(apply.contains("attributes.setBlurBehindRadius(radius)"))
         assertFalse(apply.contains("surfaceAlpha"))
     }
 
-    @Test fun panelContainersStayUnfilledWhileWeatherAndActionCardsKeepTheirBackgrounds() {
+    @Test fun panelHeadersWeatherAndFilterChipsAvoidLargeOpaqueBlocks() {
         val view = source("hook/ReplyDrawerView.kt")
         val background = Regex("\\b(background\\s*=|setBackground\\w*\\s*\\()")
         for (declaration in listOf("val home = LinearLayout(activity)", "val scroll = ScrollView(activity)",
@@ -49,7 +51,13 @@ class ReplyAppearanceWeatherWiringTest {
         for (name in listOf("ReplyPageHost", "ReplyHomePager", "ReplyReportHeading"))
             assertFalse(name, background.containsMatchIn(source("hook/$name.kt")))
         assertTrue(source("hook/ReplyReportHeading.kt").contains("theme.action(text, quiet = true"))
-        assertTrue(source("hook/ReplyWeatherRow.kt").contains("theme.shape(theme.card, 10)"))
+        val weather = source("hook/ReplyWeatherRow.kt")
+        assertTrue(weather.contains("theme.shape(Color.TRANSPARENT, 10, PanelColor.alpha(theme.border, 0x99 / 255f)"))
+        assertFalse(weather.contains("theme.shape(theme.card, 10)"))
+        assertTrue(view.contains("background = theme.shape(Color.TRANSPARENT, 12, theme.border)"))
+        val editor = source("ui/ContactEditorUi.kt")
+        assertTrue(editor.contains("else Color.TRANSPARENT"))
+        assertTrue(editor.contains("PanelColor.alpha(theme.soft, 0x99 / 255f)"))
         assertTrue(source("hook/ReplyTheme.kt").contains("shape(if (primary) accent else if (quiet) Color.TRANSPARENT else card"))
         assertTrue(view.contains("private fun line() = View(activity).apply { setBackgroundColor(theme.border) }"))
     }
