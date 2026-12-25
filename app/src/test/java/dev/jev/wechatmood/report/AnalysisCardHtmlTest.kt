@@ -46,6 +46,126 @@ class AnalysisCardHtmlTest {
         assertFalse(Regex("https?://|<script|<link|@import|url\\(", RegexOption.IGNORE_CASE).containsMatchIn(html))
     }
 
+    @Test fun `identity is collapsed by default while timestamps remain visible`() {
+        val input = AnalysisInput("合成原文", "wxid_demo_contact", speaker = "合成发言方",
+            createdAt = 1_700_000_000_000, zoneId = "UTC")
+        val content = AnalysisExportContent(talker = "wxid_archive_fallback", speaker = "合成归档发言方",
+            createdAt = 1_700_000_060_000, zoneId = "Asia/Shanghai")
+        val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), input,
+            now = 1_700_000_100_000, content = content)
+        val identity = collapsedFold(html, "meta-fold")
+        val summary = identity.substringAfter("<summary>").substringBefore("</summary>")
+        val visible = html.substringBefore(identity).substringAfter("<dl class=\"metadata\">").substringBefore("</dl>")
+
+        assertTrue(summary.contains("<span class=\"meta-fold-title\">发言方与微信 ID</span>"))
+        assertTrue(summary.contains("<span class=\"meta-fold-hint\">点击展开 / 收起</span>"))
+        assertTrue(identity.contains("<dl class=\"metadata identity-metadata\">"))
+        assertTrue(identity.contains("<dt>对象</dt><dd>wxid_demo_contact</dd>"))
+        assertTrue(identity.contains("<dt>发言方</dt><dd>合成发言方</dd>"))
+        assertTrue(identity.indexOf("<dt>对象</dt>") < identity.indexOf("<dt>发言方</dt>"))
+        assertEquals("<div><dt>消息时间</dt><dd>2023-11-14 22:13:20 Z</dd></div>" +
+            "<div><dt>生成时间</dt><dd>2023-11-14 22:15:00 Z</dd></div>", visible)
+        assertFalse(identity.contains("<dt>消息时间</dt>"))
+        assertFalse(identity.contains("<dt>生成时间</dt>"))
+        assertFalse(visible.contains("<dt>对象</dt>"))
+        assertFalse(visible.contains("<dt>发言方</dt>"))
+        assertFalse(html.contains("wxid_archive_fallback"))
+        assertFalse(html.contains("合成归档发言方"))
+        assertTrue(html.contains("<details class=\"evidence-panel\" open>"))
+    }
+
+    @Test fun `identity falls back to export content and escapes both values`() {
+        val content = AnalysisExportContent(talker = "wxid_<demo>&\"", speaker = "合成<发言方>&'",
+            createdAt = 1_700_000_000_000, zoneId = "UTC")
+        val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), content = content,
+            now = 1_700_000_100_000)
+        val identity = collapsedFold(html, "meta-fold")
+        val visible = html.substringBefore(identity).substringAfter("<dl class=\"metadata\">").substringBefore("</dl>")
+
+        assertTrue(identity.contains("<dt>对象</dt><dd>wxid_&lt;demo&gt;&amp;&quot;</dd>"))
+        assertTrue(identity.contains("<dt>发言方</dt><dd>合成&lt;发言方&gt;&amp;&#39;</dd>"))
+        assertFalse(identity.contains(content.talker))
+        assertFalse(identity.contains(content.speaker))
+        assertTrue(visible.contains("<dt>消息时间</dt><dd>2023-11-14 22:13:20 Z</dd>"))
+        assertTrue(visible.contains("<dt>生成时间</dt><dd>2023-11-14 22:15:00 Z</dd>"))
+    }
+
+    @Test fun `identity skips each blank field without replacing an explicit blank input`() {
+        val content = AnalysisExportContent(talker = "wxid_archive_fallback", speaker = "合成归档发言方")
+        val cases = listOf(
+            AnalysisInput("合成原文", "wxid_demo_contact", speaker = " \n") to
+                "<dt>对象</dt><dd>wxid_demo_contact</dd>",
+            AnalysisInput("合成原文", " \t", speaker = "合成发言方") to
+                "<dt>发言方</dt><dd>合成发言方</dd>",
+        )
+        cases.forEach { (input, expected) ->
+            val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), input,
+                now = 1_700_000_000_000, content = content)
+            val identity = collapsedFold(html, "meta-fold")
+            assertTrue(identity.contains(expected))
+            assertEquals(1, Regex("<dt>").findAll(identity).count())
+            assertFalse(identity.contains("wxid_archive_fallback"))
+            assertFalse(identity.contains("合成归档发言方"))
+        }
+    }
+
+    @Test fun `missing identity omits the fold and still shows generation time`() {
+        val blankInput = AnalysisInput("合成原文", " \t", speaker = " \n", zoneId = "UTC")
+        val cases = listOf<Pair<AnalysisInput?, AnalysisExportContent?>>(
+            null to null,
+            blankInput to null,
+            null to AnalysisExportContent(),
+            blankInput to AnalysisExportContent(talker = "wxid_archive_fallback", speaker = "合成归档发言方"),
+        )
+        cases.forEach { (input, content) ->
+            val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), input,
+                now = 1_700_000_000_000, content = content)
+            assertFalse(html.contains("<details class=\"meta-fold\""))
+            assertFalse(html.contains("<dl class=\"metadata identity-metadata\">"))
+            assertTrue(html.contains("<dl class=\"metadata\"><div><dt>生成时间</dt>"))
+            assertFalse(html.contains("<dt>消息时间</dt>"))
+        }
+    }
+
+    @Test fun `origin is collapsed and counts unicode characters media and notes`() {
+        val text = "合成😀\n原文"
+        val content = AnalysisExportContent(kind = "moments", text = text,
+            extraLines = listOf("合成附注"),
+            media = listOf(ExportMedia("emoji", "合成表情", "data:image/png;base64,iVBORw0KGgo=")))
+        val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), content = content,
+            now = 1_700_000_000_000)
+        val origin = collapsedFold(html, "origin-fold")
+        val summary = origin.substringAfter("<summary>").substringBefore("</summary>")
+        val body = origin.substringAfter("<div class=\"origin-body\">")
+
+        assertTrue(html.contains("<section class=\"origin-section\">" + origin + "</section>"))
+        assertTrue(summary.contains("<span class=\"origin-title\">原文与媒体</span>"))
+        assertTrue(summary.contains("<span class=\"origin-meta\">原文 6 字 · 媒体 1 项 · 附注 1 条</span>"))
+        assertFalse(summary.contains(text))
+        assertTrue(body.contains("朋友圈原文"))
+        assertTrue(body.contains("<p class=\"origin-text\">" + text + "</p>"))
+        assertTrue(body.contains("<li>合成附注</li>"))
+        assertTrue(body.contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\""))
+        assertTrue(body.contains("合成表情"))
+        assertFalse(Regex("https?://|<script|<link|@import|url\\(|\\son[a-z]+\\s*=",
+            RegexOption.IGNORE_CASE).containsMatchIn(html))
+    }
+
+    @Test fun `empty origin is collapsed with zero counts and a readable placeholder`() {
+        val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), content = AnalysisExportContent(),
+            now = 1_700_000_000_000)
+        val origin = collapsedFold(html, "origin-fold")
+        val summary = origin.substringAfter("<summary>").substringBefore("</summary>")
+
+        assertTrue(summary.contains("原文与媒体"))
+        assertTrue(summary.contains("<span class=\"origin-meta\">原文 0 字 · 媒体 0 项</span>"))
+        assertFalse(summary.contains("附注"))
+        assertTrue(origin.contains("<div class=\"origin-body\">"))
+        assertTrue(origin.contains("聊天原文"))
+        assertTrue(origin.contains("<p class=\"origin-text\">（无文字内容）</p>"))
+        assertFalse(origin.contains("<img "))
+    }
+
     @Test fun `stacked distribution totals one hundred and zero values are grouped`() {
         val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", "", emotions = mapOf(
             "开心" to 0.5, "平静" to 0.3, "失落" to 0.2)), now = 0)
@@ -146,6 +266,8 @@ class AnalysisCardHtmlTest {
         assertTrue(html.contains("信息不足，暂无可用情绪分布。"))
         assertTrue(html.contains("<h2>意图解析</h2>"))
         assertTrue(html.contains("2023-11-14 22:13:20 Z"))
+        assertFalse(html.contains("<details class=\"meta-fold\""))
+        assertFalse(html.contains("<details class=\"origin-fold\""))
     }
 
     @Test fun `very long unicode text is truncated without splitting code points`() {
@@ -200,8 +322,26 @@ class AnalysisCardHtmlTest {
             context = listOf(ExportEntry("合成上下文发言方", "上下文 <文字>", after = true, quoted = "引用上下文")),
             extraLines = listOf("点赞：合成人员", "评论：合成评论", "可见范围：部分可见"),
             media = listOf(ExportMedia("image", "图片 <一>", "data:image/png;base64,iVBORw0KGgo="),
-                ExportMedia("missing", "图片原图未能保存")))
+                ExportMedia("missing", "图片原图未能保存")), scope = "合成分析范围", supplement = "合成本次补充")
         val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", "意图解析：合成意图"), content = content)
+        val origin = collapsedFold(html, "origin-fold")
+        val summary = origin.substringAfter("<summary>").substringBefore("</summary>")
+        val body = origin.substringAfter("<div class=\"origin-body\">")
+        assertTrue(summary.contains("原文与媒体"))
+        assertTrue(summary.contains("原文 ${content.text.codePointCount(0, content.text.length)} 字 · 媒体 2 项 · 附注 3 条"))
+        assertTrue(body.contains(content.text))
+        assertTrue(body.contains("引用对象：合成引用"))
+        assertTrue(body.contains("引用内容"))
+        assertTrue(body.contains("内容类型：1"))
+        assertTrue(body.contains("无法读取：不可读取"))
+        assertTrue(body.contains("<blockquote class=\"quoted\">"))
+        assertTrue(body.contains("<li>点赞：合成人员</li>"))
+        assertTrue(body.contains("<li>评论：合成评论</li>"))
+        assertTrue(body.contains("<li>可见范围：部分可见</li>"))
+        assertTrue(body.contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\""))
+        assertTrue(body.contains("图片原图未能保存"))
+        assertTrue(html.contains("合成分析范围"))
+        assertTrue(html.contains("合成本次补充"))
         assertTrue(html.contains("原文与媒体"))
         assertTrue(html.contains("[视频] 12秒"))
         assertTrue(html.contains("[链接] 标题 · 描述 · example.com"))
@@ -223,6 +363,13 @@ class AnalysisCardHtmlTest {
         val content = AnalysisExportContent(media = (1..5).map { ExportMedia("image", "图片$it", valid) } +
             ExportMedia("image", "坏图", "javascript:alert(1)"))
         val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), content = content)
+        val origin = collapsedFold(html, "origin-fold")
+        val summary = origin.substringAfter("<summary>").substringBefore("</summary>")
+        val body = origin.substringAfter("<div class=\"origin-body\">")
+        assertTrue(summary.contains("原文 0 字 · 媒体 6 项"))
+        assertEquals(4, Regex("<img src=").findAll(body).count())
+        assertTrue(body.contains("另有 1 项媒体未内嵌"))
+        assertTrue(body.contains("坏图"))
         assertEquals(4, Regex("<img src=").findAll(html).count())
         assertTrue(html.contains("另有 1 项媒体未内嵌"))
         assertTrue(html.contains("坏图"))
@@ -236,6 +383,18 @@ class AnalysisCardHtmlTest {
         assertTrue(html.contains("<body><main><article>"))
         assertTrue(html.contains("<footer>"))
         assertTrue(html.contains("<h2>意图解析</h2>"))
+        assertFalse(html.contains("<details class=\"meta-fold\""))
+        assertFalse(html.contains("<details class=\"origin-fold\""))
         assertFalse(Regex("https?://|<script|<link|@import|url\\(", RegexOption.IGNORE_CASE).containsMatchIn(html))
+    }
+
+    private fun collapsedFold(html: String, className: String): String {
+        val blocks = Regex("""<details class="$className"[^>]*>.*?</details>""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(html).toList()
+        assertEquals("Expected one $className details block", 1, blocks.size)
+        val block = blocks.single().value
+        assertEquals("The fold must be closed by default", """<details class="$className">""",
+            block.substringBefore('>') + ">")
+        return block
     }
 }

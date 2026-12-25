@@ -36,9 +36,11 @@ object AnalysisCardHtml {
             }.getOrNull()
         val generatedAt = runCatching { date.format(Instant.ofEpochMilli(now).atZone(zone)) }
             .getOrElse { date.format(Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())) }
-        val metadata = buildList {
+        val identityMetadata = buildList {
             (input?.talker ?: origin?.talker)?.takeIf(String::isNotBlank)?.let { add("对象" to it) }
             (input?.speaker ?: origin?.speaker)?.takeIf(String::isNotBlank)?.let { add("发言方" to it) }
+        }
+        val visibleMetadata = buildList {
             (input?.createdAt ?: origin?.createdAt)?.let { formattedTime(it, date) }?.let { add("消息时间" to it) }
             add("生成时间" to generatedAt)
         }
@@ -138,11 +140,22 @@ object AnalysisCardHtml {
             else append("<p class=\"dominant muted\">主要倾向：信息不足</p>")
             detailSummary?.let { append("<p class=\"detail-summary\">").append(escape(it)).append("</p>") }
             sourceMessage?.let { append("<blockquote class=\"message-quote\">").append(escape(it)).append("</blockquote>") }
-            append("<dl class=\"metadata\">")
-            metadata.forEach { (label, value) ->
-                append("<div><dt>").append(escape(label)).append("</dt><dd>").append(escape(value)).append("</dd></div>")
+            if (visibleMetadata.isNotEmpty()) {
+                append("<dl class=\"metadata\">")
+                visibleMetadata.forEach { (label, value) ->
+                    append("<div><dt>").append(escape(label)).append("</dt><dd>").append(escape(value)).append("</dd></div>")
+                }
+                append("</dl>")
             }
-            append("</dl></div></header>")
+            if (identityMetadata.isNotEmpty()) {
+                append("<details class=\"meta-fold\"><summary><span class=\"meta-fold-title\">发言方与微信 ID</span>")
+                append("<span class=\"meta-fold-hint\">点击展开 / 收起</span></summary><dl class=\"metadata identity-metadata\">")
+                identityMetadata.forEach { (label, value) ->
+                    append("<div><dt>").append(escape(label)).append("</dt><dd>").append(escape(value)).append("</dd></div>")
+                }
+                append("</dl></details>")
+            }
+            append("</div></header>")
 
             origin?.let { append(originSection(it)) }
             append("<section class=\"distribution-section\"><h2>情绪分布</h2>")
@@ -233,7 +246,14 @@ object AnalysisCardHtml {
     }
 
     private fun originSection(content: AnalysisExportContent): String = buildString {
-        append("<section class=\"origin-section\"><h2>原文与媒体</h2>")
+        val summary = buildList {
+            add("原文 ${content.text.codePointCount(0, content.text.length)} 字")
+            add("媒体 ${content.media.size} 项")
+            if (content.extraLines.isNotEmpty()) add("附注 ${content.extraLines.size} 条")
+        }.joinToString(" · ")
+        append("<section class=\"origin-section\"><details class=\"origin-fold\"><summary>")
+        append("<span class=\"origin-title\">原文与媒体</span><span class=\"origin-meta\">")
+            .append(escape(summary)).append("</span></summary><div class=\"origin-body\">")
         append("<p class=\"muted section-lead\">")
             .append(if (content.kind == "moments") "朋友圈原文" else "聊天原文").append("</p>")
         append("<p class=\"origin-text\">").append(escape(content.text.ifBlank { "（无文字内容）" })).append("</p>")
@@ -272,7 +292,7 @@ object AnalysisCardHtml {
         if (content.media.isNotEmpty()) append("</div>")
         if (omitted > 0) append("<p class=\"media-note\">另有 ").append(omitted)
             .append(" 项媒体未内嵌，可在「导出图片」或原消息查看。</p>")
-        append("</section>")
+        append("</div></details></section>")
     }
 
     private data class Evidence(val title: String, val text: String)
@@ -428,6 +448,18 @@ object AnalysisCardHtml {
           background: rgba(255, 255, 255, .65); color: #263f33; font-size: 15px; }
         .metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; margin: 20px 0 0; }
         .metadata div { min-width: 0; padding: 10px 12px; border: 1px solid #dce9e0; border-radius: 12px; background: rgba(255, 255, 255, .68); }
+        .meta-fold { margin: 16px 0 0; border: 1px solid var(--line); border-radius: 12px; background: var(--note); }
+        .meta-fold > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+          padding: 10px 13px; cursor: pointer; list-style: none; color: var(--ink); font-size: 13px; font-weight: 650; }
+        .meta-fold-title { flex: 1; min-width: 0; }
+        .meta-fold-hint { color: var(--muted); font-size: 11px; font-weight: 500; }
+        .meta-fold > summary::-webkit-details-marker, .origin-fold > summary::-webkit-details-marker { display: none; }
+        .meta-fold > summary::after, .origin-fold > summary::after { content: "▸"; flex: 0 0 auto; color: var(--accent);
+          transition: transform .15s ease; }
+        .meta-fold[open] > summary::after, .origin-fold[open] > summary::after { transform: rotate(90deg); }
+        .meta-fold[open] > summary { border-bottom: 1px solid var(--line); }
+        .meta-fold > summary:focus-visible, .origin-fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: inherit; }
+        .identity-metadata { margin: 0; padding: 10px 12px 12px; background: transparent; }
         dt { margin-bottom: 2px; color: var(--muted); font-size: 12px; font-weight: 600; }
         dd { margin: 0; color: var(--ink); font-size: 13px; font-weight: 650; }
         section { margin: 0 27px; padding: 24px 0; border-bottom: 1px solid var(--line); }
@@ -459,6 +491,12 @@ object AnalysisCardHtml {
         .analysis-card > p, .analysis-card > ul, .analysis-card > ol { margin: 7px 0 0; }
         .answer-list { padding-left: 23px; }
         .answer-list li { margin: 5px 0; padding-left: 3px; }
+        .origin-fold { overflow: hidden; margin-bottom: 4px; border: 1px solid var(--line); border-radius: 16px; background: var(--note); }
+        .origin-fold > summary { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+          gap: 8px 12px; padding: 13px 16px; cursor: pointer; list-style: none; }
+        .origin-title { flex: 1; font-size: 17px; font-weight: 750; color: var(--ink); }
+        .origin-meta { color: var(--muted); font-size: 12px; }
+        .origin-body { padding: 0 16px 16px; }
         .origin-text { padding: 15px; border: 1px solid var(--line); border-radius: 14px; background: var(--note); }
         .quoted { white-space: pre-wrap; margin: 14px 0; padding: 12px 16px; border-left: 3px solid var(--accent);
           border-radius: 0 12px 12px 0; background: var(--accent-soft); color: var(--ink); }
@@ -530,6 +568,13 @@ object AnalysisCardHtml {
           footer { margin: 0 17px; }
           .metadata { grid-template-columns: 1fr 1fr; gap: 7px; }
           .metadata div { padding: 8px 9px; }
+          .meta-fold > summary { flex-wrap: wrap; gap: 6px 8px; padding: 10px 11px; }
+          .meta-fold-title { flex-basis: calc(100% - 24px); }
+          .meta-fold-hint { order: 1; flex-basis: 100%; }
+          .origin-fold > summary { gap: 4px 8px; padding: 12px; }
+          .origin-title { flex-basis: calc(100% - 24px); }
+          .origin-meta { order: 1; flex-basis: 100%; }
+          .origin-body { padding: 0 12px 12px; }
           .emotions { grid-template-columns: 1fr; gap: 8px; }
           .detail-summary { font-size: 13px; }
         }
