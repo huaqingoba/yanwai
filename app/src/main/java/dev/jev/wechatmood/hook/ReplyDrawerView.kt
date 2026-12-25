@@ -181,8 +181,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
                 val maximum = runCatching {
                     manager.javaClass.getMethod("getMaximumWindowBlurRadius").invoke(manager) as Int
                 }.getOrDefault((PanelStyleSettings.BLUR_MAX_WINDOW_DP * density).toInt())
-                val radius = if (fullscreen) 0 else (value.blur / 100f *
-                    PanelStyleSettings.BLUR_MAX_WINDOW_DP * density).toInt().coerceIn(0, maximum.coerceAtLeast(0))
+                val radius = if (fullscreen) 0 else value.windowBlurRadiusPx(density, maximum)
                 window.setBackgroundBlurRadius(radius)
             } else window.setBackgroundBlurRadius(0)
         }.onFailure { MoodLog.w("PANEL_BLUR_FAILED ${it.javaClass.simpleName}") }

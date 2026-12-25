@@ -12,6 +12,12 @@ data class PanelStyleSettings(
     val surfaceAlpha: Float get() = (100 - normalized.transparency) / 100f
     val blurSigmaDp: Float get() = normalized.blur / 100f * BLUR_MAX_SIGMA_DP
 
+    /** Window blur uses a wider radius range than the CPU-prepared analysis-card sigma. */
+    fun windowBlurRadiusPx(density: Float,
+        maximumRadiusPx: Int = (BLUR_MAX_WINDOW_DP * density).toInt()): Int =
+        (normalized.blur / 100f * BLUR_MAX_WINDOW_DP * density).toInt()
+            .coerceIn(0, maximumRadiusPx.coerceAtLeast(0))
+
     private fun persist(putInt: (String, Int) -> Unit) {
         val value = normalized
         putInt(KEY_TRANSPARENCY, value.transparency)
@@ -34,7 +40,7 @@ data class PanelStyleSettings(
         const val DEFAULT_TRANSPARENCY = 20
         const val DEFAULT_BLUR = 30
         const val BLUR_MAX_SIGMA_DP = 12f
-        const val BLUR_MAX_WINDOW_DP = 30f
+        const val BLUR_MAX_WINDOW_DP = 120f
         val DEFAULT = PanelStyleSettings()
         val KEYS = setOf(KEY_TRANSPARENCY, KEY_BLUR)
 

@@ -25,6 +25,59 @@ class PanelStyleSettingsTest {
         assertEquals(3.6f, PanelStyleSettings(0, 30).blurSigmaDp, .0001f)
     }
 
+    @Test fun windowBlurIsDisabledAtZeroAndNormalizesOutOfRangeStrength() {
+        assertEquals(0, PanelStyleSettings(blur = 0).windowBlurRadiusPx(3.5f))
+        assertEquals(0, PanelStyleSettings(blur = -20).windowBlurRadiusPx(3.5f, 80))
+        assertEquals(420, PanelStyleSettings(blur = 140).windowBlurRadiusPx(3.5f))
+    }
+
+    @Test fun defaultWindowBlurIsFourTimesTheLegacyRadius() {
+        val density = 3.5f
+        val legacy = (PanelStyleSettings.DEFAULT_BLUR / 100f * 30f * density).toInt()
+        val radius = PanelStyleSettings.DEFAULT.windowBlurRadiusPx(density)
+        assertEquals(126, radius)
+        assertTrue(radius >= legacy * 4)
+        assertEquals(listOf(42, 126, 252, 420), listOf(10, 30, 60, 100).map {
+            PanelStyleSettings(blur = it).windowBlurRadiusPx(density)
+        })
+    }
+
+    @Test fun fullWindowBlurReachesOneHundredTwentyDpWithoutChangingCardSigma() {
+        val settings = PanelStyleSettings(blur = 100)
+        assertEquals(120, settings.windowBlurRadiusPx(1f))
+        assertEquals(360, settings.windowBlurRadiusPx(3f))
+        assertEquals(420, settings.windowBlurRadiusPx(3.5f))
+        assertEquals(12f, settings.blurSigmaDp, 0f)
+    }
+
+    @Test fun windowBlurIsMonotonicAcrossTheSliderAndUnderPlatformCaps() {
+        for (density in listOf(1f, 2f, 3.5f)) for (maximum in listOf(0, 80, Int.MAX_VALUE)) {
+            val radii = (0..100).map { PanelStyleSettings(blur = it).windowBlurRadiusPx(density, maximum) }
+            assertEquals(0, radii.first())
+            assertTrue(radii.all { it in 0..maximum })
+            assertTrue(radii.zipWithNext().all { (before, after) -> after >= before })
+        }
+    }
+
+    @Test fun windowBlurRadiusScalesWithDisplayDensity() {
+        for (blur in listOf(0, 10, 30, 60, 100)) {
+            val settings = PanelStyleSettings(blur = blur)
+            val radiusAtOne = settings.windowBlurRadiusPx(1f)
+            for (density in listOf(1.5f, 2f, 3f, 3.5f)) {
+                assertEquals((radiusAtOne * density).toInt(), settings.windowBlurRadiusPx(density))
+            }
+        }
+    }
+
+    @Test fun windowBlurHonorsEvenSmallOrInvalidPlatformMaximums() {
+        val settings = PanelStyleSettings.DEFAULT
+        assertEquals(80, settings.windowBlurRadiusPx(3.5f, 80))
+        assertEquals(8, settings.windowBlurRadiusPx(3.5f, 8))
+        assertEquals(0, settings.windowBlurRadiusPx(3.5f, 0))
+        assertEquals(0, settings.windowBlurRadiusPx(3.5f, -1))
+        assertEquals(80, PanelStyleSettings(blur = 100).windowBlurRadiusPx(3.5f, 80))
+    }
+
     @Test fun preferenceAndBundleWritersShareTheSameNormalizedWireValues() {
         val settings = PanelStyleSettings(123, -20)
         val preferenceValues = linkedMapOf<String, Any?>()
