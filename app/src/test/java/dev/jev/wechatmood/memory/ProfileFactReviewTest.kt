@@ -284,6 +284,33 @@ class ProfileFactReviewTest {
         assertFalse(saved.getJSONObject(ProfileFactReview.DECISIONS).has(invalid.key))
     }
 
+    @Test fun fourLegacyPreviewCandidatesConfirmTogetherAndClearTheReview() {
+        val row = privateRow()
+        val oldPlan = savedFact("计划下个月回家过年").copy(topic = "近期打算")
+        val oldWish = savedFact("最近想休息").copy(topic = "近期想法")
+        val oldPhone = savedFact("使用苹果手机").copy(topic = "手机使用近况")
+        store(row, oldPlan)
+        val book = MemoryStorage.book(row)
+        book.facts[oldWish.key] = oldWish
+        book.facts[oldPhone.key] = oldPhone
+        MemoryStorage.storeBook(row, book)
+        val candidates = listOf(
+            UnconfirmedProfileFact("plan-a", "近期打算", "元旦去爬泰山", setOf(10640767L, 10644723L)),
+            UnconfirmedProfileFact("plan-b", "近期打算", "提议一起爬山", setOf(10644724L, 10644903L)),
+            UnconfirmedProfileFact("wish", "近期想法", "想赚钱", setOf(10644952L)),
+            UnconfirmedProfileFact("phone", "手机使用近况", "已有全能签", setOf(10645090L, 10645093L)),
+        )
+        ProfileEvidenceReview.record(row, candidates)
+        val result = ProfileFactReview.confirmAll("local", row, emptyList(), candidates.map(ProfileFactReview::Confirmation))
+        val saved = result.rows.getValue("local")
+        assertEquals(candidates.map { it.key }, result.confirmed)
+        assertTrue(result.failures.isEmpty())
+        assertTrue(ProfileFactReview.candidates(saved).isEmpty())
+        assertEquals(3, MemoryStorage.book(saved).facts.size)
+        assertTrue(MemoryStorage.book(saved).facts.values.all { it.manual })
+        assertEquals(candidates.map { it.key }.toSet(), saved.getJSONObject(ProfileFactReview.DECISIONS).keys().asSequence().toSet())
+    }
+
     @Test fun matchingIndependentManualEntryKeepsItsTextAndReceivesCandidateEvidence() {
         val row = privateRow()
         val entry = savedFact("用户手改的居住地说明", true).copy(entryId = "manual-home")

@@ -163,7 +163,7 @@
                         </com.google.android.material.textfield.TextInputLayout>
                         <TextView android:id="@+id/cardPaletteStatus" style="@style/Yanwai.Caption" android:text="默认深色，选择后立即保存并预览。" android:accessibilityLiveRegion="polite" android:layout_marginTop="8dp" />
                         <TextView style="@style/Yanwai.Body" android:layout_marginTop="8dp" android:text="面板外观" android:textColor="@color/text_primary" android:fontFamily="sans-serif-medium" android:accessibilityHeading="true" />
-                        <TextView style="@style/Yanwai.Body" android:text="透明度与模糊，全局生效（微信回复面板、分析卡片）。拖动实时预览，松手保存。" android:layout_marginTop="8dp" />
+                        <TextView style="@style/Yanwai.Body" android:text="透明度与模糊，全局生效（微信回复面板、分析卡片）；最低保留 50% 底色，避免背景形状透出。拖动实时预览，松手保存。" android:layout_marginTop="8dp" />
                         <dev.jev.wechatmood.ui.PanelAppearancePreviewView android:id="@+id/panelPreview" android:layout_width="match_parent" android:layout_height="180dp" android:layout_marginTop="12dp" />
                         <TextView android:id="@+id/panelTransparencyValue" style="@style/Yanwai.Body" android:text="透明度：20" android:layout_marginTop="8dp" />
                         <SeekBar android:id="@+id/panelTransparency" android:layout_width="match_parent" android:layout_height="48dp" android:max="100" android:contentDescription="透明度" android:saveEnabled="false" android:layout_marginTop="12dp" />

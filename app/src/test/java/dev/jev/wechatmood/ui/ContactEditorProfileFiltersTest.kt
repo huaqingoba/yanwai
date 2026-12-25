@@ -240,6 +240,7 @@ class ContactEditorProfileFiltersTest {
         assertTrue(profile.contains("editor.confirm(\"一键写入 \${selected.size} 条待确认档案？\""))
         assertTrue(profile.contains("request(\"memory_profile_review_all\""))
         assertTrue(profile.contains("removeReviewed(candidate)"))
+        assertTrue(profile.contains("(confirmed + failures.keys).toSet() == selected.map { it.key }.toSet()"))
         assertTrue(storage.contains("\"memory_profile_review_all\" ->"))
         assertTrue(provider.contains("\"memory_profile_review_all\""))
     }

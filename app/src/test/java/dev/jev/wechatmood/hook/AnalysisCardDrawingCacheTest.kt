@@ -19,12 +19,13 @@ class AnalysisCardDrawingCacheTest {
         var gradients = 0
         val cache = AnalysisCardDrawingCache { _: Float, _: Int, _: Int -> gradients++; Any() }
         val fallback = cache.gradient(80f, false, 88, true)
-        assertNotSame(fallback, cache.gradient(80f, false, 60, true))
-        assertNotSame(fallback, cache.gradient(80f, true, 100, true))
-        cache.gradient(81f, true, 100, true)
+        // Both values are below the 50% tint floor and therefore reuse the same gradient.
+        assertSame(fallback, cache.gradient(80f, false, 60, true))
+        assertNotSame(fallback, cache.gradient(80f, false, 20, true))
+        cache.gradient(81f, true, 20, true)
         cache.gradient(81f, true, 88, true)
         cache.gradient(81f, true, 88, false)
-        assertEquals(6, gradients)
+        assertEquals(5, gradients)
     }
 
     @Test fun rendererUsesCachesAndRingDrawingHasNoObjectOrStringConstruction() {

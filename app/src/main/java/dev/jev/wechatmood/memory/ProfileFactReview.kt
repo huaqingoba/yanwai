@@ -200,6 +200,12 @@ internal object ProfileFactReview {
                 failures[item.candidate.key] = error.message ?: "候选内容无效"
             } catch (error: IllegalStateException) {
                 failures[item.candidate.key] = error.message ?: "候选已变化，请重新查看"
+            } catch (error: Exception) {
+                // A malformed legacy record must not abort its siblings or leave the UI with a
+                // generic save error. Keep the candidate visible and return an actionable reason.
+                val reason = error.message?.takeIf { it.isNotBlank() } ?: "候选处理失败，请刷新后重试"
+                failures[item.candidate.key] = reason
+                dev.jev.wechatmood.core.MoodLog.w("MEMORY_PROFILE_REVIEW_FAILED candidate=${item.candidate.key} reason=$reason")
             }
         }
         return Batch(changes, confirmed, failures)

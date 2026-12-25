@@ -2,6 +2,7 @@ package dev.jev.wechatmood.hook
 
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.RuntimeSettings
+import dev.jev.wechatmood.core.PanelStyleSettings
 import kotlin.math.ceil
 
 /** Android-free surface colors, shared-root capture sizing and crop coordinates. */
@@ -35,16 +36,16 @@ internal object AnalysisCardBackdrop {
         topColor(hasSnapshot, transparency, dark) to bottomColor(hasSnapshot, transparency, dark)
 
     fun topColor(hasSnapshot: Boolean, transparency: Int, dark: Boolean): Int =
-        (alpha(100 - transparency.coerceIn(0, 100)) shl 24) or (if (dark) 0x2B2D34 else 0xEEF1F5)
+        (surfaceAlpha(transparency) shl 24) or (if (dark) 0x2B2D34 else 0xEEF1F5)
 
     fun bottomColor(hasSnapshot: Boolean, transparency: Int, dark: Boolean): Int =
-        (alpha(100 - transparency.coerceIn(0, 100)) shl 24) or (if (dark) 0x202229 else 0xE3E7ED)
+        (surfaceAlpha(transparency) shl 24) or (if (dark) 0x202229 else 0xE3E7ED)
 
     fun momentsTopColor(hasSnapshot: Boolean, transparency: Int, dark: Boolean): Int =
-        (alpha(100 - transparency.coerceIn(0, 100)) shl 24) or (if (dark) 0x20312B else 0xFCFEFC)
+        (surfaceAlpha(transparency) shl 24) or (if (dark) 0x20312B else 0xFCFEFC)
 
     fun momentsBottomColor(hasSnapshot: Boolean, transparency: Int, dark: Boolean): Int =
-        (alpha(100 - transparency.coerceIn(0, 100)) shl 24) or (if (dark) 0x192A24 else 0xEAF4EF)
+        (surfaceAlpha(transparency) shl 24) or (if (dark) 0x192A24 else 0xEAF4EF)
 
     fun momentsStrokeColor(dark: Boolean): Int = if (dark) 0xAA8CD7C0.toInt() else 0xAAD1DDD5.toInt()
 
@@ -61,7 +62,8 @@ internal object AnalysisCardBackdrop {
     fun followOffset(mapping: Mapping, deltaX: Float, deltaY: Float): Mapping =
         mapping.copy(translateX = mapping.translateX - deltaX, translateY = mapping.translateY - deltaY)
 
-    private fun alpha(percent: Int): Int = ((percent.coerceIn(0, 100) * 255) + 50) / 100
+    private fun surfaceAlpha(transparency: Int): Int =
+        ((PanelStyleSettings(transparency = transparency).surfaceAlpha * 255f) + .5f).toInt().coerceIn(0, 255)
 }
 
 /** Primitive cache keys avoid allocating keys or colors on the drawing path. */

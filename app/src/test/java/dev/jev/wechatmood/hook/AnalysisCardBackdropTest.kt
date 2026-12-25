@@ -88,7 +88,7 @@ class AnalysisCardBackdropTest {
     @Test fun bothAnalysisCardSurfacesKeepTheirPaletteAndAlwaysHonorTransparency() {
         assertEquals(204, AnalysisCardBackdrop.topColor(false, 20, true) ushr 24)
         assertEquals(204, AnalysisCardBackdrop.topColor(true, 20, true) ushr 24)
-        assertEquals(0, AnalysisCardBackdrop.bottomColor(false, 100, false) ushr 24)
+        assertEquals(128, AnalysisCardBackdrop.bottomColor(false, 100, false) ushr 24)
         assertEquals(255, AnalysisCardBackdrop.topColor(true, 0, true) ushr 24)
         assertNotSame(AnalysisCardBackdrop.topColor(true, 20, true),
             AnalysisCardBackdrop.momentsTopColor(true, 20, true))

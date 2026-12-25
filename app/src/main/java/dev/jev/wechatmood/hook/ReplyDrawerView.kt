@@ -3,6 +3,7 @@ package dev.jev.wechatmood.hook
 import android.app.Activity
 import android.content.Context
 import android.graphics.Outline
+import android.graphics.PixelFormat
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.ColorDrawable
@@ -160,9 +161,15 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }
 
     private var panelWindow: WeakReference<Window>? = null
+    private var lastPanelBlurDiagnostic: PanelBlurDiagnostic? = null
+    private data class PanelBlurDiagnostic(
+        val radius: Int, val maximum: Int, val density: Float, val transparency: Int, val blur: Int,
+        val crossEnabled: Boolean, val backgroundSet: Boolean, val blurBehindRadius: Int?, val flags: Int,
+    )
 
     fun bindPanelWindow(window: Window) {
         panelWindow = WeakReference(window)
+        lastPanelBlurDiagnostic = null
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.setDimAmount(0f)
@@ -174,17 +181,52 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         val fullscreen = reportFullscreen.isFullscreen
         if (!fullscreen) body.background = panelBackground(value)
         val window = panelWindow?.get() ?: return
-        if (Build.VERSION.SDK_INT >= 31) runCatching {
+        if (Build.VERSION.SDK_INT < 31) return
+        val density = activity.resources.displayMetrics.density
+        var maximum = (PanelStyleSettings.BLUR_MAX_WINDOW_DP * density).toInt()
+        var radius = 0
+        var crossEnabled = false
+        var backgroundSet = false
+        var blurBehindRadius: Int? = null
+        var flags = window.attributes.flags
+        runCatching {
             val manager = window.context.getSystemService(WindowManager::class.java)
-            if (manager != null && manager.isCrossWindowBlurEnabled) {
-                val density = activity.resources.displayMetrics.density
-                val maximum = runCatching {
-                    manager.javaClass.getMethod("getMaximumWindowBlurRadius").invoke(manager) as Int
-                }.getOrDefault((PanelStyleSettings.BLUR_MAX_WINDOW_DP * density).toInt())
-                val radius = if (fullscreen) 0 else value.windowBlurRadiusPx(density, maximum)
-                window.setBackgroundBlurRadius(radius)
-            } else window.setBackgroundBlurRadius(0)
-        }.onFailure { MoodLog.w("PANEL_BLUR_FAILED ${it.javaClass.simpleName}") }
+            crossEnabled = manager?.isCrossWindowBlurEnabled == true
+            maximum = manager?.let {
+                runCatching { it.javaClass.getMethod("getMaximumWindowBlurRadius").invoke(it) as Int }
+                    .getOrDefault(maximum)
+            } ?: maximum
+            radius = if (fullscreen || !crossEnabled) 0 else value.windowBlurRadiusPx(density, maximum)
+            // ColorOS exposes the legacy blur-behind radius even when the newer background
+            // blur setter is accepted. Set both paths so the same panel works on either server.
+            val attributes = window.attributes
+            if (radius > 0 && crossEnabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.setFormat(PixelFormat.TRANSLUCENT)
+                attributes.setBlurBehindRadius(radius)
+                flags = attributes.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            } else {
+                attributes.setBlurBehindRadius(0)
+                flags = attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            }
+            attributes.flags = flags
+            window.attributes = attributes
+            window.setBackgroundBlurRadius(radius)
+            backgroundSet = true
+            blurBehindRadius = runCatching { window.attributes.getBlurBehindRadius() }.getOrNull()
+        }.onFailure {
+            MoodLog.w("PANEL_BLUR_FAILED ${it.javaClass.simpleName}")
+            blurBehindRadius = runCatching { window.attributes.getBlurBehindRadius() }.getOrNull()
+            flags = window.attributes.flags
+        }
+        val diagnostic = PanelBlurDiagnostic(radius, maximum, density, value.transparency, value.blur,
+            crossEnabled, backgroundSet, blurBehindRadius, flags)
+        if (diagnostic != lastPanelBlurDiagnostic) {
+            lastPanelBlurDiagnostic = diagnostic
+            MoodLog.i("PANEL_BLUR_APPLY radius=$radius max=$maximum density=$density " +
+                "transparency=${value.transparency} blur=${value.blur} crossEnabled=$crossEnabled " +
+                "backgroundSet=$backgroundSet blurBehindRadius=${blurBehindRadius ?: "?"} flags=$flags")
+        }
     }
 
     private fun panelBackground(value: PanelStyleSettings) = GradientDrawable().apply {

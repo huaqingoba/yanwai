@@ -9,7 +9,9 @@ data class PanelStyleSettings(
 ) {
     val normalized: PanelStyleSettings
         get() = copy(transparency = transparency.coerceIn(0, 100), blur = blur.coerceIn(0, 100))
-    val surfaceAlpha: Float get() = (100 - normalized.transparency) / 100f
+    /** Keep a visible base tint even at maximum transparency so background shapes cannot show through. */
+    val surfaceAlpha: Float get() = ((100 - normalized.transparency) / 100f)
+        .coerceAtLeast(SURFACE_ALPHA_MIN)
     val blurSigmaDp: Float get() = normalized.blur / 100f * BLUR_MAX_SIGMA_DP
 
     /** Window blur uses a wider radius range than the CPU-prepared analysis-card sigma. */
@@ -41,6 +43,7 @@ data class PanelStyleSettings(
         const val DEFAULT_BLUR = 30
         const val BLUR_MAX_SIGMA_DP = 12f
         const val BLUR_MAX_WINDOW_DP = 120f
+        const val SURFACE_ALPHA_MIN = .5f
         val DEFAULT = PanelStyleSettings()
         val KEYS = setOf(KEY_TRANSPARENCY, KEY_BLUR)
 

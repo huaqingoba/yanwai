@@ -13,8 +13,15 @@ class PanelStyleSettingsTest {
         assertEquals(30, value.blur)
         assertEquals(.8f, value.surfaceAlpha, 0f)
         assertEquals(1f, PanelStyleSettings(0, 0).surfaceAlpha, 0f)
-        assertEquals(0f, PanelStyleSettings(100, 0).surfaceAlpha, 0f)
+        assertEquals(.5f, PanelStyleSettings(100, 0).surfaceAlpha, 0f)
         assertEquals(.8f, PanelStyleSettings(20, 30).surfaceAlpha, 0f)
+        assertEquals(.5f, PanelStyleSettings.SURFACE_ALPHA_MIN, 0f)
+    }
+
+    @Test fun maximumTransparencyStillRetainsTheMinimumTint() {
+        assertEquals(.5f, PanelStyleSettings(100, 100).surfaceAlpha, 0f)
+        assertEquals(.5f, PanelStyleSettings(50, 0).surfaceAlpha, 0f)
+        assertEquals(1f, PanelStyleSettings(0, 0).surfaceAlpha, 0f)
     }
 
     @Test fun normalizationClampsBothSettingsAndDerivedBlurSigma() {

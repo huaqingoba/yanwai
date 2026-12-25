@@ -39,7 +39,7 @@ class AnalysisCardSurfaceTest {
                 harness.style(PanelStyleSettings(transparency, 0), palette)
                 harness.backdrop()
                 val canvas = harness.draw()
-                val expectedAlpha = ((100 - transparency) * 255 + 50) / 100
+                val expectedAlpha = ((PanelStyleSettings(transparency, 0).surfaceAlpha * 255f) + .5f).toInt()
                 assertEquals(expectedAlpha, canvas.gradient().top ushr 24)
                 assertEquals(expectedAlpha, canvas.gradient().bottom ushr 24)
                 assertNull(canvas.sampled())
@@ -56,7 +56,7 @@ class AnalysisCardSurfaceTest {
             harness.backdrop()
             val transparent = harness.draw()
             assertNotNull(transparent.sampled())
-            assertEquals(0, transparent.gradient().top ushr 24)
+            assertEquals((PanelStyleSettings(100, 30).surfaceAlpha * 255f + .5f).toInt(), transparent.gradient().top ushr 24)
 
             harness.style(PanelStyleSettings(0, 30))
             val opaque = harness.draw()

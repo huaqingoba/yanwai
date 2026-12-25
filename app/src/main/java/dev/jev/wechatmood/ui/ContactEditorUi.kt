@@ -255,7 +255,9 @@ internal class ContactEditorUi(
                             }
                         }
                         check(confirmed.size == result.getInt("count") && confirmed.intersect(failures.keys).isEmpty() &&
-                            confirmed + failures.keys == selected.map { it.key }.toSet()) { "批量确认结果不完整，请刷新后核对" }
+                            (confirmed + failures.keys).toSet() == selected.map { it.key }.toSet()) {
+                            "批量确认结果不完整，请刷新后核对"
+                        }
                         // Refresh independently of the write result: a read failure must not make saved cards retryable.
                         val savedFacts = if (confirmed.isEmpty()) null else try {
                             val fresh = request("memory_edit_get", Bundle().apply { putString("track", LearningTrack.PROFILE.name) })

@@ -16,6 +16,7 @@ class ReplyAppearanceWeatherWiringTest {
         assertTrue(view.contains("body.background = panelBackground(value)"))
         assertTrue(view.contains("value.surfaceAlpha"))
         assertTrue(view.contains("window.setBackgroundBlurRadius(radius)"))
+        assertTrue(view.contains("PANEL_BLUR_APPLY"))
         assertTrue(provider.contains("\"panel_style_put\" -> savePanelStyleSetting"))
         for (code in listOf(view, controller, provider)) {
             assertFalse(code.contains("PanelOpacity"))
@@ -78,8 +79,9 @@ class ReplyAppearanceWeatherWiringTest {
         assertTrue(controller.contains("window.window?.let(drawer::bindPanelWindow)"))
         assertTrue(view.contains("window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)"))
         assertTrue(view.contains("window.setDimAmount(0f)"))
-        assertTrue(view.contains("if (Build.VERSION.SDK_INT >= 31)"))
+        assertTrue(view.contains("if (Build.VERSION.SDK_INT < 31)"))
         assertTrue(view.contains("window.setBackgroundBlurRadius(radius)"))
+        assertTrue(view.contains("PANEL_BLUR_APPLY"))
         assertTrue(view.contains("fun refreshOpenPanels()"))
         assertFalse(view.contains("recordSource"))
     }
