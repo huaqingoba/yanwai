@@ -20,6 +20,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.RelativeLayout
+import android.widget.TextView
 import android.widget.Toast
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -32,6 +33,9 @@ import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
 import java.util.concurrent.Executors
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 internal object MomentsFilterHook {
     private const val ACTIVITY_NAME = "com.tencent.mm.plugin.sns.ui.improve.ImproveSnsTimelineUI"
@@ -50,6 +54,7 @@ internal object MomentsFilterHook {
     private val buttons = Collections.synchronizedMap(WeakHashMap<Activity, TopButtons>())
     private val iconLogStates = Collections.synchronizedMap(WeakHashMap<Activity, MutableMap<Int, Boolean>>())
     private val buttonLayoutLogStates = Collections.synchronizedMap(WeakHashMap<View, String>())
+    private val buttonDebugLogStates = Collections.synchronizedMap(WeakHashMap<View, ButtonDebugLogState>())
     private val panels = Collections.synchronizedMap(WeakHashMap<Activity, WeakReference<MomentsFilterPanel>>())
     private val ensureStates = Collections.synchronizedMap(WeakHashMap<Activity, EnsureState>())
     private val installStates = Collections.synchronizedMap(WeakHashMap<View, String>())
@@ -65,7 +70,19 @@ internal object MomentsFilterHook {
 
     private data class TopButtons(val filter: TopButton, val archive: TopButton)
     private data class ButtonHost(val parent: ViewGroup, val slotGroup: ViewGroup?, val reservedWidth: Int)
-    private data class GroupPosition(val top: Int, val translationY: Float)
+    private data class GroupPosition(val left: Int, val top: Int, val translationX: Float, val translationY: Float) {
+        fun rect(width: Int, height: Int): MomentsButtonRect {
+            val x = (left + translationX).roundToInt()
+            val y = (top + translationY).roundToInt()
+            return MomentsButtonRect(x, y, x + width, y + height)
+        }
+    }
+    private data class ButtonObstacles(
+        val titles: List<MomentsButtonRect>,
+        val titleViews: List<MomentsButtonRect>,
+        val native: List<MomentsButtonRect>,
+    )
+    private data class ButtonDebugLogState(val signature: String, val loggedAt: Long)
 
     private class EnsureState(activity: Activity) : Runnable {
         val activity = WeakReference(activity)
@@ -610,8 +627,10 @@ internal object MomentsFilterHook {
             tag = OVERLAY_TAG
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            clipChildren = false
+            clipChildren = true
             clipToPadding = false
+            // The first measured layout must pass collision checks before drawing or accepting taps.
+            visibility = View.INVISIBLE
         }
         val filter = makeButton(activity, R.drawable.ic_moments_filter, "朋友圈筛选", onLongClick = { clearFilter(activity) }) {
             openFilter(activity)
@@ -621,7 +640,7 @@ internal object MomentsFilterHook {
         }
         overlay.addView(filter.root, LinearLayout.LayoutParams(slotWidth, slotHeight))
         overlay.addView(archive.root, LinearLayout.LayoutParams(slotWidth, slotHeight))
-        val params = buttonLayoutParams(parent, host, slotWidth, slotHeight)
+        val params = buttonLayoutParams(parent, slotWidth, slotHeight)
         var attached = false
         runCatching {
             parent.addView(overlay, params)
@@ -713,31 +732,24 @@ internal object MomentsFilterHook {
 
     private fun buttonLayoutParams(
         parent: ViewGroup,
-        host: ButtonHost,
         slotWidth: Int,
         slotHeight: Int,
-    ): ViewGroup.LayoutParams {
-        val endMargin = buttonEndMargin(host, slotWidth)
-        return if (parent is RelativeLayout) RelativeLayout.LayoutParams(slotWidth * BUTTON_COUNT, slotHeight).apply {
+    ): ViewGroup.LayoutParams =
+        if (parent is RelativeLayout) RelativeLayout.LayoutParams(slotWidth * BUTTON_COUNT, slotHeight).apply {
             addRule(RelativeLayout.ALIGN_PARENT_END, RelativeLayout.TRUE)
-            marginEnd = endMargin
-        } else FrameLayout.LayoutParams(slotWidth * BUTTON_COUNT, slotHeight, Gravity.END or Gravity.CENTER_VERTICAL).apply {
-            rightMargin = endMargin
-        }
-    }
-
-    private fun buttonEndMargin(host: ButtonHost, slotWidth: Int): Int {
-        val slotParent = host.slotGroup?.parent as? View
-        return host.reservedWidth.takeIf { it > 0 }
-            ?: slotParent?.width?.takeIf { it > 0 }
-            ?: slotParent?.layoutParams?.width?.takeIf { it > 0 }
-            ?: slotWidth * BUTTON_COUNT
-    }
+        } else FrameLayout.LayoutParams(slotWidth * BUTTON_COUNT, slotHeight, Gravity.END or Gravity.TOP)
 
     private fun watchButtonLayout(activity: Activity, host: ButtonHost, overlay: ViewGroup) {
-        val group = host.slotGroup ?: return
-        val slotParent = group.parent as? View
+        var layoutHost = host
+        val group = host.slotGroup
+        val slotParent = group?.parent as? View
         val observedViews = listOf<View?>(group, slotParent, host.parent).filterNotNull().distinct()
+        fun updateLayout() {
+            if (layoutHost.slotGroup?.isAttachedToWindow == false) {
+                findButtonParent(host.parent)?.takeIf { it.parent === host.parent }?.let { layoutHost = it }
+            }
+            updateButtonLayout(layoutHost, overlay)
+        }
         var layoutListener: View.OnLayoutChangeListener? = null
         var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
         var attachListener: View.OnAttachStateChangeListener? = null
@@ -752,6 +764,7 @@ internal object MomentsFilterHook {
             }
             attachListener?.let(overlay::removeOnAttachStateChangeListener)
             buttonLayoutLogStates.remove(overlay)
+            buttonDebugLogStates.remove(overlay)
         }
 
         layoutListener = object : View.OnLayoutChangeListener {
@@ -770,7 +783,7 @@ internal object MomentsFilterHook {
                     removeListeners()
                     return
                 }
-                updateButtonLayout(host, overlay)
+                updateLayout()
             }
         }
         layoutListener?.let { listener -> observedViews.forEach { it.addOnLayoutChangeListener(listener) } }
@@ -781,8 +794,8 @@ internal object MomentsFilterHook {
                     removeListeners()
                     return true
                 }
-                if (overlay.isAttachedToWindow && overlay.visibility == View.VISIBLE) {
-                    updateButtonLayout(host, overlay)
+                if (overlay.isAttachedToWindow) {
+                    updateLayout()
                 }
                 return true
             }
@@ -794,7 +807,7 @@ internal object MomentsFilterHook {
         attachListener = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) {
                 if (!activity.isFinishing && !activity.isDestroyed && overlay.parent === host.parent) {
-                    updateButtonLayout(host, overlay)
+                    updateLayout()
                 }
             }
 
@@ -805,81 +818,163 @@ internal object MomentsFilterHook {
             }
         }
         attachListener?.let(overlay::addOnAttachStateChangeListener)
-        updateButtonLayout(host, overlay)
+        updateLayout()
     }
 
     private fun updateButtonLayout(host: ButtonHost, overlay: ViewGroup) {
-        val fallback = (56 * overlay.resources.displayMetrics.density + .5f).toInt()
+        val container = host.parent
+        val fallback = dp(overlay.context, 56)
         val slotWidth = buttonSlotWidth(host.slotGroup, fallback)
         val slotHeight = buttonSlotHeight(host.slotGroup, fallback)
+        val group = host.slotGroup
+        val groupPosition = groupPositionInHost(host)
+        if (
+            container.width <= 0 || container.height <= 0 || !container.isShown ||
+            (group != null && (!group.isShown || group.width <= 0 || group.height <= 0 || groupPosition == null))
+        ) {
+            overlay.visibility = View.INVISIBLE
+            return
+        }
+        val groupRect = groupPosition?.rect(group?.width ?: 0, group?.height ?: 0)
+        val height = slotHeight.coerceAtMost(container.height)
+        val top = groupRect?.let {
+            momentsButtonTopForGroup(container.height, it.top, it.height, height)
+        } ?: ((container.height - height) / 2)
+        val obstacles = buttonObstacles(host, top, height, slotHeight)
+        val placement = MomentsFilterLayoutPolicy.layout(
+            hostWidth = container.width,
+            hostHeight = container.height,
+            groupRect = groupRect,
+            slotWidth = slotWidth,
+            slotHeight = slotHeight,
+            titleRects = obstacles.titles,
+            nativeRects = obstacles.native,
+            gap = dp(overlay.context, 4),
+            minimumSlotWidth = dp(overlay.context, 28).coerceAtMost(slotWidth),
+            contentLeft = container.paddingLeft,
+            contentRight = container.width - container.paddingRight,
+        )
+        if (placement == null) {
+            overlay.visibility = View.INVISIBLE
+            logButtonDebug(host, overlay, groupPosition, obstacles, null)
+            return
+        }
+        val rect = placement.rect
         overlay.children().forEach { child ->
             val params = child.layoutParams ?: return@forEach
-            if (params.width != slotWidth || params.height != slotHeight) {
-                params.width = slotWidth
-                params.height = slotHeight
+            if (params.width != placement.slotWidth || params.height != rect.height) {
+                params.width = placement.slotWidth
+                params.height = rect.height
                 child.layoutParams = params
             }
         }
         val params = overlay.layoutParams ?: return
-        val endMargin = buttonEndMargin(host, slotWidth)
-        val marginChanged = when (params) {
-            is RelativeLayout.LayoutParams -> params.marginEnd != endMargin
-            is FrameLayout.LayoutParams -> params.rightMargin != endMargin
-            else -> false
+        val endMargin = if (container.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+            rect.left - container.paddingLeft
+        } else {
+            placement.rightMargin(container.width) - container.paddingRight
         }
-        val layoutChanged = params.width != slotWidth * BUTTON_COUNT || params.height != slotHeight || marginChanged
-        params.width = slotWidth * BUTTON_COUNT
-        params.height = slotHeight
-        when (params) {
-            is RelativeLayout.LayoutParams -> params.marginEnd = endMargin
-            is FrameLayout.LayoutParams -> params.rightMargin = endMargin
+        val margins = params as? ViewGroup.MarginLayoutParams
+        val layoutChanged = params.width != rect.width || params.height != rect.height ||
+            (margins != null && (margins.marginEnd != endMargin || margins.topMargin != rect.top - container.paddingTop))
+        params.width = rect.width
+        params.height = rect.height
+        margins?.let {
+            it.marginEnd = endMargin
+            it.topMargin = rect.top - container.paddingTop
         }
         if (layoutChanged) overlay.layoutParams = params
 
-        val group = host.slotGroup
-        val overlayHeight = overlay.height.takeIf { it > 0 } ?: params.height.takeIf { it > 0 } ?: 0
-        val groupPosition = groupPositionInHost(host)
-        if (
-            host.parent.height <= 0 || overlayHeight <= 0 || group == null || group.visibility != View.VISIBLE ||
-            !group.isShown || group.width <= 0 || group.height <= 0 || groupPosition == null
-        ) {
-            if (overlay.translationY != 0f) overlay.translationY = 0f
-            buttonLayoutLogStates.remove(overlay)
-            return
-        }
-
-        val targetTop = momentsButtonTopForGroup(
-            hostHeight = host.parent.height,
-            groupTop = groupPosition.top,
-            groupHeight = group.height,
-            overlayHeight = overlayHeight,
-            groupTranslationY = groupPosition.translationY,
-        )
-        if (overlay.y != targetTop.toFloat()) overlay.y = targetTop.toFloat()
-        logButtonLayout(host, overlay, groupPosition, targetTop, overlayHeight)
+        // Also correct the visual position on pre-draw: ancestor translations can change without a layout pass.
+        overlay.x = (rect.left + container.scrollX).toFloat()
+        overlay.y = (rect.top + container.scrollY).toFloat()
+        val measured = overlay.width == rect.width && overlay.height == rect.height &&
+            overlay.children().all { it.width == placement.slotWidth && it.height == rect.height }
+        overlay.visibility = if (measured) View.VISIBLE else View.INVISIBLE
+        if (groupPosition != null) logButtonLayout(host, overlay, groupPosition, rect.top, rect.height)
+        logButtonDebug(host, overlay, groupPosition, obstacles, placement)
     }
 
-    private fun groupPositionInHost(host: ButtonHost): GroupPosition? {
-        val group = host.slotGroup ?: return null
-        val container = host.parent
-        var current: View = group
+    private fun groupPositionInHost(host: ButtonHost): GroupPosition? =
+        host.slotGroup?.let { positionInHost(it, host.parent) }
+
+    private fun positionInHost(view: View, container: ViewGroup): GroupPosition? {
+        var current = view
+        var left = 0
         var top = 0
+        var translationX = 0f
         var translationY = 0f
         while (current !== container) {
-            val parent = current.parent as? View ?: return null
+            val parent = current.parent as? View ?: break
+            left += current.left - parent.scrollX
             top += current.top - parent.scrollY
+            translationX += current.translationX
             translationY += current.translationY
             current = parent
         }
-        if (group.isAttachedToWindow && container.isAttachedToWindow) {
-            val groupLocation = IntArray(2)
+        if (view.isAttachedToWindow && container.isAttachedToWindow) {
+            val viewLocation = IntArray(2)
             val containerLocation = IntArray(2)
-            group.getLocationInWindow(groupLocation)
+            view.getLocationInWindow(viewLocation)
             container.getLocationInWindow(containerLocation)
-            val visualTop = groupLocation[1] - containerLocation[1]
-            translationY += visualTop - (top + translationY)
+            translationX = (viewLocation[0] - containerLocation[0] - left).toFloat()
+            translationY = (viewLocation[1] - containerLocation[1] - top).toFloat()
+        } else if (current !== container) {
+            return null
         }
-        return GroupPosition(top, translationY)
+        return GroupPosition(left, top, translationX, translationY)
+    }
+
+    private fun viewRectInHost(view: View, container: ViewGroup): MomentsButtonRect? =
+        positionInHost(view, container)?.rect(view.width, view.height)
+
+    private fun buttonObstacles(host: ButtonHost, top: Int, height: Int, slotHeight: Int): ButtonObstacles {
+        val container = host.parent
+        val titles = mutableListOf<MomentsButtonRect>()
+        val titleViews = mutableListOf<MomentsButtonRect>()
+        val native = mutableListOf<MomentsButtonRect>()
+        val row = MomentsButtonRect(0, top, container.width, top + height)
+        fun visit(view: View) {
+            if (view.tag == OVERLAY_TAG || view.visibility != View.VISIBLE || view.alpha <= 0f) return
+            val bounds = viewRectInHost(view, container) ?: return
+            if (!bounds.intersects(row)) return
+            if (view is TextView && !view.text.isNullOrEmpty()) {
+                val textBounds = textRectInHost(view, bounds)
+                if (view.text.contains("朋友圈")) {
+                    titles += textBounds
+                    titleViews += bounds
+                } else {
+                    native += textBounds
+                }
+            }
+            // Ignore whole-bar click listeners (e.g. scroll-to-top), but preserve native action hit targets.
+            if ((view.isClickable || view.isLongClickable) && bounds.width <= container.width / 2) native += bounds
+            if (view is ViewGroup) view.children().forEach(::visit)
+        }
+        // Some toolbar variants put the centered title next to, rather than inside, our host.
+        visit(container.parent as? ViewGroup ?: container)
+        host.slotGroup?.let { group -> viewRectInHost(group, container)?.let(native::add) }
+        // Reserve navigation space even if an obfuscated/custom back view has no accessible click listener.
+        val navigationWidth = maxOf(slotHeight, dp(container.context, 48)).coerceAtMost(container.width)
+        native += if (container.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+            MomentsButtonRect(container.width - navigationWidth, top, container.width, top + height)
+        } else {
+            MomentsButtonRect(0, top, navigationWidth, top + height)
+        }
+        return ButtonObstacles(titles.distinct(), titleViews.distinct(), native.distinct())
+    }
+
+    private fun textRectInHost(view: TextView, bounds: MomentsButtonRect): MomentsButtonRect {
+        val layout = view.layout ?: return bounds
+        if (layout.lineCount <= 0) return bounds
+        val left = (floor((0 until layout.lineCount).minOf { layout.getLineLeft(it) }.toDouble()).toInt() +
+            view.totalPaddingLeft - view.scrollX).coerceIn(0, view.width)
+        val right = (ceil((0 until layout.lineCount).maxOf { layout.getLineRight(it) }.toDouble()).toInt() +
+            view.totalPaddingLeft - view.scrollX).coerceIn(left, view.width)
+        val top = (view.totalPaddingTop + layout.getLineTop(0) - view.scrollY).coerceIn(0, view.height)
+        val bottom = (view.totalPaddingTop + layout.getLineBottom(layout.lineCount - 1) - view.scrollY)
+            .coerceIn(top, view.height)
+        return MomentsButtonRect(bounds.left + left, bounds.top + top, bounds.left + right, bounds.top + bottom)
     }
 
     private fun logButtonLayout(
@@ -907,6 +1002,45 @@ internal object MomentsFilterHook {
                 "groupTop=${groupPosition.top} groupH=$groupHeight groupTransY=$groupTranslation " +
                 "overlayTop=$overlayTop overlayH=$overlayHeight",
         )
+    }
+
+    private fun logButtonDebug(
+        host: ButtonHost,
+        overlay: View,
+        groupPosition: GroupPosition?,
+        obstacles: ButtonObstacles,
+        placement: MomentsFilterButtonLayout?,
+    ) {
+        val container = host.parent
+        val directParent = host.slotGroup?.parent as? View
+        val directName = directParent?.let {
+            runCatching { it.resources.getResourceEntryName(it.id) }.getOrDefault("-")
+        } ?: "-"
+        val actual = viewRectInHost(overlay, container)
+        val group = host.slotGroup
+        val groupRect = groupPosition?.rect(group?.width ?: 0, group?.height ?: 0)
+        val origin = IntArray(2)
+        container.getLocationOnScreen(origin)
+        val margins = overlay.layoutParams as? ViewGroup.MarginLayoutParams
+        // Log the old guessed inset only as evidence; it never participates in placement.
+        val legacyEndMargin = host.reservedWidth.takeIf { it > 0 } ?: directParent?.width?.takeIf { it > 0 }
+        val signature = "hostW=${container.width} hostH=${container.height} " +
+            "hostParentW=${(container.parent as? View)?.width} hostPadding=${container.paddingLeft},${container.paddingRight} " +
+            "directParent=${directParent?.javaClass?.simpleName}/$directName directParentW=${directParent?.width} " +
+            "reservedWidth=${host.reservedWidth} legacyEndMargin=$legacyEndMargin " +
+            "groupLeft=${groupPosition?.left} groupRight=${groupRect?.right} groupTransX=${groupPosition?.translationX} " +
+            "groupRect=$groupRect overlayLeft=${actual?.left} overlayRight=${actual?.right} overlayRect=$actual " +
+            "overlayScreen=${actual?.offset(origin[0], origin[1])} titleRects=${obstacles.titles} " +
+            "titleViewRects=${obstacles.titleViews} titleScreen=${obstacles.titles.map { it.offset(origin[0], origin[1]) }} " +
+            "nativeRects=${obstacles.native} endMargin=${margins?.marginEnd} " +
+            "rightMargin=${placement?.rightMargin(container.width)} targetRect=${placement?.rect} " +
+            "slotW=${placement?.slotWidth} visible=${overlay.visibility == View.VISIBLE} " +
+            "overlapsTitle=${actual != null && obstacles.titles.any(actual::intersects)}"
+        val previous = buttonDebugLogStates[overlay]
+        val now = SystemClock.uptimeMillis()
+        if (previous?.signature == signature || (previous != null && now - previous.loggedAt < 2_000L)) return
+        buttonDebugLogStates[overlay] = ButtonDebugLogState(signature, now)
+        MoodLog.i("MOMENTS_FILTER_BUTTONS_DEBUG $signature")
     }
 
     private fun logButtonsPending(state: EnsureState, hasParent: Boolean, groupWidth: Int, hasOverlay: Boolean) {
@@ -1239,6 +1373,7 @@ internal object MomentsFilterHook {
         if (directParent != null) {
             val directName = runCatching { directParent.resources.getResourceEntryName(directParent.id) }.getOrDefault("")
             val host = if (directName == "coz") directParent.parent as? ViewGroup ?: directParent else directParent
+            // Retain the former cached width for diagnostics only; layout uses live slot coordinates.
             val reserved = directParent.width.takeIf { it > 0 } ?: directParent.layoutParams?.width?.takeIf { it > 0 } ?: 0
             return ButtonHost(host, group, reserved)
         }
