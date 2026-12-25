@@ -20,6 +20,7 @@ object SettingsTransport {
         fun call(method: String, arg: String?, extras: Bundle?): Bundle?
     }
     private var lastFallbackLog = -60_000L
+    private var lastCallFailureLog = -60_000L
 
     fun call(context: Context, method: String, arg: String?, extras: Bundle?): Bundle? {
         val app = context.applicationContext ?: context
@@ -28,16 +29,34 @@ object SettingsTransport {
             val capabilities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Context.BIND_INCLUDE_CAPABILITIES else 0
             return bind(app, Context.BIND_AUTO_CREATE or capabilities).use { it.call(method, arg, extras) }
         }
-        return SettingsTransportRoute.call({
-            // Editor writes use Binder below: a null Provider reply is ambiguous after dispatch,
-            // so retrying it could repeat a completed write.
-            app.contentResolver.acquireUnstableContentProviderClient(SettingsProvider.URI)?.let { client ->
-                object : Connection {
-                    override fun call(method: String, arg: String?, extras: Bundle?) = client.call(method, arg, extras)
-                    override fun close() = client.close()
+        val response = try {
+            SettingsTransportRoute.call({
+                // Editor writes use Binder below: a null Provider reply is ambiguous after dispatch,
+                // so retrying it could repeat a completed write. If binding itself fails before
+                // dispatch, SettingsTransportRoute safely falls back to this Provider connection.
+                app.contentResolver.acquireUnstableContentProviderClient(SettingsProvider.URI)?.let { client ->
+                    object : Connection {
+                        override fun call(method: String, arg: String?, extras: Bundle?) = client.call(method, arg, extras)
+                        override fun close() = client.close()
+                    }
                 }
-            }
-        }, { bind(app) }, preferBound = method in SettingsTransportRoute.EDITOR_WRITES) { it.call(method, arg, extras) }
+            }, { bind(app) }, preferBound = method in SettingsTransportRoute.BOUND_WRITES) { it.call(method, arg, extras) }
+        } catch (error: Exception) {
+            logCallFailure(method, error)
+            throw error
+        }
+        if (response == null) logCallFailure(method, null)
+        return response
+    }
+
+    private fun logCallFailure(method: String, error: Throwable?) {
+        synchronized(this) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastCallFailureLog < 60_000L) return
+            val reason = error?.let { "${it.javaClass.simpleName}:${it.message.orEmpty().take(120)}" } ?: "null_reply"
+            MoodLog.w("SETTINGS_CALL_FAILED method=$method reason=$reason")
+            lastCallFailureLog = now
+        }
     }
 
     private fun bind(context: Context, flags: Int = Context.BIND_AUTO_CREATE): Connection {

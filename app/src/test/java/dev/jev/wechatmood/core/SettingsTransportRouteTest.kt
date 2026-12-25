@@ -40,6 +40,54 @@ class SettingsTransportRouteTest {
             "analysis_cache_clear_newest"
         )))
         assertFalse("memory_profile_evidence" in SettingsTransportRoute.EDITOR_WRITES)
+        assertTrue("memory_flush" in SettingsTransportRoute.BOUND_WRITES)
+    }
+
+    @Test fun `bound setup failure falls back to provider before dispatch`() {
+        val provider = Connection()
+        var providerRequested = false
+        var requests = 0
+        val result = SettingsTransportRoute.call({
+            providerRequested = true
+            provider
+        }, { throw ConnectionNotReadyException("service unavailable") }, preferBound = true) {
+            requests++
+            "saved"
+        }
+        assertEquals("saved", result)
+        assertTrue(providerRequested)
+        assertEquals(1, requests)
+        assertTrue(provider.closed)
+    }
+
+    @Test fun `timeout while establishing bound connection falls back once`() {
+        val provider = Connection()
+        var requests = 0
+        val result = SettingsTransportRoute.call({ provider },
+            { throw java.util.concurrent.TimeoutException("service not ready") }, preferBound = true) {
+            requests++
+            "tidy"
+        }
+        assertEquals("tidy", result)
+        assertEquals(1, requests)
+        assertTrue(provider.closed)
+    }
+
+    @Test fun `bound request failure never retries through provider`() {
+        val bound = Connection()
+        var providerRequested = false
+        var requests = 0
+        val failure = IllegalStateException("response lost after dispatch")
+        val caught = runCatching {
+            SettingsTransportRoute.call({ providerRequested = true; Connection() }, { bound }, preferBound = true) {
+                requests++
+                throw failure
+            }
+        }.exceptionOrNull()
+        assertSame(failure, caught)
+        assertEquals(1, requests)
+        assertFalse(providerRequested)
+        assertTrue(bound.closed)
     }
 
     @Test fun `cache stats and epoch use read route while every cache mutation uses non replaying route`() {
