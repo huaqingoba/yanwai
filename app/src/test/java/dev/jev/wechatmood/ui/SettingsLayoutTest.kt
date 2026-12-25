@@ -235,6 +235,34 @@ class SettingsLayoutTest {
         assertTrue(labelStyle.contains("<item name=\"android:includeFontPadding\">false</item>"))
     }
 
+    @Test fun bottomNavigationUsesARoundedThemeSurfaceAndKeepsTheSelectionPill() {
+        val navigation = SettingsResources("activity_main").node("navigation").attributes
+        assertEquals("@drawable/bottom_nav_background", navigation["android:background"])
+        assertEquals("background", navigation["android:outlineProvider"])
+        assertEquals("true", navigation["android:clipToOutline"])
+        assertEquals("8dp", navigation["app:elevation"])
+        assertEquals("@null", navigation["app:backgroundTint"])
+        assertEquals("@style/Yanwai.NavigationIndicator", navigation["app:itemActiveIndicatorStyle"])
+
+        val drawable = java.io.File("src/main/res/drawable/bottom_nav_background.xml")
+        assertTrue(drawable.isFile)
+        val shape = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(drawable).documentElement
+        assertEquals("shape", shape.tagName)
+        assertEquals("rectangle", shape.getAttribute("android:shape"))
+        fun part(name: String) = shape.getElementsByTagName(name).item(0) as org.w3c.dom.Element
+        assertEquals("28dp", part("corners").getAttribute("android:radius"))
+        assertEquals("@color/panel_surface", part("solid").getAttribute("android:color"))
+        assertEquals("1dp", part("stroke").getAttribute("android:width"))
+        assertEquals("@color/outline_subtle", part("stroke").getAttribute("android:color"))
+
+        val styles = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(java.io.File("src/main/res/values/styles.xml")).getElementsByTagName("style")
+        val indicator = (0 until styles.length).map { styles.item(it) as org.w3c.dom.Element }
+            .single { it.getAttribute("name") == "Yanwai.NavigationIndicator" }
+        assertEquals("Widget.Material3.BottomNavigationView.ActiveIndicator", indicator.getAttribute("parent"))
+    }
+
     @Test fun memoryModelHasAnOptOutSwitchEncryptedKeyFieldAndSyntheticTestAction() {
         val page = SettingsResources("memory_model_settings", includeHidden = true)
         val reuse = page.node("reuseReply")

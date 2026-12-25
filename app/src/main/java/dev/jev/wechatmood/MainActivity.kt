@@ -11,6 +11,7 @@ import android.os.Build
 import android.graphics.Color
 import android.provider.Settings
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import android.widget.TextView
 import android.widget.EditText
@@ -25,6 +26,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updateLayoutParams
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.ChatAntiRecallSettings
@@ -194,6 +196,9 @@ class MainActivity : AppCompatActivity() {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, 0)
             systemBottomInset = bars.bottom
+            binding.navigation.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                bottomMargin = systemBottomInset + (16f * resources.displayMetrics.density).roundToInt()
+            }
             updatePageScrollBottomPadding(isPrimaryTab(currentPage))
             WindowInsetsCompat.CONSUMED
         }
