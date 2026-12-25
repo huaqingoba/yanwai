@@ -420,8 +420,11 @@ object MemoryStorage {
     @Synchronized internal fun edit(ctx: Context, key: String, method: String, args: Bundle,
         newRow: () -> JSONObject? = { null }): Bundle {
         val row = row(ctx, key) ?: newRow() ?: error("聊天记录已移除，请刷新列表")
-        val profileDocuments = if (args.getString("track") == LearningTrack.PROFILE.name)
-            profileDocuments(ctx, key, row) else emptyList()
+        fun sources() = JSONArray(args.getString("sources") ?: "[]").objects().map(ProfileSource::read)
+        fun reviewDocuments(items: List<ProfileFactReview.Confirmation>) =
+            profileDocuments(ctx, key, row, ProfileFactReview.relatedMembers(row, items))
+        // App editor writes omit track; profile mutations still need the same sources as its read.
+        val profileDocuments by lazy { profileDocuments(ctx, key, row) }
         return Bundle().apply {
             when (method) {
                 "memory_edit_get" -> when (LearningTrack.valueOf(requireNotNull(args.getString("track")))) {
@@ -451,14 +454,32 @@ object MemoryStorage {
                     putBoolean("saved", true)
                 }
                 "memory_profile_review" -> {
-                    val candidate = UnconfirmedProfileFact.read(JSONObject(requireNotNull(args.getString("candidate"))))
                     val decision = requireNotNull(args.getString("decision"))
                     require(decision == "confirm" || decision == "ignore")
-                    val sources = JSONArray(args.getString("sources") ?: "[]").objects().map(ProfileSource::read)
-                    val fact = ProfileFactReview.resolve(row, candidate, decision == "confirm", sources)
-                    save(ctx, key, row)
-                    fact?.let { putString("fact", it.json().toString()) }
+                    val confirm = decision == "confirm"
+                    val item = ProfileFactReview.Confirmation(
+                        UnconfirmedProfileFact.read(JSONObject(requireNotNull(args.getString("candidate")))),
+                        if (confirm) sources() else emptyList())
+                    val documents = if (confirm) reviewDocuments(listOf(item)) else emptyList()
+                    val changed = ProfileFactReview.change(key, row, documents, item.candidate, confirm, item.sources)
+                    if (changed.rows.isNotEmpty()) saveDocuments(ctx, changed.rows)
+                    changed.fact?.let { putString("fact", it.json().toString()) }
                     putBoolean("saved", true)
+                }
+                "memory_profile_review_all" -> {
+                    val originals = sources()
+                    val values = JSONArray(requireNotNull(args.getString("candidates")))
+                    val items = (0 until values.length()).map {
+                        ProfileFactReview.Confirmation(UnconfirmedProfileFact.read(values.getJSONObject(it)), originals)
+                    }
+                    val changed = ProfileFactReview.confirmAll(key, row, reviewDocuments(items), items)
+                    if (changed.rows.isNotEmpty()) saveDocuments(ctx, changed.rows)
+                    putBoolean("saved", true)
+                    putInt("count", changed.confirmed.size)
+                    putString("confirmed", JSONArray(changed.confirmed).toString())
+                    putString("failures", JSONArray(changed.failures.map { (candidate, reason) ->
+                        JSONObject().put("candidate", candidate).put("reason", reason)
+                    }).toString())
                 }
                 "memory_profile_evidence" -> {
                     val fact = args.getString("fact")?.let { MemoryFact.read(JSONObject(it)) }

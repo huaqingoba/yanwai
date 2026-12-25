@@ -94,7 +94,7 @@ class SettingsProvider : ContentProvider() {
                 "wrapped_facts" -> dev.jev.wechatmood.memory.MemoryStorage.dispatchWrappedFacts(ctx, caller, arg, extras)
                 TimelineStore.FACTS -> dev.jev.wechatmood.memory.MemoryStorage.dispatchTimelineFacts(ctx, caller, arg, extras)
                 TimelineStore.CHOICES_GET, TimelineStore.CHOICE_SET -> TimelineStore.dispatch(ctx, method, arg, extras)
-                "memory_edit_get", "memory_style_save", "memory_facts_save", "memory_profile_review",
+                "memory_edit_get", "memory_style_save", "memory_facts_save", "memory_profile_review", "memory_profile_review_all",
                 "memory_profile_evidence", "memory_fact_keep", "memory_fact_add", "memory_fact_restore" ->
                     dev.jev.wechatmood.memory.MemoryStorage.dispatchEdit(ctx, caller, arg, method, requireNotNull(extras))
                 // 面板「整理」：队列不足时先回传历史补读请求，再提交本次实际选中的消息。

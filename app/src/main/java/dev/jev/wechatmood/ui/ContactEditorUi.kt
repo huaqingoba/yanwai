@@ -108,12 +108,18 @@ internal class ContactEditorUi(
         return ProfileFactEvidence.read(org.json.JSONObject(raw))
     }
 
-    private suspend fun evidenceSources(candidate: UnconfirmedProfileFact): String {
-        val saved = evidence(candidate = candidate)
-        val originals = readSources(saved.sources.map { it.id }.filter { it > 0 }.toSet()).associateBy { it.id }
-        return JSONArray(saved.sources.map { source ->
-            originals[source.id]?.let(source::withOriginal) ?: source
-        }.map { it.json() }).toString()
+    private suspend fun evidenceSources(candidates: List<UnconfirmedProfileFact>): List<ProfileSource> {
+        val ids = candidates.flatMapTo(linkedSetOf()) { it.evidenceIds() }
+        // Saved attribution and evidence are also merged by the service. Missing history must not
+        // prevent an explicit manual confirmation, or require a separate IPC for every candidate.
+        val originals = try { readSources(ids) }
+            catch (error: CancellationException) { throw error }
+            catch (_: Exception) { emptyList() }
+        return originals.filter { it.id in ids }.distinctBy { it.id }.map { message ->
+            val excerpt = if (message.image == null) message.text.take(160) else null
+            ProfileSource(message.id, message.speaker, message.time, excerpt,
+                complete = message.complete && excerpt?.length == message.text.length, voice = message.voice)
+        }
     }
 
     private fun style(editor: Editor, original: String) {
@@ -202,6 +208,18 @@ internal class ContactEditorUi(
         val review = LinearLayout(editor.context).apply { orientation = LinearLayout.VERTICAL }
         val reviewTitle = TextView(editor.context).apply { editor.style?.bodyText(this, secondary = true) }
         review.addView(reviewTitle)
+        fun visibleCandidates() = candidateCards.filterValues { it.visibility == View.VISIBLE }.keys.toList()
+        fun removeReviewed(candidate: UnconfirmedProfileFact) {
+            candidateMembers.remove(candidate)
+            candidateLabels.remove(candidate)
+            candidateCards.remove(candidate)?.let { card ->
+                card.visibility = View.GONE
+                review.removeView(card)
+            }
+        }
+        var confirmVisible: () -> Unit = {}
+        var updateReviewedFacts: (List<MemoryFact>) -> Unit = {}
+        val reviewAll = if (editor.isEmbedded) null else editor.button("一键写入") { confirmVisible() }.also(review::addView)
         editor.body.addView(review)
         fun updateReview() {
             candidateCards.forEach { (candidate, card) ->
@@ -209,9 +227,54 @@ internal class ContactEditorUi(
                     ?: memberQuery.isBlank()
                 card.visibility = if (matches) View.VISIBLE else View.GONE
             }
-            val visibleCount = candidateCards.values.count { it.visibility == View.VISIBLE }
+            val visibleCount = visibleCandidates().size
             reviewTitle.text = "待确认 · $visibleCount 条\n以下候选未写入档案，请核对聊天原文。"
+            reviewAll?.text = "一键写入 $visibleCount 条"
+            reviewAll?.visibility = if (visibleCount == 0) View.GONE else View.VISIBLE
             review.visibility = if (visibleCount == 0) View.GONE else View.VISIBLE
+        }
+        confirmVisible = {
+            val selected = visibleCandidates()
+            if (selected.isNotEmpty()) {
+                val summary = selected.take(6).joinToString("\n") { "${it.topic}：${it.text}" } +
+                    if (selected.size > 6) "\n另有 ${selected.size - 6} 条" else ""
+                editor.confirm("一键写入 ${selected.size} 条待确认档案？", summary, "全部写入") {
+                    editor.write({
+                        val originals = evidenceSources(selected)
+                        val result = request("memory_profile_review_all", Bundle().apply {
+                            putString("candidates", JSONArray(selected.map { it.json() }).toString())
+                            putString("sources", JSONArray(originals.map { it.json() }).toString())
+                        })
+                        check(result.getBoolean("saved")) { "未收到批量确认结果" }
+                        val confirmed = JSONArray(requireNotNull(result.getString("confirmed"))).let { values ->
+                            (0 until values.length()).map { values.getString(it) }.toSet()
+                        }
+                        val failures = JSONArray(requireNotNull(result.getString("failures"))).let { values ->
+                            (0 until values.length()).map(values::getJSONObject).associate {
+                                it.getString("candidate") to it.getString("reason")
+                            }
+                        }
+                        check(confirmed.size == result.getInt("count") && confirmed.intersect(failures.keys).isEmpty() &&
+                            confirmed + failures.keys == selected.map { it.key }.toSet()) { "批量确认结果不完整，请刷新后核对" }
+                        // Refresh independently of the write result: a read failure must not make saved cards retryable.
+                        val savedFacts = if (confirmed.isEmpty()) null else try {
+                            val fresh = request("memory_edit_get", Bundle().apply { putString("track", LearningTrack.PROFILE.name) })
+                            val values = JSONArray(requireNotNull(fresh.getString("facts")))
+                            (0 until values.length()).map { MemoryFact.read(values.getJSONObject(it)) }
+                        } catch (error: CancellationException) { throw error }
+                        catch (_: Exception) { null }
+                        Triple(confirmed, failures, savedFacts)
+                    }) { (confirmed, failures, savedFacts) ->
+                        selected.filter { it.key in confirmed }.forEach(::removeReviewed)
+                        if (savedFacts != null) updateReviewedFacts(savedFacts) else updateReview()
+                        toast(buildString {
+                            append("已写入 ${confirmed.size} 条档案")
+                            if (failures.isNotEmpty()) append("，${failures.size} 条失败：${failures.values.first()}")
+                            if (confirmed.isNotEmpty() && savedFacts == null) append("，档案列表暂未刷新")
+                        })
+                    }
+                }
+            }
         }
         if (unconfirmed.isNotEmpty()) {
             for (candidate in unconfirmed) {
@@ -237,13 +300,11 @@ internal class ContactEditorUi(
                             val result = request("memory_profile_review", Bundle().apply {
                                 putString("candidate", candidate.json().toString())
                                 putString("decision", "confirm")
-                                putString("sources", evidenceSources(candidate))
+                                putString("sources", JSONArray(evidenceSources(listOf(candidate)).map { it.json() }).toString())
                             })
                             check(result.getBoolean("saved")) { "未收到确认结果" }
-                            result
                         }) {
-                            candidateCards.remove(candidate)
-                            card.visibility = View.GONE
+                            removeReviewed(candidate)
                             updateReview()
                             toast("已确认写入档案")
                             editor.dismiss()
@@ -259,10 +320,8 @@ internal class ContactEditorUi(
                                 putString("sources", "[]")
                             })
                             check(result.getBoolean("saved")) { "未收到忽略结果" }
-                            result
                         }) {
-                            candidateCards.remove(candidate)
-                            card.visibility = View.GONE
+                            removeReviewed(candidate)
                             updateReview()
                             toast("已忽略这条候选")
                             editor.dismiss()
@@ -571,6 +630,22 @@ internal class ContactEditorUi(
             view.addView(actions)
             editor.body.addView(view)
         }
+        updateReviewedFacts = { saved ->
+            val byKey = saved.associateBy { it.key }
+            for (row in rows.toList()) {
+                // Leave unsaved inputs and their revision untouched, so saving cannot clobber a newer fact.
+                if (!row.changed() && byKey[row.fact.key] != row.fact) {
+                    editor.body.removeView(row.view)
+                    rows.remove(row)
+                }
+            }
+            val shownKeys = rows.mapTo(hashSetOf()) { it.fact.key }
+            val shownOrigins = rows.flatMap { it.fact.origins }.mapTo(hashSetOf()) { it.contact to it.factKey }
+            for (fact in sortProfileFacts(saved)) {
+                if (fact.key !in shownKeys && fact.origins.none { (it.contact to it.factKey) in shownOrigins }) addFactRow(fact)
+            }
+            refreshRows()
+        }
         for (fact in sortProfileFacts(facts)) addFactRow(fact)
         saveNew = {
             val topic = addTopic.text.toString().trim()
@@ -618,6 +693,7 @@ internal class ContactEditorUi(
             if (changed.isNotEmpty()) save(changed) else if (hasNewDraft()) saveNew() else editor.dismiss()
         }
         if (unconfirmed.isNotEmpty()) editor.readCandidateMembers(unconfirmed) { candidate, members ->
+            if (candidate !in candidateCards) return@readCandidateMembers
             candidateMembers[candidate] = members
             candidateLabels[candidate]?.apply {
                 text = members.label
@@ -650,6 +726,7 @@ internal class ContactEditorUi(
         private var writing = false
         private var closed = false
         private var saveButton: TextView? = null
+        val isEmbedded get() = embedded != null
         val isShowing get() = !closed && (window?.isShowing ?: current())
         fun hasChanges() = writing || dirty()
 

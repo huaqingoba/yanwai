@@ -6,14 +6,20 @@ import org.json.JSONObject
 
 /** An unverified candidate is kept out of the fact book and never injected into model context. */
 internal data class UnconfirmedProfileFact(val key: String, val topic: String, val text: String,
-    val sourceIds: Set<Long>, val reason: String = ProfileEvidence.INVALID_EVIDENCE, val validity: String = "") {
+    val sourceIds: Set<Long>, val reason: String = ProfileEvidence.INVALID_EVIDENCE, val validity: String = "",
+    /** Captured attribution survives history pruning; never taken from the model's speaker field. */
+    val speaker: String = "") {
     fun json() = JSONObject().put("key", key).put("topic", topic).put("text", text)
-        .put("source_ids", JSONArray(sourceIds.sorted())).put("reason", reason).put("validity", validity)
+        .put("source_ids", JSONArray(sourceIds.sorted())).put("reason", reason).put("validity", validity).put("speaker", speaker)
+    fun evidenceIds(): Set<Long> {
+        val ordered = sourceIds.filter { it > 0 }.sorted()
+        return (ordered.take(1) + ordered.takeLast(FactEvidence.LIMIT - 1)).toSet()
+    }
 
     companion object {
         fun read(value: JSONObject) = UnconfirmedProfileFact(value.getString("key"), value.getString("topic"),
             value.getString("text"), value.getJSONArray("source_ids").ids().toSet(), value.getString("reason"),
-            value.optString("validity"))
+            value.optString("validity"), value.optString("speaker"))
     }
 }
 
@@ -58,6 +64,8 @@ internal object ProfileEvidence {
         }
         val safeTopic = topic.takeUnless(MemoryTurn::sensitiveText).orEmpty()
         val safeText = text.takeUnless(MemoryTurn::sensitiveText).orEmpty()
+        val owner = referenced.mapNotNull(byId::get).map { it.speaker }
+            .filter { it == "对方" || memberWxid(it) != null }.distinct().singleOrNull().orEmpty()
         return UnconfirmedProfileFact(AnalysisCacheKey.digest("invalid-profile", topic, text,
             referenced.sorted().joinToString(","), op?.toString().orEmpty()), safeTopic.ifBlank { "未识别主题" }, safeText,
             referenced, when {
@@ -65,7 +73,7 @@ internal object ProfileEvidence {
                 fieldsValid(op) -> INVALID_EVIDENCE
                 else -> INVALID_FIELDS
             },
-            op?.optString("validity").orEmpty())
+            op?.optString("validity").orEmpty(), owner)
     }
 
     fun normalize(op: JSONObject?, messages: List<MemoryMessage>, known: List<MemoryFact>): JSONObject? {

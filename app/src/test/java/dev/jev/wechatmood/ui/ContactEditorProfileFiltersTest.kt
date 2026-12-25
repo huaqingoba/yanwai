@@ -227,4 +227,21 @@ class ContactEditorProfileFiltersTest {
         assertFalse(rebuild.contains("EditText("))
         assertFalse(profile.contains("memberSearchInput.setText("))
     }
+
+
+    @Test fun oneClickConfirmationIsLimitedToTheAppEditorAndUsesTheBatchRoute() {
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/ui/ContactEditorUi.kt").readText()
+        val profile = source.substringAfter("private fun profile").substringBefore("private inner class Editor")
+        val storage = java.io.File("src/main/java/dev/jev/wechatmood/memory/MemoryStorage.kt").readText()
+        val provider = java.io.File("src/main/java/dev/jev/wechatmood/core/SettingsProvider.kt").readText()
+
+        assertTrue(profile.contains("if (editor.isEmbedded) null else editor.button(\"一键写入\")"))
+        assertTrue(profile.contains("visibleCandidates()"))
+        assertTrue(profile.contains("editor.confirm(\"一键写入 \${selected.size} 条待确认档案？\""))
+        assertTrue(profile.contains("request(\"memory_profile_review_all\""))
+        assertTrue(profile.contains("removeReviewed(candidate)"))
+        assertTrue(storage.contains("\"memory_profile_review_all\" ->"))
+        assertTrue(provider.contains("\"memory_profile_review_all\""))
+    }
+
 }

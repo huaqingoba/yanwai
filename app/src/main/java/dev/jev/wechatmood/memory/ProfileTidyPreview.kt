@@ -92,6 +92,14 @@ internal object ProfileTidyPreview {
         draft.put("working", snapshot(working, fields))
     }
 
+    /** Review mirrors its own writes into a ready preview, but cannot make an already stale one current. */
+    fun rebaseReview(row: JSONObject, original: JSONObject) {
+        if (!ready(original)) return
+        val draft = row.getJSONObject(FIELD)
+        if (snapshot(draft.getJSONObject("base"), guardFields).toString() == snapshot(original, guardFields).toString())
+            draft.put("base", snapshot(row, guardFields))
+    }
+
     fun finish(row: JSONObject, interrupted: Boolean = false) {
         if (!exists(row)) return
         if (interrupted) {
