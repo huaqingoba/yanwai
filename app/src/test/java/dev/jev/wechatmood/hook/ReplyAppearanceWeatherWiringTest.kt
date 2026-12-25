@@ -9,13 +9,14 @@ import java.io.File
 class ReplyAppearanceWeatherWiringTest {
     private fun source(name: String) = File("src/main/java/dev/jev/wechatmood/$name").readText()
 
-    @Test fun drawerKeepsItsOutlineTransparentAndLegacyOpacitySettingsAreGone() {
+    @Test fun drawerUsesALocalBackdropAndLegacyOpacitySettingsAreGone() {
         val view = source("hook/ReplyDrawerView.kt")
         val controller = source("hook/ReplyDrawerController.kt")
         val provider = source("core/SettingsProvider.kt")
-        assertTrue(view.contains("body.background = panelBackground()"))
-        assertFalse(view.contains("value.surfaceAlpha"))
-        assertTrue(view.contains("window.setBackgroundBlurRadius(radius)"))
+        assertTrue(view.contains("body.background = panelBackdropDrawable"))
+        assertTrue(view.contains("ReplyPanelBackdropDrawable(theme.dialogSurface,"))
+        assertTrue(view.contains("window.setBackgroundBlurRadius(0)"))
+        assertFalse(view.contains("window.setBackgroundBlurRadius(radius)"))
         assertTrue(view.contains("PANEL_BLUR_APPLY"))
         assertTrue(provider.contains("\"panel_style_put\" -> savePanelStyleSetting"))
         for (code in listOf(view, controller, provider)) {
@@ -25,19 +26,22 @@ class ReplyAppearanceWeatherWiringTest {
         }
     }
 
-    @Test fun applyPanelStyleUsesOnlyRoundedWindowBackgroundBlurAndDiagnostics() {
+    @Test fun applyPanelStyleDisablesSystemBlurAndReportsTheCpuBackdrop() {
         val view = source("hook/ReplyDrawerView.kt")
-        val apply = view.substringAfter("    fun applyPanelStyle() {").substringBefore("    private fun panelBackground()")
+        val apply = view.substringAfter("    fun applyPanelStyle() {").substringBefore("    fun releasePanelBackdrop()")
         assertTrue(apply.contains("val value = ModulePrefs.panelStyle.normalized"))
-        assertTrue(apply.contains("if (!fullscreen) body.background = panelBackground()"))
-        for (call in listOf("value.windowBlurRadiusPx(density, maximum)",
-            "attributes.setBlurBehindRadius(0)", "FLAG_BLUR_BEHIND.inv()",
-            "window.setFormat(PixelFormat.TRANSLUCENT)", "window.attributes = attributes",
-            "window.setBackgroundBlurRadius(radius)", "blurScope=rounded-window-background", "maskRadiusDp=24", "PANEL_BLUR_APPLY"))
-            assertTrue("Missing blur application: $call", apply.contains(call))
+        assertTrue(apply.contains("if (!reportFullscreen.isFullscreen) body.background = panelBackdropDrawable"))
+        for (call in listOf("ReplyPanelBackdropCapture(activity.window.decorView",
+            "capture.setStyle(value, density)", "attributes.setBlurBehindRadius(0)", "FLAG_BLUR_BEHIND.inv()",
+            "window.setBackgroundBlurRadius(0)", "mode=panel-backdrop", "maskRadiusDp=24", "PANEL_BLUR_APPLY"))
+            assertTrue("Missing local backdrop application: $call", apply.contains(call))
         assertFalse(apply.contains("window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)"))
-        assertFalse(apply.contains("attributes.setBlurBehindRadius(radius)"))
-        assertFalse(apply.contains("surfaceAlpha"))
+        for (method in listOf("setBackgroundBlurRadius", "setBlurBehindRadius")) {
+            val arguments = Regex("$method\\(([^)]*)\\)").findAll(view).map { it.groupValues[1] }.toList()
+            assertEquals(listOf("0"), arguments)
+        }
+        assertFalse(apply.contains("windowBlurRadiusPx"))
+        assertFalse(apply.contains("isCrossWindowBlurEnabled"))
     }
 
     @Test fun panelHeadersWeatherAndFilterChipsAvoidLargeOpaqueBlocks() {
@@ -52,14 +56,29 @@ class ReplyAppearanceWeatherWiringTest {
             assertFalse(name, background.containsMatchIn(source("hook/$name.kt")))
         assertTrue(source("hook/ReplyReportHeading.kt").contains("theme.action(text, quiet = true"))
         val weather = source("hook/ReplyWeatherRow.kt")
-        assertTrue(weather.contains("theme.shape(Color.TRANSPARENT, 10, PanelColor.alpha(theme.border, 0x99 / 255f)"))
-        assertFalse(weather.contains("theme.shape(theme.card, 10)"))
-        assertTrue(view.contains("background = theme.shape(Color.TRANSPARENT, 12, theme.border)"))
+        assertTrue(weather.contains("theme.shape(Color.TRANSPARENT, 10), null)"))
+        assertFalse(weather.contains("theme.card"))
+        assertTrue(weather.contains("PanelColor.alpha(theme.soft, 0.14f)"))
+        assertTrue(view.contains("background = theme.shape(Color.TRANSPARENT, 12, PanelColor.alpha(theme.border, 0.32f))"))
+        assertTrue(view.contains("quiet = quiet || !primary"))
+        assertFalse(view.contains("theme.shape(theme.card"))
+        assertTrue(source("hook/ReplyLoadingView.kt").contains("background = theme.shape(Color.TRANSPARENT, 12)"))
         val editor = source("ui/ContactEditorUi.kt")
         assertTrue(editor.contains("else Color.TRANSPARENT"))
-        assertTrue(editor.contains("PanelColor.alpha(theme.soft, 0x99 / 255f)"))
+        assertTrue(editor.contains("PanelColor.alpha(theme.soft, 0.16f)"))
         assertTrue(source("hook/ReplyTheme.kt").contains("shape(if (primary) accent else if (quiet) Color.TRANSPARENT else card"))
-        assertTrue(view.contains("private fun line() = View(activity).apply { setBackgroundColor(theme.border) }"))
+        assertTrue(view.contains("private fun line() = View(activity).apply { setBackgroundColor(Color.TRANSPARENT) }"))
+    }
+
+    @Test fun backdropAndPreviewDoNotDrawAnOuterBorder() {
+        val backdrop = source("hook/ReplyPanelBackdrop.kt")
+        val draw = backdrop.substringAfter("override fun draw(canvas: Canvas)").substringBefore("override fun getOutline")
+        assertFalse(draw.contains("Paint.Style.STROKE"))
+        assertFalse(draw.contains("borderColor"))
+        assertFalse(backdrop.contains("borderColor"))
+        val preview = source("ui/PanelAppearancePreviewView.kt")
+        val previewDraw = preview.substringAfter("override fun onDraw(canvas: Canvas)")
+        assertFalse(previewDraw.contains("Paint.Style.STROKE"))
     }
 
     @Test fun weatherRefreshIsCatalogedAndUsesStatusMinutesAndForcedRefresh() {
@@ -110,14 +129,18 @@ class ReplyAppearanceWeatherWiringTest {
         assertTrue(module.contains("FrostedAnalysisView.refreshAttachedPanels()"))
     }
 
-    @Test fun replyDrawerUsesWindowBlurAndKeepsItsWindowTransparent() {
+    @Test fun replyDrawerCapturesAfterAttachmentAndReleasesOnClose() {
         val controller = source("hook/ReplyDrawerController.kt")
         val view = source("hook/ReplyDrawerView.kt")
         assertTrue(controller.contains("window.window?.let(drawer::bindPanelWindow)"))
         assertTrue(view.contains("window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)"))
         assertTrue(view.contains("window.setDimAmount(0f)"))
-        assertTrue(view.contains("if (Build.VERSION.SDK_INT < 31)"))
-        assertTrue(view.contains("window.setBackgroundBlurRadius(radius)"))
+        assertTrue(view.contains("if (Build.VERSION.SDK_INT >= 31)"))
+        assertTrue(view.contains("window.setBackgroundBlurRadius(0)"))
+        assertTrue(view.contains("if (body.isAttachedToWindow)"))
+        assertTrue(view.contains("panelBackdropCapture?.refresh()"))
+        assertTrue(view.contains("panelBackdropCapture?.close()"))
+        assertTrue(controller.contains("releasePanelBackdrop()"))
         assertTrue(view.contains("PANEL_BLUR_APPLY"))
         assertTrue(view.contains("fun refreshOpenPanels()"))
         assertFalse(view.contains("recordSource"))

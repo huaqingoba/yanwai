@@ -80,15 +80,14 @@ class SettingsLayoutTest {
     @Test fun panelAppearanceDescriptionExplainsGlobalLivePreviewAndSaveBehavior() {
         val page = SettingsResources("activity_main", "aboutPanel", includeHidden = true)
         val description = page.node("panelPreview").let { preview -> page.nodes[page.nodes.indexOf(preview) - 1] }
-        assertTrue(description.label.contains("全局生效"))
+        assertTrue(description.label.contains("全局应用于回复面板和分析卡片"))
         assertTrue(description.label.contains("透明度越高"))
-        assertTrue(description.label.contains("100 时无填充"))
-        assertTrue(description.label.contains("回复抽屉不填底色"))
-        assertTrue(description.label.contains("模糊控制背景模糊强度"))
-        assertTrue(description.label.contains("分析卡片预览"))
+        assertTrue(description.label.contains("100 时只留背景图"))
+        assertTrue(description.label.contains("自绘模糊仅作用于面板区域"))
+        assertTrue(description.label.contains("模糊为 0 时背景清晰"))
         assertFalse(description.label.contains("最低保留"))
         assertFalse(description.label.contains("50%"))
-        assertTrue(description.label.contains("拖动实时预览"))
+        assertTrue(description.label.contains("下方实时预览"))
         assertTrue(description.label.contains("松手保存"))
     }
 

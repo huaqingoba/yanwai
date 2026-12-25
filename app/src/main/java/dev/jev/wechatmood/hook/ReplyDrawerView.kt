@@ -2,8 +2,8 @@ package dev.jev.wechatmood.hook
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Outline
-import android.graphics.PixelFormat
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -30,6 +30,7 @@ import androidx.core.graphics.Insets
 import dev.jev.wechatmood.BuildConfig
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
+import dev.jev.wechatmood.core.PanelColor
 import dev.jev.wechatmood.core.PanelStyleSettings
 import dev.jev.wechatmood.core.ReplyContextScope
 import dev.jev.wechatmood.memory.LearningTrack
@@ -58,16 +59,16 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     fun pickerLabel(text: String, expanded: Boolean = false) = "$text ${if (expanded) "▴" else "▾"}"
     fun action(text: String, primary: Boolean = false, destructive: Boolean = false,
         quiet: Boolean = false, chevron: Boolean = false, click: () -> Unit = {}) =
-        theme.action(if (chevron) pickerLabel(text) else text, primary, quiet) {
+        theme.action(if (chevron) pickerLabel(text) else text, primary, quiet = quiet || !primary) {
             attempt(click)
         }.apply {
             if (destructive) setTextColor(theme.error)
             if (primary) setTypeface(typeface, Typeface.BOLD)
         }
-    private fun line() = View(activity).apply { setBackgroundColor(theme.border) }
+    private fun line() = View(activity).apply { setBackgroundColor(Color.TRANSPARENT) }
     private fun roundedInput(view: EditText) {
-        fun background(focused: Boolean) = theme.shape(theme.card, 12,
-            if (focused) theme.accent else theme.border)
+        fun background(focused: Boolean) = theme.shape(PanelColor.alpha(theme.soft, 0.10f), 12,
+            PanelColor.alpha(if (focused) theme.accent else theme.border, 0.28f))
         view.background = background(false)
         view.setOnFocusChangeListener { _, focused -> view.background = background(focused) }
     }
@@ -117,6 +118,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             outline.setRoundRect(0, 0, view.width, clipHeight, dp(24).toFloat())
         }
     }
+    private val panelBackdropDrawable = ReplyPanelBackdropDrawable(theme.dialogSurface,
+        activity.resources.displayMetrics.density)
+    private var panelBackdropCapture: ReplyPanelBackdropCapture? = null
     val body = object : LinearLayout(activity) {
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
@@ -128,8 +132,14 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             viewTreeObserver.removeOnGlobalLayoutListener(secondaryContentLayoutListener)
             secondaryContentSignature = null
             synchronized(activeDrawers) { activeDrawers.remove(this@ReplyDrawerView) }
+            releasePanelBackdrop()
             panelWindow = null
             super.onDetachedFromWindow()
+        }
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            super.onConfigurationChanged(newConfig)
+            applyPanelStyle()
+            panelBackdropCapture?.refresh()
         }
         override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
             val clipHeight = homeViewportClipHeight
@@ -152,7 +162,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }.apply {
         orientation = LinearLayout.VERTICAL
         style.padContent(this)
-        background = panelBackground()
+        background = panelBackdropDrawable
         outlineProvider = homeViewportOutlineProvider
         clipToOutline = true
         elevation = dp(12).toFloat()
@@ -162,16 +172,14 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     private var panelWindow: WeakReference<Window>? = null
     private var lastPanelBlurDiagnostic: PanelBlurDiagnostic? = null
     private data class PanelBlurDiagnostic(
-        val radius: Int, val maximum: Int, val density: Float, val transparency: Int, val blur: Int,
-        val crossEnabled: Boolean, val backgroundSet: Boolean, val blurBehindRadius: Int?, val flags: Int,
-        val windowWidth: Int, val windowHeight: Int,
+        val radius: Int, val sigmaPx: Float, val renderedSigmaPx: Float, val density: Float,
+        val transparency: Int, val blur: Int, val tintAlpha: Float, val ready: Boolean,
+        val captureWidth: Int, val captureHeight: Int, val windowHeight: Int,
     )
 
     fun bindPanelWindow(window: Window) {
         panelWindow = WeakReference(window)
         lastPanelBlurDiagnostic = null
-        // Android background blur follows the dialog window's background mask. Keep the
-        // floating window at its measured drawer height and give the blur a rounded mask.
         window.setBackgroundDrawable(panelBlurMask())
         window.setClipToOutline(true)
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
@@ -181,66 +189,61 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
 
     fun applyPanelStyle() {
         val value = ModulePrefs.panelStyle.normalized
-        val fullscreen = reportFullscreen.isFullscreen
-        if (!fullscreen) body.background = panelBackground()
-        val window = panelWindow?.get() ?: return
-        if (Build.VERSION.SDK_INT < 31) return
         val density = activity.resources.displayMetrics.density
-        var maximum = (PanelStyleSettings.BLUR_MAX_WINDOW_DP * density).toInt()
-        var radius = 0
-        var crossEnabled = false
-        var backgroundSet = false
-        var blurBehindRadius: Int? = 0
-        var flags = window.attributes.flags
-        runCatching {
-            val manager = window.context.getSystemService(WindowManager::class.java)
-            crossEnabled = manager?.isCrossWindowBlurEnabled == true
-            maximum = manager?.let {
-                runCatching { it.javaClass.getMethod("getMaximumWindowBlurRadius").invoke(it) as Int }
-                    .getOrDefault(maximum)
-            } ?: maximum
-            radius = if (fullscreen || !crossEnabled) 0 else value.windowBlurRadiusPx(density, maximum)
-            // BLUR_BEHIND blurs the surface behind the entire dialog footprint. Background
-            // blur is the panel-only path; the rounded window drawable clips its visible area.
-            val attributes = window.attributes
-            attributes.setBlurBehindRadius(0)
-            attributes.flags = attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-            flags = attributes.flags
-            window.attributes = attributes
-            if (radius > 0 && crossEnabled) window.setFormat(PixelFormat.TRANSLUCENT)
-            window.setBackgroundBlurRadius(radius)
-            backgroundSet = true
-            blurBehindRadius = runCatching { window.attributes.getBlurBehindRadius() }.getOrNull()
-        }.onFailure {
-            MoodLog.w("PANEL_BLUR_FAILED ${it.javaClass.simpleName}")
-            blurBehindRadius = runCatching { window.attributes.getBlurBehindRadius() }.getOrNull()
-            flags = window.attributes.flags
+        if (!reportFullscreen.isFullscreen) body.background = panelBackdropDrawable
+        panelBackdropDrawable.setStyle(value, density)
+        if (body.isAttachedToWindow) {
+            val capture = panelBackdropCapture ?: ReplyPanelBackdropCapture(activity.window.decorView,
+                body, panelBackdropDrawable, ::logPanelBackdrop).also { panelBackdropCapture = it }
+            capture.setStyle(value, density)
         }
-        val attributes = window.attributes
-        val diagnostic = PanelBlurDiagnostic(radius, maximum, density, value.transparency, value.blur,
-            crossEnabled, backgroundSet, blurBehindRadius, flags, attributes.width, attributes.height)
-        if (diagnostic != lastPanelBlurDiagnostic) {
-            lastPanelBlurDiagnostic = diagnostic
-            MoodLog.i("PANEL_BLUR_APPLY radius=$radius max=$maximum density=$density " +
-                "transparency=${value.transparency} blur=${value.blur} crossEnabled=$crossEnabled " +
-                "backgroundSet=$backgroundSet blurBehindRadius=${blurBehindRadius ?: "?"} flags=$flags " +
-                "blurScope=rounded-window-background windowWidth=${attributes.width} " +
-                "windowHeight=${attributes.height} maskRadiusDp=24")
+        panelWindow?.get()?.let { window ->
+            // All visible blur is CPU-prepared and clipped by body, on every Android version.
+            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            window.setDimAmount(0f)
+            if (Build.VERSION.SDK_INT >= 31) {
+                runCatching { window.setBackgroundBlurRadius(0) }
+                    .onFailure { MoodLog.w("PANEL_BLUR_FAILED stage=disable-background error=${it.javaClass.simpleName}") }
+                runCatching {
+                    val attributes = window.attributes
+                    attributes.setBlurBehindRadius(0)
+                    attributes.flags = attributes.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                    window.attributes = attributes
+                }.onFailure { MoodLog.w("PANEL_BLUR_FAILED stage=disable-behind error=${it.javaClass.simpleName}") }
+            }
         }
+        logPanelBackdrop()
+    }
+
+    private fun logPanelBackdrop() {
+        val value = ModulePrefs.panelStyle.normalized
+        val density = activity.resources.displayMetrics.density
+        val capture = panelBackdropCapture
+        val diagnostic = PanelBlurDiagnostic(capture?.renderedRadius ?: 0,
+            ReplyPanelBackdropPolicy.blurSigmaPx(value, density), capture?.renderedSigmaPx ?: 0f, density,
+            value.transparency, value.blur, ReplyPanelBackdropPolicy.tintAlpha(value), panelBackdropDrawable.hasSnapshot,
+            panelBackdropDrawable.captureWidth, panelBackdropDrawable.captureHeight,
+            panelWindow?.get()?.attributes?.height ?: body.height)
+        if (diagnostic == lastPanelBlurDiagnostic) return
+        lastPanelBlurDiagnostic = diagnostic
+        MoodLog.i("PANEL_BLUR_APPLY mode=panel-backdrop radius=${diagnostic.radius} " +
+            "sigmaPx=${diagnostic.sigmaPx} renderedSigmaPx=${diagnostic.renderedSigmaPx} density=$density " +
+            "transparency=${value.transparency} blur=${value.blur} tintAlpha=${diagnostic.tintAlpha} " +
+            "ready=${diagnostic.ready} captureWidth=${diagnostic.captureWidth} captureHeight=${diagnostic.captureHeight} " +
+            "windowHeight=${diagnostic.windowHeight} maskRadiusDp=24")
+    }
+
+    fun releasePanelBackdrop() {
+        panelBackdropCapture?.close()
+        panelBackdropCapture = null
+        panelBackdropDrawable.release()
     }
 
     private fun panelBlurMask() = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(24).toFloat()
         setColor(Color.TRANSPARENT)
-    }
-
-    private fun panelBackground() = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = dp(24).toFloat()
-        // The window supplies the blurred background; a panel tint would cover it again.
-        setColor(Color.TRANSPARENT)
-        setStroke(dp(1), theme.border)
     }
 
     val windowContent = object : FrameLayout(activity) {
@@ -340,7 +343,10 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
         val outlineChanged = homeViewportClipHeight != nextClipHeight
         homeViewportClipHeight = nextClipHeight
-        if (body.translationY != nextTranslationY) body.translationY = nextTranslationY
+        if (body.translationY != nextTranslationY) {
+            body.translationY = nextTranslationY
+            panelBackdropDrawable.invalidateSelf()
+        }
         homeViewportTargetHeight = nextVisibleBodyHeight
         homeViewportCleanupPending = true
         if (outlineChanged) body.invalidateOutline()
@@ -467,7 +473,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
     }
     init {
-        body.addView(View(activity).apply { background = theme.shape(theme.border, 2) }.also { reportHeaderViews += it },
+        body.addView(View(activity).apply { background = theme.shape(Color.TRANSPARENT, 2) }.also { reportHeaderViews += it },
             LinearLayout.LayoutParams(dp(32), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6) })
     }
     val pageHost = ReplyPageHost(activity)
@@ -778,8 +784,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         toneChipButtons.forEach { (tone, button) ->
             val selected = selectedMomentsTone == tone
             button.isSelected = selected
-            button.background = theme.shape(if (selected) theme.soft else theme.card, 16,
-                if (selected) theme.accent else theme.border)
+            button.background = theme.shape(if (selected) PanelColor.alpha(theme.soft, 0.16f) else Color.TRANSPARENT, 16,
+                if (selected) PanelColor.alpha(theme.accent, 0.42f) else Color.TRANSPARENT)
             button.contentDescription = "评论语气：${tone.label}${if (selected) "，已选择，再次点击取消" else "，点击选择"}"
         }
         moreMomentsLengthPicker.text = momentsLengthPicker.text
@@ -787,8 +793,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         moreToneChipButtons.forEach { (tone, button) ->
             val selected = selectedMomentsTone == tone
             button.isSelected = selected
-            button.background = theme.shape(if (selected) theme.soft else theme.card, 16,
-                if (selected) theme.accent else theme.border)
+            button.background = theme.shape(if (selected) PanelColor.alpha(theme.soft, 0.16f) else Color.TRANSPARENT, 16,
+                if (selected) PanelColor.alpha(theme.accent, 0.42f) else Color.TRANSPARENT)
             button.contentDescription = "评论语气：${tone.label}${if (selected) "，已选择，再次点击取消" else "，点击选择"}"
         }
         moreMomentsDensityButton.text = "候选密度：${momentsDensity.label}"
@@ -859,7 +865,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val styleThreshold = thresholdButton("口吻")
     val profileThreshold = thresholdButton("档案")
     private data class UsageSwitchSet(val container: LinearLayout, val switches: Map<ReplyContextScope, ReplySwitch>)
-    private fun usageSwitches(trackKey: String, trackLabel: String, card: Int): UsageSwitchSet {
+    private fun usageSwitches(trackKey: String, trackLabel: String): UsageSwitchSet {
         val switches = linkedMapOf<ReplyContextScope, ReplySwitch>()
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -879,8 +885,9 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             if (scopes.size == 1) row.addView(View(activity), LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginStart = dp(4) })
             container.addView(row, LinearLayout.LayoutParams(-1, dp(40)).apply { if (container.childCount > 0) topMargin = dp(4) })
         }
-        // Captured by the cell backgrounds to keep each independent switch visibly tappable.
-        switches.values.forEach { it.background = theme.shape(card, 10, theme.border) }
+        // A faint outline keeps each switch tappable without introducing a light card fill.
+        switches.values.forEach { it.background = theme.shape(Color.TRANSPARENT, 10,
+            PanelColor.alpha(theme.border, 0.30f)) }
         return UsageSwitchSet(container, switches)
     }
     private fun moreUsageSwitches(trackKey: String, scopes: List<ReplyContextScope>): UsageSwitchSet {
@@ -896,7 +903,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
                     isEnabled = false
                     tag = "more_${trackKey}_usage_${scope.wire}"
                     contentDescription = "${if (trackKey == "style") "口吻" else "档案"}用于${scope.label}"
-                    background = theme.shape(theme.card, 10, theme.border)
+                    background = theme.shape(Color.TRANSPARENT, 10, PanelColor.alpha(theme.border, 0.30f))
                 }
                 switches[scope] = toggle
                 row.addView(toggle, LinearLayout.LayoutParams(0, dp(40), 1f).apply { if (index > 0) marginStart = dp(4) })
@@ -914,8 +921,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     val moreStyleUsageSwitches = moreStyleUsageViews.switches
     val moreProfileUsage = moreProfileUsageViews.container
     val moreProfileUsageSwitches = moreProfileUsageViews.switches
-    private val styleUsageViews = usageSwitches("style", "口吻", theme.card)
-    private val profileUsageViews = usageSwitches("profile", "档案", theme.card)
+    private val styleUsageViews = usageSwitches("style", "口吻")
+    private val profileUsageViews = usageSwitches("profile", "档案")
     val styleUsage = styleUsageViews.container
     val styleUsageSwitches = styleUsageViews.switches
     val profileUsage = profileUsageViews.container
@@ -939,7 +946,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         clear: TextView, threshold: TextView, usage: View) = LinearLayout(activity).apply {
         isBaselineAligned = false
         setPadding(dp(4), dp(4), dp(4), dp(4))
-        background = theme.shape(Color.TRANSPARENT, 12, theme.border)
+        background = theme.shape(Color.TRANSPARENT, 12, PanelColor.alpha(theme.border, 0.32f))
         addView(theme.label(label, 12f, accent, bold = true).apply {
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(dp(30), -1))
@@ -1300,7 +1307,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), dp(density.paddingVerticalDp), dp(12), dp(density.paddingVerticalDp))
                 minimumHeight = dp(48)
-                background = theme.shape(if (selected) theme.soft else theme.card, 12, if (selected) theme.accent else theme.border)
+                background = theme.shape(if (selected) PanelColor.alpha(theme.soft, 0.14f) else Color.TRANSPARENT, 12,
+                    if (selected) PanelColor.alpha(theme.accent, 0.36f) else Color.TRANSPARENT)
                 addView(theme.label("${index + 1} / ${result.suggestion.parts.size}${if (selected) " · 已选" else " · 点选"}",
                     if (momentsOnly && density == MomentsCandidateDensity.COMPACT) 10.5f else 12f, theme.muted))
                 addView(theme.label(text, if (momentsOnly) density.textSizeSp else 14f).apply {

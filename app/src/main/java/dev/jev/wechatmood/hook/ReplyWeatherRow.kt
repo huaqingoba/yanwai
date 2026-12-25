@@ -29,7 +29,8 @@ internal class ReplyWeatherRow(context: Context, theme: ReplyTheme, private val 
         gravity = Gravity.CENTER
         minHeight = theme.dp(26)
         setPadding(theme.dp(9), 0, theme.dp(9), 0)
-        background = theme.shape(theme.soft, 8)
+        background = theme.shape(PanelColor.alpha(theme.soft, 0.14f), 8,
+            PanelColor.alpha(theme.border, 0.24f))
     }
     private var status: ReplyWeatherStatus? = null
     private var busy = false
@@ -46,8 +47,8 @@ internal class ReplyWeatherRow(context: Context, theme: ReplyTheme, private val 
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
         setPadding(theme.dp(10), 0, theme.dp(6), 0)
-        background = RippleDrawable(ColorStateList.valueOf(theme.soft),
-            theme.shape(Color.TRANSPARENT, 10, PanelColor.alpha(theme.border, 0x99 / 255f)), theme.shape(Color.WHITE, 10))
+        background = RippleDrawable(ColorStateList.valueOf(PanelColor.alpha(theme.accent, 0.16f)),
+            theme.shape(Color.TRANSPARENT, 10), null)
         addView(label, LayoutParams(0, MATCH_PARENT, 1f))
         addView(action, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = theme.dp(6) })
         // The whole row, including the visible action, is one touch and accessibility target.

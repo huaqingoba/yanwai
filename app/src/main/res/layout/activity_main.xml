@@ -163,7 +163,7 @@
                         </com.google.android.material.textfield.TextInputLayout>
                         <TextView android:id="@+id/cardPaletteStatus" style="@style/Yanwai.Caption" android:text="默认深色，选择后立即保存并预览。" android:accessibilityLiveRegion="polite" android:layout_marginTop="8dp" />
                         <TextView style="@style/Yanwai.Body" android:layout_marginTop="8dp" android:text="面板外观" android:textColor="@color/text_primary" android:fontFamily="sans-serif-medium" android:accessibilityHeading="true" />
-                        <TextView style="@style/Yanwai.Body" android:text="透明度越高，分析卡片底色越透，100 时无填充；回复抽屉不填底色。模糊控制背景模糊强度（全局生效：微信回复面板、分析卡片）。下方为分析卡片预览，拖动实时预览，松手保存。" android:layout_marginTop="8dp" />
+                        <TextView style="@style/Yanwai.Body" android:text="透明度越高，面板底色越透，100 时只留背景图；模糊为 0 时背景清晰。全局应用于回复面板和分析卡片。自绘模糊仅作用于面板区域，不依赖系统窗口模糊。下方实时预览，松手保存。" android:layout_marginTop="8dp" />
                         <dev.jev.wechatmood.ui.PanelAppearancePreviewView android:id="@+id/panelPreview" android:layout_width="match_parent" android:layout_height="180dp" android:layout_marginTop="12dp" />
                         <TextView android:id="@+id/panelTransparencyValue" style="@style/Yanwai.Body" android:text="透明度：20" android:layout_marginTop="8dp" />
                         <SeekBar android:id="@+id/panelTransparency" android:layout_width="match_parent" android:layout_height="48dp" android:max="100" android:contentDescription="透明度" android:saveEnabled="false" android:layout_marginTop="12dp" />

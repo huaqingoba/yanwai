@@ -229,13 +229,15 @@ class ContactEditorProfileFiltersTest {
     }
 
 
-    @Test fun oneClickConfirmationIsLimitedToTheAppEditorAndUsesTheBatchRoute() {
+    @Test fun oneClickConfirmationIsVisibleInEmbeddedAndDialogEditorsAndUsesTheBatchRoute() {
         val source = java.io.File("src/main/java/dev/jev/wechatmood/ui/ContactEditorUi.kt").readText()
         val profile = source.substringAfter("private fun profile").substringBefore("private inner class Editor")
         val storage = java.io.File("src/main/java/dev/jev/wechatmood/memory/MemoryStorage.kt").readText()
         val provider = java.io.File("src/main/java/dev/jev/wechatmood/core/SettingsProvider.kt").readText()
 
-        assertTrue(profile.contains("if (editor.isEmbedded) null else editor.button(\"一键写入\")"))
+        assertTrue(profile.contains("val reviewAll = editor.button(\"一键写入\") { confirmVisible() }.also(review::addView)"))
+        assertFalse(profile.contains("if (editor.isEmbedded)"))
+        assertTrue(profile.contains("reviewAll.visibility = if (visibleCount == 0) View.GONE else View.VISIBLE"))
         assertTrue(profile.contains("visibleCandidates()"))
         assertTrue(profile.contains("editor.confirm(\"一键写入 \${selected.size} 条待确认档案？\""))
         assertTrue(profile.contains("request(\"memory_profile_review_all\""))
@@ -243,6 +245,30 @@ class ContactEditorProfileFiltersTest {
         assertTrue(profile.contains("(confirmed + failures.keys).toSet() == selected.map { it.key }.toSet()"))
         assertTrue(storage.contains("\"memory_profile_review_all\" ->"))
         assertTrue(provider.contains("\"memory_profile_review_all\""))
+    }
+
+    @Test fun embeddedConfirmationUsesActivityAndHostWritesCarryTheConversationIdentity() {
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/ui/ContactEditorUi.kt").readText()
+        val editor = source.substringAfter("private inner class Editor")
+        assertTrue(editor.contains("val context get() = window?.context ?: activity"))
+        assertTrue(editor.contains("val isShowing get() = !closed && (window?.isShowing ?: current())"))
+        val confirm = editor.substringAfter("fun confirm(").substringBefore("private fun enable(")
+        assertTrue(confirm.contains("AppDialog.builder(context, destructive)"))
+        assertTrue(confirm.contains("if (isShowing && current()) confirmed()"))
+        assertFalse(confirm.contains("window?.isShowing"))
+        assertTrue(editor.contains("enable(body, false)"))
+        assertTrue(editor.contains("enable(body, true)"))
+        assertTrue(editor.contains("PanelColor.alpha(panelStyle.theme.soft, 0.10f)"))
+        assertFalse(editor.contains("shape(Color.WHITE, Color.WHITE)"))
+        val host = java.io.File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerLearningController.kt").readText()
+        assertTrue(host.contains("SettingsTransport.call(activity, method, owner.account, extras)"))
+        assertTrue(host.contains("putString(\"talker\", owner.talker); putString(\"track\", track.name)"))
+        assertTrue(host.contains("args.putAll(memoryArgs(track))"))
+        assertTrue(host.contains("withContext(Dispatchers.IO) { memoryCall(method, args) }"))
+        assertTrue(host.contains("editor.show(track, title, embedded = content)"))
+        val route = java.io.File("src/main/java/dev/jev/wechatmood/core/SettingsTransportRoute.kt").readText()
+        assertTrue(route.contains("\"memory_profile_review\""))
+        assertTrue(route.contains("\"memory_profile_review_all\""))
     }
 
 }

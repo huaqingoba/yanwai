@@ -238,7 +238,7 @@ internal class ContactEditorUi(
         }
         var confirmVisible: () -> Unit = {}
         var updateReviewedFacts: (List<MemoryFact>) -> Unit = {}
-        val reviewAll = if (editor.isEmbedded) null else editor.button("一键写入") { confirmVisible() }.also(review::addView)
+        val reviewAll = editor.button("一键写入") { confirmVisible() }.also(review::addView)
         editor.body.addView(review)
         fun updateReview() {
             candidateCards.forEach { (candidate, card) ->
@@ -248,8 +248,8 @@ internal class ContactEditorUi(
             }
             val visibleCount = visibleCandidates().size
             reviewTitle.text = "待确认 · $visibleCount 条\n以下候选未写入档案，请核对聊天原文。"
-            reviewAll?.text = "一键写入 $visibleCount 条"
-            reviewAll?.visibility = if (visibleCount == 0) View.GONE else View.VISIBLE
+            reviewAll.text = "一键写入 $visibleCount 条"
+            reviewAll.visibility = if (visibleCount == 0) View.GONE else View.VISIBLE
             review.visibility = if (visibleCount == 0) View.GONE else View.VISIBLE
         }
         confirmVisible = {
@@ -373,8 +373,10 @@ internal class ContactEditorUi(
             minLines = 2
             maxLines = 4
         }
-        val addImportant = ProfileFlagToggle(editor.context, "重要", "重要（优先级标记）", editor.style)
-        val addLongTerm = ProfileFlagToggle(editor.context, "长期有效", "长期有效", editor.style)
+        val addImportant = ProfileFlagToggle(editor.context, "重要", "重要（优先级标记）", editor.style,
+            minimalSurface = editor.isEmbedded)
+        val addLongTerm = ProfileFlagToggle(editor.context, "长期有效", "长期有效", editor.style,
+            minimalSurface = editor.isEmbedded)
         addForm.addView(TextView(editor.context).apply {
             text = "新增事实与手写联系人背景分开保存。保存前会再次确认。"
             editor.style?.bodyText(this, secondary = true)
@@ -438,8 +440,8 @@ internal class ContactEditorUi(
                 setPadding(horizontal, vertical, horizontal, vertical)
                 if (theme != null) {
                     editor.style?.bodyText(this, secondary = !selected)
-                    background = theme.shape(if (selected) PanelColor.alpha(theme.soft, 0x99 / 255f) else Color.TRANSPARENT,
-                        12, PanelColor.alpha(theme.border, 0x99 / 255f))
+                    background = theme.shape(if (selected) PanelColor.alpha(theme.soft, 0.16f) else Color.TRANSPARENT,
+                        12, PanelColor.alpha(theme.border, 0.28f))
                 }
                 setOnClickListener { onClick() }
             }
@@ -567,8 +569,10 @@ internal class ContactEditorUi(
             view.addView(header)
             val input = editor.input(fact.text, FactEdit.MAX_CHARS, topic)
             view.addView(input)
-            val important = ProfileFlagToggle(editor.context, "重要", "重要（优先级标记）", editor.style, fact.important)
-            val longTerm = ProfileFlagToggle(editor.context, "长期有效", "长期有效", editor.style, fact.isLongTerm)
+            val important = ProfileFlagToggle(editor.context, "重要", "重要（优先级标记）", editor.style,
+                fact.important, editor.isEmbedded)
+            val longTerm = ProfileFlagToggle(editor.context, "长期有效", "长期有效", editor.style,
+                fact.isLongTerm, editor.isEmbedded)
             view.addView(LinearLayout(editor.context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 addView(important, LinearLayout.LayoutParams(0, -2, 1f))
@@ -833,6 +837,14 @@ internal class ContactEditorUi(
             setText(original)
             filters = arrayOf(InputFilter.LengthFilter(max))
             style?.input(this)
+            val panelStyle = style
+            if (isEmbedded && panelStyle != null) {
+                fun surface(focused: Boolean) = panelStyle.theme.shape(
+                    PanelColor.alpha(panelStyle.theme.soft, 0.10f), 12,
+                    PanelColor.alpha(if (focused) panelStyle.theme.accent else panelStyle.theme.border, 0.28f))
+                background = surface(false)
+                setOnFocusChangeListener { _, focused -> background = surface(focused) }
+            }
         }
 
         fun button(label: String, destructive: Boolean = false, action: () -> Unit) =
@@ -912,6 +924,7 @@ private class ProfileFlagToggle(
     accessibleLabel: String,
     style: AppDialog?,
     initialChecked: Boolean = false,
+    private val minimalSurface: Boolean = false,
 ) : Button(context, null, android.R.attr.borderlessButtonStyle) {
     private val density = resources.displayMetrics.density
     private val accent = style?.theme?.accent ?: resolveColor(android.R.attr.colorAccent, 0xff20685c.toInt())
@@ -941,9 +954,13 @@ private class ProfileFlagToggle(
         background = RippleDrawable(
             ColorStateList.valueOf((accent and 0x00ffffff) or 0x22000000),
             StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_selected), shape(soft, accent))
-                addState(intArrayOf(), shape(surface, border))
-            }, shape(Color.WHITE, Color.WHITE)
+                addState(intArrayOf(android.R.attr.state_selected), shape(
+                    if (minimalSurface) PanelColor.alpha(soft, 0.16f) else soft,
+                    if (minimalSurface) PanelColor.alpha(accent, 0.42f) else accent))
+                addState(intArrayOf(), shape(
+                    if (minimalSurface) PanelColor.alpha(surface, 0.10f) else surface,
+                    if (minimalSurface) PanelColor.alpha(border, 0.30f) else border))
+            }, null
         )
         setTextColor(ColorStateList(
             arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf(android.R.attr.state_selected), intArrayOf()),

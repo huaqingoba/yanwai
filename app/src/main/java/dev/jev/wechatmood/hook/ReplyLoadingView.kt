@@ -3,6 +3,7 @@ package dev.jev.wechatmood.hook
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.view.Gravity
 import android.view.View
@@ -31,7 +32,7 @@ internal class ReplyLoadingView(context: Context, theme: ReplyTheme) : LinearLay
     init {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10))
-        background = theme.shape(theme.soft, 12)
+        background = theme.shape(Color.TRANSPARENT, 12)
         addView(ring, LayoutParams(theme.dp(26), theme.dp(26)).apply { rightMargin = theme.dp(10) })
         addView(label, LayoutParams(0, -2, 1f))
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE

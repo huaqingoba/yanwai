@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.View
@@ -20,6 +21,7 @@ class PanelAppearancePreviewView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val panel = RectF()
+    private val clip = Path()
     private var source: Bitmap? = null
     private var blurred: Bitmap? = null
     private var blurredValue = -1
@@ -94,25 +96,30 @@ class PanelAppearancePreviewView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val image = blurred ?: source ?: return
-        canvas.drawBitmap(image, null, RectF(0f, 0f, width.toFloat(), height.toFloat()), paint)
+        val image = source ?: return
+        val imageBounds = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        paint.alpha = 255
+        canvas.drawBitmap(image, null, imageBounds, paint)
         val left = width * .08f
         val top = height * .34f
         val right = width * .92f
         val bottom = height * .94f
         panel.set(left, top, right, bottom)
         paint.shader = null
-        // Preview the analysis-card tint; the reply drawer itself has no surface fill.
+        val radius = 24f * density
+        clip.reset()
+        clip.addRoundRect(panel, radius, radius, Path.Direction.CW)
+        val checkpoint = canvas.save()
+        canvas.clipPath(clip)
+        blurred?.let { canvas.drawBitmap(it, null, imageBounds, paint) }
+        // Same order as the drawer: local blur followed by one uniform surface tint.
         if (style.surfaceAlpha > 0f) {
             paint.color = ReplyPalette(resources.configuration.uiMode).dialogSurface
             paint.alpha = (style.surfaceAlpha * 255f + .5f).toInt()
-            canvas.drawRoundRect(panel, 18f * density, 18f * density, paint)
+            canvas.drawRoundRect(panel, radius, radius, paint)
         }
         paint.alpha = 255
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = density
-        paint.color = 0xAAFFFFFF.toInt()
-        canvas.drawRoundRect(panel, 18f * density, 18f * density, paint)
+        canvas.restoreToCount(checkpoint)
         paint.style = Paint.Style.FILL
         paint.color = 0xFF365348.toInt()
         for (index in 0..2) {
