@@ -151,7 +151,7 @@ internal object ProfileFactReview {
                     val names = target.optJSONObject("memberNames") ?: JSONObject().also { target.put("memberNames", it) }
                     if (!names.has(incoming.wxid)) names.put(incoming.wxid, "")
                 }
-                if (ProfileTidyPreview.ready(target)) {
+                if (ProfileTidyPreview.exists(target)) {
                     val working = ProfileTidyPreview.working(target)
                     val draftBook = MemoryStorage.book(working)
                     published.forEach { draftBook.facts[it.key] = it }
@@ -170,7 +170,7 @@ internal object ProfileFactReview {
             book.pending.remove(expected.key)
             MemoryStorage.storeBook(value, book)
         }
-        if (ProfileTidyPreview.ready(target)) {
+        if (ProfileTidyPreview.exists(target)) {
             val working = ProfileTidyPreview.working(target)
             removeCandidate(working)
             ProfileTidyPreview.saveWorking(target, working)
