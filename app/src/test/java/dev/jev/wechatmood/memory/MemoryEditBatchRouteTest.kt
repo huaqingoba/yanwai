@@ -103,4 +103,82 @@ class MemoryEditBatchRouteTest {
             assertEquals(5, JSONArray(final.getString("facts")).length())
         } finally { backend.close() }
     }
+
+    @Test fun persistedLegacyPreviewRecoversNineToElevenReviewedFactsAndPublishesFourNewFactsOnce() {
+        val backend = MemoryBackend(EmptyLegacy(), { SqliteMemoryStore(Jdbc(folder.newFile("legacy-preview.sqlite"))) },
+            { 100L }, log = { error(it) })
+        try {
+            val uid = 42
+            val account = "b".repeat(64)
+            val talker = "synthetic_legacy_p143"
+            val key = MemoryStorage.key(uid, account, talker)
+            val row = JSONObject().put("account", account).put("talker", talker)
+            fun fact(id: Long) = MemoryFact("合成主题$id", "合成档案$id", "合成原文$id", "对方", id, id * 1000)
+            fun sample(id: Long) = ContactSample(MemoryMessage(id, id * 1000, "对方", "合成消息$id"),
+                false, null, null, "text", id * 1000)
+            val original = (1L..9L).map(::fact)
+            MemoryStorage.storeBook(row, MemoryBook(original.associateByTo(linkedMapOf()) { it.key },
+                processed = ProcessedMessages().apply { record((1L..9L).toList()) }))
+            row.put("learning", ConversationQueue().append(14, (11L..14L).map(::sample)).flush(0).json())
+            ProfileTidyPreview.begin(row, true)
+            val base = JSONObject(row.getJSONObject(ProfileTidyPreview.FIELD).getJSONObject("base").toString())
+            val working = ProfileTidyPreview.working(row)
+            MemoryStorage.applyProfileBatch(working, (11L..14L).map { MemoryChange(fact(it)) },
+                (11L..14L).toList(), 100_000, false)
+            val queue = ConversationQueue.read(working.getJSONObject("learning"))
+            working.put("learning", queue.finished(queue.batch(20)).json())
+            val candidates = listOf(1L, 2L, 21L, 22L).map { id ->
+                UnconfirmedProfileFact("synthetic-candidate-$id", "合成主题$id", "审阅后的合成结论$id", setOf(id + 100),
+                    speaker = "对方")
+            }
+            ProfileEvidenceReview.record(working, candidates)
+            ProfileTidyPreview.saveWorking(row, working)
+            ProfileTidyPreview.finish(row)
+            backend.save(key, row)
+
+            val editor = MemoryEditHarness(backend)
+            val result = editor.dispatch(uid, account, "memory_profile_review_all", EditBundle().apply {
+                putString("talker", talker)
+                putString("candidates", JSONArray(candidates.map { it.json() }).toString())
+                putString("sources", "[]")
+            })
+            assertTrue(result.getBoolean("saved"))
+            assertEquals(4, result.getInt("count"))
+            assertEquals(0, JSONArray(result.getString("failures")).length())
+            val reviewed = requireNotNull(backend.row(key))
+            assertEquals(11, MemoryStorage.book(reviewed).facts.size)
+            assertEquals(15, MemoryStorage.book(ProfileTidyPreview.working(reviewed)).facts.size)
+            // Reproduce the old on-disk state: ready reviews were mirrored but never rebased.
+            reviewed.getJSONObject(ProfileTidyPreview.FIELD).put("base", base)
+            reviewed.put("learning", ConversationQueue.read(reviewed.getJSONObject("learning"))
+                .append(30, listOf(sample(30))).json())
+            backend.save(key, reviewed)
+
+            val reopened = requireNotNull(backend.row(key))
+            val preview = requireNotNull(ProfileTidyPreview.result(reopened))
+            assertEquals("新增 4 条 / 更新 0 条 / 删除 0 条", preview.summary)
+            val stagedBook = MemoryStorage.book(ProfileTidyPreview.working(reopened))
+            val liveBook = MemoryStorage.book(reopened)
+            val stagedByKey = stagedBook.facts
+            val missingOrChanged = liveBook.facts.filter { (factKey, fact) ->
+                val staged = stagedByKey[factKey]
+                staged == null || staged.json().apply { remove("wxid") }.toString() !=
+                    fact.json().apply { remove("wxid") }.toString()
+            }.keys
+            assertTrue("review facts not mirrored: $missingOrChanged", missingOrChanged.isEmpty())
+            assertTrue("workspace mismatch: ${ProfileTidyPreview.reviewMismatch(reopened)}",
+                runCatching { ProfileTidyPreview.confirm(reopened, preview.id, emptySet()) }.isSuccess)
+            assertTrue(backend.save(key, reopened))
+            val published = requireNotNull(backend.row(key))
+            assertEquals(15, MemoryStorage.book(published).facts.size)
+            assertEquals(4, MemoryStorage.book(published).facts.values.count { it.manual })
+            assertTrue(ProfileFactReview.candidates(published).isEmpty())
+            val remaining = ConversationQueue.read(published.getJSONObject("learning"))
+            assertEquals(listOf(30L), remaining.pending.map { it.sent.id })
+            assertEquals((11L..14L).toSet(), remaining.receipts.keys)
+            val once = published.toString()
+            assertTrue(!ProfileTidyPreview.confirm(published, preview.id, emptySet()))
+            assertEquals(once, published.toString())
+        } finally { backend.close() }
+    }
 }
