@@ -1,7 +1,6 @@
 package dev.jev.wechatmood.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -13,20 +12,30 @@ class PanelStyleSettingsTest {
         assertEquals(30, value.blur)
         assertEquals(.8f, value.surfaceAlpha, 0f)
         assertEquals(1f, PanelStyleSettings(0, 0).surfaceAlpha, 0f)
-        assertEquals(.5f, PanelStyleSettings(100, 0).surfaceAlpha, 0f)
+        assertEquals(0f, PanelStyleSettings(100, 0).surfaceAlpha, 0f)
         assertEquals(.8f, PanelStyleSettings(20, 30).surfaceAlpha, 0f)
-        assertEquals(.5f, PanelStyleSettings.SURFACE_ALPHA_MIN, 0f)
     }
 
-    @Test fun maximumTransparencyStillRetainsTheMinimumTint() {
-        assertEquals(.5f, PanelStyleSettings(100, 100).surfaceAlpha, 0f)
-        assertEquals(.5f, PanelStyleSettings(50, 0).surfaceAlpha, 0f)
-        assertEquals(1f, PanelStyleSettings(0, 0).surfaceAlpha, 0f)
+    @Test fun everyTransparencyStepUsesTheFullAlphaRangeIndependentlyOfBlur() {
+        for (blur in 0..100) {
+            val alphas = (0..100).map { transparency ->
+                val alpha = PanelStyleSettings(transparency, blur).surfaceAlpha
+                assertEquals((100 - transparency) / 100f, alpha, 0f)
+                assertTrue(alpha in 0f..1f)
+                alpha
+            }
+            assertEquals(1f, alphas.first(), 0f)
+            assertEquals(0f, alphas.last(), 0f)
+            assertEquals(.2f, alphas[80], 0f)
+            assertTrue(alphas.zipWithNext().all { (before, after) -> after < before })
+        }
     }
 
     @Test fun normalizationClampsBothSettingsAndDerivedBlurSigma() {
         assertEquals(PanelStyleSettings(0, 100), PanelStyleSettings(-10, 140).normalized)
         assertEquals(PanelStyleSettings(100, 0), PanelStyleSettings(120, -1).normalized)
+        assertEquals(1f, PanelStyleSettings(Int.MIN_VALUE, 0).surfaceAlpha, 0f)
+        assertEquals(0f, PanelStyleSettings(Int.MAX_VALUE, 0).surfaceAlpha, 0f)
         assertEquals(0f, PanelStyleSettings(0, 0).blurSigmaDp, 0f)
         assertEquals(12f, PanelStyleSettings(0, 100).blurSigmaDp, 0f)
         assertEquals(3.6f, PanelStyleSettings(0, 30).blurSigmaDp, .0001f)

@@ -102,9 +102,12 @@ class PanelAppearancePreviewView @JvmOverloads constructor(
         val bottom = height * .94f
         panel.set(left, top, right, bottom)
         paint.shader = null
-        paint.color = ReplyPalette(resources.configuration.uiMode).dialogSurface
-        paint.alpha = (style.surfaceAlpha * 255f + .5f).toInt()
-        canvas.drawRoundRect(panel, 18f * density, 18f * density, paint)
+        // Preview the analysis-card tint; the reply drawer itself has no surface fill.
+        if (style.surfaceAlpha > 0f) {
+            paint.color = ReplyPalette(resources.configuration.uiMode).dialogSurface
+            paint.alpha = (style.surfaceAlpha * 255f + .5f).toInt()
+            canvas.drawRoundRect(panel, 18f * density, 18f * density, paint)
+        }
         paint.alpha = 255
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = density

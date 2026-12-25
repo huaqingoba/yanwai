@@ -9,12 +9,12 @@ import java.io.File
 class ReplyAppearanceWeatherWiringTest {
     private fun source(name: String) = File("src/main/java/dev/jev/wechatmood/$name").readText()
 
-    @Test fun drawerSurfaceUsesTheGlobalPanelStyleAndLegacyOpacitySettingsAreGone() {
+    @Test fun drawerKeepsItsOutlineTransparentAndLegacyOpacitySettingsAreGone() {
         val view = source("hook/ReplyDrawerView.kt")
         val controller = source("hook/ReplyDrawerController.kt")
         val provider = source("core/SettingsProvider.kt")
-        assertTrue(view.contains("body.background = panelBackground(value)"))
-        assertTrue(view.contains("value.surfaceAlpha"))
+        assertTrue(view.contains("body.background = panelBackground()"))
+        assertFalse(view.contains("value.surfaceAlpha"))
         assertTrue(view.contains("window.setBackgroundBlurRadius(radius)"))
         assertTrue(view.contains("PANEL_BLUR_APPLY"))
         assertTrue(provider.contains("\"panel_style_put\" -> savePanelStyleSetting"))
@@ -23,6 +23,35 @@ class ReplyAppearanceWeatherWiringTest {
             assertFalse(code.contains("panel_opacity_put"))
             assertFalse(code.contains("panelOpacity"))
         }
+    }
+
+    @Test fun applyPanelStyleKeepsBothWindowBlurPathsAndDiagnosticsWithNoPanelTint() {
+        val view = source("hook/ReplyDrawerView.kt")
+        val apply = view.substringAfter("    fun applyPanelStyle() {").substringBefore("    private fun panelBackground()")
+        assertTrue(apply.contains("val value = ModulePrefs.panelStyle.normalized"))
+        assertTrue(apply.contains("if (!fullscreen) body.background = panelBackground()"))
+        for (call in listOf("value.windowBlurRadiusPx(density, maximum)",
+            "window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)",
+            "window.setFormat(PixelFormat.TRANSLUCENT)", "attributes.setBlurBehindRadius(radius)",
+            "window.attributes = attributes", "window.setBackgroundBlurRadius(radius)", "PANEL_BLUR_APPLY"))
+            assertTrue("Missing blur application: $call", apply.contains(call))
+        assertFalse(apply.contains("surfaceAlpha"))
+    }
+
+    @Test fun panelContainersStayUnfilledWhileWeatherAndActionCardsKeepTheirBackgrounds() {
+        val view = source("hook/ReplyDrawerView.kt")
+        val background = Regex("\\b(background\\s*=|setBackground\\w*\\s*\\()")
+        for (declaration in listOf("val home = LinearLayout(activity)", "val scroll = ScrollView(activity)",
+            "val results = LinearLayout(activity)", "mainPageContainer = LinearLayout(activity)")) {
+            assertTrue(declaration, view.contains(declaration))
+            assertFalse(declaration, background.containsMatchIn(view.substringAfter(declaration).substringBefore('}')))
+        }
+        for (name in listOf("ReplyPageHost", "ReplyHomePager", "ReplyReportHeading"))
+            assertFalse(name, background.containsMatchIn(source("hook/$name.kt")))
+        assertTrue(source("hook/ReplyReportHeading.kt").contains("theme.action(text, quiet = true"))
+        assertTrue(source("hook/ReplyWeatherRow.kt").contains("theme.shape(theme.card, 10)"))
+        assertTrue(source("hook/ReplyTheme.kt").contains("shape(if (primary) accent else if (quiet) Color.TRANSPARENT else card"))
+        assertTrue(view.contains("private fun line() = View(activity).apply { setBackgroundColor(theme.border) }"))
     }
 
     @Test fun weatherRefreshIsCatalogedAndUsesStatusMinutesAndForcedRefresh() {

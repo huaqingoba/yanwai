@@ -18,7 +18,7 @@ class WeChatDataToolsLayoutTest {
         assertTrue(initialization.contains("root.addView(outer)"))
     }
 
-    @Test fun replyDrawerUsesPlainRoundedPanelAndWindowBlurWithoutBackdropCapture() {
+    @Test fun replyDrawerUsesTransparentRoundedOutlineAndWindowBlurWithoutBackdropCapture() {
         val drawer = File("src/main/java/dev/jev/wechatmood/hook/ReplyDrawerView.kt").readText()
         assertTrue(drawer.contains("GradientDrawable()"))
         assertTrue(drawer.contains("PanelStyleSettings.BLUR_MAX_WINDOW_DP"))
@@ -31,7 +31,14 @@ class WeChatDataToolsLayoutTest {
         assertTrue(drawer.contains("setBlurBehindRadius(radius)"))
         assertTrue(drawer.contains("window.setBackgroundBlurRadius(radius)"))
         assertTrue(drawer.contains("setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))"))
-        assertTrue(drawer.contains("cornerRadius = dp(24).toFloat()"))
+        val outline = drawer.substringAfter("private fun panelBackground() = GradientDrawable().apply {")
+            .substringBefore("    val windowContent")
+        assertTrue(outline.contains("cornerRadius = dp(24).toFloat()"))
+        assertTrue(outline.contains("setColor(Color.TRANSPARENT)"))
+        assertTrue(outline.contains("setStroke(dp(1), theme.border)"))
+        assertFalse(outline.contains("theme.dialogSurface"))
+        assertFalse(outline.contains("surfaceAlpha"))
+        assertTrue(drawer.contains("background = panelBackground()"))
         assertFalse(drawer.contains("recordSource"))
         assertFalse(drawer.contains("PixelCopy"))
     }

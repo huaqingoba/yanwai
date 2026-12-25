@@ -153,7 +153,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     }.apply {
         orientation = LinearLayout.VERTICAL
         style.padContent(this)
-        background = panelBackground(ModulePrefs.panelStyle)
+        background = panelBackground()
         outlineProvider = homeViewportOutlineProvider
         clipToOutline = true
         elevation = dp(12).toFloat()
@@ -179,7 +179,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
     fun applyPanelStyle() {
         val value = ModulePrefs.panelStyle.normalized
         val fullscreen = reportFullscreen.isFullscreen
-        if (!fullscreen) body.background = panelBackground(value)
+        if (!fullscreen) body.background = panelBackground()
         val window = panelWindow?.get() ?: return
         if (Build.VERSION.SDK_INT < 31) return
         val density = activity.resources.displayMetrics.density
@@ -229,12 +229,11 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         }
     }
 
-    private fun panelBackground(value: PanelStyleSettings) = GradientDrawable().apply {
+    private fun panelBackground() = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(24).toFloat()
-        val alpha = (value.surfaceAlpha * 255f + .5f).toInt().coerceIn(0, 255)
-        setColor(Color.argb(alpha, Color.red(theme.dialogSurface), Color.green(theme.dialogSurface),
-            Color.blue(theme.dialogSurface)))
+        // The window supplies the blurred background; a panel tint would cover it again.
+        setColor(Color.TRANSPARENT)
         setStroke(dp(1), theme.border)
     }
 

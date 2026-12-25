@@ -85,10 +85,24 @@ class AnalysisCardBackdropTest {
         assertEquals(2, created)
     }
 
+    @Test fun everyChatAndMomentsTintUsesTheFullAlphaRangeWithOrWithoutASnapshot() {
+        for (dark in listOf(false, true)) for (hasSnapshot in listOf(false, true))
+            for (transparency in 0..100) {
+                val expectedAlpha = ((100 - transparency) * 255 + 50) / 100
+                val colors = listOf(
+                    AnalysisCardBackdrop.topColor(hasSnapshot, transparency, dark),
+                    AnalysisCardBackdrop.bottomColor(hasSnapshot, transparency, dark),
+                    AnalysisCardBackdrop.momentsTopColor(hasSnapshot, transparency, dark),
+                    AnalysisCardBackdrop.momentsBottomColor(hasSnapshot, transparency, dark),
+                )
+                colors.forEach { assertEquals(expectedAlpha, it ushr 24) }
+            }
+    }
+
     @Test fun bothAnalysisCardSurfacesKeepTheirPaletteAndAlwaysHonorTransparency() {
         assertEquals(204, AnalysisCardBackdrop.topColor(false, 20, true) ushr 24)
         assertEquals(204, AnalysisCardBackdrop.topColor(true, 20, true) ushr 24)
-        assertEquals(128, AnalysisCardBackdrop.bottomColor(false, 100, false) ushr 24)
+        assertEquals(0, AnalysisCardBackdrop.bottomColor(false, 100, false) ushr 24)
         assertEquals(255, AnalysisCardBackdrop.topColor(true, 0, true) ushr 24)
         assertNotSame(AnalysisCardBackdrop.topColor(true, 20, true),
             AnalysisCardBackdrop.momentsTopColor(true, 20, true))

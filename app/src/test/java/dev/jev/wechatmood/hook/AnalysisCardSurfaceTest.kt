@@ -35,11 +35,11 @@ class AnalysisCardSurfaceTest {
             val palette = if (dark) CardPalette.DARK else CardPalette.LIGHT
             harness.show(content, cached = true)
             harness.attach()
-            for (transparency in listOf(0, 20, 100)) {
+            for (transparency in 0..100) {
                 harness.style(PanelStyleSettings(transparency, 0), palette)
                 harness.backdrop()
                 val canvas = harness.draw()
-                val expectedAlpha = ((PanelStyleSettings(transparency, 0).surfaceAlpha * 255f) + .5f).toInt()
+                val expectedAlpha = ((100 - transparency) * 255 + 50) / 100
                 assertEquals(expectedAlpha, canvas.gradient().top ushr 24)
                 assertEquals(expectedAlpha, canvas.gradient().bottom ushr 24)
                 assertNull(canvas.sampled())
@@ -56,7 +56,12 @@ class AnalysisCardSurfaceTest {
             harness.backdrop()
             val transparent = harness.draw()
             assertNotNull(transparent.sampled())
-            assertEquals((PanelStyleSettings(100, 30).surfaceAlpha * 255f + .5f).toInt(), transparent.gradient().top ushr 24)
+            assertEquals(0, transparent.gradient().top ushr 24)
+            assertEquals(0, transparent.gradient().bottom ushr 24)
+            assertTrue(transparent.events.filterIsInstance<RenderCanvas.Border>().single().ink.color ushr 24 > 0)
+            val text = transparent.events.filterIsInstance<RenderCanvas.Text>().single()
+            assertEquals("呈现内容", text.text)
+            assertEquals(255, text.alpha)
 
             harness.style(PanelStyleSettings(0, 30))
             val opaque = harness.draw()

@@ -70,12 +70,24 @@ class SettingsLayoutTest {
         assertEquals("透明度：20", page.node("panelTransparencyValue").label)
         assertEquals("模糊：30", page.node("panelBlurValue").label)
         assertTrue(page.node("panelAppearanceStatus").label.contains("实时预览"))
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/ui/PanelAppearancePreviewView.kt").readText()
+        assertTrue(source.contains("if (style.surfaceAlpha > 0f)"))
+        assertTrue(source.contains("paint.alpha = (style.surfaceAlpha * 255f + .5f).toInt()"))
+        assertTrue(source.contains("paint.alpha = 255"))
+        assertFalse(source.substringAfter("override fun onDraw(canvas: Canvas)").contains("coerceAtLeast"))
     }
 
     @Test fun panelAppearanceDescriptionExplainsGlobalLivePreviewAndSaveBehavior() {
         val page = SettingsResources("activity_main", "aboutPanel", includeHidden = true)
         val description = page.node("panelPreview").let { preview -> page.nodes[page.nodes.indexOf(preview) - 1] }
         assertTrue(description.label.contains("全局生效"))
+        assertTrue(description.label.contains("透明度越高"))
+        assertTrue(description.label.contains("100 时无填充"))
+        assertTrue(description.label.contains("回复抽屉不填底色"))
+        assertTrue(description.label.contains("模糊控制背景模糊强度"))
+        assertTrue(description.label.contains("分析卡片预览"))
+        assertFalse(description.label.contains("最低保留"))
+        assertFalse(description.label.contains("50%"))
         assertTrue(description.label.contains("拖动实时预览"))
         assertTrue(description.label.contains("松手保存"))
     }
