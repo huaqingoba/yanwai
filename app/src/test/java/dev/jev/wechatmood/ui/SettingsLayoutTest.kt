@@ -24,7 +24,7 @@ class SettingsLayoutTest {
                 "chatAntiRecallBadgeGroup", "chatAntiRecallBadgeIcon", "chatAntiRecallBadgeText", "switchLocalFts")),
             "cardPanelSettingsCard" to ("卡片与面板" to listOf("showIntent", "cardPalette", "cardPaletteStatus", "panelPreview",
                 "panelTransparencyValue", "panelTransparency", "panelBlurValue", "panelBlur", "panelAppearanceStatus")),
-            "analysisCacheCard" to ("分析缓存" to listOf("analysisCacheStats", "analysisCacheCapacity", "analysisCacheClearOlder",
+            "analysisCacheCard" to ("分析缓存与历史" to listOf("analysisCacheStats", "analysisCacheCapacity", "analysisHistoryCapacity", "analysisCacheClearOlder",
                 "analysisCacheKeepNewest", "analysisCacheClearNewest", "analysisCacheActionStatus")),
             "momentsSettingsCard" to ("朋友圈" to listOf("switchMomentsAntiDelete")),
             "knowledgeModelSettingsCard" to ("知识与模型" to listOf("knowledgeMode", "openAllModels", "openReports", "openAgreements")),
@@ -139,12 +139,13 @@ class SettingsLayoutTest {
         assertTrue(more.nodes.indexOf(card) > more.nodes.indexOf(more.node("switchLocalFts")))
         assertEquals("当前缓存：读取中…", more.node("analysisCacheStats").label)
         assertEquals("容量上限：5,000 条 / 32 MB", more.node("analysisCacheCapacity").label)
+        assertEquals("历史保留上限：32 MB · 3,200 条", more.node("analysisHistoryCapacity").label)
         assertEquals("清除早于…", more.node("analysisCacheClearOlder").label)
         assertEquals("只保留最近…", more.node("analysisCacheKeepNewest").label)
         assertEquals("清除最近…", more.node("analysisCacheClearNewest").label)
         assertTrue(more.nodes.indexOf(more.node("analysisCacheClearNewest")) >
             more.nodes.indexOf(more.node("analysisCacheKeepNewest")))
-        listOf("analysisCacheCapacity", "analysisCacheClearOlder", "analysisCacheKeepNewest", "analysisCacheClearNewest").forEach {
+        listOf("analysisCacheCapacity", "analysisHistoryCapacity", "analysisCacheClearOlder", "analysisCacheKeepNewest", "analysisCacheClearNewest").forEach {
             assertTrue("$it has a usable touch target", more.node(it).minimumHeight >= 48)
             assertFalse(more.node(it).savesState)
         }
@@ -152,7 +153,7 @@ class SettingsLayoutTest {
         assertTrue(explanation.attributes.getValue("android:text").contains("同一消息+同一模型设置不会重复调用模型"))
         assertTrue(explanation.attributes.getValue("android:text").contains("不影响聊天记忆、口吻、档案或话术库"))
         val controls = java.io.File("src/main/java/dev/jev/wechatmood/ui/AnalysisCacheSettingsUi.kt").readText()
-        for (route in listOf("analysis_cache_stats", "analysis_cache_settings_put", "analysis_cache_clear_older",
+        for (route in listOf("analysis_cache_stats", "analysis_cache_settings_put", "analysis_history_settings_get", "analysis_history_settings_put", "analysis_cache_clear_older",
             "analysis_cache_clear_keep_newest", "analysis_cache_clear_newest"))
             assertTrue("Missing cache route $route", controls.contains(route))
         assertTrue(controls.contains("5 days") || controls.contains("listOf(1, 7, 30, 90, 0)"))
@@ -164,6 +165,8 @@ class SettingsLayoutTest {
         assertTrue(controls.contains("InputType.TYPE_CLASS_NUMBER"))
         assertTrue(controls.contains("binding.analysisCacheClearNewest.setOnClickListener"))
         assertTrue(controls.contains("binding.analysisCacheClearNewest.isEnabled = enabled"))
+        assertTrue(controls.contains("binding.analysisHistoryCapacity.isEnabled = enabled"))
+        assertTrue(controls.contains("RetentionSizes.parseGb(input.text.toString())"))
     }
 
     @Test fun chatAntiRecallControlsLiveOnTheMorePage() {

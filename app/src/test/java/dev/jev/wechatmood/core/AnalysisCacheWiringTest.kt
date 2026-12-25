@@ -84,6 +84,24 @@ class AnalysisCacheWiringTest {
         assertFalse(service.contains("clearCallingIdentity"))
     }
 
+    @Test fun `chat and Moments history stores use the synced retention limits`() {
+        val chat = source("hook/ChatAnalysisHistory.kt")
+        val moments = source("hook/MomentsInlineAnalysisCard.kt")
+        val history = source("hook/MomentsAnalysisHistory.kt")
+        val settings = source("core/SettingsProvider.kt")
+        val modulePrefs = source("core/ModulePrefs.kt")
+        assertTrue(chat.contains("limits = { ModulePrefs.analysisHistoryLimits }"))
+        assertTrue(moments.contains("limits = { ModulePrefs.analysisHistoryLimits }"))
+        assertTrue(history.contains("limits: (() -> AnalysisHistoryLimits)? = null"))
+        assertTrue(history.contains("trimToLimits(root, posts, record.id, activeLimits)"))
+        assertTrue(history.contains("fun stats(): HistoryStats"))
+        assertTrue(settings.contains("analysis_history_settings_get"))
+        assertTrue(settings.contains("analysis_history_settings_put"))
+        assertTrue(settings.contains("putLong(ModulePrefs.KEY_ANALYSIS_HISTORY_MAX_MB"))
+        assertTrue(modulePrefs.contains("val analysisHistoryLimits get() = session.current?.historyLimits"))
+        assertTrue(source("core/SettingsSync.kt").contains("historyLimits = AnalysisHistoryLimits.read"))
+    }
+
     @Test fun `newest purge rejects missing or invalid counts before the shared epoch invalidation path`() {
         val provider = source("core/AnalysisCacheProvider.kt")
         val purge = provider.substringAfter("\"analysis_cache_clear_newest\" -> {")

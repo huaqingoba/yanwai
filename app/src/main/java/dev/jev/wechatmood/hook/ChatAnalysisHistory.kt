@@ -1,6 +1,8 @@
 package dev.jev.wechatmood.hook
 
 import android.content.Context
+import dev.jev.wechatmood.core.AnalysisHistoryLimits
+import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.Mood
@@ -13,8 +15,9 @@ internal class ChatAnalysisHistoryStore(
     maxEntriesPerPost: Int = 5,
     maxPosts: Int = 100,
     private val maxSignatures: Int = 200,
+    limits: (() -> AnalysisHistoryLimits)? = null,
 ) : AnalysisHistoryStore {
-    private val records = MomentsAnalysisHistoryStore(read, write, maxEntriesPerPost, maxPosts)
+    private val records = MomentsAnalysisHistoryStore(read, write, maxEntriesPerPost, maxPosts, limits)
     private val signatures = LinkedHashMap<String, String>(16, 0.75f, true)
 
     init { require(maxSignatures > 0) }
@@ -48,6 +51,7 @@ internal class ChatAnalysisHistoryStore(
     @Synchronized override fun deletePost(key: String) = records.deletePost(key)
     @Synchronized override fun clearAll() = records.clearAll()
     @Synchronized override fun postCount() = records.postCount()
+    @Synchronized fun stats() = records.stats()
 }
 
 /** A single app-context store serializes writes from different cards; apply() never waits for disk. */
@@ -60,6 +64,7 @@ internal object ChatAnalysisHistory {
         ChatAnalysisHistoryStore(
             read = { preferences.getString("records_v1", null) },
             write = { preferences.edit().putString("records_v1", it).apply(); true },
+            limits = { ModulePrefs.analysisHistoryLimits },
         ).also { instance = it }
     }
 

@@ -9,7 +9,7 @@ class ReplyAnalysisCacheOptionsTest {
         assertEquals(listOf(1, 7, 30, 90, 0), ReplyAnalysisCacheOptions.days)
         assertEquals(listOf(500, 1000, 2000, 5000), ReplyAnalysisCacheOptions.keepCounts)
         assertEquals(listOf(100, 500, 1000, 5000), ReplyAnalysisCacheOptions.clearCounts)
-        assertEquals(listOf(5000 to 32, 10000 to 64, 20000 to 128, 50000 to 256, 100000 to 512),
+        assertEquals(listOf(5000 to 32L, 10000 to 64L, 20000 to 128L, 50000 to 256L, 100000 to 512L, 200000 to 1024L),
             AnalysisCacheLimits.PRESETS.map { it.capacity to it.maxMb })
     }
 

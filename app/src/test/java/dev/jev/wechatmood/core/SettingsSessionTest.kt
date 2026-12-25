@@ -24,6 +24,12 @@ class SettingsSessionTest {
         assertEquals(2L, session.current!!.rolesRevision)
     }
 
+    @Test fun historyRetentionSurvivesTheLocalReplyVariantOverlay() {
+        val retention = AnalysisHistoryLimits(2048)
+        val settings = RuntimeSettings(1, false, "install", historyLimits = retention)
+        assertEquals(retention, settings.withReplyVariants(settings.reply.variants + 1).historyLimits)
+    }
+
     @Test fun configuredRepliesWorkWithLegacyConsentDisabled() {
         val reply = ReplySettings.fromInput("https://example.com", "reply-key", "model")
         val state = RuntimeSettings(1, false, "install", reply = reply, replyConsent = false)

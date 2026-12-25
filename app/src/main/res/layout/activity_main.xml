@@ -174,11 +174,14 @@
                 </com.google.android.material.card.MaterialCardView>
                 <com.google.android.material.card.MaterialCardView android:id="@+id/analysisCacheCard" style="@style/Yanwai.SettingsCard">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
-                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:accessibilityHeading="true" android:text="分析缓存" />
+                        <TextView style="@style/Yanwai.Section" android:layout_marginTop="0dp" android:accessibilityHeading="true" android:text="分析缓存与历史" />
                         <TextView style="@style/Yanwai.Caption" android:text="分析结果缓存在本机言外私有目录；同一消息+同一模型设置不会重复调用模型。失败结果只保留 5 分钟。清空不影响聊天记忆、口吻、档案或话术库。" android:layout_marginTop="8dp" />
                         <TextView android:id="@+id/analysisCacheStats" style="@style/Yanwai.Body" android:layout_marginTop="8dp" android:text="当前缓存：读取中…" android:accessibilityLiveRegion="polite" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/analysisCacheCapacity" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:layout_marginTop="12dp" android:text="容量上限：5,000 条 / 32 MB" android:saveEnabled="false" />
                         <TextView style="@style/Yanwai.Caption" android:text="降低上限会自动清理超出的缓存；占用统计为分析结果内容大小。" android:layout_marginTop="8dp" />
+                        <TextView style="@style/Yanwai.Body" android:text="分析历史保留容量" android:layout_marginTop="12dp" android:accessibilityHeading="true" />
+                        <com.google.android.material.button.MaterialButton android:id="@+id/analysisHistoryCapacity" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:layout_marginTop="12dp" android:text="历史保留上限：32 MB · 3,200 条" android:saveEnabled="false" />
+                        <TextView style="@style/Yanwai.Caption" android:text="保留聊天与朋友圈分析历史；每对象最多 20 次，按总大小/条数/对象数自动淘汰最旧。更改后的上限在下次保存历史时生效。容量支持 GB，可小数，无上限。" android:layout_marginTop="8dp" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/analysisCacheClearOlder" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:text="清除早于…" android:saveEnabled="false" android:layout_marginTop="12dp" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/analysisCacheKeepNewest" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:text="只保留最近…" android:saveEnabled="false" android:layout_marginTop="12dp" />
                         <com.google.android.material.button.MaterialButton android:id="@+id/analysisCacheClearNewest" style="@style/Yanwai.Button.Outline" android:minHeight="48dp" android:text="清除最近…" android:saveEnabled="false" android:layout_marginTop="12dp" />

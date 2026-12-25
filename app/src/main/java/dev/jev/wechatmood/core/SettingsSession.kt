@@ -33,10 +33,12 @@ class RuntimeSettings(val revision: Long,
     /** Learned contact-profile destinations; legacy snapshots migrate to all four switches. */
     val profileUsage: ReplyContextSwitches = ReplyContextSwitches.DEFAULT_PROFILE,
     weatherRefreshMinutes: Int = WeatherRefresh.DEFAULT,
-    panelStyle: PanelStyleSettings = PanelStyleSettings.DEFAULT) {
+    panelStyle: PanelStyleSettings = PanelStyleSettings.DEFAULT,
+    historyLimits: AnalysisHistoryLimits = AnalysisHistoryLimits.DEFAULT) {
 
     val weatherRefreshMinutes: Int = WeatherRefresh.normalize(weatherRefreshMinutes)
 
+    val historyLimits = historyLimits.normalized
     val panelStyle = panelStyle.normalized
     val chatAntiRecallBadge = ChatAntiRecallSettings.badge(chatAntiRecallBadge)
     val emotionLlm get() = intent.llm
@@ -63,7 +65,7 @@ class RuntimeSettings(val revision: Long,
             localFtsEnabled = localFtsEnabled,
             memoryEffort = memoryEffort, styleUsage = styleUsage, profileUsage = profileUsage,
             weatherRefreshMinutes = weatherRefreshMinutes,
-            panelStyle = panelStyle)
+            panelStyle = panelStyle, historyLimits = historyLimits)
     }
     val canAnalyze get() = intent.llm.isConfigured
     // Media permission affects new requests, never invalidates or re-analyzes completed results.

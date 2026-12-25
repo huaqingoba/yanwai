@@ -12,7 +12,7 @@ internal object ReplyMorePageCatalog {
         LEARNING("口吻与档案"),
         MOMENTS("朋友圈"),
         WEATHER("天气"),
-        ANALYSIS_CACHE("分析缓存"),
+        ANALYSIS_CACHE("分析缓存与历史"),
         LOCAL_TOOLS("本机数据 / 工具"),
     }
 
@@ -27,7 +27,7 @@ internal object ReplyMorePageCatalog {
         LEARNING_ENABLED, STYLE_USAGE, PROFILE_USAGE,
         MOMENTS_ANTI_DELETE, MOMENTS_SHOW_CACHED, MOMENTS_LOCATION, MOMENTS_LENGTH, MOMENTS_TONE, MOMENTS_DENSITY,
         WEATHER_REFRESH,
-        CACHE_CAPACITY, CACHE_CLEAR_OLDER, CACHE_KEEP_NEWEST, CACHE_CLEAR_NEWEST,
+        CACHE_CAPACITY, HISTORY_CAPACITY, CACHE_CLEAR_OLDER, CACHE_KEEP_NEWEST, CACHE_CLEAR_NEWEST,
         CLEAR_CONVERSATION, CLEAR_ANALYSIS_CACHE,
         RESET, COPY_DIAGNOSTICS, EXPORT_DIAGNOSTICS, DATA_TOOLS,
     }
@@ -65,6 +65,7 @@ internal object ReplyMorePageCatalog {
         Entry(Item.MOMENTS_DENSITY, Group.MOMENTS, chat = false),
         Entry(Item.WEATHER_REFRESH, Group.WEATHER, moments = false),
         Entry(Item.CACHE_CAPACITY, Group.ANALYSIS_CACHE),
+        Entry(Item.HISTORY_CAPACITY, Group.ANALYSIS_CACHE),
         Entry(Item.CACHE_CLEAR_OLDER, Group.ANALYSIS_CACHE),
         Entry(Item.CACHE_KEEP_NEWEST, Group.ANALYSIS_CACHE),
         Entry(Item.CACHE_CLEAR_NEWEST, Group.ANALYSIS_CACHE),

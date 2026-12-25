@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.hook
 
+import dev.jev.wechatmood.core.AnalysisHistoryLimits
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.EmotionDistribution
 import dev.jev.wechatmood.core.EmotionScore
@@ -8,12 +9,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+internal data class HistoryStats(val records: Int, val objects: Int, val bytes: Long)
+
 /** Bounded, app-private history. It stores only card output, range, and timestamp. */
 internal class MomentsAnalysisHistoryStore(
     private val read: () -> String?,
     private val write: (String) -> Boolean,
     private val maxEntriesPerPost: Int = MAX_ENTRIES_PER_POST,
     private val maxPosts: Int = MAX_POSTS,
+    private val limits: (() -> AnalysisHistoryLimits)? = null,
 ) : AnalysisHistoryStore {
     internal data class Record(
         val id: String,
@@ -44,6 +48,7 @@ internal class MomentsAnalysisHistoryStore(
     @Synchronized fun save(snsId: String, result: String, scope: String, createdAt: Long,
         mood: Mood? = null): Record? {
         if (snsId.isBlank() || result.isBlank() || scope.isBlank() || createdAt <= 0) return null
+        val activeLimits = limits?.invoke()?.normalized
         val root = root()
         val posts = root.optJSONObject(POSTS) ?: JSONObject().also { root.put(POSTS, it) }
         val key = postKey(snsId)
@@ -52,12 +57,16 @@ internal class MomentsAnalysisHistoryStore(
             ?: distributionFromResult(result)
         val record = Record(UUID.randomUUID().toString(), result, scope, createdAt, distribution)
         val next = JSONArray().put(encode(record))
-        for (index in 0 until minOf(entries.length(), maxEntriesPerPost - 1)) {
+        val copyCount = if (activeLimits == null) minOf(entries.length(), maxEntriesPerPost - 1) else entries.length()
+        for (index in 0 until copyCount) {
             entries.optJSONObject(index)?.let(next::put)
         }
         posts.put(key, next)
-        evictOldPosts(posts)
-        return record.takeIf { write(root.toString()) }
+        val payload = if (activeLimits == null) {
+            evictOldPosts(posts)
+            root.toString()
+        } else trimToLimits(root, posts, record.id, activeLimits)
+        return record.takeIf { write(payload) }
     }
 
     @Synchronized override fun load(snsId: String): List<Record> {
@@ -97,6 +106,83 @@ internal class MomentsAnalysisHistoryStore(
     @Synchronized override fun clearAll(): Boolean = write(JSONObject().put(VERSION, 1).put(POSTS, JSONObject()).toString())
 
     @Synchronized override fun postCount(): Int = root().optJSONObject(POSTS)?.length() ?: 0
+
+    @Synchronized fun stats(): HistoryStats {
+        val root = root()
+        val posts = root.optJSONObject(POSTS) ?: JSONObject()
+        val records = posts.keys().asSequence().sumOf { posts.optJSONArray(it)?.length() ?: 0 }
+        return HistoryStats(records, posts.length(), root.toString().toByteArray(Charsets.UTF_8).size.toLong())
+    }
+
+    private class RetainedPost(val key: String, values: List<JSONObject>) {
+        val entries = values.map { RetainedEntry(this, it) }
+        var count = entries.size
+    }
+    private class RetainedEntry(val post: RetainedPost, val value: JSONObject) {
+        val createdAt = value.optLong("created_at")
+        var kept = true
+    }
+
+    /** One global age ordering, linear removal passes, at most two full serializations and one write. */
+    private fun trimToLimits(root: JSONObject, posts: JSONObject, savedId: String, limits: AnalysisHistoryLimits): String {
+        val retained = posts.keys().asSequence().mapNotNull { key ->
+            val entries = posts.optJSONArray(key) ?: return@mapNotNull null
+            val values = (0 until entries.length()).mapNotNull(entries::optJSONObject)
+                .sortedWith(compareByDescending<JSONObject> { it.optString("id") == savedId }
+                    .thenByDescending { it.optLong("created_at") })
+                .take(limits.maxEntriesPerObject)
+            values.takeIf { it.isNotEmpty() }?.let { RetainedPost(key, it) }
+        }.toList()
+        val oldest = retained.flatMap { it.entries }.sortedWith(compareBy<RetainedEntry> { it.createdAt }
+            .thenBy { it.post.key }.thenBy { it.value.optString("id") })
+        var records = oldest.size
+        var objects = retained.size
+        fun remove(entry: RetainedEntry) {
+            if (!entry.kept) return
+            entry.kept = false
+            records--
+            if (--entry.post.count == 0) objects--
+        }
+        // Protect the newly saved result even after a clock correction or an oversized result.
+        for (entry in oldest) {
+            if (records <= limits.maxRecords) break
+            if (entry.value.optString("id") != savedId) remove(entry)
+        }
+        val oldestPosts = retained.filter { it.count > 0 }.sortedWith(compareBy<RetainedPost> { post ->
+            post.entries.filter { it.kept }.maxOf { it.createdAt }
+        }.thenBy { it.key })
+        for (post in oldestPosts) {
+            if (objects <= limits.maxObjects) break
+            if (post.entries.any { it.kept && it.value.optString("id") == savedId }) continue
+            post.entries.forEach(::remove)
+        }
+        fun serialize(): String {
+            val keptPosts = JSONObject()
+            retained.filter { it.count > 0 }.forEach { post ->
+                val entries = JSONArray()
+                post.entries.filter { it.kept }.forEach { entries.put(it.value) }
+                keptPosts.put(post.key, entries)
+            }
+            return root.put(POSTS, keptPosts).toString()
+        }
+        var payload = serialize()
+        var bytes = payload.toByteArray(Charsets.UTF_8).size.toLong()
+        var sizeTrimmed = false
+        for (entry in oldest) {
+            if (bytes <= limits.maxBytes) break
+            if (!entry.kept || entry.value.optString("id") == savedId) continue
+            // JSON byte deltas are exact: an array comma, or an empty object's entire property.
+            var removedBytes = entry.value.toString().toByteArray(Charsets.UTF_8).size.toLong()
+            removedBytes += if (entry.post.count > 1) 1L else {
+                JSONObject.quote(entry.post.key).toByteArray(Charsets.UTF_8).size + 3L + if (objects > 1) 1L else 0L
+            }
+            remove(entry)
+            bytes -= removedBytes
+            sizeTrimmed = true
+        }
+        if (sizeTrimmed) payload = serialize()
+        return payload
+    }
 
     private fun root(): JSONObject = runCatching {
         JSONObject(read().orEmpty()).takeIf { it.optInt(VERSION) == 1 } ?: emptyRoot()

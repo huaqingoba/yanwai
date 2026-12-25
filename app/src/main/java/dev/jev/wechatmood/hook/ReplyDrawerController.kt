@@ -36,6 +36,9 @@ import androidx.core.widget.doAfterTextChanged
 import dev.jev.wechatmood.core.KnowledgeModeProvider
 import dev.jev.wechatmood.core.AnalysisCacheKey
 import dev.jev.wechatmood.core.AnalysisCacheLimits
+import dev.jev.wechatmood.core.AnalysisHistoryLimits
+import dev.jev.wechatmood.core.RetentionPickerOptions
+import dev.jev.wechatmood.core.RetentionSizes
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.CardPalette
@@ -251,6 +254,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private var cacheOperationBusy = false
     private var cacheDialog: AlertDialog? = null
     private var cacheLimits = AnalysisCacheLimits.DEFAULT
+    private var historyLimits = ModulePrefs.analysisHistoryLimits
     private val hostLayoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
         if (window.isShowing && (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom)) {
             if (!drawer.homePager.isViewportInteractionActive && !drawer.isWindowHeightAnimating &&
@@ -777,6 +781,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         analysisContextAfter.contentDescription = "分析往下读取 $after 条消息，点击更改"
         moreWeatherRefreshButton.text = pickerLabel("天气自动刷新：每 ${ModulePrefs.weatherRefreshMinutes} 分钟")
         moreWeatherRefreshButton.contentDescription = "天气自动刷新间隔：每 ${ModulePrefs.weatherRefreshMinutes} 分钟，点击更改"
+        renderHistoryCapacity(ModulePrefs.analysisHistoryLimits)
     }
 
     private fun ReplyDrawerView.bindAnalysisSettings() {
@@ -1093,20 +1098,99 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         }.getOrDefault(false)
     }
 
-    private fun refreshAnalysisCache() = requestAnalysisCache("analysis_cache_stats")
+    private fun refreshAnalysisCache() {
+        renderHistoryCapacity(ModulePrefs.analysisHistoryLimits)
+        requestAnalysisCache("analysis_cache_stats")
+    }
 
-    private fun chooseCacheCapacity() {
+    private fun chooseCacheCapacity() = chooseRetentionCapacity(RetentionPickerOptions.Kind.CACHE, cacheLimits.maxMb)
+
+    private fun chooseHistoryCapacity() = chooseRetentionCapacity(RetentionPickerOptions.Kind.HISTORY, historyLimits.maxMb)
+
+    private fun chooseRetentionCapacity(kind: RetentionPickerOptions.Kind, maxMb: Long) {
         if (!ownsDrawer() || cacheOperationBusy) return
-        val options = AnalysisCacheLimits.PRESETS
-        cacheDialog = AppDialog.builder(activity).setTitle("分析缓存容量上限")
-            .setSingleChoiceItems(options.map { it.summary }.toTypedArray(), options.indexOf(cacheLimits)) { dialog, which ->
+        val options = RetentionPickerOptions(kind, maxMb)
+        cacheDialog = AppDialog.builder(activity).setTitle(kind.title)
+            .setSingleChoiceItems(options.labels.toTypedArray(), options.selectedIndex) { dialog, which ->
                 dialog.dismiss()
-                val selected = options[which]
-                requestAnalysisCache("analysis_cache_settings_put", Bundle().apply {
-                    putInt("capacity", selected.capacity)
-                    putInt("max_mb", selected.maxMb)
-                })
+                val selected = options.maxMbAt(which)
+                if (selected == null) chooseCustomRetentionCapacity(kind, maxMb) else saveRetentionCapacity(kind, selected)
             }.setNegativeButton("取消", null).show()
+    }
+
+    private fun chooseCustomRetentionCapacity(kind: RetentionPickerOptions.Kind, maxMb: Long) {
+        if (!ownsDrawer() || cacheOperationBusy) return
+        val input = EditText(activity).apply {
+            hint = RetentionPickerOptions.INPUT_HINT
+            contentDescription = hint
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            isSingleLine = true
+            isSaveEnabled = false
+            setText(RetentionSizes.gbInput(maxMb))
+            selectAll()
+            style.input(this)
+        }
+        val dialog = AppDialog.builder(activity).setTitle(kind.customTitle)
+            .setMessage(RetentionPickerOptions.INPUT_DESCRIPTION).setView(input)
+            .setNegativeButton("取消", null).setPositiveButton("保存", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val selected = RetentionSizes.parseGb(input.text.toString())
+                if (selected == null) {
+                    input.error = RetentionPickerOptions.INPUT_ERROR
+                    toast(RetentionPickerOptions.INPUT_ERROR)
+                } else {
+                    dialog.dismiss()
+                    saveRetentionCapacity(kind, selected)
+                }
+            }
+        }
+        cacheDialog = dialog
+        dialog.show()
+    }
+
+    private fun saveRetentionCapacity(kind: RetentionPickerOptions.Kind, maxMb: Long) {
+        val extras = Bundle().apply { putLong("max_mb", maxMb) }
+        if (kind == RetentionPickerOptions.Kind.CACHE) requestAnalysisCache("analysis_cache_settings_put", extras)
+        else requestAnalysisHistory(extras)
+    }
+
+    private fun requestAnalysisHistory(extras: Bundle) {
+        if (!ownsDrawer() || cacheOperationBusy) return
+        cacheOperationBusy = true
+        enableCacheActions(false)
+        drawer.historyCapacityButton.text = "历史保留上限：保存中…"
+        drawerScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val response = requireNotNull(SettingsTransport.call(activity, "analysis_history_settings_put", null, extras))
+                        check(response.getBoolean("saved")) { "历史容量保存未完成" }
+                        response.getBundle("config")?.let(ModulePrefs::acceptSettingsUpdate)
+                        AnalysisHistoryLimits.fromMaxMb(requireNotNull(RetentionSizes.readMaxMb(response.get("max_mb"))))
+                    }
+                }
+                if (!ownsDrawer()) return@launch
+                result.onSuccess { saved ->
+                    renderHistoryCapacity(saved)
+                    toast("已保存，历史保留上限：${historyLimits.summary}")
+                }.onFailure {
+                    MoodLog.e("ANALYSIS_HISTORY_SETTINGS_FAILED", it)
+                    toast("保存失败，请重试")
+                }
+            } finally {
+                cacheOperationBusy = false
+                if (ownsDrawer()) {
+                    renderHistoryCapacity(historyLimits)
+                    enableCacheActions(true)
+                }
+            }
+        }
+    }
+
+    private fun renderHistoryCapacity(limits: AnalysisHistoryLimits) {
+        historyLimits = limits
+        drawer.historyCapacityButton.text = drawer.pickerLabel("历史保留上限：${historyLimits.short}")
     }
 
     private fun chooseCacheClearOlder() {
@@ -1198,6 +1282,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         enableCacheActions(false)
         val clearing = method.startsWith("analysis_cache_clear")
         val saving = method == "analysis_cache_settings_put"
+        if (saving) drawer.cacheCapacityButton.text = "容量上限：保存中…"
         drawerScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -1238,6 +1323,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
                 }
             } finally {
                 cacheOperationBusy = false
+                if (ownsDrawer()) drawer.cacheCapacityButton.text = drawer.pickerLabel("容量上限：${cacheLimits.summary}")
                 if (ownsDrawer()) enableCacheActions(true)
             }
         }
@@ -1251,7 +1337,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
     private fun renderAnalysisCache(response: Bundle) {
         check(response.getInt("count", -1) >= 0 && response.getLong("bytes", -1L) >= 0L)
         cacheLimits = AnalysisCacheLimits(response.getInt("capacity", cacheLimits.capacity),
-            response.getInt("max_mb", cacheLimits.maxMb))
+            requireNotNull(RetentionSizes.readMaxMb(response.get("max_mb"))) { "缓存容量不完整" })
         drawer.cacheStats.text = "当前缓存：${currentCache(response).removePrefix("当前 ")}"
         drawer.cacheStats.contentDescription = "${drawer.cacheStats.text}，点击刷新统计"
         drawer.cacheCapacityButton.text = drawer.pickerLabel("容量上限：${cacheLimits.summary}")
@@ -1261,7 +1347,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
         response.getInt("count"), response.getLong("bytes") / (1024.0 * 1024.0))
 
     private fun enableCacheActions(enabled: Boolean) = with(drawer) {
-        listOf(cacheStats, cacheCapacityButton, cacheClearOlderButton, cacheKeepNewestButton,
+        listOf(cacheStats, cacheCapacityButton, historyCapacityButton, cacheClearOlderButton, cacheKeepNewestButton,
             cacheClearNewestButton, clearAnalysisCacheButton, clearConversationAnalysisCacheButton)
             .forEach { it.isEnabled = enabled }
     }
@@ -2175,6 +2261,7 @@ internal class ReplyDrawerController(private val activity: Activity, private val
             clearConversationAnalysisCacheButton.setOnClickListener { confirmClearConversationAnalysisCache() }
             cacheStats.setOnClickListener { refreshAnalysisCache() }
             cacheCapacityButton.setOnClickListener { chooseCacheCapacity() }
+            historyCapacityButton.setOnClickListener { chooseHistoryCapacity() }
             cacheClearOlderButton.setOnClickListener { chooseCacheClearOlder() }
             cacheKeepNewestButton.setOnClickListener { chooseCacheKeepNewest() }
             cacheClearNewestButton.setOnClickListener { chooseCacheClearNewest() }

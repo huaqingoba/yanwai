@@ -853,6 +853,7 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
         contentDescription = "当前缓存，点击刷新统计"
     }
     val cacheCapacityButton = action("容量上限：5,000 条 / 32 MB", chevron = true)
+    val historyCapacityButton = action("历史保留上限：32 MB · 3,200 条", chevron = true)
     val cacheClearOlderButton = action("清除早于…", chevron = true)
     val cacheKeepNewestButton = action("只保留最近…", chevron = true)
     val cacheClearNewestButton = action("清除最近…", chevron = true)
@@ -1244,6 +1245,8 @@ internal class ReplyDrawerView(private val activity: Activity, private val style
             add(theme.label("分析结果缓存在本机言外私有目录；同一消息+同一模型设置不会重复调用模型。失败结果只保留 5 分钟。清空不影响聊天记忆、口吻、档案或话术库。", 12f, theme.muted))
             add(cacheStats, dp(2))
             add(toolRow(cacheCapacityButton))
+            add(toolRow(historyCapacityButton))
+            add(theme.label("保留聊天与朋友圈分析历史；每对象最多 20 次，按总大小/条数/对象数自动淘汰最旧。更改后的上限在下次保存历史时生效。容量支持 GB，可小数，无上限。", 12f, theme.muted))
             add(toolRow(cacheClearOlderButton, cacheKeepNewestButton))
             if (momentsOnly) add(toolRow(cacheClearNewestButton))
             else add(toolRow(cacheClearNewestButton, clearConversationAnalysisCacheButton))

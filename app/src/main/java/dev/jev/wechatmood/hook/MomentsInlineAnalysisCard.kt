@@ -49,7 +49,8 @@ internal class MomentsInlineAnalysisCard(
     private val historyPreferences = activity.getSharedPreferences("yanwai_moments_analysis_history", Context.MODE_PRIVATE)
     private val history = MomentsAnalysisHistoryStore(
         read = { historyPreferences.getString("records_v1", null) },
-        write = { historyPreferences.edit().putString("records_v1", it).apply(); true })
+        write = { historyPreferences.edit().putString("records_v1", it).apply(); true },
+        limits = { ModulePrefs.analysisHistoryLimits })
     private var expanded = false
     private var imageReadStatus = ""
     val root = LinearLayout(activity).apply {

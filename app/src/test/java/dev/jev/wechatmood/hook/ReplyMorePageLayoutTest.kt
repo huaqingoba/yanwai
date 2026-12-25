@@ -18,6 +18,7 @@ class ReplyMorePageLayoutTest {
         val section = view.substringAfter("addSection(ReplyMorePageCatalog.Group.ANALYSIS_CACHE)")
             .substringBefore("addSection(ReplyMorePageCatalog.Group.LOCAL_TOOLS)")
         for ((button, label) in linkedMapOf("cacheCapacityButton" to "容量上限：5,000 条 / 32 MB",
+            "historyCapacityButton" to "历史保留上限：32 MB · 3,200 条",
             "cacheClearOlderButton" to "清除早于…", "cacheKeepNewestButton" to "只保留最近…",
             "cacheClearNewestButton" to "清除最近…", "clearConversationAnalysisCacheButton" to "清空本对话",
             "clearAnalysisCacheButton" to "清空分析缓存")) {
@@ -38,26 +39,28 @@ class ReplyMorePageLayoutTest {
     @Test fun allCacheButtonsAndRefreshAreBoundToTheExpectedTransportActions() {
         val controller = source("ReplyDrawerController")
         val callbacks = linkedMapOf("cacheStats" to "refreshAnalysisCache", "cacheCapacityButton" to "chooseCacheCapacity",
+            "historyCapacityButton" to "chooseHistoryCapacity",
             "cacheClearOlderButton" to "chooseCacheClearOlder", "cacheKeepNewestButton" to "chooseCacheKeepNewest",
             "cacheClearNewestButton" to "chooseCacheClearNewest", "clearAnalysisCacheButton" to "confirmClearAnalysisCache",
             "clearConversationAnalysisCacheButton" to "confirmClearConversationAnalysisCache")
         for ((button, callback) in callbacks) {
             assertTrue(button, controller.contains("$button.setOnClickListener { $callback() }"))
         }
-        for (route in listOf("analysis_cache_stats", "analysis_cache_settings_put", "analysis_cache_clear_older",
+        for (route in listOf("analysis_cache_stats", "analysis_cache_settings_put", "analysis_history_settings_put", "analysis_cache_clear_older",
             "analysis_cache_clear_keep_newest", "analysis_cache_clear_newest", "analysis_cache_clear_conversation", "analysis_cache_clear")) {
             assertTrue("missing transport route $route", controller.contains("\"$route\""))
         }
-        for (argument in listOf("capacity", "max_mb", "days", "keep", "count")) {
+        for (argument in listOf("days", "keep", "count")) {
             assertTrue(argument, controller.contains("putInt(\"$argument\""))
         }
-        assertTrue(controller.contains("AnalysisCacheLimits.PRESETS"))
-        assertTrue(controller.contains(".setSingleChoiceItems(options.map { it.summary }.toTypedArray(), options.indexOf(cacheLimits))"))
+        assertTrue(controller.contains("putLong(\"max_mb\""))
+        assertTrue(controller.contains("RetentionPickerOptions"))
+        assertTrue(controller.contains(".setSingleChoiceItems(options.labels.toTypedArray(), options.selectedIndex)"))
         assertTrue(controller.contains("ReplyAnalysisCacheOptions.days"))
         assertTrue(controller.contains("ReplyAnalysisCacheOptions.keepCounts"))
         assertTrue(controller.contains("ReplyAnalysisCacheOptions.clearCounts"))
         assertTrue(controller.contains("ReplyAnalysisCacheOptions.clearCount(input.text.toString())"))
-        assertTrue(controller.contains("自定义…"))
+        assertTrue(controller.contains("RetentionSizes.parseGb(input.text.toString())"))
         assertTrue(controller.contains("要清除的条数"))
         assertTrue(controller.contains("请输入 1～1,000,000 的整数"))
         assertTrue(controller.contains("inputType = InputType.TYPE_CLASS_NUMBER"))

@@ -123,6 +123,8 @@ class SettingsProvider : ContentProvider() {
                 "moments_setting_put" -> saveMomentsSetting(ctx, requireNotNull(arg), requireNotNull(extras))
                 "chat_anti_recall_put" -> saveChatAntiRecallSetting(ctx, requireNotNull(arg), requireNotNull(extras))
                 "memory_learning_put" -> saveMemoryLearning(ctx, requireNotNull(extras))
+                "analysis_history_settings_get" -> historyLimitsSnapshot(ctx)
+                "analysis_history_settings_put" -> saveHistoryLimits(ctx, requireNotNull(extras))
                 "analysis_cache_clear" -> clearAnalysisCache(ctx)
                 "analysis_cache_stats", "analysis_cache_epoch", "analysis_cache_settings_put",
                 "analysis_cache_clear_conversation", "analysis_cache_clear_older", "analysis_cache_clear_keep_newest",
@@ -240,6 +242,8 @@ class SettingsProvider : ContentProvider() {
                     prefs.getInt(WeatherRefresh.KEY, WeatherRefresh.DEFAULT)
                 }.getOrDefault(WeatherRefresh.DEFAULT)))
                 PanelStyleSettings.read { key -> prefs.all[key] }.put(this)
+                putLong(ModulePrefs.KEY_ANALYSIS_HISTORY_MAX_MB,
+                    AnalysisHistoryLimits.read { prefs.all[it] }.maxMb)
                 val styleScopes = contextSwitches(prefs, ReplyContextSwitches.STYLE_KEY,
                     ReplyContextSwitches.LEGACY_STYLE_KEY, ReplyContextSwitches.DEFAULT_STYLE)
                 val profileScopes = contextSwitches(prefs, ReplyContextSwitches.PROFILE_KEY,
@@ -443,6 +447,21 @@ class SettingsProvider : ContentProvider() {
             return Bundle().apply {
                 putBoolean("saved", true)
                 putBundle("config", snapshot(context))
+            }
+        }
+
+        private fun historyLimitsSnapshot(context: Context): Bundle {
+            val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
+            return Bundle().apply { putLong("max_mb", AnalysisHistoryLimits.read { prefs.all[it] }.maxMb) }
+        }
+
+        private fun saveHistoryLimits(context: Context, extras: Bundle): Bundle {
+            val maxMb = requireNotNull(RetentionSizes.readMaxMb(extras.get("max_mb"))) { "Invalid analysis history size" }
+            val saved = save(context) { putLong(ModulePrefs.KEY_ANALYSIS_HISTORY_MAX_MB, maxMb) }
+            return Bundle().apply {
+                putBoolean("saved", saved)
+                putLong("max_mb", maxMb)
+                if (saved) putBundle("config", snapshot(context))
             }
         }
 

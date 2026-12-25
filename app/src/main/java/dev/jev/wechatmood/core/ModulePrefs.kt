@@ -18,6 +18,7 @@ object ModulePrefs {
     const val KEY_LOCAL_FTS_ENABLED = "local_fts_enabled"
     const val KEY_ANALYSIS_CACHE_CAPACITY = "analysis_cache_capacity"
     const val KEY_ANALYSIS_CACHE_MAX_MB = "analysis_cache_max_mb"
+    const val KEY_ANALYSIS_HISTORY_MAX_MB = "analysis_history_max_mb"
     const val KEY_ANALYSIS_CACHE_EPOCH = "analysis_cache_epoch"
     const val KEY_WEATHER_ENABLED = "reply_weather_enabled"
     const val KEY_WEATHER_REFRESH_MINUTES = WeatherRefresh.KEY
@@ -255,6 +256,7 @@ object ModulePrefs {
     val analysisContextEnabled get() = session.current?.analysisContextEnabled ?: AnalysisSettings.DEFAULT_CONTEXT_ENABLED
     val analysisLocationEnabled get() = session.current?.analysisLocationEnabled ?: AnalysisSettings.DEFAULT_LOCATION_ENABLED
     val weatherRefreshMinutes get() = WeatherRefresh.normalize(session.current?.weatherRefreshMinutes ?: WeatherRefresh.DEFAULT)
+    val analysisHistoryLimits get() = session.current?.historyLimits ?: AnalysisHistoryLimits.DEFAULT
     val panelStyle get() = session.current?.panelStyle ?: PanelStyleSettings.DEFAULT
     val localFtsEnabled: Boolean get() {
         val snapshot = session.current

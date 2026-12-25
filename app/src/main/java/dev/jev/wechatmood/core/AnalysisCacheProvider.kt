@@ -53,12 +53,12 @@ object AnalysisCacheProvider {
             "analysis_cache_epoch" -> Bundle().apply { putLong("epoch", epoch(context)) }
             "analysis_cache_settings_put" -> {
                 val values = requireNotNull(extras)
-                val limits = AnalysisCacheLimits(values.getInt("capacity", -1), values.getInt("max_mb", -1))
-                require(limits in AnalysisCacheLimits.PRESETS) { "Unknown analysis cache limits" }
+                val maxMb = requireNotNull(RetentionSizes.readMaxMb(values.get("max_mb"))) { "Invalid analysis cache size" }
+                val limits = AnalysisCacheLimits.fromMaxMb(maxMb)
                 val prefs = context.getSharedPreferences(ModulePrefs.FILE_NAME, Context.MODE_PRIVATE)
                 // A lower limit can evict disk entries, so invalidate host memory for settings saves too.
                 check(prefs.edit().putInt(ModulePrefs.KEY_ANALYSIS_CACHE_CAPACITY, limits.capacity)
-                    .putInt(ModulePrefs.KEY_ANALYSIS_CACHE_MAX_MB, limits.maxMb)
+                    .putLong(ModulePrefs.KEY_ANALYSIS_CACHE_MAX_MB, limits.maxMb)
                     .putLong(ModulePrefs.KEY_ANALYSIS_CACHE_EPOCH, nextEpoch(context)).commit()) { "Cache settings save failed" }
                 statistics(context).apply { putBoolean("saved", true) }
             }
@@ -110,7 +110,7 @@ object AnalysisCacheProvider {
             putInt("count", stats.count)
             putLong("bytes", stats.bytes)
             putInt("capacity", limits.capacity)
-            putInt("max_mb", limits.maxMb)
+            putLong("max_mb", limits.maxMb)
             putLong("epoch", epoch(context))
         }
     }

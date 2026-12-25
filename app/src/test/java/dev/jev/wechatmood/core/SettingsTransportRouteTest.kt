@@ -35,7 +35,7 @@ class SettingsTransportRouteTest {
         assertTrue(SettingsTransportRoute.EDITOR_WRITES.containsAll(setOf(
             "memory_facts_save", "memory_fact_keep", "memory_fact_add", "memory_profile_review", "memory_profile_review_all",
             "analysis_setting_put", "moments_setting_put", "memory_learning_put", "analysis_cache_clear", "diag_export",
-            "weather_refresh_put", "chat_anti_recall_put", "panel_style_put", "analysis_cache_settings_put",
+            "weather_refresh_put", "chat_anti_recall_put", "panel_style_put", "analysis_history_settings_put", "analysis_cache_settings_put",
             "analysis_cache_clear_conversation", "analysis_cache_clear_older", "analysis_cache_clear_keep_newest",
             "analysis_cache_clear_newest"
         )))
@@ -94,7 +94,7 @@ class SettingsTransportRouteTest {
         assertFalse("Stats need no bound write channel", "analysis_cache_stats" in SettingsTransportRoute.EDITOR_WRITES)
         assertFalse("Epoch reads need no bound write channel", "analysis_cache_epoch" in SettingsTransportRoute.EDITOR_WRITES)
         assertTrue(SettingsTransportRoute.EDITOR_WRITES.containsAll(setOf("analysis_cache_clear",
-            "analysis_cache_settings_put", "analysis_cache_clear_conversation", "analysis_cache_clear_older",
+            "analysis_cache_settings_put", "analysis_history_settings_put", "analysis_cache_clear_conversation", "analysis_cache_clear_older",
             "analysis_cache_clear_keep_newest", "analysis_cache_clear_newest")))
     }
 

@@ -1,5 +1,6 @@
 package dev.jev.wechatmood.hook
 
+import dev.jev.wechatmood.core.AnalysisHistoryLimits
 import dev.jev.wechatmood.core.Mood
 import org.junit.Assert.*
 import org.junit.Test
@@ -58,6 +59,66 @@ class MomentsAnalysisHistoryTest {
         assertEquals(mood.distribution, restored.asMood().distribution)
         assertEquals(100, restored.asMood().distribution.sumOf { it.percent })
         assertTrue(requireNotNull(persisted).contains("distribution"))
+    }
+
+    @Test fun `dynamic limits keep twenty per object and cap records across objects before one write`() {
+        var persisted: String? = null
+        var writes = 0
+        val limits = AnalysisHistoryLimits(32)
+        val store = MomentsAnalysisHistoryStore({ persisted }, { writes++; persisted = it; true }, limits = { limits })
+        for (index in 0 until 22) store.save("synthetic-post-a", "result-$index", "text", index + 1L)
+        assertEquals(20, store.load("synthetic-post-a").size)
+        assertEquals(listOf(22L, 21L), store.load("synthetic-post-a").take(2).map { it.createdAt })
+        val posts = org.json.JSONObject()
+        for (post in 0 until 161) {
+            val records = org.json.JSONArray()
+            for (entry in 0 until 20) records.put(org.json.JSONObject().put("id", "seed-$post-$entry")
+                .put("result", "synthetic-result").put("scope", "text").put("created_at", (post * 20 + entry + 1).toLong()))
+            posts.put(dev.jev.wechatmood.core.AnalysisCacheKey.digest("moments-analysis-history", "seed-post-$post"), records)
+        }
+        persisted = org.json.JSONObject().put("version", 1).put("posts", posts).toString()
+        val before = writes
+        store.save("synthetic-latest-post", "latest", "text", 10000)
+        assertEquals(before + 1, writes)
+        assertEquals(limits.maxRecords, store.stats().records)
+        assertTrue(store.stats().objects <= limits.maxObjects)
+        assertTrue(store.stats().bytes > 0)
+        assertTrue(requireNotNull(persisted).contains("\"version\":1"))
+    }
+
+    @Test fun `dynamic object cap removes oldest objects and byte cap removes old rows but keeps newest`() {
+        var persisted: String? = null
+        val objectLimits = AnalysisHistoryLimits(32)
+        val objects = MomentsAnalysisHistoryStore({ persisted }, { persisted = it; true }, limits = { objectLimits })
+        for (index in 0..1000) objects.save("synthetic-object-$index", "value-$index", "text", index + 1L)
+        assertEquals(1000, objects.stats().objects)
+        assertTrue(objects.load("synthetic-object-0").isEmpty())
+        assertEquals(1, objects.load("synthetic-object-1000").size)
+
+        val tiny = AnalysisHistoryLimits(1)
+        val bytes = MomentsAnalysisHistoryStore({ persisted }, { persisted = it; true }, limits = { tiny })
+        bytes.clearAll()
+        bytes.save("synthetic-byte-post", "x".repeat(200_000), "text", 10)
+        bytes.save("synthetic-byte-post", "y".repeat(900_000), "text", 20)
+        assertEquals(1, bytes.stats().records)
+        assertTrue(bytes.stats().bytes <= tiny.maxBytes)
+        assertEquals("y".repeat(900_000), bytes.load("synthetic-byte-post").single().result)
+
+        bytes.clearAll()
+        bytes.save("synthetic-byte-post", "z".repeat(1_100_000), "text", 30)
+        assertEquals(1, bytes.stats().records)
+        assertTrue(bytes.stats().bytes > tiny.maxBytes)
+        assertEquals("z".repeat(1_100_000), bytes.load("synthetic-byte-post").single().result)
+    }
+
+    @Test fun `legacy constructor retains five entries and one hundred objects`() {
+        var persisted: String? = null
+        val store = MomentsAnalysisHistoryStore({ persisted }, { persisted = it; true })
+        for (index in 0..5) store.save("synthetic-legacy-post", "result-$index", "text", index + 1L)
+        assertEquals(5, store.load("synthetic-legacy-post").size)
+        for (index in 0..100) store.save("synthetic-legacy-object-$index", "result", "text", 100L + index)
+        assertEquals(100, store.postCount())
+        assertTrue(store.load("synthetic-legacy-object-0").isEmpty())
     }
 
     @Test fun `legacy text-only history falls back to parsed or unknown distribution`() {
