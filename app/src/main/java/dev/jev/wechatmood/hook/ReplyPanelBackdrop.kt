@@ -27,13 +27,14 @@ import kotlin.math.roundToInt
 internal class ReplyPanelBackdropDrawable(
     private val dialogSurface: Int,
     density: Float,
+    private val cornerRadiusDp: Int = ReplyPanelBackdropPolicy.CORNER_RADIUS_DP,
 ) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val panelBounds = RectF()
     private val clip = Path()
     private val matrix = Matrix()
     private var density = density
-    private var radiusPx = ReplyPanelBackdropPolicy.CORNER_RADIUS_DP * density
+    private var radiusPx = cornerRadiusDp * density
     private var tintAlpha = ReplyPanelBackdropPolicy.tintAlpha(PanelStyleSettings.DEFAULT)
     private var drawableAlpha = 255
     private var blurred: Bitmap? = null
@@ -48,7 +49,7 @@ internal class ReplyPanelBackdropDrawable(
     fun setStyle(style: PanelStyleSettings, density: Float) {
         tintAlpha = ReplyPanelBackdropPolicy.tintAlpha(style)
         this.density = density
-        radiusPx = ReplyPanelBackdropPolicy.CORNER_RADIUS_DP * density
+        radiusPx = cornerRadiusDp * density
         updateGeometry()
         invalidateSelf()
     }

@@ -157,22 +157,36 @@ class AnalysisCardHtmlTest {
         assertTrue(html.length < 30000)
     }
 
-    @Test fun `chat card menu alone offers a local html export`() {
+    @Test fun `both card menus offer a local html export without requiring chat input`() {
         val menu = File("src/main/java/dev/jev/wechatmood/hook/MessageMenu.kt").readText()
         val chat = menu.substringAfter("fun showCardMenu(view: View, input: AnalysisInput)")
-            .substringBefore("/** Card-owned actions")
+            .substringBefore("/** Same fixed eight actions")
         val other = menu.substringAfter("fun showCardMenu(view: View, reanalyze:")
             .substringBefore("private fun select")
         val export = File("src/main/java/dev/jev/wechatmood/report/AnalysisCardExport.kt").readText()
 
-        assertTrue(chat.contains("生成网页版解读"))
+        assertTrue(chat.contains("CardMenuAction.WEB"))
         assertTrue(chat.contains("AnalysisCardExport.generate(view, input)"))
-        assertFalse(other.contains("生成网页版解读"))
+        assertTrue(File("src/main/java/dev/jev/wechatmood/hook/CardMenuModel.kt").readText()
+            .contains("\"生成网页版解读\""))
+        assertTrue(other.contains("CardMenuAction.WEB to generateWeb"))
+        assertTrue(File("src/main/java/dev/jev/wechatmood/hook/MomentsInlineAnalysisCard.kt").readText()
+            .contains("AnalysisCardExport.generate(this, mood)"))
         assertTrue(export.contains(".html\""))
         assertTrue(export.contains("MoodStore.get(input.key)"))
         assertTrue(export.contains("还没有分析结果"))
         assertTrue(export.contains("ReportDownloads.publish"))
         assertTrue(export.contains("getExternalFilesDir"))
         assertTrue(export.contains("AnalysisCardHtml.render(mood, input)"))
+    }
+
+    @Test fun `html with no input keeps a complete offline body and has no active network resources`() {
+        val mood = Mood("LLM 解读", 0.0, 0, "",
+            "意图解析：信息不足\n可能在意：希望获得回应\n情绪倾向：平静")
+        val html = AnalysisCardHtml.render(mood, null, now = 1_700_000_000_000)
+        assertTrue(html.contains("<body><main><article>"))
+        assertTrue(html.contains("<footer>"))
+        assertTrue(html.contains("<h2>意图解析</h2>"))
+        assertFalse(Regex("https?://|<script|<link|@import|url\\(", RegexOption.IGNORE_CASE).containsMatchIn(html))
     }
 }

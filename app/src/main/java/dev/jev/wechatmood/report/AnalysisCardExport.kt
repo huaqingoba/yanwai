@@ -18,14 +18,18 @@ import kotlin.concurrent.thread
 internal object AnalysisCardExport {
     fun generate(view: View, input: AnalysisInput) {
         val mood = MoodStore.get(input.key)
-        if (mood == null) {
+        if (mood == null || mood.intentFailed) {
             Toast.makeText(view.context, "还没有分析结果", Toast.LENGTH_SHORT).show()
             return
         }
         generate(view, mood, input)
     }
 
-    private fun generate(view: View, mood: Mood, input: AnalysisInput?) {
+    fun generate(view: View, mood: Mood, input: AnalysisInput? = null) {
+        if (mood.intentFailed) {
+            Toast.makeText(view.context, "还没有分析结果", Toast.LENGTH_SHORT).show()
+            return
+        }
         val context = runCatching {
             val host = view.context
             val module = if (host.packageName == BuildConfig.APPLICATION_ID) host

@@ -79,6 +79,10 @@ object BubbleDecorator {
         val loading = !mediaBlocked && SignalAnalyzer.failure(key) == null && cached == null && ModulePrefs.canAnalyze(message)
         val content = AnalysisCardText.content(mood ?: Mood("不明确", 0.0, 0, "", status), display, loading)
         state.view.render(content, state.presentation.bind(content, cacheHit = cached != null))
+        // Record only the final result bound to this live card, never streaming/recycled row content.
+        if (cached != null && !cached.intentFailed && !loading && state.message.key == key &&
+            cards[row] === state && state.view.parent === state.parent && !state.closing)
+            ChatAnalysisHistory.recordIfChanged(row.context, message, cached)
         return true
     }
 

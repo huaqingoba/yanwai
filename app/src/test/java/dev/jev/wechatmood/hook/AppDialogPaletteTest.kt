@@ -2,6 +2,7 @@ package dev.jev.wechatmood.hook
 
 import android.content.res.Configuration
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppDialogPaletteTest {
@@ -27,4 +28,16 @@ class AppDialogPaletteTest {
             assertEquals(if (dark) 0xFFFFB1B7.toInt() else 0xFFA32F39.toInt(), palette.error)
         }
     }
+    @Test fun hostDialogsUsePanelBackdropCaptureWhileAppDialogsKeepSolidPaletteSurface() {
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/AppDialog.kt").readText()
+        assertTrue(source.contains("context.packageName != \"com.tencent.mm\" && activity.packageName != \"com.tencent.mm\""))
+        assertTrue(source.contains("ReplyPanelBackdropDrawable(theme.dialogSurface, density)"))
+        assertTrue(source.contains("ReplyPanelBackdropCapture(activity.window.decorView, decorView, drawable)"))
+        assertTrue(source.contains("previous.close() else drawable.release()"))
+        assertTrue(source.contains("FLAG_DIM_BEHIND"))
+        assertTrue(source.contains("setBackgroundBlurRadius(0)"))
+        assertTrue(source.contains("setDimAmount(0f)"))
+        assertTrue(source.contains("DIALOG_BLUR_APPLY mode=panel-backdrop"))
+    }
+
 }

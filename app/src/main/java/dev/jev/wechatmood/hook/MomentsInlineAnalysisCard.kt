@@ -49,7 +49,7 @@ internal class MomentsInlineAnalysisCard(
     private val historyPreferences = activity.getSharedPreferences("yanwai_moments_analysis_history", Context.MODE_PRIVATE)
     private val history = MomentsAnalysisHistoryStore(
         read = { historyPreferences.getString("records_v1", null) },
-        write = { historyPreferences.edit().putString("records_v1", it).commit() })
+        write = { historyPreferences.edit().putString("records_v1", it).apply(); true })
     private var expanded = false
     private var imageReadStatus = ""
     val root = LinearLayout(activity).apply {
@@ -80,9 +80,15 @@ internal class MomentsInlineAnalysisCard(
                     val action: () -> Unit = { this@MomentsInlineAnalysisCard.shareResult(text) }
                     action
                 },
-                history = history.load(postId).takeIf { it.isNotEmpty() }?.let { { showHistory() } },
-                clearPostHistory = history.load(postId).takeIf { it.isNotEmpty() }?.let { { confirmClearPostHistory() } },
-                clearAllHistory = history.postCount().takeIf { it > 0 }?.let { { confirmClearAllHistory() } })
+                history = { showHistory() },
+                clearPostHistory = { confirmClearPostHistory() },
+                clearAllHistory = { confirmClearAllHistory() },
+                generateWeb = lastMood?.takeUnless { it.intentFailed }?.let { mood ->
+                    { dev.jev.wechatmood.report.AnalysisCardExport.generate(this, mood) }
+                },
+                hasResult = lastMood?.intentFailed == false,
+                hasHistory = history.load(postId).isNotEmpty() || lastMood?.intentFailed == false,
+                hasAnyHistory = history.postCount() > 0)
         }
     }
     private val expandButton = theme.action("展开全文", quiet = true) { toggleExpanded() }.apply {
@@ -311,107 +317,12 @@ internal class MomentsInlineAnalysisCard(
         }
     }
 
-    private fun showHistory() {
-        val records = history.load(postId)
-        if (records.isEmpty()) {
-            Toast.makeText(hostActivity, "这条朋友圈还没有分析历史", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val content = LinearLayout(hostActivity).apply { orientation = LinearLayout.VERTICAL }
-        val dialogStyle = AppDialog(hostActivity)
-        lateinit var historyDialog: android.app.AlertDialog
-        records.forEachIndexed { index, record ->
-            val item = LinearLayout(hostActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dialogStyle.theme.dp(9), dialogStyle.theme.dp(7),
-                    dialogStyle.theme.dp(9), dialogStyle.theme.dp(7))
-                background = dialogStyle.theme.shape(dialogStyle.theme.card, 12, dialogStyle.theme.border)
-            }
-            val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
-                .format(java.util.Date(record.createdAt))
-            item.addView(dialogStyle.theme.label("${index + 1}. $time · ${record.scope}", 12f,
-                dialogStyle.theme.accent, bold = true))
-            item.addView(dialogStyle.theme.label(record.result.lineSequence().drop(1).take(3)
-                .joinToString("\n").take(240), 12f, dialogStyle.theme.muted).apply {
-                maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialogStyle.theme.dp(4) })
-            val actions = LinearLayout(hostActivity).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END
-            }
-            val viewButton = dialogStyle.theme.action("查看", quiet = true) { }
-            viewButton.textSize = 12f; viewButton.minHeight = dialogStyle.theme.dp(34)
-            viewButton.setOnClickListener { showHistoryRecord(record) }
-            val deleteButton = dialogStyle.theme.action("删除", quiet = true) { }
-            deleteButton.textSize = 12f; deleteButton.minHeight = dialogStyle.theme.dp(34)
-            deleteButton.setTextColor(dialogStyle.theme.error)
-            deleteButton.contentDescription = "删除 $time 的这条朋友圈分析记录"
-            deleteButton.setOnClickListener {
-                history.deleteEntry(postId, record.id)
-                historyDialog.dismiss()
-                showHistory()
-            }
-            actions.addView(viewButton, LinearLayout.LayoutParams(-2, -2))
-            actions.addView(deleteButton, LinearLayout.LayoutParams(-2, -2).apply {
-                marginStart = dialogStyle.theme.dp(6)
-            })
-            item.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dialogStyle.theme.dp(2) })
-            content.addView(item, LinearLayout.LayoutParams(-1, -2).apply {
-                if (index > 0) topMargin = dialogStyle.theme.dp(7)
-            })
-        }
-        val scroll = ScrollView(hostActivity).apply { isFillViewport = false; addView(content) }
-        scroll.layoutParams = ViewGroup.LayoutParams(-1,
-            (hostActivity.resources.displayMetrics.heightPixels * 0.55f).toInt())
-        historyDialog = AppDialog.builder(hostActivity).setTitle("朋友圈分析历史 · 最近 ${records.size} 次")
-            .setView(scroll).setNegativeButton("关闭", null).setPositiveButton("清空全部历史", null).create()
-        historyDialog.setOnShowListener {
-            historyDialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                historyDialog.dismiss(); confirmClearAllHistory()
-            }
-        }
-        historyDialog.show()
-    }
+    private fun historyDialogs() = AnalysisHistoryDialog(hostActivity, history, postId,
+        AnalysisHistoryKind.MOMENTS, ::isCurrent)
 
-    private fun showHistoryRecord(record: MomentsAnalysisHistoryStore.Record) {
-        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
-            .format(java.util.Date(record.createdAt))
-        val mood = record.asMood()
-        val imageStatus = record.result.lineSequence().drop(1)
-            .firstOrNull { it.startsWith("已读") || it.contains("图片") }.orEmpty()
-        val display = ModulePrefs.analysisSettings()?.cardDisplay ?: CardDisplaySettings()
-        val card = FrostedAnalysisView(hostActivity, momentsSurface = true).apply {
-            textSize = 13f
-            setPadding(theme.dp(12), theme.dp(7), theme.dp(12), theme.dp(7))
-            gravity = Gravity.TOP or Gravity.START
-            setLineSpacing(theme.dp(1).toFloat(), 1f)
-            setTextIsSelectable(true)
-            updatePalette(ModulePrefs.analysisSettings()?.cardPalette ?: CardPalette.DEFAULT)
-            render(MomentsAnalysisPresentation.content(mood, display, expanded = true, imageStatus),
-                AnalysisCardMotion.Change.DIRECT)
-        }
-        val content = LinearLayout(hostActivity).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(card, LinearLayout.LayoutParams(-1, -2))
-        }
-        AppDialog.builder(hostActivity).setTitle("$time · ${record.scope}")
-            .setView(content).setPositiveButton("关闭", null).show()
-    }
-
-    private fun confirmClearPostHistory() {
-        AppDialog.builder(hostActivity, destructive = true).setTitle("清空本条朋友圈的历史？")
-            .setMessage("仅删除这条朋友圈保存在本机的分析结果。")
-            .setNegativeButton("取消", null).setPositiveButton("清空") { _, _ ->
-                if (history.deletePost(postId)) Toast.makeText(hostActivity, "已清空本条历史", Toast.LENGTH_SHORT).show()
-            }.show()
-    }
-
-    private fun confirmClearAllHistory() {
-        AppDialog.builder(hostActivity, destructive = true).setTitle("清空全部朋友圈分析历史？")
-            .setMessage("将删除本机保存的所有朋友圈分析记录。")
-            .setNegativeButton("取消", null).setPositiveButton("全部清空") { _, _ ->
-                if (history.clearAll()) Toast.makeText(hostActivity, "已清空全部朋友圈分析历史", Toast.LENGTH_SHORT).show()
-            }.show()
-    }
+    private fun showHistory() = historyDialogs().show()
+    private fun confirmClearPostHistory() = historyDialogs().confirmClearPostHistory()
+    private fun confirmClearAllHistory() = historyDialogs().confirmClearAllHistory()
 
     fun alignToContent(parent: ViewGroup, column: View) {
         if (alignmentParent !== parent || alignmentColumn !== column) {

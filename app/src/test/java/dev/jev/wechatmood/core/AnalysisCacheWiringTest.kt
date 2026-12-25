@@ -34,6 +34,10 @@ class AnalysisCacheWiringTest {
         assertTrue(analyzer.contains("verifiedAccount && !bypassCache"))
         assertTrue(source("hook/MessageMenu.kt").contains("\"重新分析\""))
         assertTrue(source("hook/BubbleDecorator.kt").contains("SignalAnalyzer.reanalyze(message)"))
+        val bubble = source("hook/BubbleDecorator.kt")
+        assertTrue(bubble.contains("ChatAnalysisHistory.recordIfChanged(row.context, message, cached)"))
+        assertTrue(bubble.contains("!cached.intentFailed && !loading"))
+        assertTrue(source("hook/ChatAnalysisHistory.kt").contains("apply(); true"))
         assertFalse(source("core/AnalysisResultCache.kt").contains("if (mood.intentFailed) return"))
     }
 

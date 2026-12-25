@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.widget.TextView
+import kotlin.math.roundToInt
 
 internal open class ReplyPalette(uiMode: Int) {
     val dark = uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -23,6 +24,9 @@ internal open class ReplyPalette(uiMode: Int) {
     val soft = color("#E6F0EB", "#233B30")
     val error = color("#A32F39", "#FFB1B7")
     fun dialogButtonColor(destructive: Boolean) = if (destructive) error else accent
+    fun withAlpha(color: Int, alpha: Float): Int =
+        (color and 0x00FFFFFF) or ((alpha.coerceIn(0f, 1f) * 255).roundToInt() shl 24)
+
     private fun color(light: String, night: String) =
         Color.BLACK or (if (dark) night else light).removePrefix("#").toInt(16)
 }

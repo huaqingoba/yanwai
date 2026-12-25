@@ -14,7 +14,7 @@ internal class MomentsAnalysisHistoryStore(
     private val write: (String) -> Boolean,
     private val maxEntriesPerPost: Int = MAX_ENTRIES_PER_POST,
     private val maxPosts: Int = MAX_POSTS,
-) {
+) : AnalysisHistoryStore {
     internal data class Record(
         val id: String,
         val result: String,
@@ -60,14 +60,14 @@ internal class MomentsAnalysisHistoryStore(
         return record.takeIf { write(root.toString()) }
     }
 
-    @Synchronized fun load(snsId: String): List<Record> {
+    @Synchronized override fun load(snsId: String): List<Record> {
         if (snsId.isBlank()) return emptyList()
         val entries = root().optJSONObject(POSTS)?.optJSONArray(postKey(snsId)) ?: return emptyList()
         return (0 until entries.length()).mapNotNull { decode(entries.optJSONObject(it)) }
             .sortedByDescending(Record::createdAt)
     }
 
-    @Synchronized fun deleteEntry(snsId: String, id: String): Boolean {
+    @Synchronized override fun deleteEntry(snsId: String, id: String): Boolean {
         if (snsId.isBlank() || id.isBlank()) return false
         val root = root()
         val posts = root.optJSONObject(POSTS) ?: return false
@@ -84,7 +84,7 @@ internal class MomentsAnalysisHistoryStore(
         return write(root.toString())
     }
 
-    @Synchronized fun deletePost(snsId: String): Boolean {
+    @Synchronized override fun deletePost(snsId: String): Boolean {
         if (snsId.isBlank()) return false
         val root = root()
         val posts = root.optJSONObject(POSTS) ?: return false
@@ -94,9 +94,9 @@ internal class MomentsAnalysisHistoryStore(
         return write(root.toString())
     }
 
-    @Synchronized fun clearAll(): Boolean = write(JSONObject().put(VERSION, 1).put(POSTS, JSONObject()).toString())
+    @Synchronized override fun clearAll(): Boolean = write(JSONObject().put(VERSION, 1).put(POSTS, JSONObject()).toString())
 
-    @Synchronized fun postCount(): Int = root().optJSONObject(POSTS)?.length() ?: 0
+    @Synchronized override fun postCount(): Int = root().optJSONObject(POSTS)?.length() ?: 0
 
     private fun root(): JSONObject = runCatching {
         JSONObject(read().orEmpty()).takeIf { it.optInt(VERSION) == 1 } ?: emptyRoot()

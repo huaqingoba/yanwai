@@ -61,53 +61,81 @@ object MessageMenu {
 
     fun showCardMenu(view: View, input: AnalysisInput): Boolean = runCatching {
         val target = Target(WeakReference(view), input, force = true)
-        PopupMenu(view.context, view).apply {
-            menu.add(0, ITEM_ID, 0, REANALYZE)
-            menu.add(0, CLOSE_ITEM_ID, 1, CLOSE)
-            menu.add(0, WEB_RESULT_ITEM_ID, 2, "生成网页版解读")
-            setOnMenuItemClickListener { item ->
-                if (item.itemId == WEB_RESULT_ITEM_ID) {
-                    if (target.epoch == ReplyDatabaseHistory.pendingAccountScope())
-                        dev.jev.wechatmood.report.AnalysisCardExport.generate(view, input)
-                    else Toast.makeText(view.context, "消息已变化，请重新长按目标消息", Toast.LENGTH_SHORT).show()
-                } else select(item.itemId, target)
-                true
+        val mood = dev.jev.wechatmood.core.MoodStore.get(input.key)?.takeUnless { it.intentFailed }
+        val historyStore = ChatAnalysisHistory.store(view.context)
+        val historyRecords = historyStore.load(input.key)
+        val hasResult = mood != null
+        val hasHistory = historyRecords.isNotEmpty() || hasResult
+        val items = CardMenuModel.items(CardMenuAvailability(hasResult, hasHistory, historyStore.postCount() > 0))
+        CardActionMenu.show(view, items) { item ->
+            val current = target.view.get() ?: return@show
+            if (target.epoch != ReplyDatabaseHistory.pendingAccountScope()) {
+                Toast.makeText(current.context, "消息已变化，请重新长按目标消息", Toast.LENGTH_SHORT).show()
+                return@show
             }
-            show()
+            runCatching {
+                when (item.action) {
+                    CardMenuAction.COPY -> {
+                        val result = requireNotNull(mood)
+                        val text = ChatAnalysisPresentation.shareText(result, input)
+                        (current.context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("聊天分析结果", text))
+                        Toast.makeText(current.context, "已复制分析结果", Toast.LENGTH_SHORT).show()
+                    }
+                    CardMenuAction.SHARE -> {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, ChatAnalysisPresentation.shareText(requireNotNull(mood), input))
+                        }
+                        val activity = current.context.activityOrNull()
+                        if (activity != null) activity.startActivity(android.content.Intent.createChooser(send, "分享分析结果"))
+                        else current.context.startActivity(android.content.Intent.createChooser(send, "分享分析结果")
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    CardMenuAction.HISTORY -> {
+                        if (hasResult && historyRecords.isEmpty()) ChatAnalysisHistory.recordIfChanged(current.context, input,
+                            requireNotNull(mood), ensureStored = true)
+                        AnalysisHistoryDialog(current.context.activityOrNull() ?: return@runCatching, historyStore,
+                            input.key, AnalysisHistoryKind.CHAT).show()
+                    }
+                    CardMenuAction.WEB -> dev.jev.wechatmood.report.AnalysisCardExport.generate(view, input)
+                    CardMenuAction.REANALYZE -> select(item.itemId, target)
+                    CardMenuAction.CLEAR_POST -> {
+                        if (hasResult && historyStore.load(input.key).isEmpty())
+                            ChatAnalysisHistory.recordIfChanged(current.context, input, requireNotNull(mood), ensureStored = true)
+                        AnalysisHistoryDialog(current.context.activityOrNull() ?: return@runCatching, historyStore,
+                            input.key, AnalysisHistoryKind.CHAT).confirmClearPostHistory()
+                    }
+                    CardMenuAction.CLEAR_ALL ->
+                        AnalysisHistoryDialog(current.context.activityOrNull() ?: return@runCatching, historyStore,
+                            input.key, AnalysisHistoryKind.CHAT).confirmClearAllHistory()
+                    CardMenuAction.CLOSE -> select(item.itemId, target)
+                }
+            }.onFailure { MoodLog.e("CARD_MENU_ACTION_FAILED 分析卡菜单操作失败", it) }
         }
-        true
     }.onFailure { MoodLog.e("CARD_MENU_FAILED 无法打开分析卡菜单", it) }.getOrDefault(false)
 
-    /** Card-owned actions let Moments add result/history actions without changing chat-card behavior. */
+    /** Same fixed eight actions and ordering for chat and Moments analysis cards. */
     fun showCardMenu(view: View, reanalyze: () -> Unit, close: () -> Unit,
         copyResult: (() -> Unit)? = null, shareResult: (() -> Unit)? = null,
         history: (() -> Unit)? = null, clearPostHistory: (() -> Unit)? = null,
-        clearAllHistory: (() -> Unit)? = null): Boolean = runCatching {
-        PopupMenu(view.context, view).apply {
-            copyResult?.let { menu.add(0, COPY_RESULT_ITEM_ID, 0, "复制结果") }
-            shareResult?.let { menu.add(0, SHARE_RESULT_ITEM_ID, 1, "分享结果") }
-            history?.let { menu.add(0, HISTORY_ITEM_ID, 2, "查看历史") }
-            clearPostHistory?.let { menu.add(0, CLEAR_POST_HISTORY_ITEM_ID, 3, "清空本条历史") }
-            clearAllHistory?.let { menu.add(0, CLEAR_ALL_HISTORY_ITEM_ID, 4, "清空全部历史") }
-            menu.add(1, ITEM_ID, 5, REANALYZE)
-            menu.add(1, CLOSE_ITEM_ID, 6, CLOSE)
-            setOnMenuItemClickListener { item ->
-                runCatching {
-                    when (item.itemId) {
-                        ITEM_ID -> reanalyze()
-                        CLOSE_ITEM_ID -> close()
-                        COPY_RESULT_ITEM_ID -> copyResult?.invoke()
-                        SHARE_RESULT_ITEM_ID -> shareResult?.invoke()
-                        HISTORY_ITEM_ID -> history?.invoke()
-                        CLEAR_POST_HISTORY_ITEM_ID -> clearPostHistory?.invoke()
-                        CLEAR_ALL_HISTORY_ITEM_ID -> clearAllHistory?.invoke()
-                    }
-                }.onFailure { MoodLog.e("CARD_MENU_ACTION_FAILED 分析卡菜单操作失败", it) }
-                true
-            }
-            show()
+        clearAllHistory: (() -> Unit)? = null, generateWeb: (() -> Unit)? = null,
+        hasResult: Boolean = copyResult != null, hasHistory: Boolean = history != null,
+        hasAnyHistory: Boolean = clearAllHistory != null): Boolean = runCatching {
+        val actions = mapOf(
+            CardMenuAction.COPY to copyResult, CardMenuAction.SHARE to shareResult,
+            CardMenuAction.HISTORY to history, CardMenuAction.WEB to generateWeb,
+            CardMenuAction.CLEAR_POST to clearPostHistory, CardMenuAction.CLEAR_ALL to clearAllHistory,
+        )
+        CardActionMenu.show(view, CardMenuModel.items(CardMenuAvailability(hasResult, hasHistory, hasAnyHistory))) { item ->
+            runCatching {
+                when (item.action) {
+                    CardMenuAction.REANALYZE -> reanalyze()
+                    CardMenuAction.CLOSE -> close()
+                    else -> actions[item.action]?.invoke()
+                }
+            }.onFailure { MoodLog.e("CARD_MENU_ACTION_FAILED 分析卡菜单操作失败", it) }
         }
-        true
     }.onFailure { MoodLog.e("CARD_MENU_FAILED 无法打开分析卡菜单", it) }.getOrDefault(false)
 
     private fun select(id: Int, target: Target) {
