@@ -121,6 +121,32 @@ class MomentsAnalysisHistoryTest {
         assertTrue(store.load("synthetic-legacy-object-0").isEmpty())
     }
 
+    @Test fun `origin round trips and dropped callbacks include deletes clearing and retention trim`() {
+        var persisted: String? = null
+        val dropped = mutableListOf<MomentsAnalysisHistoryStore.Record>()
+        val store = MomentsAnalysisHistoryStore({ persisted }, { persisted = it; true },
+            maxEntriesPerPost = 2, maxPosts = 2, onDropped = { dropped += it })
+        val first = store.save("synthetic-post-a", "result 1", "text", 1, origin = "{\"text\":\"原文一\"}")!!
+        assertEquals(first.origin, store.load("synthetic-post-a").single().origin)
+        val legacy = org.json.JSONObject(persisted!!).getJSONObject("posts")
+            .getJSONArray(dev.jev.wechatmood.core.AnalysisCacheKey.digest("moments-analysis-history", "synthetic-post-a"))
+            .getJSONObject(0).apply { remove("origin") }
+        val legacyRoot = org.json.JSONObject(persisted!!).put("posts", org.json.JSONObject().put(
+            dev.jev.wechatmood.core.AnalysisCacheKey.digest("moments-analysis-history", "legacy"),
+            org.json.JSONArray().put(legacy)))
+        assertEquals("", MomentsAnalysisHistoryStore({ legacyRoot.toString() }, { true }).load("legacy").single().origin)
+        store.save("synthetic-post-a", "result 2", "text", 2, origin = "second")
+        val third = store.save("synthetic-post-a", "result 3", "text", 3, origin = "third")!!
+        assertEquals(first.id, dropped.last().id)
+        assertTrue(store.deleteEntry("synthetic-post-a", third.id))
+        assertEquals("third", dropped.last().origin)
+        assertTrue(store.deletePost("synthetic-post-a"))
+        assertTrue(dropped.any { it.origin == "second" })
+        store.save("synthetic-clear", "result", "text", 4, origin = "clear")
+        assertTrue(store.clearAll())
+        assertTrue(dropped.any { it.origin == "clear" })
+    }
+
     @Test fun `legacy text-only history falls back to parsed or unknown distribution`() {
         val key = dev.jev.wechatmood.core.AnalysisCacheKey.digest("moments-analysis-history", "legacy")
         val result = listOf("朋友圈分析 · 仅文字", "情绪：开心 70%、平静 30%", "意图解析：分享").joinToString(10.toChar().toString())

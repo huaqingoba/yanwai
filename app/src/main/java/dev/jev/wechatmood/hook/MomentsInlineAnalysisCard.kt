@@ -22,6 +22,9 @@ import android.graphics.Rect
 import android.widget.*
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
+import dev.jev.wechatmood.report.AnalysisExportContent
+import dev.jev.wechatmood.report.AnalysisExportOrigin
+import dev.jev.wechatmood.report.AnalysisExportMediaStore
 import dev.jev.wechatmood.analysis.AnalysisRouter
 import dev.jev.wechatmood.usage.UsageScope
 import dev.jev.wechatmood.core.*
@@ -50,7 +53,10 @@ internal class MomentsInlineAnalysisCard(
     private val history = MomentsAnalysisHistoryStore(
         read = { historyPreferences.getString("records_v1", null) },
         write = { historyPreferences.edit().putString("records_v1", it).apply(); true },
-        limits = { ModulePrefs.analysisHistoryLimits })
+        limits = { ModulePrefs.analysisHistoryLimits },
+        onDropped = { dropped -> dropped.forEach { record ->
+            AnalysisExportContent.fromJson(record.origin)?.let { AnalysisExportMediaStore.deleteFiles(hostActivity, it) }
+        } })
     private var expanded = false
     private var imageReadStatus = ""
     val root = LinearLayout(activity).apply {
@@ -85,7 +91,10 @@ internal class MomentsInlineAnalysisCard(
                 clearPostHistory = { confirmClearPostHistory() },
                 clearAllHistory = { confirmClearAllHistory() },
                 generateWeb = lastMood?.takeUnless { it.intentFailed }?.let { mood ->
-                    { dev.jev.wechatmood.report.AnalysisCardExport.generate(this, mood) }
+                    { dev.jev.wechatmood.report.AnalysisCardExport.generate(this, mood, lastOrigin) }
+                },
+                exportImage = lastMood?.takeUnless { it.intentFailed }?.let { mood ->
+                    { dev.jev.wechatmood.report.AnalysisCardExport.exportImage(this, mood, lastOrigin) }
                 },
                 hasResult = lastMood?.intentFailed == false,
                 hasHistory = history.load(postId).isNotEmpty() || lastMood?.intentFailed == false,
@@ -125,6 +134,8 @@ internal class MomentsInlineAnalysisCard(
     private var analysisJob: Job? = null
     private var removed = false
     private var lastMood: Mood? = null
+    private var lastOrigin: AnalysisExportContent? = null
+    private var pendingOrigin: AnalysisExportContent? = null
     private var diagnosticMood: Mood? = null
     private var failureVisible = false
     private var profileBound = false
@@ -181,6 +192,7 @@ internal class MomentsInlineAnalysisCard(
     fun begin(): Long {
         analysisJob?.cancel(); analysisJob = null; generation++
         lastMood = null; failureVisible = false
+        lastOrigin = null; pendingOrigin = null
         diagnosticMood = Mood("不明确", 0.0, 0, "", "")
         expanded = false
         imageReadStatus = ""
@@ -197,6 +209,7 @@ internal class MomentsInlineAnalysisCard(
         if (token != generation) { MoodLog.d("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=superseded"); return false }
         if (!isCurrent()) { MoodLog.d("MOMENTS_INLINE_RESULT_IGNORED snsId=$postId reason=removedOrRecycled"); remove("recycled"); return false }
         analysisJob = null; failureVisible = true
+        pendingOrigin = null
         val current = lastMood ?: Mood("不明确", 0.0, 0, "", "")
         val failed = current.copy(detail = "分析失败：${value.substringAfter('：', value)}\n点击此卡重试", intentFailed = true)
         lastMood = failed
@@ -212,9 +225,15 @@ internal class MomentsInlineAnalysisCard(
         scopePicker.contentDescription = "分析范围：${scopeLabel()}，点击更改"
         if (!failureVisible) {
             val text = MomentsAnalysisPresentation.shareText(mood, scope.label(allImages.size, target.post.commentEntries), imageReadStatus)
-            history.save(postId, text, scope.label(allImages.size, target.post.commentEntries), System.currentTimeMillis(), mood)
+            val origin = pendingOrigin ?: lastOrigin
+            lastOrigin = origin
+            pendingOrigin = null
+            runCatching {
+                history.save(postId, text, scope.label(allImages.size, target.post.commentEntries), System.currentTimeMillis(), mood,
+                    origin = origin?.let { AnalysisExportMediaStore.persist(hostActivity, it).toJson() }.orEmpty())
+            }.onFailure { MoodLog.e("MOMENTS_ANALYSIS_HISTORY_FAILED 无法保存朋友圈分析历史", it) }
             maybeShowFirstCardTip()
-        }
+        } else pendingOrigin = null
         return true
     }
     private fun renderMood(mood: Mood, change: AnalysisCardMotion.Change) {
@@ -464,6 +483,8 @@ internal class MomentsInlineAnalysisCard(
                         "talker=${target.post.talker} profileScopes=${settings.profileUsage.wire} styleScopes=${settings.styleUsage.wire} " +
                         "hasProfile=${profile.second.isNotBlank()} hasVoiceStyle=${profile.third.isNotBlank()}")
                 } else setProfileBound(false)
+                pendingOrigin = AnalysisExportOrigin.fromMoments(post,
+                    scope.label(allImages.size, post.commentEntries), supplement, captures, hasVideo = post.hasVideo)
                 val resultMood = withContext(Dispatchers.IO) {
                     input = input.copy(ambient = ModulePrefs.replyAmbient())
                     MoodLog.d("MOMENTS_ANALYSIS_SUPPLEMENT snsId=$postId length=${supplement.length}")

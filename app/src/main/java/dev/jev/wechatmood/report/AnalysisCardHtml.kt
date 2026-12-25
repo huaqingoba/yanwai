@@ -21,13 +21,15 @@ object AnalysisCardHtml {
     private val explicitEmotionPrefix = Regex("(?im)^\\s*(?:情绪|emotion|sentiment)\\s*[:：]")
 
     /** [now] is injectable so exported timestamps can be checked deterministically. */
-    fun render(mood: Mood, input: AnalysisInput? = null, now: Long = System.currentTimeMillis()): String {
+    fun render(mood: Mood, input: AnalysisInput? = null, now: Long = System.currentTimeMillis(),
+        content: AnalysisExportContent? = null): String {
+        val origin = content?.bounded()
         val lines = AnalysisCardContent.lines(mood, CardDisplaySettings())
         val sections = headings.map { heading ->
             heading.removeSuffix("：") to sectionText(mood.detail, heading,
                 lines.firstOrNull { it.label == heading }?.text?.removePrefix(heading).orEmpty())
         }
-        val zone = input?.zoneId?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
+        val zone = (input?.zoneId ?: origin?.zoneId)?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
         fun formattedTime(epochMillis: Long, formatter: DateTimeFormatter): String? =
             if (epochMillis <= 0) null else runCatching {
                 formatter.format(Instant.ofEpochMilli(epochMillis).atZone(zone))
@@ -35,12 +37,15 @@ object AnalysisCardHtml {
         val generatedAt = runCatching { date.format(Instant.ofEpochMilli(now).atZone(zone)) }
             .getOrElse { date.format(Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())) }
         val metadata = buildList {
-            input?.talker?.takeIf(String::isNotBlank)?.let { add("对象" to it) }
-            input?.speaker?.takeIf(String::isNotBlank)?.let { add("发言方" to it) }
-            input?.createdAt?.let { formattedTime(it, date) }?.let { add("消息时间" to it) }
+            (input?.talker ?: origin?.talker)?.takeIf(String::isNotBlank)?.let { add("对象" to it) }
+            (input?.speaker ?: origin?.speaker)?.takeIf(String::isNotBlank)?.let { add("发言方" to it) }
+            (input?.createdAt ?: origin?.createdAt)?.let { formattedTime(it, date) }?.let { add("消息时间" to it) }
             add("生成时间" to generatedAt)
         }
-        val contextRows = input?.context.orEmpty().take(30)
+        val allContext = input?.context?.map {
+            ExportEntry(it.speaker, it.text, it.createdAt, it.isAfterTarget, it.quoted?.text.orEmpty())
+        } ?: origin?.context.orEmpty()
+        val contextRows = allContext.take(30)
         val contextText = contextRows.map { row ->
             row to minOf(row.text.codePointCount(0, row.text.length), 300)
         }
@@ -53,7 +58,7 @@ object AnalysisCardHtml {
             contextTextWasTruncated = contextTextWasTruncated || bounded.truncated
             row to bounded
         }
-        val omittedContextCount = (input?.context?.size ?: 0) - contextRows.size
+        val omittedContextCount = allContext.size - contextRows.size
         val coverage = input?.coverage
         val hasCoverage = coverage != null && (input?.context?.isNotEmpty() == true || coverage.scanned > 0 || coverage.omittedMedia > 0 ||
             coverage.unavailable > 0 || coverage.omittedText > 0 || coverage.invalidTime > 0 || coverage.truncated || coverage.unavailableVoice > 0)
@@ -70,6 +75,10 @@ object AnalysisCardHtml {
                     quote.unavailableReason?.takeIf(String::isNotBlank)?.let { add("无法读取：$it") }
                 }
                 if (quoteParts.isNotEmpty()) add(Evidence("引用内容", excerpt(quoteParts.joinToString("\n"), 2000)))
+            }
+            if (input == null) {
+                origin?.scope?.takeIf(String::isNotBlank)?.let { add(Evidence("分析范围", it)) }
+                origin?.supplement?.takeIf(String::isNotBlank)?.let { add(Evidence("本次补充", it)) }
             }
             if (input != null && input.messageId > 0) add(Evidence("消息 ID", input.messageId.toString()))
             input?.analysisScope?.takeIf(String::isNotBlank)?.let { add(Evidence("分析范围", excerpt(it, 300))) }
@@ -135,6 +144,7 @@ object AnalysisCardHtml {
             }
             append("</dl></div></header>")
 
+            origin?.let { append(originSection(it)) }
             append("<section class=\"distribution-section\"><h2>情绪分布</h2>")
             append("<p class=\"muted section-lead\">比例表示文本倾向的归一化展示，不是经过校准的概率，也不是对真实情绪的确定判断。</p>")
             if (nonZeroEmotions.isEmpty()) {
@@ -178,10 +188,12 @@ object AnalysisCardHtml {
                     append("<li class=\"context-item\"><div class=\"context-meta\"><strong>")
                         .append(escape(row.speaker.ifBlank { "发言方未知" })).append("</strong>")
                     formattedTime(row.createdAt, clock)?.let { append("<time>").append(escape(it)).append("</time>") }
-                    append("<span class=\"context-position").append(if (row.isAfterTarget) " after" else "")
-                        .append("\">").append(if (row.isAfterTarget) "之后" else "之前").append("</span></div>")
+                    append("<span class=\"context-position").append(if (row.after) " after" else "")
+                        .append("\">").append(if (row.after) "之后" else "之前").append("</span></div>")
                     if (bounded.text.isNotEmpty()) append("<p>").append(escape(bounded.text)).append("</p>")
                     else append("<p class=\"muted\">文本因总量上限未展示</p>")
+                    if (row.quoted.isNotBlank()) append("<blockquote class=\"quoted\">引用：")
+                        .append(escape(row.quoted)).append("</blockquote>")
                     append("</li>")
                 }
                 append("</ol>")
@@ -218,6 +230,49 @@ object AnalysisCardHtml {
             append("<p class=\"footer-brand\">言外 · 离线网页版 <span>生成于 ").append(escape(generatedAt)).append("</span></p>")
             append("</footer></article></main></body></html>")
         }
+    }
+
+    private fun originSection(content: AnalysisExportContent): String = buildString {
+        append("<section class=\"origin-section\"><h2>原文与媒体</h2>")
+        append("<p class=\"muted section-lead\">")
+            .append(if (content.kind == "moments") "朋友圈原文" else "聊天原文").append("</p>")
+        append("<p class=\"origin-text\">").append(escape(content.text.ifBlank { "（无文字内容）" })).append("</p>")
+        val quote = buildList {
+            content.quotedName.takeIf(String::isNotBlank)?.let { add("引用对象：$it") }
+            content.quotedText.takeIf(String::isNotBlank)?.let(::add)
+            content.quotedType.takeIf(String::isNotBlank)?.let { add("内容类型：$it") }
+            content.quotedUnavailable.takeIf(String::isNotBlank)?.let { add("无法读取：$it") }
+        }
+        if (quote.isNotEmpty()) append("<blockquote class=\"quoted\">引用\n")
+            .append(escape(quote.joinToString("\n"))).append("</blockquote>")
+        if (content.extraLines.isNotEmpty()) {
+            append("<ul class=\"origin-notes\">")
+            content.extraLines.forEach { append("<li>").append(escape(it)).append("</li>") }
+            append("</ul>")
+        }
+        var embedded = 0
+        var characters = 0L
+        var omitted = 0
+        if (content.media.isNotEmpty()) append("<div class=\"media-grid\">")
+        content.media.forEach { media ->
+            val uri = media.dataUri
+            val caption = media.caption.ifBlank { "图片（原图未能保存，仅保留描述）" }
+            if (media.kind == "missing" || !AnalysisExportMediaStore.validImageDataUri(uri)) {
+                append("<p class=\"media-missing\">").append(escape(caption)).append("</p>")
+            } else if (embedded >= 4 || uri!!.length > 1536 * 1024 || characters + uri.length > 2560 * 1024) {
+                omitted++
+            } else {
+                embedded++
+                characters += uri.length
+                append("<figure class=\"media-item\"><img src=\"").append(uri)
+                    .append("\" alt=\"").append(escape(caption)).append("\" loading=\"lazy\"><figcaption>")
+                    .append(escape(caption)).append("</figcaption></figure>")
+            }
+        }
+        if (content.media.isNotEmpty()) append("</div>")
+        if (omitted > 0) append("<p class=\"media-note\">另有 ").append(omitted)
+            .append(" 项媒体未内嵌，可在「导出图片」或原消息查看。</p>")
+        append("</section>")
     }
 
     private data class Evidence(val title: String, val text: String)
@@ -326,7 +381,8 @@ object AnalysisCardHtml {
                 else -> character.toString()
             })
         }
-    }
+    }.replace(Regex("url\\(", RegexOption.IGNORE_CASE)) { it.value.dropLast(1) + "&#40;" }
+        .replace(Regex("https?://", RegexOption.IGNORE_CASE)) { it.value.substringBeforeLast(":") + "&#58;//" }
 
     private val style = """
         :root {
@@ -403,6 +459,16 @@ object AnalysisCardHtml {
         .analysis-card > p, .analysis-card > ul, .analysis-card > ol { margin: 7px 0 0; }
         .answer-list { padding-left: 23px; }
         .answer-list li { margin: 5px 0; padding-left: 3px; }
+        .origin-text { padding: 15px; border: 1px solid var(--line); border-radius: 14px; background: var(--note); }
+        .quoted { white-space: pre-wrap; margin: 14px 0; padding: 12px 16px; border-left: 3px solid var(--accent);
+          border-radius: 0 12px 12px 0; background: var(--accent-soft); color: var(--ink); }
+        .origin-notes { padding-left: 23px; margin: 14px 0; }
+        .origin-notes li { white-space: pre-wrap; }
+        .media-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; margin-top: 16px; }
+        .media-item { min-width: 0; margin: 0; }
+        .media-item img { display: block; max-width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); }
+        figcaption, .media-note, .media-missing { margin-top: 7px; color: var(--muted); font-size: 13px; }
+        .media-missing { padding: 15px; background: var(--note); border: 1px dashed var(--line); border-radius: 14px; }
         .context-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; counter-reset: context; }
         .context-item { padding: 12px 14px; border: 1px solid var(--line); border-radius: 13px; background: var(--note); }
         .context-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 10px; margin-bottom: 5px; font-size: 13px; }

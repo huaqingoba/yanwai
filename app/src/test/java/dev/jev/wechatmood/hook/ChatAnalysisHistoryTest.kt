@@ -50,6 +50,19 @@ class ChatAnalysisHistoryTest {
         assertEquals(1, store.signatureCount)
     }
 
+    @Test fun `origin is forwarded once while duplicate history remains deduplicated`() {
+        var persisted: String? = null
+        var writes = 0
+        val store = ChatAnalysisHistoryStore({ persisted }, { writes++; persisted = it; true })
+        val mood = Mood("平静", 0.0, 0, "", "意图解析：合成")
+        val first = store.recordIfChanged("synthetic-chat", "合成结果", "单聊", 100, mood, origin = "snapshot-1")!!
+        assertEquals("snapshot-1", first.origin)
+        val before = writes
+        assertNull(store.recordIfChanged("synthetic-chat", "合成结果", "单聊", 200, mood, origin = "snapshot-2"))
+        assertEquals(before, writes)
+        assertEquals("snapshot-1", store.load("synthetic-chat").single().origin)
+    }
+
     @Test fun `invalid failed records are rejected and signature memory remains bounded`() {
         val store = ChatAnalysisHistoryStore({ null }, { true }, maxSignatures = 2)
         val failed = Mood("失败", 0.0, 0, "", "分析失败", intentFailed = true)

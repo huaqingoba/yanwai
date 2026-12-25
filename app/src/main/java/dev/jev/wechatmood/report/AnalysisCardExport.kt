@@ -12,46 +12,106 @@ import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.Mood
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.MoodStore
+import dev.jev.wechatmood.hook.ChatAnalysisHistory
 import java.io.IOException
-import kotlin.concurrent.thread
+import java.util.concurrent.Executors
 
 internal object AnalysisCardExport {
-    fun generate(view: View, input: AnalysisInput) {
-        val mood = MoodStore.get(input.key)
-        if (mood == null || mood.intentFailed) {
-            Toast.makeText(view.context, "还没有分析结果", Toast.LENGTH_SHORT).show()
-            return
-        }
-        generate(view, mood, input)
+    // Serial exports bound peak memory even if several history buttons are tapped in succession.
+    private val worker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "yanwai-analysis-export").apply { isDaemon = true }
     }
 
-    fun generate(view: View, mood: Mood, input: AnalysisInput? = null) {
-        if (mood.intentFailed) {
-            Toast.makeText(view.context, "还没有分析结果", Toast.LENGTH_SHORT).show()
-            return
+    fun generate(view: View, input: AnalysisInput) = safely(view.context, image = false) {
+        val mood = MoodStore.get(input.key)
+        if (mood == null || mood.intentFailed) {
+            toast(view.context, "还没有分析结果")
+            return@safely
         }
-        val context = runCatching {
-            val host = view.context
-            val module = if (host.packageName == BuildConfig.APPLICATION_ID) host
-                else host.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
-            module.applicationContext ?: module
-        }.getOrElse { error ->
-            MoodLog.e("ANALYSIS_HTML_CONTEXT_FAILED 无法取得言外存储目录", error)
-            Toast.makeText(view.context, "生成失败：无法访问言外存储目录", Toast.LENGTH_LONG).show()
-            return
+        enqueue(view.context, mood, image = false, input = input) { chatContent(view.context, input) }
+    }
+
+    fun generate(view: View, mood: Mood, content: AnalysisExportContent? = null) {
+        generateHtml(view.context, mood, content)
+    }
+
+    fun generateHtml(context: Context, mood: Mood, content: AnalysisExportContent? = null) = safely(context, image = false) {
+        enqueue(context, mood, image = false) { content?.let { AnalysisExportMediaStore.resolve(context, it) } }
+    }
+
+    fun exportImage(view: View, input: AnalysisInput) = safely(view.context, image = true) {
+        val mood = MoodStore.get(input.key)
+        if (mood == null || mood.intentFailed) {
+            toast(view.context, "还没有分析结果")
+            return@safely
         }
-        val main = Handler(Looper.getMainLooper())
-        thread(name = "yanwai-analysis-html", isDaemon = true) {
-            val result = runCatching { save(context, AnalysisCardHtml.render(mood, input)) }
-            main.post {
-                result.onSuccess { path ->
-                    Toast.makeText(context, "已生成：$path", Toast.LENGTH_LONG).show()
-                }.onFailure { error ->
-                    MoodLog.e("ANALYSIS_HTML_EXPORT_FAILED 分析卡网页保存失败", error)
-                    Toast.makeText(context, "生成失败：无法保存分析卡网页", Toast.LENGTH_LONG).show()
-                }
-            }
+        enqueue(view.context, mood, image = true) { chatContent(view.context, input) }
+    }
+
+    fun exportImage(view: View, mood: Mood, content: AnalysisExportContent? = null) {
+        exportImage(view.context, mood, content)
+    }
+
+    fun exportImage(context: Context, mood: Mood, content: AnalysisExportContent? = null) = safely(context, image = true) {
+        enqueue(context, mood, image = true) { content?.let { AnalysisExportMediaStore.resolve(context, it) } }
+    }
+
+    private fun chatContent(host: Context, input: AnalysisInput): AnalysisExportContent {
+        val images = AnalysisOriginStash.get(input.key) ?: input.selectedImageDataUris
+        val fallback = AnalysisExportOrigin.fromChat(input, images)
+        if (images.isNotEmpty()) return fallback
+        val saved = runCatching {
+            ChatAnalysisHistory.store(host).load(input.key).firstNotNullOfOrNull { AnalysisExportContent.fromJson(it.origin) }
+                ?.let { AnalysisExportMediaStore.resolve(host, it) }
+        }.getOrNull()
+        return saved ?: fallback
+    }
+
+    private fun moduleContext(host: Context): Context {
+        val module = if (host.packageName == BuildConfig.APPLICATION_ID) host
+            else host.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
+        return module.applicationContext ?: module
+    }
+
+    private fun enqueue(host: Context, mood: Mood, image: Boolean, input: AnalysisInput? = null,
+        content: () -> AnalysisExportContent?) {
+        if (mood.intentFailed) { toast(host, "还没有分析结果"); return }
+        val context = moduleContext(host)
+        worker.execute {
+            runCatching {
+                val origin = content()
+                if (image) {
+                    ReportImages.requirePermission(context)
+                    val bitmap = AnalysisCardImage.render(mood, origin)
+                    try { ReportImages.saveAnalysis(context, bitmap, System.currentTimeMillis()) }
+                    finally { bitmap.recycle() }
+                } else save(context, AnalysisCardHtml.render(mood, input, content = origin))
+            }.onSuccess { path ->
+                MoodLog.i(if (image) "ANALYSIS_IMAGE_EXPORTED path=$path" else "ANALYSIS_HTML_EXPORTED path=$path")
+                toast(context, if (image) "已导出图片：$path" else "已生成：$path")
+            }.onFailure { error -> failed(host, image, error) }
         }
+    }
+
+    private fun safely(context: Context, image: Boolean, action: () -> Unit) {
+        runCatching(action).onFailure { failed(context, image, it) }
+    }
+
+    private fun failed(context: Context, image: Boolean, error: Throwable) {
+        runCatching { MoodLog.e(if (image) "ANALYSIS_IMAGE_EXPORT_FAILED 分析卡图片保存失败"
+            else "ANALYSIS_HTML_EXPORT_FAILED 分析卡网页保存失败", error) }
+        val reason = when (error) {
+            is SecurityException -> "请在系统设置中允许「言外」的存储权限"
+            is OutOfMemoryError -> "生成图片时内存不足，请稍后重试"
+            else -> error.message?.take(160)?.takeIf(String::isNotBlank) ?: "无法保存分析卡"
+        }
+        toast(context, (if (image) "导出失败：" else "生成失败：") + reason)
+    }
+
+    private fun toast(context: Context, text: String) {
+        runCatching { Handler(Looper.getMainLooper()).post {
+            runCatching { Toast.makeText(context, text, Toast.LENGTH_LONG).show() }
+        } }
     }
 
     internal fun filename(now: Long): String = "yanwai-analysis-$now.html"

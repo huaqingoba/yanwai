@@ -1,6 +1,10 @@
 package dev.jev.wechatmood.hook
 
 import android.content.Context
+import dev.jev.wechatmood.report.AnalysisExportContent
+import dev.jev.wechatmood.report.AnalysisExportMediaStore
+import dev.jev.wechatmood.report.AnalysisExportOrigin
+import dev.jev.wechatmood.report.AnalysisOriginStash
 import dev.jev.wechatmood.core.AnalysisHistoryLimits
 import dev.jev.wechatmood.core.ModulePrefs
 import dev.jev.wechatmood.core.AnalysisCacheKey
@@ -16,18 +20,21 @@ internal class ChatAnalysisHistoryStore(
     maxPosts: Int = 100,
     private val maxSignatures: Int = 200,
     limits: (() -> AnalysisHistoryLimits)? = null,
+    onDropped: ((List<MomentsAnalysisHistoryStore.Record>) -> Unit)? = null,
 ) : AnalysisHistoryStore {
-    private val records = MomentsAnalysisHistoryStore(read, write, maxEntriesPerPost, maxPosts, limits)
+    private val records = MomentsAnalysisHistoryStore(read, write, maxEntriesPerPost, maxPosts, limits, onDropped)
     private val signatures = LinkedHashMap<String, String>(16, 0.75f, true)
 
     init { require(maxSignatures > 0) }
 
-    @Synchronized fun save(key: String, result: String, scope: String, createdAt: Long, mood: Mood? = null) =
-        records.save(key, result, scope, createdAt, mood)?.also { remember(key, signature(result, scope)) }
+    @Synchronized fun save(key: String, result: String, scope: String, createdAt: Long, mood: Mood? = null,
+        origin: String = "") =
+        records.save(key, result, scope, createdAt, mood, origin)?.also { remember(key, signature(result, scope)) }
 
     /** Ordinary binds never recreate a just-deleted record. An explicit history action may save it again. */
     @Synchronized fun recordIfChanged(key: String, result: String, scope: String, createdAt: Long,
-        mood: Mood? = null, ensureStored: Boolean = false): MomentsAnalysisHistoryStore.Record? {
+        mood: Mood? = null, ensureStored: Boolean = false, origin: String = "",
+        originProvider: (() -> String)? = null): MomentsAnalysisHistoryStore.Record? {
         if (key.isBlank() || result.isBlank() || scope.isBlank() || createdAt <= 0 || mood?.intentFailed == true) return null
         val signature = signature(result, scope)
         if (signatures[key] == signature && (!ensureStored || records.load(key).isNotEmpty())) return null
@@ -36,7 +43,7 @@ internal class ChatAnalysisHistoryStore(
             remember(key, signature)
             return null
         }
-        return save(key, result, scope, createdAt, mood)
+        return save(key, result, scope, createdAt, mood, originProvider?.invoke() ?: origin)
     }
 
     private fun signature(result: String, scope: String) = AnalysisCacheKey.digest(result, scope)
@@ -59,12 +66,15 @@ internal object ChatAnalysisHistory {
     private var instance: ChatAnalysisHistoryStore? = null
 
     @Synchronized fun store(context: Context): ChatAnalysisHistoryStore = instance ?: run {
-        val preferences = (context.applicationContext ?: context)
-            .getSharedPreferences("yanwai_chat_analysis_history", Context.MODE_PRIVATE)
+        val appContext = context.applicationContext ?: context
+        val preferences = appContext.getSharedPreferences("yanwai_chat_analysis_history", Context.MODE_PRIVATE)
         ChatAnalysisHistoryStore(
             read = { preferences.getString("records_v1", null) },
             write = { preferences.edit().putString("records_v1", it).apply(); true },
             limits = { ModulePrefs.analysisHistoryLimits },
+            onDropped = { dropped -> dropped.forEach { record ->
+                AnalysisExportContent.fromJson(record.origin)?.let { AnalysisExportMediaStore.deleteFiles(appContext, it) }
+            } },
         ).also { instance = it }
     }
 
@@ -72,7 +82,12 @@ internal object ChatAnalysisHistory {
         if (mood.intentFailed) return
         runCatching {
             store(context).recordIfChanged(message.key, ChatAnalysisPresentation.resultText(mood, message),
-                ChatAnalysisPresentation.scope(message), System.currentTimeMillis(), mood, ensureStored)
+                ChatAnalysisPresentation.scope(message), System.currentTimeMillis(), mood, ensureStored,
+                originProvider = {
+                    val origin = AnalysisExportOrigin.fromChat(message,
+                        AnalysisOriginStash.get(message.key) ?: message.selectedImageDataUris)
+                    AnalysisExportMediaStore.persist(context, origin).toJson()
+                })
         }.onFailure { MoodLog.e("CHAT_ANALYSIS_HISTORY_FAILED 无法保存聊天分析历史", it) }
     }
 }

@@ -167,17 +167,66 @@ class AnalysisCardHtmlTest {
 
         assertTrue(chat.contains("CardMenuAction.WEB"))
         assertTrue(chat.contains("AnalysisCardExport.generate(view, input)"))
+        assertTrue(chat.contains("CardMenuAction.EXPORT_IMAGE"))
+        assertTrue(chat.contains("AnalysisCardExport.exportImage(view, input)"))
         assertTrue(File("src/main/java/dev/jev/wechatmood/hook/CardMenuModel.kt").readText()
             .contains("\"生成网页版解读\""))
         assertTrue(other.contains("CardMenuAction.WEB to generateWeb"))
+        assertTrue(other.contains("CardMenuAction.EXPORT_IMAGE to exportImage"))
         assertTrue(File("src/main/java/dev/jev/wechatmood/hook/MomentsInlineAnalysisCard.kt").readText()
-            .contains("AnalysisCardExport.generate(this, mood)"))
+            .contains("AnalysisCardExport.generate(this, mood, lastOrigin)"))
+        assertTrue(File("src/main/java/dev/jev/wechatmood/hook/MomentsInlineAnalysisCard.kt").readText()
+            .contains("AnalysisCardExport.exportImage(this, mood, lastOrigin)"))
         assertTrue(export.contains(".html\""))
         assertTrue(export.contains("MoodStore.get(input.key)"))
         assertTrue(export.contains("还没有分析结果"))
         assertTrue(export.contains("ReportDownloads.publish"))
         assertTrue(export.contains("getExternalFilesDir"))
-        assertTrue(export.contains("AnalysisCardHtml.render(mood, input)"))
+        assertTrue(export.contains("AnalysisCardHtml.render(mood, input, content = origin)"))
+        assertTrue(export.contains("fun generateHtml(context: Context"))
+        assertTrue(export.contains("ReportImages.saveAnalysis"))
+        assertTrue(export.contains("AnalysisCardImage.render"))
+        assertTrue(export.contains("yanwai-analysis-"))
+        val history = File("src/main/java/dev/jev/wechatmood/hook/AnalysisHistoryDialog.kt").readText()
+        assertTrue(history.contains("生成 HTML"))
+        assertTrue(history.contains("导出图片"))
+    }
+
+
+    @Test fun `export content preserves descriptions quote interactions context and safe inline images`() {
+        val content = AnalysisExportContent(kind = "chat", title = "聊天分析", talker = "synthetic-chat",
+            speaker = "合成发言方", text = "[视频] 12秒\n[链接] 标题 · 描述 · example.com\n[表情]\n[文件] a.pdf · 1.2 MB",
+            quotedName = "合成引用", quotedText = "引用内容", quotedType = "1", quotedUnavailable = "不可读取",
+            context = listOf(ExportEntry("合成上下文发言方", "上下文 <文字>", after = true, quoted = "引用上下文")),
+            extraLines = listOf("点赞：合成人员", "评论：合成评论", "可见范围：部分可见"),
+            media = listOf(ExportMedia("image", "图片 <一>", "data:image/png;base64,iVBORw0KGgo="),
+                ExportMedia("missing", "图片原图未能保存")))
+        val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", "意图解析：合成意图"), content = content)
+        assertTrue(html.contains("原文与媒体"))
+        assertTrue(html.contains("[视频] 12秒"))
+        assertTrue(html.contains("[链接] 标题 · 描述 · example.com"))
+        assertTrue(html.contains("[表情]"))
+        assertTrue(html.contains("[文件] a.pdf · 1.2 MB"))
+        assertTrue(html.contains("&lt;文字&gt;"))
+        assertTrue(html.contains("合成上下文发言方"))
+        assertTrue(html.contains("引用上下文"))
+        assertTrue(html.contains("<blockquote class=\"quoted\">"))
+        assertTrue(html.contains("<li>点赞：合成人员</li>"))
+        assertTrue(html.contains("src=\"data:image/png;base64,iVBORw0KGgo=\""))
+        assertTrue(html.contains("alt=\"图片 &lt;一&gt;\""))
+        assertTrue(html.contains("图片原图未能保存"))
+        assertFalse(Regex("https?://|<script|<link|@import|url\\(", RegexOption.IGNORE_CASE).containsMatchIn(html))
+    }
+
+    @Test fun `html media budget omits overflow and refuses unsafe data uri attributes`() {
+        val valid = "data:image/png;base64,iVBORw0KGgo="
+        val content = AnalysisExportContent(media = (1..5).map { ExportMedia("image", "图片$it", valid) } +
+            ExportMedia("image", "坏图", "javascript:alert(1)"))
+        val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), content = content)
+        assertEquals(4, Regex("<img src=").findAll(html).count())
+        assertTrue(html.contains("另有 1 项媒体未内嵌"))
+        assertTrue(html.contains("坏图"))
+        assertFalse(html.contains("javascript:"))
     }
 
     @Test fun `html with no input keeps a complete offline body and has no active network resources`() {

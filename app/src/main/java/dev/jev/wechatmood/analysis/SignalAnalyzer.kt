@@ -2,6 +2,7 @@ package dev.jev.wechatmood.analysis
 
 import dev.jev.wechatmood.core.*
 import kotlinx.coroutines.*
+import dev.jev.wechatmood.report.AnalysisOriginStash
 import dev.jev.wechatmood.hook.NativeVoiceBridge
 import dev.jev.wechatmood.voice.VoicePreparation
 import dev.jev.wechatmood.reply.ReplyAmbient
@@ -105,6 +106,7 @@ object SignalAnalyzer {
     fun resetSettings() {
         cancelAll(); queue.resetSettings(); stages.clear(); forced.clear(); AnalysisResultCache.clearMemory()
         sessions.clear()
+        AnalysisOriginStash.clear()
     }
 
     fun submit(input: AnalysisInput, stillVisible: () -> Boolean = { true }): String? {
@@ -228,6 +230,8 @@ object SignalAnalyzer {
             val target = AnalysisMedia.requestInput(prepared.copy(imageDataUri = image),
                 ModulePrefs.analysisImageEnabled && snapshot.analysisImageEnabled,
                 ModulePrefs.analysisEmojiEnabled && snapshot.analysisEmojiEnabled)
+            AnalysisOriginStash.put(target.key, target.selectedImageDataUris)
+            if (target.key != input.key) AnalysisOriginStash.put(input.key, target.selectedImageDataUris)
             val mood = AnalysisRouter.analyze(target, snapshot,
                 { config, payload ->
                     sessions.exchange(prepared, config, payload, snapshot.emotion.reuseContext && verifiedAccount && !bypassCache,

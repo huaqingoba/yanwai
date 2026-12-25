@@ -99,6 +99,7 @@ object MessageMenu {
                             input.key, AnalysisHistoryKind.CHAT).show()
                     }
                     CardMenuAction.WEB -> dev.jev.wechatmood.report.AnalysisCardExport.generate(view, input)
+                    CardMenuAction.EXPORT_IMAGE -> dev.jev.wechatmood.report.AnalysisCardExport.exportImage(view, input)
                     CardMenuAction.REANALYZE -> select(item.itemId, target)
                     CardMenuAction.CLEAR_POST -> {
                         if (hasResult && historyStore.load(input.key).isEmpty())
@@ -115,16 +116,18 @@ object MessageMenu {
         }
     }.onFailure { MoodLog.e("CARD_MENU_FAILED 无法打开分析卡菜单", it) }.getOrDefault(false)
 
-    /** Same fixed eight actions and ordering for chat and Moments analysis cards. */
+    /** Same fixed nine actions and ordering for chat and Moments analysis cards. */
     fun showCardMenu(view: View, reanalyze: () -> Unit, close: () -> Unit,
         copyResult: (() -> Unit)? = null, shareResult: (() -> Unit)? = null,
         history: (() -> Unit)? = null, clearPostHistory: (() -> Unit)? = null,
         clearAllHistory: (() -> Unit)? = null, generateWeb: (() -> Unit)? = null,
+        exportImage: (() -> Unit)? = null,
         hasResult: Boolean = copyResult != null, hasHistory: Boolean = history != null,
         hasAnyHistory: Boolean = clearAllHistory != null): Boolean = runCatching {
         val actions = mapOf(
             CardMenuAction.COPY to copyResult, CardMenuAction.SHARE to shareResult,
             CardMenuAction.HISTORY to history, CardMenuAction.WEB to generateWeb,
+            CardMenuAction.EXPORT_IMAGE to exportImage,
             CardMenuAction.CLEAR_POST to clearPostHistory, CardMenuAction.CLEAR_ALL to clearAllHistory,
         )
         CardActionMenu.show(view, CardMenuModel.items(CardMenuAvailability(hasResult, hasHistory, hasAnyHistory))) { item ->

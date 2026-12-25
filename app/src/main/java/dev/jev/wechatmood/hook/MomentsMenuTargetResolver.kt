@@ -109,7 +109,7 @@ internal object MomentsMenuTargetResolver {
             " hasVideo=$hasVideo typeFlag=$typeFlag" + if (images.isEmpty() && hasVideo) " reason=video" else "")
         val post = MomentsContext(snsId, author, body, comments, time, hasPhoto, authorId,
             images.size, commentImageCount, commentContent.entries,
-            interactions = MomentsInteractionEvidence.capture(snsInfo, timeline))
+            interactions = MomentsInteractionEvidence.capture(snsInfo, timeline), hasVideo = hasVideo)
         if (authorId.isBlank()) MoodLog.w("MOMENTS_PROFILE_BOUND snsId=$snsId author=empty talker=${post.talker} hasProfile=false hasVoiceStyle=false")
         return MomentsMenu.BoundTarget(activity, anchor, row, image, images, commentContent.images, post,
             popupAnchor = MomentsMenuPopup.capturePopupAnchor(anchor, activity, popupKind))

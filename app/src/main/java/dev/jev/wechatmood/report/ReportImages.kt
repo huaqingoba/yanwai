@@ -30,6 +30,14 @@ internal object ReportImages {
         return "yanwai-report-${ReportDownloads.safeContact(contact)}-$time.png"
     }
 
+    fun analysisFilename(stamp: Long): String {
+        val time = date.format(Instant.ofEpochMilli(stamp).atZone(ZoneId.systemDefault()))
+        return "yanwai-analysis-$time.png"
+    }
+
+    fun saveAnalysis(context: Context, bitmap: Bitmap, stamp: Long): String =
+        saveNamed(context, bitmap, analysisFilename(stamp))
+
     internal fun usesMediaStore(sdk: Int): Boolean = sdk >= 29
 
     fun requirePermission(context: Context) {
@@ -39,10 +47,12 @@ internal object ReportImages {
     }
 
     /** PNG compression and filesystem/MediaStore work run off the UI thread. The caller owns the bitmap. */
+    fun save(context: Context, bitmap: Bitmap, contact: String, stamp: Long): String =
+        saveNamed(context, bitmap, filename(contact, stamp))
+
     @Suppress("DEPRECATION")
-    fun save(context: Context, bitmap: Bitmap, contact: String, stamp: Long): String {
+    private fun saveNamed(context: Context, bitmap: Bitmap, name: String): String {
         requirePermission(context)
-        val name = filename(contact, stamp)
         val write: (OutputStream) -> Unit = { output ->
             if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) throw IOException("PNG 图片编码失败")
         }

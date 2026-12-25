@@ -11,13 +11,14 @@ import java.util.UUID
 
 internal data class HistoryStats(val records: Int, val objects: Int, val bytes: Long)
 
-/** Bounded, app-private history. It stores only card output, range, and timestamp. */
+/** Bounded, app-private card history with optional file-backed original-content snapshots. */
 internal class MomentsAnalysisHistoryStore(
     private val read: () -> String?,
     private val write: (String) -> Boolean,
     private val maxEntriesPerPost: Int = MAX_ENTRIES_PER_POST,
     private val maxPosts: Int = MAX_POSTS,
     private val limits: (() -> AnalysisHistoryLimits)? = null,
+    private val onDropped: ((List<Record>) -> Unit)? = null,
 ) : AnalysisHistoryStore {
     internal data class Record(
         val id: String,
@@ -26,6 +27,7 @@ internal class MomentsAnalysisHistoryStore(
         val createdAt: Long,
         /** Normalized for both new records and legacy records without this field. */
         val distribution: List<EmotionScore> = EmotionDistribution.normalize(),
+        val origin: String = "",
     ) {
         /** Reconstruct the same card model used by the live result renderer. */
         fun asMood(): Mood {
@@ -46,16 +48,17 @@ internal class MomentsAnalysisHistoryStore(
     }
 
     @Synchronized fun save(snsId: String, result: String, scope: String, createdAt: Long,
-        mood: Mood? = null): Record? {
+        mood: Mood? = null, origin: String = ""): Record? {
         if (snsId.isBlank() || result.isBlank() || scope.isBlank() || createdAt <= 0) return null
         val activeLimits = limits?.invoke()?.normalized
         val root = root()
         val posts = root.optJSONObject(POSTS) ?: JSONObject().also { root.put(POSTS, it) }
+        val previous = if (onDropped != null) recordObjects(posts) else emptyList()
         val key = postKey(snsId)
         val entries = posts.optJSONArray(key) ?: JSONArray()
         val distribution = mood?.distribution?.let(::normalizeDistribution)
             ?: distributionFromResult(result)
-        val record = Record(UUID.randomUUID().toString(), result, scope, createdAt, distribution)
+        val record = Record(UUID.randomUUID().toString(), result, scope, createdAt, distribution, origin)
         val next = JSONArray().put(encode(record))
         val copyCount = if (activeLimits == null) minOf(entries.length(), maxEntriesPerPost - 1) else entries.length()
         for (index in 0 until copyCount) {
@@ -66,7 +69,12 @@ internal class MomentsAnalysisHistoryStore(
             evictOldPosts(posts)
             root.toString()
         } else trimToLimits(root, posts, record.id, activeLimits)
-        return record.takeIf { write(payload) }
+        if (!write(payload)) return null
+        if (onDropped != null) {
+            val retainedIds = recordObjects(root.optJSONObject(POSTS)).mapTo(HashSet()) { it.optString("id") }
+            dropped(previous.filterNot { it.optString("id") in retainedIds }.mapNotNull(::decode))
+        }
+        return record
     }
 
     @Synchronized override fun load(snsId: String): List<Record> {
@@ -83,14 +91,18 @@ internal class MomentsAnalysisHistoryStore(
         val key = postKey(snsId)
         val entries = posts.optJSONArray(key) ?: return false
         val kept = JSONArray()
-        var removed = false
+        var removed: Record? = null
+        var found = false
         for (index in 0 until entries.length()) {
             val value = entries.optJSONObject(index) ?: continue
-            if (!removed && value.optString("id") == id) removed = true else kept.put(value)
+            if (!found && value.optString("id") == id) {
+                found = true
+                removed = decode(value)
+            } else kept.put(value)
         }
-        if (!removed) return false
+        if (!found) return false
         if (kept.length() == 0) posts.remove(key) else posts.put(key, kept)
-        return write(root.toString())
+        return write(root.toString()).also { if (it) dropped(listOfNotNull(removed)) }
     }
 
     @Synchronized override fun deletePost(snsId: String): Boolean {
@@ -99,11 +111,27 @@ internal class MomentsAnalysisHistoryStore(
         val posts = root.optJSONObject(POSTS) ?: return false
         val key = postKey(snsId)
         if (!posts.has(key)) return false
+        val removed = records(posts.optJSONArray(key))
         posts.remove(key)
-        return write(root.toString())
+        return write(root.toString()).also { if (it) dropped(removed) }
     }
 
-    @Synchronized override fun clearAll(): Boolean = write(JSONObject().put(VERSION, 1).put(POSTS, JSONObject()).toString())
+    @Synchronized override fun clearAll(): Boolean {
+        val removed = if (onDropped != null) recordObjects(root().optJSONObject(POSTS)).mapNotNull(::decode) else emptyList()
+        return write(emptyRoot().toString()).also { if (it) dropped(removed) }
+    }
+
+    private fun recordObjects(posts: JSONObject?): List<JSONObject> = posts?.keys()?.asSequence()?.flatMap { key ->
+        val entries = posts.optJSONArray(key)
+        (0 until (entries?.length() ?: 0)).asSequence().mapNotNull { entries?.optJSONObject(it) }
+    }?.toList().orEmpty()
+
+    private fun records(entries: JSONArray?): List<Record> =
+        (0 until (entries?.length() ?: 0)).mapNotNull { decode(entries?.optJSONObject(it)) }
+
+    private fun dropped(records: List<Record>) {
+        if (records.isNotEmpty()) runCatching { onDropped?.invoke(records) }
+    }
 
     @Synchronized override fun postCount(): Int = root().optJSONObject(POSTS)?.length() ?: 0
 
@@ -197,7 +225,7 @@ internal class MomentsAnalysisHistoryStore(
         }
         return JSONObject().put("id", record.id).put("result", record.result)
             .put("scope", record.scope).put("created_at", record.createdAt)
-            .put("distribution", distribution)
+            .put("distribution", distribution).put("origin", record.origin)
     }
 
     private fun decode(value: JSONObject?): Record? = value?.let {
@@ -206,7 +234,7 @@ internal class MomentsAnalysisHistoryStore(
         val scope = it.optString("scope").takeIf(String::isNotBlank) ?: return@let null
         val createdAt = it.optLong("created_at").takeIf { time -> time > 0 } ?: return@let null
         val distribution = decodeDistribution(it.optJSONArray("distribution"), result)
-        Record(id, result, scope, createdAt, distribution)
+        Record(id, result, scope, createdAt, distribution, it.optString("origin", ""))
     }
 
     private fun normalizeDistribution(scores: List<EmotionScore>): List<EmotionScore> =

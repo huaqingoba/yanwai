@@ -295,6 +295,7 @@ internal data class MomentsContext(
         MomentsCommentEntry("comment-$index-text", MomentsCommentKind.TEXT, comment, commentIndex = index)
     },
     val interactions: MomentsInteractions = MomentsInteractions(),
+    val hasVideo: Boolean = false,
 ) {
     /** A real contact id makes profile/style lookup identical to the chat drawer. */
     val talker: String = authorUsername.ifBlank { "moments:${AnalysisCacheKey.digest(snsId).take(32)}" }

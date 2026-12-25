@@ -8,6 +8,8 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
+import dev.jev.wechatmood.report.AnalysisCardExport
+import dev.jev.wechatmood.report.AnalysisExportContent
 import dev.jev.wechatmood.core.CardDisplaySettings
 import dev.jev.wechatmood.core.CardPalette
 import dev.jev.wechatmood.core.ModulePrefs
@@ -112,8 +114,21 @@ internal class AnalysisHistoryDialog(
                 else MomentsAnalysisPresentation.content(mood, display, expanded = true, imageStatus),
                 AnalysisCardMotion.Change.DIRECT)
         }
-        AppDialog.builder(activity).setTitle("${time(record)} · ${record.scope}")
-            .setView(scroll(card)).setPositiveButton("关闭", null).show()
+        val dialog = AppDialog.builder(activity).setTitle("${time(record)} · ${record.scope}")
+            .setView(scroll(card)).setNegativeButton("关闭", null)
+            .setNeutralButton("生成 HTML", null).setPositiveButton("导出图片", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { safely {
+                val content = AnalysisExportContent.fromJson(record.origin)
+                AnalysisCardExport.generateHtml(activity, mood, content)
+            } }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { safely {
+                val content = AnalysisExportContent.fromJson(record.origin)
+                AnalysisCardExport.exportImage(activity, mood, content)
+            } }
+        }
+        // Export resolves private media on its IO worker, keeping this dialog open for repeated saves.
+        dialog.show()
     }
 
     fun confirmClearPostHistory() = safely {

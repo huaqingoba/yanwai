@@ -54,6 +54,7 @@ class AnalysisCacheWiringTest {
         assertTrue("No persistent lookup in the actual analysis path", lookup >= 0)
         assertTrue(lookup < analyzer.indexOf("AnalysisRouter.analyze(", lookup))
         assertTrue(analyzer.contains("AnalysisResultCache.save("))
+        assertTrue(analyzer.contains("AnalysisOriginStash.put("))
     }
 
     @Test fun `only the module provider opens cache files and authorization precedes dispatch`() {
@@ -92,6 +93,11 @@ class AnalysisCacheWiringTest {
         val modulePrefs = source("core/ModulePrefs.kt")
         assertTrue(chat.contains("limits = { ModulePrefs.analysisHistoryLimits }"))
         assertTrue(moments.contains("limits = { ModulePrefs.analysisHistoryLimits }"))
+        assertTrue(moments.contains("AnalysisExportOrigin.fromMoments("))
+        assertTrue(moments.contains("lastOrigin"))
+        assertTrue(moments.contains("AnalysisExportMediaStore.persist("))
+        assertTrue(chat.contains("AnalysisExportOrigin.fromChat("))
+        assertTrue(chat.contains("AnalysisExportMediaStore.persist("))
         assertTrue(history.contains("limits: (() -> AnalysisHistoryLimits)? = null"))
         assertTrue(history.contains("trimToLimits(root, posts, record.id, activeLimits)"))
         assertTrue(history.contains("fun stats(): HistoryStats"))

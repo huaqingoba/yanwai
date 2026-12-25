@@ -132,7 +132,7 @@ internal object CardActionMenu {
             val color = when {
                 !item.enabled -> theme.muted
                 item.action.destructive -> theme.error
-                item.action == CardMenuAction.WEB || item.action == CardMenuAction.REANALYZE -> theme.accent
+                item.action == CardMenuAction.WEB || item.action == CardMenuAction.EXPORT_IMAGE || item.action == CardMenuAction.REANALYZE -> theme.accent
                 else -> theme.ink
             }
             return theme.label(item.label, 15f, color).apply {
@@ -278,6 +278,13 @@ internal object CardActionMenu {
                     path.moveTo(10f, 12f); path.lineTo(7f, 15f); path.lineTo(10f, 18f)
                     path.moveTo(14f, 12f); path.lineTo(17f, 15f); path.lineTo(14f, 18f)
                     canvas.drawCircle(6f, 6.5f, 0.4f, paint)
+                }
+                CardMenuAction.EXPORT_IMAGE -> {
+                    canvas.drawRoundRect(3f, 3f, 21f, 21f, 2f, 2f, paint)
+                    canvas.drawCircle(8f, 8f, 1.5f, paint)
+                    path.moveTo(4f, 17f); path.lineTo(9f, 12f); path.lineTo(12f, 15f)
+                    path.moveTo(17f, 9f); path.lineTo(17f, 18f)
+                    path.moveTo(14f, 15f); path.lineTo(17f, 18f); path.lineTo(20f, 15f)
                 }
                 CardMenuAction.REANALYZE -> {
                     canvas.drawArc(4f, 4f, 20f, 20f, 35f, 285f, false, paint)
