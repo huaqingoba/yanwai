@@ -22,7 +22,7 @@ internal object AnalysisCardImagePlan {
     }
     data class Content(val title: String, val sections: List<Section>, val original: String?, val quote: String,
         val extraLines: List<String>, val extraNote: String, val context: List<ExportEntry>, val contextNote: String,
-        val media: List<ExportMedia>, val scope: String, val supplement: String)
+        val media: List<ExportMedia>, val scope: String, val supplement: String, val identity: List<String>)
 
     fun content(mood: Mood, origin: AnalysisExportContent?): Content {
         val bounded = origin?.bounded()
@@ -56,7 +56,14 @@ internal object AnalysisCardImagePlan {
             bounded?.extraLines?.size?.takeIf { it > 20 }?.let { "另有 ${it - 20} 条附注未展示" }.orEmpty(),
             bounded?.context.orEmpty().take(MAX_CONTEXT),
             bounded?.context?.size?.takeIf { it > MAX_CONTEXT }?.let { "另有 ${it - MAX_CONTEXT} 条未展示" }.orEmpty(),
-            bounded?.media.orEmpty(), bounded?.scope.orEmpty(), bounded?.supplement?.let { ExportText.limit(it, 600) }.orEmpty())
+            bounded?.media.orEmpty(), bounded?.scope.orEmpty(), bounded?.supplement?.let { ExportText.limit(it, 600) }.orEmpty(),
+            buildList {
+                bounded?.speaker?.takeIf(String::isNotBlank)?.let { add("发言方：$it") }
+                bounded?.talker?.takeIf(String::isNotBlank)?.let {
+                    add("对象：$it")
+                    bounded.alias.trim().takeIf(String::isNotBlank)?.let { alias -> add("微信号：$alias") }
+                }
+            })
     }
 
     fun fitMedia(srcW: Int, srcH: Int, maxW: Int = MEDIA_WIDTH, maxH: Int = 1200): Size {

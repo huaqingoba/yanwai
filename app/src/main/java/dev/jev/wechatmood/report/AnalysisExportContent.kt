@@ -14,7 +14,8 @@ data class ExportEntry(val speaker: String = "", val text: String = "", val crea
     val after: Boolean = false, val quoted: String = "")
 
 data class AnalysisExportContent(
-    val kind: String = "chat", val title: String = "聊天分析", val talker: String = "", val speaker: String = "",
+    val kind: String = "chat", val title: String = "聊天分析", val talker: String = "",
+    val alias: String = "", val speaker: String = "",
     val createdAt: Long = 0L, val zoneId: String = "", val text: String = "",
     val quotedName: String = "", val quotedText: String = "", val quotedType: String = "",
     val quotedUnavailable: String = "", val context: List<ExportEntry> = emptyList(),
@@ -46,13 +47,14 @@ data class AnalysisExportContent(
             quotedName = ExportText.limit(quotedName, 500), quotedText = ExportText.limit(quotedText, 8000),
             quotedUnavailable = ExportText.limit(quotedUnavailable, 1000),
             title = ExportText.limit(title, 500), talker = ExportText.limit(talker, 500),
+            alias = ExportText.limit(alias, 200),
             speaker = ExportText.limit(speaker, 500), scope = ExportText.limit(scope, 1000),
             supplement = ExportText.limit(supplement, 8000))
     }
 
     fun toJson(): String = bounded().let { value ->
         JSONObject().put("kind", value.kind).put("title", value.title).put("talker", value.talker)
-            .put("speaker", value.speaker).put("createdAt", value.createdAt).put("zoneId", value.zoneId)
+            .put("alias", value.alias).put("speaker", value.speaker).put("createdAt", value.createdAt).put("zoneId", value.zoneId)
             .put("text", value.text).put("quotedName", value.quotedName).put("quotedText", value.quotedText)
             .put("quotedType", value.quotedType).put("quotedUnavailable", value.quotedUnavailable)
             .put("scope", value.scope).put("supplement", value.supplement)
@@ -82,7 +84,7 @@ data class AnalysisExportContent(
                 val extra = json.optJSONArray("extraLines")
                 val media = json.optJSONArray("media")
                 AnalysisExportContent(kind = string("kind", "chat"), title = string("title", "聊天分析"),
-                    talker = string("talker"), speaker = string("speaker"), createdAt = json.optLong("createdAt"),
+                    talker = string("talker"), alias = string("alias"), speaker = string("speaker"), createdAt = json.optLong("createdAt"),
                     zoneId = string("zoneId"), text = string("text"), quotedName = string("quotedName"),
                     quotedText = string("quotedText"), quotedType = string("quotedType"),
                     quotedUnavailable = string("quotedUnavailable"), scope = string("scope"),
@@ -115,28 +117,44 @@ internal object ExportText {
 }
 
 internal object AnalysisExportOrigin {
+    fun enrichIdentity(content: AnalysisExportContent, speakerName: String = "", alias: String = ""): AnalysisExportContent {
+        val name = speakerName.trim()
+        val shown = if (content.kind == "chat" && (content.speaker == "对方" || content.speaker.isBlank()) &&
+            name.isNotEmpty()) name else content.speaker
+        val replaceContext = content.kind == "chat" && !content.talker.endsWith("@chatroom") &&
+            shown.isNotBlank() && shown != "对方" && shown != "我"
+        val shownAlias = alias.trim().takeIf { content.alias.isBlank() && it.isNotEmpty() } ?: content.alias
+        return content.copy(speaker = shown, alias = shownAlias,
+            context = if (replaceContext) content.context.map { row ->
+                if (row.speaker == "对方") row.copy(speaker = shown) else row
+            } else content.context)
+    }
+
     fun fromChat(input: AnalysisInput, images: List<String> = input.selectedImageDataUris,
-        emoji: Boolean = input.imageIsEmoji, mediaNotes: List<String> = emptyList()): AnalysisExportContent {
+        emoji: Boolean = input.imageIsEmoji, mediaNotes: List<String> = emptyList(),
+        speakerName: String = "", alias: String = ""): AnalysisExportContent {
         val available = images.filter(String::isNotBlank)
         val media = available.mapIndexed { index, uri -> ExportMedia(if (emoji) "emoji" else "image",
             if (emoji) "表情" else "图片 ${index + 1}", dataUri = uri) }.ifEmpty {
             if (input.imageKey != null) listOf(ExportMedia("missing",
                 if (emoji) "表情（原图未能保存，仅保留描述）" else "图片（原图未能保存，仅保留描述）")) else emptyList()
         }
-        return AnalysisExportContent(talker = input.talker, speaker = input.speaker, createdAt = input.createdAt,
+        return enrichIdentity(AnalysisExportContent(talker = input.talker, speaker = input.speaker, createdAt = input.createdAt,
             zoneId = input.zoneId, text = input.text, quotedName = input.quoted?.displayName.orEmpty(),
             quotedText = input.quoted?.text.orEmpty(), quotedType = input.quoted?.type?.toString().orEmpty(),
             quotedUnavailable = input.quoted?.unavailableReason.orEmpty(),
             context = input.context.map { ExportEntry(it.speaker, it.text, it.createdAt, it.isAfterTarget,
                 it.quoted?.text.orEmpty()) }, extraLines = mediaNotes.filter(String::isNotBlank), media = media,
-            scope = input.analysisScope, supplement = input.supplement).bounded()
+            scope = input.analysisScope, supplement = input.supplement), speakerName, alias).bounded()
     }
 
     fun fromMoments(post: MomentsContext, scopeLabel: String, supplement: String,
-        captures: List<String?> = emptyList(), hasVideo: Boolean = post.hasVideo): AnalysisExportContent {
+        captures: List<String?> = emptyList(), hasVideo: Boolean = post.hasVideo,
+        alias: String = ""): AnalysisExportContent {
         val count = maxOf(post.totalImageCount, captures.size)
         return AnalysisExportContent(kind = "moments", title = "朋友圈分析",
-            talker = post.authorUsername.ifBlank { post.talker }, speaker = post.author, createdAt = post.createdAt,
+            talker = post.authorUsername.ifBlank { post.talker }, alias = alias.trim(),
+            speaker = post.author, createdAt = post.createdAt,
             zoneId = ZoneId.systemDefault().id, text = post.text.ifBlank { if (hasVideo) "[视频]" else "" },
             extraLines = buildList {
                 if (hasVideo && post.text.isNotBlank()) add("[视频]")

@@ -97,6 +97,8 @@ class AnalysisCacheWiringTest {
         assertTrue(moments.contains("lastOrigin"))
         assertTrue(moments.contains("AnalysisExportMediaStore.persist("))
         assertTrue(chat.contains("AnalysisExportOrigin.fromChat("))
+        assertTrue(chat.contains("ReplyDatabaseHistory.contactIdentity(message.talker, message.accountScope)"))
+        assertTrue(chat.contains("speakerName = identity?.speakerName.orEmpty(), alias = identity?.alias.orEmpty()"))
         assertTrue(chat.contains("AnalysisExportMediaStore.persist("))
         assertTrue(history.contains("limits: (() -> AnalysisHistoryLimits)? = null"))
         assertTrue(history.contains("trimToLimits(root, posts, record.id, activeLimits)"))
@@ -106,6 +108,23 @@ class AnalysisCacheWiringTest {
         assertTrue(settings.contains("putLong(ModulePrefs.KEY_ANALYSIS_HISTORY_MAX_MB"))
         assertTrue(modulePrefs.contains("val analysisHistoryLimits get() = session.current?.historyLimits"))
         assertTrue(source("core/SettingsSync.kt").contains("historyLimits = AnalysisHistoryLimits.read"))
+    }
+
+    @Test fun `analysis exports read contact identity safely and backfill legacy snapshots`() {
+        val history = source("hook/ReplyDatabaseHistory.kt")
+        val identity = history.substringAfter("internal fun contactIdentity(").substringBefore("internal fun contactNames(")
+        assertTrue(identity.contains("SELECT nickname, conRemark, alias FROM rcontact WHERE username = ? LIMIT 1"))
+        assertTrue(identity.contains("databases.partition { database ->"))
+        assertTrue(identity.contains("scope(database) == account"))
+        assertTrue(identity.contains("preferred + others"))
+        assertTrue(identity.contains("onFailure(::contactIdentityFailed)"))
+        assertTrue(identity.contains("ContactIdentity.fromColumns"))
+        assertTrue(identity.contains("REPLY_CONTACT_IDENTITY_FAILED"))
+        val export = source("report/AnalysisCardExport.kt")
+        assertTrue(export.contains("ReplyDatabaseHistory.contactIdentity(snapshot.talker)"))
+        assertTrue(export.contains("AnalysisExportOrigin.enrichIdentity(snapshot"))
+        assertTrue(export.indexOf("ReplyDatabaseHistory.contactIdentity(snapshot.talker)") <
+            export.indexOf("AnalysisExportOrigin.enrichIdentity(snapshot"))
     }
 
     @Test fun `newest purge rejects missing or invalid counts before the shared epoch invalidation path`() {

@@ -254,13 +254,13 @@ internal object MomentsMenuTargetResolver {
             null
         }
         val fallbackCandidates = if (structuredCandidates == null) buildList {
-            addAll(textViews(row))
+            addAll(textViews(row, excludePostMetadata = true))
             // Older host layouts may not expose either known comment container. Preserve the
             // compatibility scan only in that case, including visible detail-list siblings.
             (row.parent as? ListView)?.let { list ->
                 for (index in 0 until list.childCount) {
                     val sibling = list.getChildAt(index)
-                    if (sibling !== row && sibling.isShown) addAll(textViews(sibling))
+                    if (sibling !== row && sibling.isShown) addAll(textViews(sibling, excludePostMetadata = true))
                 }
             }
         } else {
@@ -436,10 +436,11 @@ internal object MomentsMenuTargetResolver {
     }.getOrDefault(emptyList())
 
     private fun isPostMedia(view: View, postImages: List<View>): Boolean =
-        viewIdName(view) in setOf("n96", "jc5") ||
-            generateSequence(view as View?) { it.parent as? View }.any {
-                it.javaClass.name.contains("ImproveVideoFrameLayout") ||
-                    it.javaClass.name.contains("SnsTimelineVideoView")
+        generateSequence(view as View?) { it.parent as? View }.any {
+                viewIdName(it) in setOf("n96", "jc5") ||
+                    it.javaClass.name.contains("ImproveVideoFrameLayout") ||
+                    it.javaClass.name.contains("SnsTimelineVideoView") ||
+                    it.javaClass.name.contains("ThumbPlayerVideoView")
             } || postImages.any { media ->
                 isDescendantOrSelf(media, view) || isDescendantOrSelf(view, media)
             }
@@ -556,6 +557,8 @@ internal object MomentsMenuTargetResolver {
             }
             val targetIndex = valid.lastOrNull()?.second?.takeIf { it >= 0 }
             source.images.forEach imageLoop@ { image ->
+                val owner = image.owner ?: image.image.view
+                if (owner != null && isPostMedia(owner, postImages)) return@imageLoop
                 if (mediaCount >= MAX_MOMENTS_IMAGES || !isNewImage(image)) return@imageLoop
                 mediaCount++
                 val associatedIndex = image.commentIndex?.let { sourceIndex ->
@@ -585,8 +588,9 @@ internal object MomentsMenuTargetResolver {
                 "评论图片 ${images.size}", label, imageIndex = imageIndex)
         }
         return CommentContent(comments, images.take(MAX_MOMENTS_IMAGES), entries.filter { entry ->
-            entry.kind == MomentsCommentKind.TEXT || entry.imageIndex != null &&
-                entry.imageIndex < postImageCount + MAX_MOMENTS_IMAGES
+            entry.kind == MomentsCommentKind.TEXT || entry.imageIndex?.let {
+                it in postImageCount until (postImageCount + images.size)
+            } == true
         })
     }
 
@@ -603,13 +607,20 @@ internal object MomentsMenuTargetResolver {
         return result
     }
 
-    private fun textViews(root: View): List<String> = buildList {
+    private fun textViews(root: View, excludePostMetadata: Boolean = false): List<String> = buildList {
         visitCommentViews(root) { view ->
+            if (excludePostMetadata && isPostMetadata(view)) return@visitCommentViews
             if (size <= 1000 && view.isShown) {
                 (view as? TextView)?.text?.toString()?.trim()?.takeIf(String::isNotBlank)?.let(::add)
             }
         }
     }
+
+    /** The compatibility scan must not turn author/body/time or post-media captions into comments. */
+    private fun isPostMetadata(view: View): Boolean = isPostMedia(view, emptyList()) ||
+        generateSequence(view as View?) { it.parent as? View }.any {
+            viewIdName(it) in setOf("kbq", "cut", "n93")
+        }
 
     /** Walks even GONE views to detect an empty-but-present host container. */
     private fun visitCommentViews(root: View, visit: (View) -> Unit) {

@@ -13,6 +13,7 @@ import dev.jev.wechatmood.core.Mood
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.MoodStore
 import dev.jev.wechatmood.hook.ChatAnalysisHistory
+import dev.jev.wechatmood.hook.ReplyDatabaseHistory
 import java.io.IOException
 import java.util.concurrent.Executors
 
@@ -58,13 +59,16 @@ internal object AnalysisCardExport {
 
     private fun chatContent(host: Context, input: AnalysisInput): AnalysisExportContent {
         val images = AnalysisOriginStash.get(input.key) ?: input.selectedImageDataUris
-        val fallback = AnalysisExportOrigin.fromChat(input, images)
+        val identity = runCatching { ReplyDatabaseHistory.contactIdentity(input.talker, input.accountScope) }.getOrNull()
+        val speakerName = identity?.speakerName.orEmpty()
+        val alias = identity?.alias.orEmpty()
+        val fallback = AnalysisExportOrigin.fromChat(input, images, speakerName = speakerName, alias = alias)
         if (images.isNotEmpty()) return fallback
         val saved = runCatching {
             ChatAnalysisHistory.store(host).load(input.key).firstNotNullOfOrNull { AnalysisExportContent.fromJson(it.origin) }
                 ?.let { AnalysisExportMediaStore.resolve(host, it) }
         }.getOrNull()
-        return saved ?: fallback
+        return saved?.let { AnalysisExportOrigin.enrichIdentity(it, speakerName, alias) } ?: fallback
     }
 
     private fun moduleContext(host: Context): Context {
@@ -79,7 +83,10 @@ internal object AnalysisCardExport {
         val context = moduleContext(host)
         worker.execute {
             runCatching {
-                val origin = content()
+                val origin = content()?.let { snapshot ->
+                    val identity = runCatching { ReplyDatabaseHistory.contactIdentity(snapshot.talker) }.getOrNull()
+                    AnalysisExportOrigin.enrichIdentity(snapshot, identity?.speakerName.orEmpty(), identity?.alias.orEmpty())
+                }
                 if (image) {
                     ReportImages.requirePermission(context)
                     val bitmap = AnalysisCardImage.render(mood, origin)

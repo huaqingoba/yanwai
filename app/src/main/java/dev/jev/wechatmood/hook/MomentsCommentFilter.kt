@@ -18,15 +18,25 @@ internal object MomentsCommentFilter {
     private val likeSummaryPattern = Regex("等\\s*\\d+\\s*人(?:觉得很赞|点赞)?")
     private val bareProfileIdentifierPattern = Regex("""^[\p{IsHan}A-Za-z][\p{IsHan}A-Za-z0-9_@.-]{1,48}$""")
 
+    private val corporateSuffixPattern = Regex("""^@[\p{IsHan}A-Za-z0-9_.·\-]{1,32}$""")
+
     internal fun isTimeText(value: String): Boolean = timeTextPattern.matches(value.trim())
 
     internal fun isVisibleComment(value: String, author: String, body: String): Boolean {
         val text = value.trim()
         return text.length in 2..180 && text != author.trim() && text != body.trim() &&
             text !in nonCommentLabels && !isTimeText(text) &&
-            !isLikeSummary(text) && !isBareProfileIdentifier(text) &&
+            !isLikeSummary(text) && !isCorporateAuthorLabel(text, author) && !isBareProfileIdentifier(text) &&
             !moduleTextMarkers.any(text::contains) &&
             !Regex("^评论\\s*\\d+\\s*[·•]").containsMatchIn(text)
+    }
+
+    /** WeCom renders the company separately from the nickname; neither label is a comment. */
+    private fun isCorporateAuthorLabel(text: String, author: String): Boolean {
+        if (corporateSuffixPattern.matches(text)) return true
+        val name = author.trim()
+        return name.isNotEmpty() && text.startsWith("$name@") &&
+            corporateSuffixPattern.matches(text.removePrefix(name))
     }
 
     private fun isLikeSummary(text: String): Boolean =

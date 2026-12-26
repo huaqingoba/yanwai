@@ -84,8 +84,12 @@ internal object ChatAnalysisHistory {
             store(context).recordIfChanged(message.key, ChatAnalysisPresentation.resultText(mood, message),
                 ChatAnalysisPresentation.scope(message), System.currentTimeMillis(), mood, ensureStored,
                 originProvider = {
+                    val identity = runCatching {
+                        ReplyDatabaseHistory.contactIdentity(message.talker, message.accountScope)
+                    }.getOrNull()
                     val origin = AnalysisExportOrigin.fromChat(message,
-                        AnalysisOriginStash.get(message.key) ?: message.selectedImageDataUris)
+                        AnalysisOriginStash.get(message.key) ?: message.selectedImageDataUris,
+                        speakerName = identity?.speakerName.orEmpty(), alias = identity?.alias.orEmpty())
                     AnalysisExportMediaStore.persist(context, origin).toJson()
                 })
         }.onFailure { MoodLog.e("CHAT_ANALYSIS_HISTORY_FAILED 无法保存聊天分析历史", it) }

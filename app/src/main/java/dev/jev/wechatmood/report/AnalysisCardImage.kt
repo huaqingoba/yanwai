@@ -94,9 +94,8 @@ internal object AnalysisCardImage {
                 28f, accent, medium, gap = 14f)
             if (mood.risk > 0) text("风险提示 · 等级 ${mood.risk}", 26f, Color.rgb(134, 73, 35), gap = 12f)
             if (mood.intentFailed) text("解读不完整 · 仅供参考", 26f, Color.rgb(134, 73, 35), gap = 12f)
+            data.identity.forEach { text(it, 24f, muted, maxLines = 2) }
             origin?.let {
-                if (it.speaker.isNotBlank()) text("发言方：${ExportText.limit(it.speaker, 500)}", 24f, muted, maxLines = 2)
-                if (it.talker.isNotBlank()) text("对象：${ExportText.limit(it.talker, 500)}", 24f, muted, maxLines = 2)
                 time(it.createdAt).takeIf(String::isNotBlank)?.let { value -> text("消息时间：$value", 24f, muted) }
             }
             heading("情绪分布")

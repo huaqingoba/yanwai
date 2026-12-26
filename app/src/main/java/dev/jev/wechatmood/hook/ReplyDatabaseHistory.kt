@@ -46,6 +46,7 @@ object ReplyDatabaseHistory {
     private val known = WeakHashMap<Any, Boolean>()
     private val handles = ArrayList<WeakReference<Any>>()
     private val moduleQuery = ThreadLocal<Boolean>()
+    private var lastContactIdentityFailureAt = 0L
     private val accountWorker = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "yanwai-account") }
     private val momentsContactSearchWorker = java.util.concurrent.Executors.newSingleThreadExecutor {
         Thread(it, "yanwai-moments-contact-search").apply { isDaemon = true }
@@ -211,6 +212,35 @@ object ReplyDatabaseHistory {
             if (!label.isNullOrBlank()) return label
         }
         return null
+    }
+
+    /** Read-only display identity, preferring the requested account before best-effort old-history fallback. */
+    internal fun contactIdentity(talker: String, account: String = ""): ContactIdentity? {
+        val username = talker.trim().takeIf(String::isNotBlank) ?: return null
+        val databases = synchronized(this) { handles.mapNotNull { it.get() }.distinct() }
+        val ordered = if (account.isBlank()) databases else databases.partition { database ->
+            runCatching { scope(database) == account }.onFailure(::contactIdentityFailed).getOrDefault(false)
+        }.let { (preferred, others) -> preferred + others }
+        for (database in ordered) {
+            val identity = runCatching {
+                query(database, "SELECT nickname, conRemark, alias FROM rcontact WHERE username = ? LIMIT 1",
+                    arrayOf(username)).use { cursor ->
+                    if (!cursor.moveToFirst()) null else ContactIdentity.fromColumns(
+                        cursor.getString(0), cursor.getString(1), cursor.getString(2))
+                }
+            }.onFailure(::contactIdentityFailed).getOrNull()
+            if (identity != null) return identity
+        }
+        return null
+    }
+
+    private fun contactIdentityFailed(error: Throwable) {
+        val now = System.currentTimeMillis()
+        val shouldLog = synchronized(this) {
+            if (lastContactIdentityFailureAt != 0L && now - lastContactIdentityFailureAt in 0 until 60_000L) false
+            else { lastContactIdentityFailureAt = now; true }
+        }
+        if (shouldLog) runCatching { MoodLog.w("REPLY_CONTACT_IDENTITY_FAILED ${error.javaClass.simpleName}") }
     }
 
     internal fun contactNames(usernames: Set<String>): Map<String, String> {

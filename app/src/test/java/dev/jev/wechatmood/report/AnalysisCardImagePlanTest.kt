@@ -17,6 +17,31 @@ class AnalysisCardImagePlanTest {
         assertEquals("另有 2 条未展示", data.contextNote)
     }
 
+    @Test fun pngIdentityUsesEnrichedNicknameAndShowsAliasDirectlyBelowWxid() {
+        val saved = AnalysisExportContent.fromJson("{\"talker\":\"wxid_demo_contact\",\"speaker\":\"对方\"}")!!
+        val content = AnalysisExportOrigin.enrichIdentity(saved, "合成微信昵称", "demo_alias")
+        val data = AnalysisCardImagePlan.content(Mood("平静", 0.0, 0, "", ""), content)
+        assertEquals(listOf("发言方：合成微信昵称", "对象：wxid_demo_contact", "微信号：demo_alias"), data.identity)
+        val renderer = java.io.File("src/main/java/dev/jev/wechatmood/report/AnalysisCardImage.kt").readText()
+        assertTrue(renderer.contains("data.identity.forEach { text(it, 24f, muted, maxLines = 2) }"))
+    }
+
+    @Test fun pngIdentityOmitsBlankAliasAndMissingObjectAndBoundsEveryValue() {
+        val mood = Mood("平静", 0.0, 0, "", "")
+        listOf("", " ", "\t").forEach { alias ->
+            assertEquals(listOf("发言方：合成发言方", "对象：wxid_demo_contact"),
+                AnalysisCardImagePlan.content(mood, AnalysisExportContent(talker = "wxid_demo_contact",
+                    speaker = "合成发言方", alias = alias)).identity)
+        }
+        assertEquals(listOf("发言方：合成发言方"), AnalysisCardImagePlan.content(mood,
+            AnalysisExportContent(speaker = "合成发言方", alias = "demo_alias")).identity)
+        assertTrue(AnalysisCardImagePlan.content(mood, null).identity.isEmpty())
+        val long = AnalysisCardImagePlan.content(mood, AnalysisExportContent(talker = "x".repeat(600),
+            speaker = "😀".repeat(600), alias = "😀".repeat(300))).identity
+        assertEquals(listOf(504, 503, 204), long.map { it.codePointCount(0, it.length) })
+        assertTrue(long.all { it.endsWith(ExportText.MARKER) })
+    }
+
     @Test fun mediaFitKeepsAspectRatioAndHonorsWidthAndHeightCaps() {
         assertEquals(AnalysisCardImagePlan.Size(920, 460), AnalysisCardImagePlan.fitMedia(2000, 1000))
         assertEquals(AnalysisCardImagePlan.Size(120, 1200), AnalysisCardImagePlan.fitMedia(300, 3000))

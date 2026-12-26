@@ -483,8 +483,12 @@ internal class MomentsInlineAnalysisCard(
                         "talker=${target.post.talker} profileScopes=${settings.profileUsage.wire} styleScopes=${settings.styleUsage.wire} " +
                         "hasProfile=${profile.second.isNotBlank()} hasVoiceStyle=${profile.third.isNotBlank()}")
                 } else setProfileBound(false)
+                val identity = withContext(Dispatchers.IO) {
+                    runCatching { ReplyDatabaseHistory.contactIdentity(post.authorUsername, account.orEmpty()) }.getOrNull()
+                }
                 pendingOrigin = AnalysisExportOrigin.fromMoments(post,
-                    scope.label(allImages.size, post.commentEntries), supplement, captures, hasVideo = post.hasVideo)
+                    scope.label(allImages.size, post.commentEntries), supplement, captures, hasVideo = post.hasVideo,
+                    alias = identity?.alias.orEmpty())
                 val resultMood = withContext(Dispatchers.IO) {
                     input = input.copy(ambient = ModulePrefs.replyAmbient())
                     MoodLog.d("MOMENTS_ANALYSIS_SUPPLEMENT snsId=$postId length=${supplement.length}")

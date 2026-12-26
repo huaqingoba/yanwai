@@ -37,6 +37,15 @@ class MomentsImageCandidatePolicyTest {
             visible = false, insideVideo = true, gone = true))
     }
 
+    @Test fun knownPostMediaAndVideoCoversAreRejectedBeforeCommentPhotoChecks() {
+        listOf("MaskImageView" to "jc5", "MaskImageWithLivePhotoTagView" to "n96",
+            "MaskImageView" to "video_cover", "android.widget.ImageView" to "comment_photo").forEach { (type, id) ->
+            assertFalse(MomentsCommentImagePolicy.accepts(type, id, "图片", 128f, 228f, isPostMedia = true))
+            assertTrue(MomentsCommentImagePolicy.rejectionReason(type, id, "图片", 128f, 228f,
+                isPostMedia = true) == "post_media")
+        }
+    }
+
     @Test fun commentImagePolicyRejectsAvatarsIconsAndSmallArrows() {
         assertFalse(MomentsCommentImagePolicy.accepts("SnsAvatarImageView", "avatar", "", 40f, 40f))
         assertFalse(MomentsCommentImagePolicy.accepts("ImageButton", "like_icon", "点赞", 32f, 32f))

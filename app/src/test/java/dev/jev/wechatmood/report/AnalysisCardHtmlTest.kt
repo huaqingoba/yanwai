@@ -60,41 +60,43 @@ class AnalysisCardHtmlTest {
         assertTrue(summary.contains("<span class=\"meta-fold-title\">发言方与微信 ID</span>"))
         assertTrue(summary.contains("<span class=\"meta-fold-hint\">点击展开 / 收起</span>"))
         assertTrue(identity.contains("<dl class=\"metadata identity-metadata\">"))
-        assertTrue(identity.contains("<dt>对象</dt><dd>wxid_demo_contact</dd>"))
+        assertTrue(identity.contains("<dd class=\"wxid-fields\"><span class=\"wxid-value\">wxid_demo_contact</span></dd>"))
         assertTrue(identity.contains("<dt>发言方</dt><dd>合成发言方</dd>"))
-        assertTrue(identity.indexOf("<dt>对象</dt>") < identity.indexOf("<dt>发言方</dt>"))
+        assertTrue(identity.indexOf("<dt>对象 <label") < identity.indexOf("<dt>发言方</dt>"))
         assertEquals("<div><dt>消息时间</dt><dd>2023-11-14 22:13:20 Z</dd></div>" +
             "<div><dt>生成时间</dt><dd>2023-11-14 22:15:00 Z</dd></div>", visible)
         assertFalse(identity.contains("<dt>消息时间</dt>"))
         assertFalse(identity.contains("<dt>生成时间</dt>"))
-        assertFalse(visible.contains("<dt>对象</dt>"))
+        assertFalse(visible.contains("<dt>对象 "))
         assertFalse(visible.contains("<dt>发言方</dt>"))
         assertFalse(html.contains("wxid_archive_fallback"))
         assertFalse(html.contains("合成归档发言方"))
         assertTrue(html.contains("<details class=\"evidence-panel\" open>"))
     }
 
-    @Test fun `identity falls back to export content and escapes both values`() {
-        val content = AnalysisExportContent(talker = "wxid_<demo>&\"", speaker = "合成<发言方>&'",
+    @Test fun `identity falls back to export content and escapes wxid alias and speaker`() {
+        val content = AnalysisExportContent(talker = "wxid_<demo>&\"'", alias = "demo_<alias>&\"'", speaker = "合成<发言方>&\"'",
             createdAt = 1_700_000_000_000, zoneId = "UTC")
         val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), content = content,
             now = 1_700_000_100_000)
         val identity = collapsedFold(html, "meta-fold")
         val visible = html.substringBefore(identity).substringAfter("<dl class=\"metadata\">").substringBefore("</dl>")
 
-        assertTrue(identity.contains("<dt>对象</dt><dd>wxid_&lt;demo&gt;&amp;&quot;</dd>"))
-        assertTrue(identity.contains("<dt>发言方</dt><dd>合成&lt;发言方&gt;&amp;&#39;</dd>"))
+        assertTrue(identity.contains("<span class=\"wxid-value\">wxid_&lt;demo&gt;&amp;&quot;&#39;</span>"))
+        assertTrue(identity.contains("<dt>发言方</dt><dd>合成&lt;发言方&gt;&amp;&quot;&#39;</dd>"))
+        assertTrue(identity.contains("<span class=\"wxid-alias\">微信号：demo_&lt;alias&gt;&amp;&quot;&#39;</span>"))
+        assertFalse(identity.contains(content.alias))
         assertFalse(identity.contains(content.talker))
         assertFalse(identity.contains(content.speaker))
         assertTrue(visible.contains("<dt>消息时间</dt><dd>2023-11-14 22:13:20 Z</dd>"))
         assertTrue(visible.contains("<dt>生成时间</dt><dd>2023-11-14 22:15:00 Z</dd>"))
     }
 
-    @Test fun `identity skips each blank field without replacing an explicit blank input`() {
-        val content = AnalysisExportContent(talker = "wxid_archive_fallback", speaker = "合成归档发言方")
+    @Test fun `identity skips each unavailable field and preserves an explicitly blank talker`() {
+        val content = AnalysisExportContent(talker = "wxid_archive_fallback")
         val cases = listOf(
             AnalysisInput("合成原文", "wxid_demo_contact", speaker = " \n") to
-                "<dt>对象</dt><dd>wxid_demo_contact</dd>",
+                "<span class=\"wxid-value\">wxid_demo_contact</span>",
             AnalysisInput("合成原文", " \t", speaker = "合成发言方") to
                 "<dt>发言方</dt><dd>合成发言方</dd>",
         )
@@ -115,7 +117,7 @@ class AnalysisCardHtmlTest {
             null to null,
             blankInput to null,
             null to AnalysisExportContent(),
-            blankInput to AnalysisExportContent(talker = "wxid_archive_fallback", speaker = "合成归档发言方"),
+            blankInput to AnalysisExportContent(talker = "wxid_archive_fallback", alias = "demo_alias"),
         )
         cases.forEach { (input, content) ->
             val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), input,
@@ -210,6 +212,15 @@ class AnalysisCardHtmlTest {
                 omittedText = 1, truncated = true), analysisScope = "仅文字", contextBeforeLimit = 12, contextAfterLimit = 4)
         val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), input, now = 1_700_000_100_000)
 
+        val section = html.substringAfter("<section class=\"context-section\">").substringBefore("</section>")
+        assertTrue(section.startsWith("<details class=\"context-fold\"><summary>"))
+        assertFalse(html.contains("<details class=\"context-fold\" open"))
+        assertTrue(section.substringAfter("<summary>").substringBefore("</summary>").contains(
+            "<span class=\"context-fold-title\">参考上下文</span>"))
+        assertTrue(section.contains("共 31 条 · 之前 30 · 之后 1 · 另有 1 条未展示"))
+        assertTrue(section.contains("<div class=\"context-body\"><p class=\"muted section-lead\">按原顺序展示"))
+        assertTrue(section.contains("<details class=\"scope-details\">"))
+        assertTrue(section.endsWith("</div></details>"))
         assertTrue(html.contains("参考上下文"))
         assertTrue(html.contains("合成上下文第 1 条"))
         assertTrue(html.contains("合成上下文第 30 条"))
@@ -386,6 +397,125 @@ class AnalysisCardHtmlTest {
         assertFalse(html.contains("<details class=\"meta-fold\""))
         assertFalse(html.contains("<details class=\"origin-fold\""))
         assertFalse(Regex("https?://|<script|<link|@import|url\\(", RegexOption.IGNORE_CASE).containsMatchIn(html))
+    }
+
+    @Test fun `alias appears below wxid and the accessible eye toggles both fields using css only`() {
+        val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), content = AnalysisExportContent(
+            talker = "wxid_demo_contact", speaker = "合成发言方", alias = "demo_alias"))
+        val identity = collapsedFold(html, "meta-fold")
+        assertTrue(identity.contains("<input type=\"checkbox\" id=\"hide-wxid\" class=\"wxid-toggle\""))
+        assertFalse(identity.substringAfter("<input ").substringBefore('>').contains("checked"))
+        assertEquals(1, Regex("id=\"hide-wxid\"").findAll(identity).count())
+        assertTrue(identity.contains("<dt>对象 <label class=\"wxid-eye\" for=\"hide-wxid\""))
+        assertTrue(identity.contains("aria-label=\"隐藏或显示微信 ID 与微信号\""))
+        assertTrue(identity.contains("<dd class=\"wxid-fields\"><span class=\"wxid-value\">wxid_demo_contact</span>" +
+            "<span class=\"wxid-alias\">微信号：demo_alias</span></dd>"))
+        assertTrue(identity.contains("<dd class=\"wxid-hidden\" aria-live=\"polite\">微信 ID 与微信号已隐藏</dd>"))
+        assertTrue(html.contains(".wxid-toggle:checked ~ .wxid-fields{display:none}"))
+        assertTrue(html.contains(".wxid-hidden{display:none}"))
+        assertTrue(html.contains(".wxid-toggle:checked ~ .wxid-hidden{display:block"))
+        assertTrue(html.contains(".wxid-toggle:checked ~ dt .eye-open{display:none}"))
+        assertTrue(html.contains(".wxid-toggle:checked ~ dt .eye-closed{display:inline-block}"))
+        assertTrue(html.contains(".wxid-toggle:focus-visible ~ dt .wxid-eye { outline: 2px solid var(--accent)"))
+        assertFalse(Regex("https?://|<script|<link|@import|url\\(|\\son[a-z]+\\s*=",
+            RegexOption.IGNORE_CASE).containsMatchIn(html))
+    }
+
+    @Test fun `missing or whitespace alias omits its node and missing talker omits the entire object`() {
+        val mood = Mood("平静", 0.0, 0, "", "")
+        listOf("", " ", "\t\n").forEach { alias ->
+            val html = AnalysisCardHtml.render(mood, content = AnalysisExportContent(talker = "wxid_demo_contact",
+                speaker = "合成发言方", alias = alias))
+            assertFalse(html.contains("class=\"wxid-alias\""))
+            assertFalse(html.contains("微信号："))
+            assertTrue(collapsedFold(html, "meta-fold").contains("微信 ID 已隐藏"))
+        }
+        val legacy = AnalysisExportContent.fromJson("{\"talker\":\"wxid_demo_contact\",\"alias\":null}")!!
+        assertFalse(AnalysisCardHtml.render(mood, content = legacy).contains("class=\"wxid-alias\""))
+        val noTalker = AnalysisCardHtml.render(mood, content = AnalysisExportContent(
+            speaker = "合成发言方", alias = "demo_alias"))
+        val identity = collapsedFold(noTalker, "meta-fold")
+        assertEquals("<div><dt>发言方</dt><dd>合成发言方</dd></div>",
+            identity.substringAfter("<dl class=\"metadata identity-metadata\">").substringBefore("</dl>"))
+        assertFalse(identity.contains("hide-wxid"))
+        assertFalse(identity.contains("demo_alias"))
+    }
+
+    @Test fun `generic or blank input speaker uses saved nickname and updates generic context`() {
+        val mood = Mood("平静", 0.0, 0, "", "")
+        val content = AnalysisExportContent(talker = "wxid_demo_contact", speaker = "合成微信昵称", alias = "demo_alias")
+        listOf("对方", "", " \n").forEach { speaker ->
+            val input = AnalysisInput("合成原文", "wxid_demo_contact", speaker = speaker,
+                context = listOf(ContextMessage("对方", "合成前文"), ContextMessage("我", "合成后文")))
+            val html = AnalysisCardHtml.render(mood, input, content = content)
+            assertTrue(collapsedFold(html, "meta-fold").contains("<dt>发言方</dt><dd>合成微信昵称</dd>"))
+            val context = html.substringAfter("<section class=\"context-section\">").substringBefore("</section>")
+            assertTrue(context.contains("<strong>合成微信昵称</strong>"))
+            assertTrue(context.contains("<strong>我</strong>"))
+            assertFalse(context.contains("<strong>对方</strong>"))
+        }
+        val blankTalker = AnalysisCardHtml.render(mood, AnalysisInput("合成原文", " ", speaker = " "), content = content)
+        val identity = collapsedFold(blankTalker, "meta-fold")
+        assertTrue(identity.contains("<dt>发言方</dt><dd>合成微信昵称</dd>"))
+        assertFalse(identity.contains("hide-wxid"))
+    }
+
+    @Test fun `outgoing and group context speakers keep their roles in html`() {
+        val mood = Mood("平静", 0.0, 0, "", "")
+        listOf("wxid_demo_contact" to "我", "demo_group@chatroom" to "合成群成员").forEach { (talker, speaker) ->
+            val html = AnalysisCardHtml.render(mood, AnalysisInput("合成原文", talker, speaker = speaker,
+                context = listOf(ContextMessage("对方", "合成前文"))),
+                content = AnalysisExportContent(speaker = "合成微信昵称"))
+            assertTrue(collapsedFold(html, "meta-fold").contains("<dt>发言方</dt><dd>$speaker</dd>"))
+            assertTrue(html.contains("<strong>对方</strong>"))
+        }
+    }
+
+    @Test fun `saved context alone is collapsed with counts and quotes and empty context has no fold`() {
+        val mood = Mood("平静", 0.0, 0, "", "")
+        val origin = AnalysisExportContent(speaker = "合成发言方", context = listOf(
+            ExportEntry("对方", "合成前文", quoted = "合成引用"), ExportEntry("我", "合成后文", after = true)))
+        val html = AnalysisCardHtml.render(mood, content = origin)
+        val section = html.substringAfter("<section class=\"context-section\">").substringBefore("</section>")
+        assertTrue(section.startsWith("<details class=\"context-fold\"><summary>"))
+        assertTrue(section.contains("<span class=\"context-fold-meta\">共 2 条 · 之前 1 · 之后 1</span>"))
+        assertTrue(section.contains("合成前文"))
+        assertTrue(section.contains("合成后文"))
+        assertTrue(section.contains("引用：合成引用"))
+        assertTrue(section.contains("<strong>合成发言方</strong>"))
+        assertFalse(section.contains("未展示"))
+        assertFalse(section.contains("<details class=\"context-fold\" open"))
+        listOf(AnalysisCardHtml.render(mood), AnalysisCardHtml.render(mood, content = origin.copy(context = emptyList())),
+            AnalysisCardHtml.render(mood, AnalysisInput("合成原文", "wxid_demo_contact"))).forEach { empty ->
+            assertFalse(empty.contains("<details class=\"context-fold\""))
+            assertFalse(empty.contains("<section class=\"context-section\">"))
+        }
+    }
+
+    @Test fun `identity and context controls share responsive focusable theme colors with readable contrast`() {
+        val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""))
+        val palettes = Regex(":root \\{([^}]+)}").findAll(html).map { it.groupValues[1] }.toList()
+        assertEquals(2, palettes.size)
+        fun luminance(hex: String): Double {
+            val channels = listOf(1, 3, 5).map { offset -> hex.substring(offset, offset + 2).toInt(16) / 255.0 }
+                .map { if (it <= 0.04045) it / 12.92 else Math.pow((it + 0.055) / 1.055, 2.4) }
+            return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722
+        }
+        palettes.forEach { palette ->
+            fun color(name: String) = Regex("--$name: (#[0-9a-f]{6})").find(palette)!!.groupValues[1]
+            listOf("muted", "accent").forEach { name ->
+                val levels = listOf(luminance(color(name)), luminance(color("note"))).sorted()
+                assertTrue("$name contrast must reach 4.5:1", (levels[1] + 0.05) / (levels[0] + 0.05) >= 4.5)
+            }
+        }
+        assertTrue(html.contains(".wxid-value { display: block; word-break: break-all; }"))
+        assertTrue(html.contains(".wxid-alias { display: block;"))
+        val narrow = html.substringAfter("@media (max-width: 420px)").substringBefore("@media print")
+        assertTrue(narrow.contains(".origin-meta, .context-fold-meta { order: 1; flex-basis: 100%; }"))
+        assertTrue(narrow.contains(".origin-body, .context-body { padding: 0 12px 12px; }"))
+        assertTrue(html.contains(".context-fold > summary:focus-visible"))
+        assertTrue(html.contains(".context-fold[open] > summary::after"))
+        assertTrue(html.contains(".evidence-panel > summary { display: flex; justify-content: space-between;"))
     }
 
     private fun collapsedFold(html: String, className: String): String {
