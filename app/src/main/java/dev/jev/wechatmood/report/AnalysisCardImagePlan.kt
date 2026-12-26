@@ -25,7 +25,9 @@ internal object AnalysisCardImagePlan {
         val media: List<ExportMedia>, val scope: String, val supplement: String, val identity: List<String>)
 
     fun content(mood: Mood, origin: AnalysisExportContent?): Content {
-        val bounded = origin?.bounded()
+        val bounded = origin?.let {
+            if (it.kind == "chat" && it.talker.endsWith("@chatroom")) AnalysisExportOrigin.enrichIdentity(it) else it
+        }?.bounded()
         val lines = AnalysisCardContent.lines(mood, CardDisplaySettings())
         val labels = listOf("意图解析：", "可能在意：", "情绪倾向：")
         val sections = labels.map { label ->
@@ -59,7 +61,16 @@ internal object AnalysisCardImagePlan {
             bounded?.media.orEmpty(), bounded?.scope.orEmpty(), bounded?.supplement?.let { ExportText.limit(it, 600) }.orEmpty(),
             buildList {
                 bounded?.speaker?.takeIf(String::isNotBlank)?.let { add("发言方：$it") }
-                bounded?.talker?.takeIf(String::isNotBlank)?.let {
+                if (bounded?.kind == "chat" && bounded.talker.endsWith("@chatroom")) {
+                    val members = bounded.participants
+                    if (members.isNotEmpty()) add("对象：成员（共 ${members.size} 人）")
+                    members.take(5).forEach { member ->
+                        add("成员：" + if (member.name.isBlank() || member.name == member.id) member.id
+                            else "${member.name}（${member.id}）")
+                        member.alias.trim().takeIf(String::isNotBlank)?.let { add("微信号：$it") }
+                    }
+                    if (members.size > 5) add("等 ${members.size} 人")
+                } else bounded?.talker?.takeIf(String::isNotBlank)?.let {
                     add("对象：$it")
                     bounded.alias.trim().takeIf(String::isNotBlank)?.let { alias -> add("微信号：$alias") }
                 }

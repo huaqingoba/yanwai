@@ -36,19 +36,31 @@ object AnalysisCardHtml {
             }.getOrNull()
         val generatedAt = runCatching { date.format(Instant.ofEpochMilli(now).atZone(zone)) }
             .getOrElse { date.format(Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())) }
-        val talker = (input?.talker ?: origin?.talker).orEmpty()
-        val speaker = if (input?.speaker.isNullOrBlank() || input?.speaker == "对方")
+        val inputTalker = input?.talker.orEmpty()
+        val originTalker = origin?.talker.orEmpty()
+        val group = origin?.kind != "moments" &&
+            (inputTalker.endsWith("@chatroom") || originTalker.endsWith("@chatroom"))
+        val talker = if (group) inputTalker.takeIf { it.endsWith("@chatroom") } ?: originTalker
+            else if (input != null) inputTalker else originTalker
+        val rawContext = input?.context?.map {
+            ExportEntry(it.speaker, it.text, it.createdAt, it.isAfterTarget, it.quoted?.text.orEmpty())
+        } ?: origin?.context.orEmpty()
+        val groupDisplay = if (group) AnalysisExportOrigin.enrichIdentity(
+            (origin ?: AnalysisExportContent()).copy(talker = talker,
+                speaker = input?.speaker ?: origin?.speaker.orEmpty(), context = rawContext),
+            speakerName = origin?.speaker.orEmpty()) else null
+        val speaker = groupDisplay?.speaker ?: if (input?.speaker.isNullOrBlank() || input?.speaker == "对方")
             origin?.speaker?.takeIf(String::isNotBlank) ?: input?.speaker.orEmpty()
             else input?.speaker.orEmpty()
+        val participants = groupDisplay?.participants.orEmpty()
+        val hasObject = if (group) participants.isNotEmpty() else talker.isNotBlank()
         val alias = origin?.alias.orEmpty().trim()
         val visibleMetadata = buildList {
             (input?.createdAt ?: origin?.createdAt)?.let { formattedTime(it, date) }?.let { add("消息时间" to it) }
             add("生成时间" to generatedAt)
         }
-        val allContext = (input?.context?.map {
-            ExportEntry(it.speaker, it.text, it.createdAt, it.isAfterTarget, it.quoted?.text.orEmpty())
-        } ?: origin?.context.orEmpty()).map { row ->
-            if (row.speaker == "对方" && origin?.kind != "moments" && !talker.endsWith("@chatroom") &&
+        val allContext = groupDisplay?.context ?: rawContext.map { row ->
+            if (row.speaker == "对方" && origin?.kind != "moments" &&
                 speaker.isNotBlank() && speaker != "对方" && speaker != "我") row.copy(speaker = speaker) else row
         }
         val contextRows = allContext.take(30)
@@ -151,17 +163,25 @@ object AnalysisCardHtml {
                 }
                 append("</dl>")
             }
-            if (talker.isNotBlank() || speaker.isNotBlank()) {
+            if (hasObject || speaker.isNotBlank()) {
                 append("<details class=\"meta-fold\"><summary><span class=\"meta-fold-title\">发言方与微信 ID</span>")
                 append("<span class=\"meta-fold-hint\">点击展开 / 收起</span></summary><dl class=\"metadata identity-metadata\">")
-                if (talker.isNotBlank()) {
+                if (hasObject) {
                     append("<div class=\"identity-id\"><input type=\"checkbox\" id=\"hide-wxid\" class=\"wxid-toggle\" aria-label=\"隐藏或显示微信 ID 与微信号\">")
-                    append("<dt>对象 <label class=\"wxid-eye\" for=\"hide-wxid\" title=\"隐藏 / 显示微信 ID 与微信号\" aria-label=\"隐藏或显示微信 ID 与微信号\">")
-                    append("<span class=\"eye-open\" aria-hidden=\"true\"></span><span class=\"eye-closed\" aria-hidden=\"true\"></span></label></dt>")
-                    append("<dd class=\"wxid-fields\"><span class=\"wxid-value\">").append(escape(talker)).append("</span>")
-                    if (alias.isNotBlank()) append("<span class=\"wxid-alias\">微信号：").append(escape(alias)).append("</span>")
+                    append("<dt>对象 <label class=\"wxid-eye\" for=\"hide-wxid\" role=\"button\" tabindex=\"-1\" title=\"隐藏 / 显示微信 ID 与微信号\" aria-label=\"隐藏或显示微信 ID 与微信号\">")
+                    append(eyeIcons).append("</label></dt><dd class=\"wxid-fields\">")
+                    if (group) participants.forEach { member ->
+                        append("<div class=\"wxid-member\"><span class=\"wxid-name\">").append(escape(member.name)).append("</span>")
+                        append("<span class=\"wxid-value\">").append(escape(member.id)).append("</span>")
+                        if (member.alias.isNotBlank()) append("<span class=\"wxid-alias\">微信号：").append(escape(member.alias)).append("</span>")
+                        append("</div>")
+                    } else {
+                        append("<span class=\"wxid-value\">").append(escape(talker)).append("</span>")
+                        if (alias.isNotBlank()) append("<span class=\"wxid-alias\">微信号：").append(escape(alias)).append("</span>")
+                    }
                     append("</dd><dd class=\"wxid-hidden\" aria-live=\"polite\">")
-                        .append(if (alias.isBlank()) "微信 ID 已隐藏" else "微信 ID 与微信号已隐藏").append("</dd></div>")
+                        .append(if ((group && participants.any { it.alias.isNotBlank() }) || (!group && alias.isNotBlank()))
+                            "微信 ID 与微信号已隐藏" else "微信 ID 已隐藏").append("</dd></div>")
                 }
                 if (speaker.isNotBlank()) append("<div><dt>发言方</dt><dd>").append(escape(speaker)).append("</dd></div>")
                 append("</dl></details>")
@@ -260,6 +280,8 @@ object AnalysisCardHtml {
             append("</footer></article></main></body></html>")
         }
     }
+
+    private val eyeIcons = """<svg class="eye-icon eye-open" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5.2C6.9 5.2 2.8 9 1.8 12c1 3 5.1 6.8 10.2 6.8S21.2 15 22.2 12C21.2 9 17.1 5.2 12 5.2Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.1" fill="currentColor"/></svg><svg class="eye-icon eye-closed" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5.2C6.9 5.2 2.8 9 1.8 12c1 3 5.1 6.8 10.2 6.8S21.2 15 22.2 12C21.2 9 17.1 5.2 12 5.2Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.1" fill="currentColor"/><path d="M3.5 3.5 20.5 20.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>"""
 
     private fun originSection(content: AnalysisExportContent): String = buildString {
         val summary = buildList {
@@ -479,23 +501,21 @@ object AnalysisCardHtml {
         .identity-id { position: relative; }
         .wxid-toggle { position: absolute; opacity: 0; width: 1px; height: 1px; }
         .wxid-eye { cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
-          margin-left: 6px; min-width: 26px; min-height: 26px; border-radius: 8px; vertical-align: middle;
-          font-size: 13px; color: var(--accent); }
-        .wxid-eye:hover { background: var(--accent-soft); }
-        .eye-open, .eye-closed { position: relative; width: 16px; height: 11px;
-          border: 1.6px solid currentColor; border-radius: 60% 40%; }
-        .eye-open { display: inline-block; }
-        .eye-open::after, .eye-closed::after { content: ""; position: absolute; top: 2px; left: 5px;
-          width: 4px; height: 4px; background: currentColor; border-radius: 50%; }
-        .eye-closed::before { content: ""; position: absolute; left: -3px; top: 3px; width: 20px;
-          height: 2px; background: currentColor; transform: rotate(-40deg); }
-        .eye-closed{display:none}
+          margin-left: 6px; min-width: 28px; min-height: 28px; border-radius: 8px; vertical-align: middle;
+          color: var(--ink); }
+        .wxid-eye:hover, .wxid-toggle:focus-visible ~ dt .wxid-eye { background: var(--accent-soft); color: var(--accent); }
+        .wxid-eye svg { width: 18px; height: 18px; display: block; }
+        .wxid-eye .eye-closed{display:none}
         .wxid-toggle:checked ~ dt .eye-open{display:none}
-        .wxid-toggle:checked ~ dt .eye-closed{display:inline-block}
+        .wxid-toggle:checked ~ dt .eye-closed{display:inline-flex}
         .wxid-toggle:checked ~ .wxid-fields{display:none}
         .wxid-hidden{display:none}
         .wxid-toggle:checked ~ .wxid-hidden{display:block;color:var(--muted);font-size:12px;font-weight:500;margin:0}
         .wxid-value { display: block; word-break: break-all; }
+        .metadata .wxid-member { min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+        .wxid-member + .wxid-member { margin-top: 8px; }
+        .wxid-name { display: block; color: var(--ink); font-weight: 750; }
+        .wxid-member .wxid-value { color: var(--muted); font: 12px/1.6 ui-monospace, monospace; }
         .wxid-alias { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 500; }
         .wxid-toggle:focus-visible ~ dt .wxid-eye { outline: 2px solid var(--accent); outline-offset: 2px; }
         dt { margin-bottom: 2px; color: var(--muted); font-size: 12px; font-weight: 600; }

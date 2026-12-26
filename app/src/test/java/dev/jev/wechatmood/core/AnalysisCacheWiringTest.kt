@@ -127,6 +127,33 @@ class AnalysisCacheWiringTest {
             export.indexOf("AnalysisExportOrigin.enrichIdentity(snapshot"))
     }
 
+    @Test fun `group export identity wiring covers new history live export saved snapshots and worker backfill`() {
+        val chat = source("hook/ChatAnalysisHistory.kt")
+        assertTrue(chat.contains("val group = message.talker.endsWith(\"@chatroom\")"))
+        assertTrue(chat.contains("val identity = if (group) null else runCatching"))
+        assertTrue(chat.contains("ReplyDatabaseHistory.contactIdentities("))
+        assertTrue(chat.contains("AnalysisExportOrigin.groupUsernames(message), message.accountScope"))
+        assertTrue(chat.contains("identities = identities"))
+        assertTrue(chat.indexOf("ReplyDatabaseHistory.contactIdentities(") < chat.indexOf("AnalysisExportOrigin.fromChat("))
+        val export = source("report/AnalysisCardExport.kt")
+        assertTrue(export.contains("val group = input.talker.endsWith(\"@chatroom\")"))
+        assertTrue(export.contains("AnalysisExportOrigin.groupUsernames(input), input.accountScope"))
+        assertTrue(export.contains("identities = identities"))
+        assertTrue(export.contains("AnalysisExportOrigin.enrichIdentity(it, speakerName, alias, identities)"))
+        val worker = export.substringAfter("val origin = content()?.let { snapshot ->").substringBefore("if (image)")
+        assertTrue(worker.contains("snapshot.kind == \"chat\" && snapshot.talker.endsWith(\"@chatroom\")"))
+        assertTrue(worker.contains("val identity = if (group) null else runCatching"))
+        assertTrue(worker.contains("ReplyDatabaseHistory.contactIdentities("))
+        assertTrue(worker.contains("AnalysisExportOrigin.groupUsernames(snapshot)"))
+        assertTrue(worker.contains("identity?.alias.orEmpty(),\n                        identities)"))
+        assertTrue(worker.indexOf("ReplyDatabaseHistory.contactIdentities(") < worker.indexOf("AnalysisExportOrigin.enrichIdentity(snapshot"))
+        val metadata = source("hook/MessageMetadata.kt").substringAfter("fun speaker(): String = when {").substringBefore("companion object")
+        assertTrue(metadata.contains("isSend == 1 -> \"我\""))
+        assertTrue(metadata.contains("talker.endsWith(\"@chatroom\") -> groupSender() ?: \"对方（群成员未知）\""))
+        assertTrue(metadata.contains("else -> \"对方\""))
+        assertFalse(metadata.contains("contactIdentit"))
+    }
+
     @Test fun `newest purge rejects missing or invalid counts before the shared epoch invalidation path`() {
         val provider = source("core/AnalysisCacheProvider.kt")
         val purge = provider.substringAfter("\"analysis_cache_clear_newest\" -> {")

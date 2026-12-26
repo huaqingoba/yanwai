@@ -42,6 +42,35 @@ class AnalysisCardImagePlanTest {
         assertTrue(long.all { it.endsWith(ExportText.MARKER) })
     }
 
+    @Test fun pngGroupIdentityUsesParticipantNamesAndIdsAndCapsMemberPreviewWithoutRoomIds() {
+        val content = AnalysisExportContent(talker = "synthetic-chat@chatroom", speaker = "wxid_demo_a",
+            alias = "room_alias", participants = listOf(ExportIdentity("wxid_demo_a", "合成成员甲", "demo_a"),
+                ExportIdentity("wxid_demo_b", "合成成员乙")) + (3..7).map {
+                ExportIdentity("wxid_demo_$it", "合成成员$it", "demo_$it") },
+            context = listOf(ExportEntry("wxid_demo_b", "合成前文"), ExportEntry("我", "合成我的前文")))
+        val data = AnalysisCardImagePlan.content(Mood("平静", 0.0, 0, "", ""), content)
+        assertEquals("发言方：合成成员甲", data.identity.first())
+        assertTrue(data.identity.contains("对象：成员（共 7 人）"))
+        assertTrue(data.identity.contains("成员：合成成员甲（wxid_demo_a）"))
+        assertTrue(data.identity.contains("成员：合成成员乙（wxid_demo_b）"))
+        assertTrue(data.identity.contains("微信号：demo_a"))
+        assertEquals(5, data.identity.count { it.startsWith("成员：") })
+        assertEquals("等 7 人", data.identity.last())
+        assertFalse(data.identity.any { "@chatroom" in it || "room_alias" in it || "wxid_demo_6" in it })
+        assertEquals(listOf("合成成员乙", "我"), data.context.map { it.speaker })
+    }
+
+    @Test fun pngLegacyGroupFallsBackToSpeakingIdsAndOmitsObjectsWithoutMemberIds() {
+        val mood = Mood("平静", 0.0, 0, "", "")
+        val origin = AnalysisExportContent(talker = "synthetic-chat@chatroom", speaker = "wxid_demo_a",
+            context = listOf(ExportEntry("wxid_demo_b", "合成前文"), ExportEntry("我", "合成我的前文")))
+        val data = AnalysisCardImagePlan.content(mood, origin)
+        assertEquals(listOf("发言方：wxid_demo_a", "对象：成员（共 2 人）", "成员：wxid_demo_a", "成员：wxid_demo_b"), data.identity)
+        val named = AnalysisCardImagePlan.content(mood, origin.copy(speaker = "合成群昵称", context = emptyList()))
+        assertEquals(listOf("发言方：合成群昵称"), named.identity)
+        assertFalse(data.identity.any { "@chatroom" in it })
+    }
+
     @Test fun mediaFitKeepsAspectRatioAndHonorsWidthAndHeightCaps() {
         assertEquals(AnalysisCardImagePlan.Size(920, 460), AnalysisCardImagePlan.fitMedia(2000, 1000))
         assertEquals(AnalysisCardImagePlan.Size(120, 1200), AnalysisCardImagePlan.fitMedia(300, 3000))

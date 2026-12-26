@@ -234,6 +234,35 @@ object ReplyDatabaseHistory {
         return null
     }
 
+    /** Batch display identities for actual group speakers, using only observed read-only handles. */
+    internal fun contactIdentities(usernames: Set<String>, account: String = ""): Map<String, ContactIdentity> {
+        val requested = usernames.mapNotNull(::normalizeWxid).toSet()
+        if (requested.isEmpty()) return emptyMap()
+        val databases = synchronized(this) { handles.mapNotNull { it.get() }.distinct() }
+        val ordered = if (account.isBlank()) databases else databases.partition { database ->
+            runCatching { scope(database) == account }.onFailure(::contactIdentityFailed).getOrDefault(false)
+        }.let { (preferred, others) -> preferred + others }
+        val identities = LinkedHashMap<String, ContactIdentity>()
+        for (database in ordered) {
+            for (chunk in requested.chunked(400)) {
+                val placeholders = chunk.joinToString(",") { "?" }
+                runCatching {
+                    query(database, "SELECT username, nickname, conRemark, alias FROM rcontact WHERE username IN ($placeholders)",
+                        chunk.toTypedArray()).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val username = cursor.getString(0)?.trim().orEmpty()
+                            if (username !in requested) continue
+                            val identity = ContactIdentity.fromColumns(cursor.getString(1), cursor.getString(2),
+                                cursor.getString(3)) ?: continue
+                            identities[username] = identities[username]?.fillMissing(identity) ?: identity
+                        }
+                    }
+                }.onFailure(::contactIdentityFailed)
+            }
+        }
+        return identities
+    }
+
     private fun contactIdentityFailed(error: Throwable) {
         val now = System.currentTimeMillis()
         val shouldLog = synchronized(this) {

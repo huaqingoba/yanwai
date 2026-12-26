@@ -2,7 +2,9 @@ package dev.jev.wechatmood.report
 
 import dev.jev.wechatmood.core.AnalysisInput
 import dev.jev.wechatmood.core.MomentsCommentKind
+import dev.jev.wechatmood.hook.ContactIdentity
 import dev.jev.wechatmood.hook.MomentsContext
+import dev.jev.wechatmood.memory.normalizeWxid
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.ZoneId
@@ -13,6 +15,8 @@ data class ExportMedia(val kind: String = "image", val caption: String = "", val
 data class ExportEntry(val speaker: String = "", val text: String = "", val createdAt: Long = 0L,
     val after: Boolean = false, val quoted: String = "")
 
+data class ExportIdentity(val id: String = "", val name: String = "", val alias: String = "")
+
 data class AnalysisExportContent(
     val kind: String = "chat", val title: String = "聊天分析", val talker: String = "",
     val alias: String = "", val speaker: String = "",
@@ -21,6 +25,7 @@ data class AnalysisExportContent(
     val quotedUnavailable: String = "", val context: List<ExportEntry> = emptyList(),
     val extraLines: List<String> = emptyList(), val media: List<ExportMedia> = emptyList(),
     val scope: String = "", val supplement: String = "",
+    val participants: List<ExportIdentity> = emptyList(),
 ) {
     fun bounded(): AnalysisExportContent {
         val notes = buildList {
@@ -48,6 +53,8 @@ data class AnalysisExportContent(
             quotedUnavailable = ExportText.limit(quotedUnavailable, 1000),
             title = ExportText.limit(title, 500), talker = ExportText.limit(talker, 500),
             alias = ExportText.limit(alias, 200),
+            participants = participants.take(MAX_PARTICIPANTS).map { member -> ExportIdentity(
+                ExportText.limit(member.id, 200), ExportText.limit(member.name, 200), ExportText.limit(member.alias, 200)) },
             speaker = ExportText.limit(speaker, 500), scope = ExportText.limit(scope, 1000),
             supplement = ExportText.limit(supplement, 8000))
     }
@@ -62,6 +69,9 @@ data class AnalysisExportContent(
                 rows.put(JSONObject().put("speaker", row.speaker).put("text", row.text)
                     .put("createdAt", row.createdAt).put("after", row.after).put("quoted", row.quoted))
             } })
+            .put("participants", JSONArray().also { members -> value.participants.forEach { member ->
+                members.put(JSONObject().put("id", member.id).put("name", member.name).put("alias", member.alias))
+            } })
             .put("extraLines", JSONArray(value.extraLines))
             .put("media", JSONArray().also { items -> value.media.forEach { item ->
                 items.put(JSONObject().put("kind", item.kind).put("caption", item.caption)
@@ -71,6 +81,7 @@ data class AnalysisExportContent(
 
     companion object {
         const val MAX_CONTEXT = 60
+        const val MAX_PARTICIPANTS = 60
         const val MAX_EXTRA_LINES = 40
         const val MAX_MEDIA = 12
         const val MAX_DATA_URI_CHARACTERS = ((2 * 1024 * 1024 + 2) / 3) * 4 + 32
@@ -83,12 +94,17 @@ data class AnalysisExportContent(
                 val rows = json.optJSONArray("context")
                 val extra = json.optJSONArray("extraLines")
                 val media = json.optJSONArray("media")
+                val participants = json.optJSONArray("participants")
                 AnalysisExportContent(kind = string("kind", "chat"), title = string("title", "聊天分析"),
                     talker = string("talker"), alias = string("alias"), speaker = string("speaker"), createdAt = json.optLong("createdAt"),
                     zoneId = string("zoneId"), text = string("text"), quotedName = string("quotedName"),
                     quotedText = string("quotedText"), quotedType = string("quotedType"),
                     quotedUnavailable = string("quotedUnavailable"), scope = string("scope"),
                     supplement = string("supplement"),
+                    participants = (0 until minOf(participants?.length() ?: 0, MAX_PARTICIPANTS)).mapNotNull { index ->
+                        participants?.optJSONObject(index)?.let { member ->
+                            ExportIdentity(member.string("id"), member.string("name"), member.string("alias")) }
+                    },
                     context = (0 until minOf(rows?.length() ?: 0, MAX_CONTEXT + 1)).mapNotNull { index ->
                         rows?.optJSONObject(index)?.let { row -> ExportEntry(row.string("speaker"), row.string("text"),
                             row.optLong("createdAt"), row.optBoolean("after"), row.string("quoted")) }
@@ -117,7 +133,29 @@ internal object ExportText {
 }
 
 internal object AnalysisExportOrigin {
-    fun enrichIdentity(content: AnalysisExportContent, speakerName: String = "", alias: String = ""): AnalysisExportContent {
+    fun groupUsernames(input: AnalysisInput): Set<String> = groupUsernames(AnalysisExportContent(
+        talker = input.talker, speaker = input.speaker, context = input.context.map { ExportEntry(speaker = it.speaker) }))
+
+    fun groupUsernames(content: AnalysisExportContent): Set<String> {
+        if (content.kind != "chat" || !content.talker.endsWith("@chatroom")) return emptySet()
+        return buildSet {
+            memberId(content.speaker, content.participants)?.let(::add)
+            // Stored names have already been resolved; keep their original IDs and order on re-export.
+            content.participants.mapNotNull { normalizeWxid(it.id) }.forEach(::add)
+            content.context.mapNotNull { memberId(it.speaker, content.participants) }.forEach(::add)
+        }
+    }
+
+    private fun memberId(speaker: String, participants: List<ExportIdentity>): String? {
+        val value = speaker.trim()
+        if (participants.any { it.name == value && it.name != it.id }) return null
+        return normalizeWxid(value)
+    }
+
+    fun enrichIdentity(content: AnalysisExportContent, speakerName: String = "", alias: String = "",
+        identities: Map<String, ContactIdentity> = emptyMap()): AnalysisExportContent {
+        if (content.kind == "chat" && content.talker.endsWith("@chatroom"))
+            return enrichGroupIdentity(content, speakerName, identities)
         val name = speakerName.trim()
         val shown = if (content.kind == "chat" && (content.speaker == "对方" || content.speaker.isBlank()) &&
             name.isNotEmpty()) name else content.speaker
@@ -130,9 +168,37 @@ internal object AnalysisExportOrigin {
             } else content.context)
     }
 
+    private fun enrichGroupIdentity(content: AnalysisExportContent, speakerName: String,
+        identities: Map<String, ContactIdentity>): AnalysisExportContent {
+        val saved = content.participants.filter { normalizeWxid(it.id) != null }.distinctBy { it.id }.associateBy { it.id }
+        fun resolved(speaker: String): String {
+            val id = memberId(speaker, content.participants) ?: return speaker
+            return identities[id]?.speakerName?.takeIf(String::isNotBlank)
+                ?: saved[id]?.name?.takeIf(String::isNotBlank) ?: speaker
+        }
+        val targetId = memberId(content.speaker, content.participants)
+        val target = resolved(content.speaker).let { shown ->
+            if (shown == content.speaker && content.speaker != "我" &&
+                (targetId != null || content.speaker == "对方" || content.speaker.isBlank()))
+                speakerName.trim().takeIf { it.isNotEmpty() && it != "我" } ?: shown else shown
+        }
+        val members = groupUsernames(content).take(AnalysisExportContent.MAX_PARTICIPANTS).map { id ->
+            val identity = identities[id]
+            ExportIdentity(id, identity?.speakerName?.takeIf(String::isNotBlank)
+                ?: saved[id]?.name?.takeIf(String::isNotBlank)
+                ?: target.takeIf { id == targetId && it.isNotBlank() } ?: id,
+                identity?.alias?.takeIf(String::isNotBlank) ?: saved[id]?.alias.orEmpty())
+        }
+        return content.copy(speaker = target, participants = members, context = content.context.map { row ->
+            val shown = resolved(row.speaker)
+            if (shown == row.speaker) row else row.copy(speaker = shown)
+        })
+    }
+
     fun fromChat(input: AnalysisInput, images: List<String> = input.selectedImageDataUris,
         emoji: Boolean = input.imageIsEmoji, mediaNotes: List<String> = emptyList(),
-        speakerName: String = "", alias: String = ""): AnalysisExportContent {
+        speakerName: String = "", alias: String = "",
+        identities: Map<String, ContactIdentity> = emptyMap()): AnalysisExportContent {
         val available = images.filter(String::isNotBlank)
         val media = available.mapIndexed { index, uri -> ExportMedia(if (emoji) "emoji" else "image",
             if (emoji) "表情" else "图片 ${index + 1}", dataUri = uri) }.ifEmpty {
@@ -145,7 +211,7 @@ internal object AnalysisExportOrigin {
             quotedUnavailable = input.quoted?.unavailableReason.orEmpty(),
             context = input.context.map { ExportEntry(it.speaker, it.text, it.createdAt, it.isAfterTarget,
                 it.quoted?.text.orEmpty()) }, extraLines = mediaNotes.filter(String::isNotBlank), media = media,
-            scope = input.analysisScope, supplement = input.supplement), speakerName, alias).bounded()
+            scope = input.analysisScope, supplement = input.supplement), speakerName, alias, identities).bounded()
     }
 
     fun fromMoments(post: MomentsContext, scopeLabel: String, supplement: String,

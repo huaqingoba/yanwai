@@ -59,16 +59,22 @@ internal object AnalysisCardExport {
 
     private fun chatContent(host: Context, input: AnalysisInput): AnalysisExportContent {
         val images = AnalysisOriginStash.get(input.key) ?: input.selectedImageDataUris
-        val identity = runCatching { ReplyDatabaseHistory.contactIdentity(input.talker, input.accountScope) }.getOrNull()
+        val group = input.talker.endsWith("@chatroom")
+        val identity = if (group) null else runCatching {
+            ReplyDatabaseHistory.contactIdentity(input.talker, input.accountScope)
+        }.getOrNull()
+        val identities = if (group) ReplyDatabaseHistory.contactIdentities(
+            AnalysisExportOrigin.groupUsernames(input), input.accountScope) else emptyMap()
         val speakerName = identity?.speakerName.orEmpty()
         val alias = identity?.alias.orEmpty()
-        val fallback = AnalysisExportOrigin.fromChat(input, images, speakerName = speakerName, alias = alias)
+        val fallback = AnalysisExportOrigin.fromChat(input, images, speakerName = speakerName, alias = alias,
+            identities = identities)
         if (images.isNotEmpty()) return fallback
         val saved = runCatching {
             ChatAnalysisHistory.store(host).load(input.key).firstNotNullOfOrNull { AnalysisExportContent.fromJson(it.origin) }
                 ?.let { AnalysisExportMediaStore.resolve(host, it) }
         }.getOrNull()
-        return saved?.let { AnalysisExportOrigin.enrichIdentity(it, speakerName, alias) } ?: fallback
+        return saved?.let { AnalysisExportOrigin.enrichIdentity(it, speakerName, alias, identities) } ?: fallback
     }
 
     private fun moduleContext(host: Context): Context {
@@ -84,8 +90,14 @@ internal object AnalysisCardExport {
         worker.execute {
             runCatching {
                 val origin = content()?.let { snapshot ->
-                    val identity = runCatching { ReplyDatabaseHistory.contactIdentity(snapshot.talker) }.getOrNull()
-                    AnalysisExportOrigin.enrichIdentity(snapshot, identity?.speakerName.orEmpty(), identity?.alias.orEmpty())
+                    val group = snapshot.kind == "chat" && snapshot.talker.endsWith("@chatroom")
+                    val identity = if (group) null else runCatching {
+                        ReplyDatabaseHistory.contactIdentity(snapshot.talker)
+                    }.getOrNull()
+                    val identities = if (group) ReplyDatabaseHistory.contactIdentities(
+                        AnalysisExportOrigin.groupUsernames(snapshot)) else emptyMap()
+                    AnalysisExportOrigin.enrichIdentity(snapshot, identity?.speakerName.orEmpty(), identity?.alias.orEmpty(),
+                        identities)
                 }
                 if (image) {
                     ReportImages.requirePermission(context)
