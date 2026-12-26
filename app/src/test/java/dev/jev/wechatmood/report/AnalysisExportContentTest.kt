@@ -89,6 +89,25 @@ class AnalysisExportContentTest {
         assertNull(oversizedUri.media.single().dataUri)
     }
 
+    @Test fun groupAndMemberNamesRoundTripAndOldJsonDefaultsThemToEmpty() {
+        val content = AnalysisExportContent(talker = "synthetic-chat@chatroom", groupName = "合成群名",
+            participants = listOf(ExportIdentity("wxid_demo_a", "合成微信昵称", "demo_a", "合成群昵称")))
+        assertEquals(content, AnalysisExportContent.fromJson(content.toJson()))
+        val json = org.json.JSONObject(content.toJson())
+        assertEquals("合成群名", json.getString("groupName"))
+        assertEquals("合成群昵称", json.getJSONArray("participants").getJSONObject(0).getString("groupName"))
+        assertEquals("", AnalysisExportContent.fromJson("{}")!!.groupName)
+        assertEquals("", AnalysisExportContent.fromJson("""{"groupName":null,"participants":[{"id":"wxid_demo_a"}]}""")!!
+            .participants.single().groupName)
+        val bounded = AnalysisExportContent(talker = "synthetic-chat@chatroom", groupName = "😀".repeat(220), participants = listOf(
+            ExportIdentity("wxid_demo_a", "合成微信昵称", groupName = "群昵称😀".repeat(60)))).bounded()
+        assertEquals(200, bounded.groupName.codePointCount(0, bounded.groupName.length))
+        assertEquals(200, bounded.participants.single().groupName.codePointCount(0, bounded.participants.single().groupName.length))
+        assertTrue(bounded.groupName.endsWith(ExportText.MARKER))
+        assertTrue(bounded.participants.single().groupName.endsWith(ExportText.MARKER))
+        assertEquals("", AnalysisExportContent(kind = "moments", groupName = "合成非群名").bounded().groupName)
+    }
+
     @Test fun aliasJsonAcceptsLegacyNullAndInvalidTypesAndBoundsUnicodeWithoutSplittingIt() {
         listOf("{}", "{\"alias\":null}", "{\"alias\":123}", "{\"alias\":false}").forEach { json ->
             assertEquals("", AnalysisExportContent.fromJson(json)!!.alias)
@@ -248,13 +267,16 @@ class AnalysisExportContentTest {
                 isAfterTarget = true), ContextMessage("合成群昵称", "合成其他前文", 5),
                 ContextMessage("对方（群成员未知）", "合成未知前文", 6), ContextMessage("wxid_demo_a", "合成重复", 7)))
         assertEquals(listOf("wxid_demo_b", "wxid_demo_a"), AnalysisExportOrigin.groupUsernames(input).toList())
-        val origin = AnalysisExportOrigin.fromChat(input, identities = groupIdentities)
+        val origin = AnalysisExportOrigin.fromChat(input, identities = groupIdentities, groupName = " 合成群名 ",
+            memberGroupNames = mapOf("wxid_demo_a" to " 合成群昵称甲 ", "wxid_demo_b" to "\n"))
+        assertEquals("合成群名", origin.groupName)
         assertEquals("合成备注乙", origin.speaker)
         assertEquals(listOf(ExportIdentity("wxid_demo_b", "合成备注乙", "demo_b"),
-            ExportIdentity("wxid_demo_a", "合成成员甲", "demo_a")), origin.participants)
+            ExportIdentity("wxid_demo_a", "合成成员甲", "demo_a", "合成群昵称甲")), origin.participants)
         assertEquals(listOf("我", "合成成员甲", "合成备注乙", "合成群昵称", "对方（群成员未知）", "合成成员甲"),
             origin.context.map { it.speaker })
         assertEquals("synthetic-chat@chatroom", origin.talker)
+        assertEquals("", origin.participants.first().groupName)
         assertEquals(input.context.map { it.createdAt }, origin.context.map { it.createdAt })
         assertEquals(input.context.map { it.isAfterTarget }, origin.context.map { it.after })
         assertEquals("合成引用", origin.context[1].quoted)
@@ -274,10 +296,30 @@ class AnalysisExportContentTest {
         assertEquals(listOf("合成备注乙", "我", "合成成员甲"), enriched.context.map { it.speaker })
         assertEquals(listOf("wxid_demo_a", "wxid_demo_b"), enriched.participants.map { it.id })
         assertEquals(listOf("demo_a", "demo_b"), enriched.participants.map { it.alias })
+        assertEquals("", enriched.groupName)
+        assertEquals(listOf("", ""), enriched.participants.map { it.groupName })
         assertEquals(legacy.context.map { it.text }, enriched.context.map { it.text })
         assertEquals(legacy.context.map { it.after }, enriched.context.map { it.after })
         assertEquals("wxid_demo_a", legacy.speaker)
         assertEquals(enriched, AnalysisExportOrigin.enrichIdentity(enriched))
+    }
+
+    @Test fun groupIdentityEnrichmentFillsNamesWithoutReplacingSavedGroupNamesAndIgnoresWhitespace() {
+        val snapshot = AnalysisExportContent(talker = "synthetic-chat@chatroom", speaker = "wxid_demo_a",
+            participants = listOf(ExportIdentity("wxid_demo_a", "合成旧昵称", "demo_a", " "),
+                ExportIdentity("wxid_demo_b", "合成旧昵称乙", groupName = "合成已存群昵称")))
+        val enriched = AnalysisExportOrigin.enrichIdentity(snapshot, identities = groupIdentities,
+            groupName = " 合成群名 ", memberGroupNames = mapOf(
+                "wxid_demo_a" to " 合成新群昵称 ", "wxid_demo_b" to " 不应覆盖 "))
+        assertEquals("合成群名", enriched.groupName)
+        assertEquals("合成成员甲", enriched.participants[0].name)
+        assertEquals("合成新群昵称", enriched.participants[0].groupName)
+        assertEquals("合成已存群昵称", enriched.participants[1].groupName)
+        val blankNames = AnalysisExportOrigin.enrichIdentity(snapshot.copy(groupName = " 合成原群名 "),
+            groupName = "后备群名", memberGroupNames = mapOf("wxid_demo_a" to "\n"))
+        assertEquals("合成原群名", blankNames.groupName)
+        assertEquals("", blankNames.participants[0].groupName)
+        assertEquals("合成已存群昵称", blankNames.participants[1].groupName)
     }
 
     @Test fun groupFallbackRetainsUnknownIdsAndNamesButNeverIncludesSelfPlaceholdersOrRoomsAsParticipants() {
@@ -353,4 +395,21 @@ class AnalysisExportContentTest {
             identities = groupIdentities).participants.isEmpty())
     }
 
+
+    @Test fun groupDisplayNameAndMemberNamesAreWiredThroughHistoryAndWorkerExports() {
+        val history = java.io.File("src/main/java/dev/jev/wechatmood/hook/ReplyDatabaseHistory.kt").readText()
+        assertTrue(history.contains("internal fun groupDisplayName(talker: String, account: String = "))
+        assertTrue(history.contains("SELECT conRemark, nickname FROM rcontact WHERE username = ? LIMIT 1"))
+        assertTrue(history.contains("internal fun groupMemberNames(account: String, talker: String, usernames: Set<String>)"))
+        assertTrue(history.contains("groupMemberLabels(account, talker, usernames).mapNotNull"))
+        assertTrue(history.contains("onFailure(::contactIdentityFailed).getOrDefault(emptyMap())"))
+        val saved = java.io.File("src/main/java/dev/jev/wechatmood/hook/ChatAnalysisHistory.kt").readText()
+        assertTrue(saved.contains("ReplyDatabaseHistory.groupDisplayName("))
+        assertTrue(saved.contains("groupName = groupName"))
+        assertFalse(saved.contains("ReplyDatabaseHistory.groupMemberNames("))
+        val export = java.io.File("src/main/java/dev/jev/wechatmood/report/AnalysisCardExport.kt").readText()
+        assertTrue(export.contains("ReplyDatabaseHistory.groupDisplayName(input.talker, input.accountScope)"))
+        assertTrue(export.contains("ReplyDatabaseHistory.groupMemberNames(account, talker, usernames)"))
+        assertTrue(export.contains("AnalysisExportOrigin.enrichIdentity(snapshot"))
+    }
 }

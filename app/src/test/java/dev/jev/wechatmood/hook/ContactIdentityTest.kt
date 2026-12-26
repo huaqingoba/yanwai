@@ -57,4 +57,21 @@ class ContactIdentityTest {
         assertFalse(Regex("openDatabase|execSQL|INSERT|UPDATE|DELETE|cursor.close\\(").containsMatchIn(batch))
     }
 
+
+    @Test fun groupDisplayNamePrefersTrimmedRoomRemarkThenNickname() {
+        assertEquals("合成群备注", ContactIdentity.fromColumns("合成昵称", " 合成群备注 ", null)!!.groupDisplayName)
+        assertEquals("合成群名", ContactIdentity.fromColumns(" 合成群名 ", "  ", null)!!.groupDisplayName)
+        assertEquals("", ContactIdentity().groupDisplayName)
+    }
+
+    @Test fun groupDisplayNameLookupUsesTheReadOnlyRoomQueryAndFailureRateLimit() {
+        val source = java.io.File("src/main/java/dev/jev/wechatmood/hook/ReplyDatabaseHistory.kt").readText()
+        val lookup = source.substringAfter("internal fun groupDisplayName(").substringBefore("/** Batch display identities")
+        assertTrue(lookup.contains("talker.trim().takeIf { it.endsWith(\"@chatroom\") } ?: return null"))
+        assertTrue(lookup.contains("SELECT conRemark, nickname FROM rcontact WHERE username = ? LIMIT 1"))
+        assertTrue(lookup.contains("arrayOf(room)"))
+        assertTrue(lookup.contains("preferred + others"))
+        assertTrue(lookup.contains("onFailure(::contactIdentityFailed)"))
+        assertFalse(Regex("openDatabase|execSQL|INSERT|UPDATE|DELETE|cursor.close\\(").containsMatchIn(lookup))
+    }
 }

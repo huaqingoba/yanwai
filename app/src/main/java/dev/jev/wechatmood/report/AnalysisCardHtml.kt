@@ -39,8 +39,8 @@ object AnalysisCardHtml {
         val inputTalker = input?.talker.orEmpty()
         val originTalker = origin?.talker.orEmpty()
         val group = origin?.kind != "moments" &&
-            (inputTalker.endsWith("@chatroom") || originTalker.endsWith("@chatroom"))
-        val talker = if (group) inputTalker.takeIf { it.endsWith("@chatroom") } ?: originTalker
+            (inputTalker.endsWith("@chatroom") || originTalker.endsWith("@chatroom") || origin?.participants?.isNotEmpty() == true)
+        val talker = if (group) inputTalker.takeIf { it.endsWith("@chatroom") } ?: originTalker.ifBlank { inputTalker }
             else if (input != null) inputTalker else originTalker
         val rawContext = input?.context?.map {
             ExportEntry(it.speaker, it.text, it.createdAt, it.isAfterTarget, it.quoted?.text.orEmpty())
@@ -53,7 +53,7 @@ object AnalysisCardHtml {
             origin?.speaker?.takeIf(String::isNotBlank) ?: input?.speaker.orEmpty()
             else input?.speaker.orEmpty()
         val participants = groupDisplay?.participants.orEmpty()
-        val hasObject = if (group) participants.isNotEmpty() else talker.isNotBlank()
+        val hasObject = participants.isNotEmpty() || talker.isNotBlank()
         val alias = origin?.alias.orEmpty().trim()
         val visibleMetadata = buildList {
             (input?.createdAt ?: origin?.createdAt)?.let { formattedTime(it, date) }?.let { add("消息时间" to it) }
@@ -167,20 +167,35 @@ object AnalysisCardHtml {
                 append("<details class=\"meta-fold\"><summary><span class=\"meta-fold-title\">发言方与微信 ID</span>")
                 append("<span class=\"meta-fold-hint\">点击展开 / 收起</span></summary><dl class=\"metadata identity-metadata\">")
                 if (hasObject) {
-                    append("<div class=\"identity-id\"><input type=\"checkbox\" id=\"hide-wxid\" class=\"wxid-toggle\" aria-label=\"隐藏或显示微信 ID 与微信号\">")
+                    append("<div class=\"identity-id\"")
+                    if (group) append(" data-group=\"true\"")
+                    append("><input type=\"checkbox\" id=\"hide-wxid\" class=\"wxid-toggle\" aria-label=\"隐藏或显示微信 ID 与微信号\">")
                     append("<dt>对象 <label class=\"wxid-eye\" for=\"hide-wxid\" role=\"button\" tabindex=\"-1\" title=\"隐藏 / 显示微信 ID 与微信号\" aria-label=\"隐藏或显示微信 ID 与微信号\">")
                     append(eyeIcons).append("</label></dt><dd class=\"wxid-fields\">")
-                    if (group) participants.forEach { member ->
-                        append("<div class=\"wxid-member\"><span class=\"wxid-name\">").append(escape(member.name)).append("</span>")
-                        append("<span class=\"wxid-value\">").append(escape(member.id)).append("</span>")
-                        if (member.alias.isNotBlank()) append("<span class=\"wxid-alias\">微信号：").append(escape(member.alias)).append("</span>")
+                    if (group) {
+                        append("<div class=\"group-head\">")
+                        origin?.groupName?.takeIf(String::isNotBlank)?.let {
+                            append("<span class=\"group-name\">").append(escape(it)).append("</span>")
+                        }
+                        if (talker.isNotBlank()) append("<span class=\"wxid-value group-room-id\">")
+                            .append(escape(talker)).append("</span>")
+                        append("</div><div class=\"wxid-members\">")
+                        participants.forEach { member ->
+                            append("<div class=\"wxid-member\">")
+                            if (member.groupName.isNotBlank()) append("<span class=\"wxid-group-name\">")
+                                .append(escape(member.groupName)).append("</span> · ")
+                            append("<span class=\"wxid-name\">").append(escape(member.name)).append("</span>")
+                            append("<span class=\"wxid-value\">").append(escape(member.id)).append("</span>")
+                            if (member.alias.isNotBlank()) append("<span class=\"wxid-alias\">微信号：").append(escape(member.alias)).append("</span>")
+                            append("</div>")
+                        }
                         append("</div>")
                     } else {
                         append("<span class=\"wxid-value\">").append(escape(talker)).append("</span>")
                         if (alias.isNotBlank()) append("<span class=\"wxid-alias\">微信号：").append(escape(alias)).append("</span>")
                     }
                     append("</dd><dd class=\"wxid-hidden\" aria-live=\"polite\">")
-                        .append(if ((group && participants.any { it.alias.isNotBlank() }) || (!group && alias.isNotBlank()))
+                        .append(if (group || alias.isNotBlank())
                             "微信 ID 与微信号已隐藏" else "微信 ID 已隐藏").append("</dd></div>")
                 }
                 if (speaker.isNotBlank()) append("<div><dt>发言方</dt><dd>").append(escape(speaker)).append("</dd></div>")
@@ -449,6 +464,7 @@ object AnalysisCardHtml {
           --muted: #53675d; --line: #d8e3dc; --track: #e5eee8; --accent: #176b53;
           --accent-soft: #e9f4ee; --note: #f5f8f6; --shadow: rgba(30, 62, 48, .13);
           --hero-ink: #123d31; --risk-bg: #fff1e8; --risk-ink: #713b19; --after-bg: #edf1ff;
+          --member-bg: rgba(255, 255, 255, .5);
         }
         * { box-sizing: border-box; }
         body {
@@ -485,7 +501,7 @@ object AnalysisCardHtml {
         .message-quote { margin: 17px 0 0; padding: 12px 15px; border: 1px solid #d6e8dc; border-radius: 13px;
           background: rgba(255, 255, 255, .65); color: #263f33; font-size: 15px; }
         .metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; margin: 20px 0 0; }
-        .metadata div { min-width: 0; padding: 10px 12px; border: 1px solid #dce9e0; border-radius: 12px; background: rgba(255, 255, 255, .68); }
+        .metadata > div { min-width: 0; padding: 10px 12px; border: 1px solid #dce9e0; border-radius: 12px; background: rgba(255, 255, 255, .68); }
         .meta-fold { margin: 16px 0 0; border: 1px solid var(--line); border-radius: 12px; background: var(--note); }
         .meta-fold > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px;
           padding: 10px 13px; cursor: pointer; list-style: none; color: var(--ink); font-size: 13px; font-weight: 650; }
@@ -512,10 +528,14 @@ object AnalysisCardHtml {
         .wxid-hidden{display:none}
         .wxid-toggle:checked ~ .wxid-hidden{display:block;color:var(--muted);font-size:12px;font-weight:500;margin:0}
         .wxid-value { display: block; word-break: break-all; }
-        .metadata .wxid-member { min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
-        .wxid-member + .wxid-member { margin-top: 8px; }
-        .wxid-name { display: block; color: var(--ink); font-weight: 750; }
-        .wxid-member .wxid-value { color: var(--muted); font: 12px/1.6 ui-monospace, monospace; }
+        .identity-id[data-group] { grid-column: 1 / -1; }
+        .group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;
+          padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px dashed var(--line); }
+        .group-name { font-weight: 750; color: var(--ink); font-size: 13px; }
+        .wxid-members { display: grid; gap: 10px; min-width: 0; }
+        .wxid-member { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--member-bg); }
+        .wxid-group-name, .wxid-name { color: var(--ink); font-weight: 650; }
+        .wxid-member .wxid-value, .group-room-id { display: block; color: var(--muted); font: 12px/1.6 ui-monospace, monospace; word-break: break-all; }
         .wxid-alias { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 500; }
         .wxid-toggle:focus-visible ~ dt .wxid-eye { outline: 2px solid var(--accent); outline-offset: 2px; }
         dt { margin-bottom: 2px; color: var(--muted); font-size: 12px; font-weight: 600; }
@@ -600,6 +620,7 @@ object AnalysisCardHtml {
             --muted: #b3c3b9; --line: #35483d; --track: #2c4035; --accent: #8bd0ad;
             --accent-soft: #233b2e; --note: #202e26; --shadow: rgba(0, 0, 0, .36);
             --hero-ink: #e6f4e9; --risk-bg: #4a3023; --risk-ink: #ffd2b0; --after-bg: #2c3652;
+            --member-bg: rgba(18, 31, 22, .48);
           }
           body { background: radial-gradient(ellipse at 15% 0%, var(--page-glow), transparent 46%), linear-gradient(145deg, #101815, #17231d 60%, #121a17); }
           .hero { background: linear-gradient(125deg, #20372b, #1c2b23 66%, #20332a); }
@@ -609,7 +630,7 @@ object AnalysisCardHtml {
           .incomplete-badge { border-color: #6d5a32; background: #3d3522; color: #f2dfae; }
           .detail-summary { color: #bfd0c4; border-color: #52775e; }
           .message-quote { border-color: #385344; background: rgba(13, 25, 18, .48); color: #e2eee6; }
-          .metadata div { border-color: #3b5143; background: rgba(18, 31, 22, .48); }
+          .metadata > div { border-color: #3b5143; background: rgba(18, 31, 22, .48); }
           .emotion-row.is-leading { border-color: #58876c; background: #20382a; }
           .context-position { background: #294333; color: #c1e3cc; }
           .context-position.after { background: #303a56; color: #d0d9ff; }
@@ -625,7 +646,7 @@ object AnalysisCardHtml {
           section { margin: 0 17px; padding: 20px 0; }
           footer { margin: 0 17px; }
           .metadata { grid-template-columns: 1fr 1fr; gap: 7px; }
-          .metadata div { padding: 8px 9px; }
+          .metadata > div { padding: 8px 9px; }
           .meta-fold > summary { flex-wrap: wrap; gap: 6px 8px; padding: 10px 11px; }
           .meta-fold-title { flex-basis: calc(100% - 24px); }
           .meta-fold-hint { order: 1; flex-basis: 100%; }

@@ -234,6 +234,26 @@ object ReplyDatabaseHistory {
         return null
     }
 
+    /** Room names prefer the local remark; the light lookup is also safe in lazy history snapshots. */
+    internal fun groupDisplayName(talker: String, account: String = ""): String? {
+        val room = talker.trim().takeIf { it.endsWith("@chatroom") } ?: return null
+        val databases = synchronized(this) { handles.mapNotNull { it.get() }.distinct() }
+        val ordered = if (account.isBlank()) databases else databases.partition { database ->
+            runCatching { scope(database) == account }.onFailure(::contactIdentityFailed).getOrDefault(false)
+        }.let { (preferred, others) -> preferred + others }
+        for (database in ordered) {
+            val name = runCatching {
+                query(database, "SELECT conRemark, nickname FROM rcontact WHERE username = ? LIMIT 1",
+                    arrayOf(room)).use { cursor ->
+                    if (!cursor.moveToFirst()) null else ContactIdentity.fromColumns(
+                        cursor.getString(1), cursor.getString(0), null)?.groupDisplayName?.takeIf(String::isNotBlank)
+                }
+            }.onFailure(::contactIdentityFailed).getOrNull()
+            if (name != null) return name
+        }
+        return null
+    }
+
     /** Batch display identities for actual group speakers, using only observed read-only handles. */
     internal fun contactIdentities(usernames: Set<String>, account: String = ""): Map<String, ContactIdentity> {
         val requested = usernames.mapNotNull(::normalizeWxid).toSet()
@@ -314,6 +334,16 @@ object ReplyDatabaseHistory {
             for ((id, label) in reader.contactLabels(usernames)) labels.putIfAbsent(id, label)
             labels
         }.getOrDefault(emptyMap())
+    }
+
+    /** Export worker only: group nicknames with the existing contact-label fallback, never empty labels. */
+    internal fun groupMemberNames(account: String, talker: String, usernames: Set<String>): Map<String, String> {
+        if (usernames.isEmpty() || !talker.endsWith("@chatroom")) return emptyMap()
+        return runCatching {
+            groupMemberLabels(account, talker, usernames).mapNotNull { (id, label) ->
+                label.trim().takeIf { id in usernames && it.isNotEmpty() }?.let { id to it }
+            }.toMap()
+        }.onFailure(::contactIdentityFailed).getOrDefault(emptyMap())
     }
 
     /** Returns cached wxids immediately; the first lookup runs on a worker and refreshes active filters. */

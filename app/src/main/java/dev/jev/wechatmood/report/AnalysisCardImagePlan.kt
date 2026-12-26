@@ -60,13 +60,24 @@ internal object AnalysisCardImagePlan {
             bounded?.context?.size?.takeIf { it > MAX_CONTEXT }?.let { "另有 ${it - MAX_CONTEXT} 条未展示" }.orEmpty(),
             bounded?.media.orEmpty(), bounded?.scope.orEmpty(), bounded?.supplement?.let { ExportText.limit(it, 600) }.orEmpty(),
             buildList {
+                val group = bounded?.kind == "chat" &&
+                    (bounded.talker.endsWith("@chatroom") || bounded.participants.isNotEmpty())
+                if (group) {
+                    val room = requireNotNull(bounded)
+                    if (room.groupName.isNotBlank()) {
+                        add("群聊：${room.groupName}")
+                        if (room.talker.isNotBlank()) add("群聊 ID：${room.talker}")
+                    } else if (room.talker.isNotBlank()) add("群聊：${room.talker}")
+                }
                 bounded?.speaker?.takeIf(String::isNotBlank)?.let { add("发言方：$it") }
-                if (bounded?.kind == "chat" && bounded.talker.endsWith("@chatroom")) {
-                    val members = bounded.participants
+                if (group) {
+                    val members = requireNotNull(bounded).participants
                     if (members.isNotEmpty()) add("对象：成员（共 ${members.size} 人）")
                     members.take(5).forEach { member ->
-                        add("成员：" + if (member.name.isBlank() || member.name == member.id) member.id
-                            else "${member.name}（${member.id}）")
+                        val names = listOf(member.groupName, member.name).filter { it.isNotBlank() && it != member.id }
+                        add("成员：" + names.joinToString(" · ").ifBlank { "群成员" })
+                        // Keep IDs on their own line so long display names cannot crowd them out of the preview.
+                        add("微信 ID：${member.id}")
                         member.alias.trim().takeIf(String::isNotBlank)?.let { add("微信号：$it") }
                     }
                     if (members.size > 5) add("等 ${members.size} 人")

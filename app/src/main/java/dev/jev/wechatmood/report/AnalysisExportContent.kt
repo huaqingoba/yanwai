@@ -15,7 +15,8 @@ data class ExportMedia(val kind: String = "image", val caption: String = "", val
 data class ExportEntry(val speaker: String = "", val text: String = "", val createdAt: Long = 0L,
     val after: Boolean = false, val quoted: String = "")
 
-data class ExportIdentity(val id: String = "", val name: String = "", val alias: String = "")
+data class ExportIdentity(val id: String = "", val name: String = "", val alias: String = "",
+    val groupName: String = "")
 
 data class AnalysisExportContent(
     val kind: String = "chat", val title: String = "聊天分析", val talker: String = "",
@@ -26,6 +27,7 @@ data class AnalysisExportContent(
     val extraLines: List<String> = emptyList(), val media: List<ExportMedia> = emptyList(),
     val scope: String = "", val supplement: String = "",
     val participants: List<ExportIdentity> = emptyList(),
+    val groupName: String = "",
 ) {
     fun bounded(): AnalysisExportContent {
         val notes = buildList {
@@ -37,6 +39,7 @@ data class AnalysisExportContent(
         val safeNotes = if (notes.size > MAX_EXTRA_LINES) notes.take(MAX_EXTRA_LINES - 1) +
             ExportText.limit("另有 ${notes.size - MAX_EXTRA_LINES + 1} 条附注…（已截断）", 500, force = true)
             else notes
+        val isGroupChat = kind == "chat" && talker.endsWith("@chatroom")
         return copy(text = ExportText.limit(text, 8000),
             context = context.take(MAX_CONTEXT).mapIndexed { index, entry -> entry.copy(
                 speaker = ExportText.limit(entry.speaker, 500), text = ExportText.limit(entry.text, 1000,
@@ -53,15 +56,18 @@ data class AnalysisExportContent(
             quotedUnavailable = ExportText.limit(quotedUnavailable, 1000),
             title = ExportText.limit(title, 500), talker = ExportText.limit(talker, 500),
             alias = ExportText.limit(alias, 200),
+            groupName = if (isGroupChat) ExportText.limit(groupName.trim(), 200) else "",
             participants = participants.take(MAX_PARTICIPANTS).map { member -> ExportIdentity(
-                ExportText.limit(member.id, 200), ExportText.limit(member.name, 200), ExportText.limit(member.alias, 200)) },
+                ExportText.limit(member.id, 200), ExportText.limit(member.name, 200), ExportText.limit(member.alias, 200),
+                ExportText.limit(member.groupName.trim(), 200)) },
             speaker = ExportText.limit(speaker, 500), scope = ExportText.limit(scope, 1000),
             supplement = ExportText.limit(supplement, 8000))
     }
 
     fun toJson(): String = bounded().let { value ->
         JSONObject().put("kind", value.kind).put("title", value.title).put("talker", value.talker)
-            .put("alias", value.alias).put("speaker", value.speaker).put("createdAt", value.createdAt).put("zoneId", value.zoneId)
+            .put("alias", value.alias).put("groupName", value.groupName).put("speaker", value.speaker)
+            .put("createdAt", value.createdAt).put("zoneId", value.zoneId)
             .put("text", value.text).put("quotedName", value.quotedName).put("quotedText", value.quotedText)
             .put("quotedType", value.quotedType).put("quotedUnavailable", value.quotedUnavailable)
             .put("scope", value.scope).put("supplement", value.supplement)
@@ -70,7 +76,8 @@ data class AnalysisExportContent(
                     .put("createdAt", row.createdAt).put("after", row.after).put("quoted", row.quoted))
             } })
             .put("participants", JSONArray().also { members -> value.participants.forEach { member ->
-                members.put(JSONObject().put("id", member.id).put("name", member.name).put("alias", member.alias))
+                members.put(JSONObject().put("id", member.id).put("name", member.name).put("alias", member.alias)
+                    .put("groupName", member.groupName))
             } })
             .put("extraLines", JSONArray(value.extraLines))
             .put("media", JSONArray().also { items -> value.media.forEach { item ->
@@ -100,10 +107,11 @@ data class AnalysisExportContent(
                     zoneId = string("zoneId"), text = string("text"), quotedName = string("quotedName"),
                     quotedText = string("quotedText"), quotedType = string("quotedType"),
                     quotedUnavailable = string("quotedUnavailable"), scope = string("scope"),
-                    supplement = string("supplement"),
+                    supplement = string("supplement"), groupName = string("groupName"),
                     participants = (0 until minOf(participants?.length() ?: 0, MAX_PARTICIPANTS)).mapNotNull { index ->
                         participants?.optJSONObject(index)?.let { member ->
-                            ExportIdentity(member.string("id"), member.string("name"), member.string("alias")) }
+                            ExportIdentity(member.string("id"), member.string("name"), member.string("alias"),
+                                member.string("groupName")) }
                     },
                     context = (0 until minOf(rows?.length() ?: 0, MAX_CONTEXT + 1)).mapNotNull { index ->
                         rows?.optJSONObject(index)?.let { row -> ExportEntry(row.string("speaker"), row.string("text"),
@@ -153,9 +161,10 @@ internal object AnalysisExportOrigin {
     }
 
     fun enrichIdentity(content: AnalysisExportContent, speakerName: String = "", alias: String = "",
-        identities: Map<String, ContactIdentity> = emptyMap()): AnalysisExportContent {
+        identities: Map<String, ContactIdentity> = emptyMap(), groupName: String = "",
+        memberGroupNames: Map<String, String> = emptyMap()): AnalysisExportContent {
         if (content.kind == "chat" && content.talker.endsWith("@chatroom"))
-            return enrichGroupIdentity(content, speakerName, identities)
+            return enrichGroupIdentity(content, speakerName, identities, groupName, memberGroupNames)
         val name = speakerName.trim()
         val shown = if (content.kind == "chat" && (content.speaker == "对方" || content.speaker.isBlank()) &&
             name.isNotEmpty()) name else content.speaker
@@ -169,7 +178,8 @@ internal object AnalysisExportOrigin {
     }
 
     private fun enrichGroupIdentity(content: AnalysisExportContent, speakerName: String,
-        identities: Map<String, ContactIdentity>): AnalysisExportContent {
+        identities: Map<String, ContactIdentity>, groupName: String = "",
+        memberGroupNames: Map<String, String> = emptyMap()): AnalysisExportContent {
         val saved = content.participants.filter { normalizeWxid(it.id) != null }.distinctBy { it.id }.associateBy { it.id }
         fun resolved(speaker: String): String {
             val id = memberId(speaker, content.participants) ?: return speaker
@@ -187,9 +197,12 @@ internal object AnalysisExportOrigin {
             ExportIdentity(id, identity?.speakerName?.takeIf(String::isNotBlank)
                 ?: saved[id]?.name?.takeIf(String::isNotBlank)
                 ?: target.takeIf { id == targetId && it.isNotBlank() } ?: id,
-                identity?.alias?.takeIf(String::isNotBlank) ?: saved[id]?.alias.orEmpty())
+                identity?.alias?.takeIf(String::isNotBlank) ?: saved[id]?.alias.orEmpty(),
+                saved[id]?.groupName?.trim()?.takeIf(String::isNotEmpty)
+                    ?: memberGroupNames[id]?.trim().orEmpty())
         }
-        return content.copy(speaker = target, participants = members, context = content.context.map { row ->
+        return content.copy(speaker = target, participants = members,
+            groupName = content.groupName.trim().ifEmpty { groupName.trim() }, context = content.context.map { row ->
             val shown = resolved(row.speaker)
             if (shown == row.speaker) row else row.copy(speaker = shown)
         })
@@ -198,7 +211,8 @@ internal object AnalysisExportOrigin {
     fun fromChat(input: AnalysisInput, images: List<String> = input.selectedImageDataUris,
         emoji: Boolean = input.imageIsEmoji, mediaNotes: List<String> = emptyList(),
         speakerName: String = "", alias: String = "",
-        identities: Map<String, ContactIdentity> = emptyMap()): AnalysisExportContent {
+        identities: Map<String, ContactIdentity> = emptyMap(), groupName: String = "",
+        memberGroupNames: Map<String, String> = emptyMap()): AnalysisExportContent {
         val available = images.filter(String::isNotBlank)
         val media = available.mapIndexed { index, uri -> ExportMedia(if (emoji) "emoji" else "image",
             if (emoji) "表情" else "图片 ${index + 1}", dataUri = uri) }.ifEmpty {
@@ -211,7 +225,8 @@ internal object AnalysisExportOrigin {
             quotedUnavailable = input.quoted?.unavailableReason.orEmpty(),
             context = input.context.map { ExportEntry(it.speaker, it.text, it.createdAt, it.isAfterTarget,
                 it.quoted?.text.orEmpty()) }, extraLines = mediaNotes.filter(String::isNotBlank), media = media,
-            scope = input.analysisScope, supplement = input.supplement), speakerName, alias, identities).bounded()
+            scope = input.analysisScope, supplement = input.supplement), speakerName, alias, identities,
+            groupName, memberGroupNames).bounded()
     }
 
     fun fromMoments(post: MomentsContext, scopeLabel: String, supplement: String,

@@ -13,6 +13,7 @@ import dev.jev.wechatmood.core.Mood
 import dev.jev.wechatmood.core.MoodLog
 import dev.jev.wechatmood.core.MoodStore
 import dev.jev.wechatmood.hook.ChatAnalysisHistory
+import dev.jev.wechatmood.hook.ContactIdentity
 import dev.jev.wechatmood.hook.ReplyDatabaseHistory
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -46,7 +47,7 @@ internal object AnalysisCardExport {
             toast(view.context, "还没有分析结果")
             return@safely
         }
-        enqueue(view.context, mood, image = true) { chatContent(view.context, input) }
+        enqueue(view.context, mood, image = true, input = input) { chatContent(view.context, input) }
     }
 
     fun exportImage(view: View, mood: Mood, content: AnalysisExportContent? = null) {
@@ -65,16 +66,30 @@ internal object AnalysisCardExport {
         }.getOrNull()
         val identities = if (group) ReplyDatabaseHistory.contactIdentities(
             AnalysisExportOrigin.groupUsernames(input), input.accountScope) else emptyMap()
+        val groupName = if (group) ReplyDatabaseHistory.groupDisplayName(input.talker, input.accountScope).orEmpty() else ""
+        val memberNames = if (group) memberGroupNames(input.accountScope, input.talker,
+            AnalysisExportOrigin.groupUsernames(input), identities) else emptyMap()
         val speakerName = identity?.speakerName.orEmpty()
         val alias = identity?.alias.orEmpty()
         val fallback = AnalysisExportOrigin.fromChat(input, images, speakerName = speakerName, alias = alias,
-            identities = identities)
+            identities = identities, groupName = groupName, memberGroupNames = memberNames)
         if (images.isNotEmpty()) return fallback
         val saved = runCatching {
             ChatAnalysisHistory.store(host).load(input.key).firstNotNullOfOrNull { AnalysisExportContent.fromJson(it.origin) }
                 ?.let { AnalysisExportMediaStore.resolve(host, it) }
         }.getOrNull()
-        return saved?.let { AnalysisExportOrigin.enrichIdentity(it, speakerName, alias, identities) } ?: fallback
+        return saved?.let { AnalysisExportOrigin.enrichIdentity(it, speakerName, alias, identities,
+            groupName, memberNames) } ?: fallback
+    }
+
+    /** Called only inside exports: unavailable room readers fall back to the already-read contact nickname. */
+    private fun memberGroupNames(account: String, talker: String, usernames: Set<String>,
+        identities: Map<String, ContactIdentity>): Map<String, String> {
+        if (usernames.isEmpty()) return emptyMap()
+        val names = ReplyDatabaseHistory.groupMemberNames(account, talker, usernames)
+        return usernames.mapNotNull { id ->
+            (names[id] ?: identities[id]?.speakerName)?.trim()?.takeIf(String::isNotEmpty)?.let { id to it }
+        }.toMap()
     }
 
     private fun moduleContext(host: Context): Context {
@@ -96,8 +111,16 @@ internal object AnalysisCardExport {
                     }.getOrNull()
                     val identities = if (group) ReplyDatabaseHistory.contactIdentities(
                         AnalysisExportOrigin.groupUsernames(snapshot)) else emptyMap()
+                    val account = input?.accountScope.orEmpty()
+                    val groupName = if (group && snapshot.groupName.isBlank())
+                        ReplyDatabaseHistory.groupDisplayName(snapshot.talker, account).orEmpty() else ""
+                    val missingNames = if (group) AnalysisExportOrigin.groupUsernames(snapshot).filter { id ->
+                        snapshot.participants.none { it.id == id && it.groupName.isNotBlank() }
+                    }.toSet() else emptySet()
+                    val memberNames = if (group) memberGroupNames(account, snapshot.talker, missingNames, identities)
+                        else emptyMap()
                     AnalysisExportOrigin.enrichIdentity(snapshot, identity?.speakerName.orEmpty(), identity?.alias.orEmpty(),
-                        identities)
+                        identities, groupName, memberNames)
                 }
                 if (image) {
                     ReportImages.requirePermission(context)

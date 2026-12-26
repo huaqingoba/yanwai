@@ -467,9 +467,10 @@ class AnalysisCardHtmlTest {
             val html = AnalysisCardHtml.render(mood, AnalysisInput("合成原文", talker, speaker = speaker,
                 context = listOf(ContextMessage("对方", "合成前文"))),
                 content = AnalysisExportContent(speaker = "合成微信昵称"))
-            assertTrue(collapsedFold(html, "meta-fold").contains("<dt>发言方</dt><dd>$speaker</dd>"))
+            val identity = collapsedFold(html, "meta-fold")
+            assertTrue(identity.contains("<dt>发言方</dt><dd>$speaker</dd>"))
             assertTrue(html.contains("<strong>对方</strong>"))
-            assertFalse(html.contains("@chatroom"))
+            assertTrue(identity.contains(talker))
         }
     }
 
@@ -556,24 +557,29 @@ class AnalysisCardHtmlTest {
             ContextMessage("wxid_demo_a", "合成目标前文", 5), ContextMessage("合成群昵称", "合成名字前文", 2)))
         val content = AnalysisExportOrigin.fromChat(input, identities = mapOf(
             "wxid_demo_a" to ContactIdentity("合成成员甲", alias = "demo_a"),
-            "wxid_demo_b" to ContactIdentity("合成成员乙", alias = "demo_b")))
+            "wxid_demo_b" to ContactIdentity("合成成员乙", alias = "demo_b")),
+            groupName = "合成群名", memberGroupNames = mapOf("wxid_demo_a" to "合成群昵称甲"))
         listOf<AnalysisInput?>(input, null).forEach { current ->
             val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), current, content = content)
             val identity = collapsedFold(html, "meta-fold")
             val fields = identity.substringAfter("<dd class=\"wxid-fields\">").substringBefore("</dd>")
-            assertEquals(2, Regex("class=\"wxid-member\"").findAll(fields).count())
-            assertTrue(fields.contains("<div class=\"wxid-member\"><span class=\"wxid-name\">合成成员甲</span>" +
-                "<span class=\"wxid-value\">wxid_demo_a</span><span class=\"wxid-alias\">微信号：demo_a</span></div>"))
-            assertTrue(fields.contains("<div class=\"wxid-member\"><span class=\"wxid-name\">合成成员乙</span>" +
+            assertTrue(fields.startsWith("<div class=\"group-head\"><span class=\"group-name\">合成群名</span>" +
+                "<span class=\"wxid-value group-room-id\">synthetic-chat@chatroom</span></div><div class=\"wxid-members\">"))
+            val members = fields.substringAfter("<div class=\"wxid-members\">")
+            assertEquals(2, Regex("class=\"wxid-member\"").findAll(members).count())
+            assertTrue(members.contains("<div class=\"wxid-member\"><span class=\"wxid-group-name\">合成群昵称甲</span> · " +
+                "<span class=\"wxid-name\">合成成员甲</span><span class=\"wxid-value\">wxid_demo_a</span>" +
+                "<span class=\"wxid-alias\">微信号：demo_a</span></div>"))
+            assertTrue(members.contains("<div class=\"wxid-member\"><span class=\"wxid-name\">合成成员乙</span>" +
                 "<span class=\"wxid-value\">wxid_demo_b</span><span class=\"wxid-alias\">微信号：demo_b</span></div>"))
-            assertTrue(fields.indexOf("wxid_demo_a") < fields.indexOf("wxid_demo_b"))
+            assertTrue(members.indexOf("wxid_demo_a") < members.indexOf("wxid_demo_b"))
             assertFalse(fields.contains("我"))
             assertEquals(1, Regex("id=\"hide-wxid\"").findAll(identity).count())
             assertEquals(2, Regex("<svg ").findAll(identity).count())
             assertTrue(identity.contains("<dt>发言方</dt><dd>合成成员甲</dd>"))
             assertTrue(identity.contains("<dd class=\"wxid-hidden\" aria-live=\"polite\">微信 ID 与微信号已隐藏</dd>"))
             assertTrue(html.contains(".wxid-toggle:checked ~ .wxid-fields{display:none}"))
-            assertFalse(html.contains("@chatroom"))
+            assertTrue(html.contains("synthetic-chat@chatroom"))
             val context = html.substringAfter("<section class=\"context-section\">").substringBefore("</section>")
             listOf("合成成员甲", "合成成员乙", "我", "合成群昵称").forEach {
                 assertTrue(context.contains("<strong>$it</strong>"))
@@ -587,7 +593,7 @@ class AnalysisCardHtmlTest {
         assertEquals("wxid_demo_b", input.context.first().speaker)
     }
 
-    @Test fun `unenriched old group snapshots show available speaker ids without ever using the room as object`() {
+    @Test fun `unenriched old group snapshots show room and available speaking ids while preserving self`() {
         val mood = Mood("平静", 0.0, 0, "", "")
         val saved = AnalysisExportContent.fromJson("""{"talker":"synthetic-chat@chatroom","speaker":"wxid_demo_a",
             "alias":"room_alias","context":[{"speaker":"wxid_demo_b","text":"合成前文"},
@@ -600,12 +606,12 @@ class AnalysisCardHtmlTest {
         assertTrue(identity.contains("<dt>发言方</dt><dd>wxid_demo_a</dd>"))
         assertFalse(identity.contains("class=\"wxid-alias\""))
         assertFalse(html.contains("room_alias"))
-        assertFalse(html.contains("@chatroom"))
+        assertTrue(html.contains("synthetic-chat@chatroom"))
         assertTrue(html.contains("<strong>我</strong>"))
         val inputOnly = AnalysisCardHtml.render(mood, AnalysisInput("合成原文", "synthetic-chat@chatroom",
             speaker = "wxid_demo_a", context = listOf(ContextMessage("wxid_demo_b", "合成前文"))))
         assertEquals(2, Regex("class=\"wxid-member\"").findAll(inputOnly).count())
-        assertFalse(inputOnly.contains("@chatroom"))
+        assertTrue(inputOnly.contains("synthetic-chat@chatroom"))
     }
 
     @Test fun `content chatroom fallback is used when supplied input talker is blank`() {
@@ -618,24 +624,26 @@ class AnalysisCardHtmlTest {
         assertTrue(identity.contains("<dt>发言方</dt><dd>wxid_demo_a</dd>"))
         assertTrue(identity.contains("<span class=\"wxid-value\">wxid_demo_a</span>"))
         assertTrue(identity.contains("<span class=\"wxid-value\">wxid_demo_b</span>"))
-        assertFalse(html.contains("@chatroom"))
+        assertTrue(html.contains("synthetic-chat@chatroom"))
         assertTrue(html.contains("<strong>wxid_demo_b</strong>"))
     }
 
-    @Test fun `groups with only display names unknown members or self omit the object control entirely`() {
+    @Test fun `groups with only display names unknown members or self still show the room identity`() {
         val mood = Mood("平静", 0.0, 0, "", "")
         listOf("合成群昵称", "我", "对方（群成员未知）", "").forEach { speaker ->
             val origin = AnalysisExportContent(talker = "synthetic-chat@chatroom", speaker = speaker,
                 alias = "room_alias", context = listOf(ExportEntry("我", "合成我的前文"),
                     ExportEntry("合成上下文昵称", "合成前文")))
             val html = AnalysisCardHtml.render(mood, content = origin)
-            assertFalse(html.contains("@chatroom"))
-            assertFalse(html.contains("class=\"identity-id\""))
-            assertFalse(html.contains("id=\"hide-wxid\""))
+            val identity = collapsedFold(html, "meta-fold")
+            assertTrue(identity.contains("<div class=\"identity-id\" data-group=\"true\">"))
+            assertTrue(identity.contains("<span class=\"wxid-value group-room-id\">synthetic-chat@chatroom</span>"))
+            assertTrue(identity.contains("id=\"hide-wxid\""))
+            assertFalse(identity.contains("class=\"wxid-member\""))
+            assertTrue(identity.contains("微信 ID 与微信号已隐藏"))
             assertFalse(html.contains("room_alias"))
-            if (speaker.isNotBlank()) assertTrue(collapsedFold(html, "meta-fold").contains(
-                "<dt>发言方</dt><dd>$speaker</dd>"))
-            else assertFalse(html.contains("<details class=\"meta-fold\""))
+            if (speaker.isNotBlank()) assertTrue(identity.contains("<dt>发言方</dt><dd>$speaker</dd>"))
+            else assertFalse(identity.contains("<dt>发言方</dt>"))
         }
     }
 
@@ -652,16 +660,19 @@ class AnalysisCardHtmlTest {
         assertFalse(identity.contains(content.participants.first().alias))
         assertEquals(1, Regex("class=\"wxid-alias\"").findAll(identity).count())
         assertTrue(html.contains("<strong>合成成员乙</strong>"))
-        assertFalse(html.contains("@chatroom"))
+        assertTrue(html.contains("synthetic-chat@chatroom"))
     }
 
     @Test fun `group participant styles support narrow wrapping without nested metadata boxes`() {
         val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""))
-        assertTrue(html.contains(".metadata .wxid-member { min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }"))
-        assertTrue(html.contains(".wxid-member + .wxid-member { margin-top: 8px; }"))
-        assertTrue(html.contains(".wxid-name { display: block; color: var(--ink); font-weight: 750; }"))
-        assertTrue(html.contains(".wxid-member .wxid-value { color: var(--muted); font: 12px/1.6 ui-monospace, monospace; }"))
+        assertTrue(html.contains(".group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;"))
+        assertTrue(html.contains(".group-name { font-weight: 750; color: var(--ink); font-size: 13px; }"))
+        assertTrue(html.contains(".wxid-members { display: grid; gap: 10px; min-width: 0; }"))
+        assertTrue(html.contains(".wxid-member { min-width: 0; padding: 8px 10px; border: 1px solid var(--line);"))
+        assertTrue(html.contains(".wxid-group-name, .wxid-name { color: var(--ink); font-weight: 650; }"))
+        assertTrue(html.contains(".wxid-member .wxid-value, .group-room-id { display: block; color: var(--muted);"))
         assertTrue(html.contains(".wxid-value { display: block; word-break: break-all; }"))
+        assertTrue(html.contains(".identity-id[data-group] { grid-column: 1 / -1; }"))
     }
 
     private fun collapsedFold(html: String, className: String): String {
@@ -672,5 +683,29 @@ class AnalysisCardHtmlTest {
         assertEquals("The fold must be closed by default", """<details class="$className">""",
             block.substringBefore('>') + ">")
         return block
+    }
+
+    @Test fun `group object starts with room name and id then pairs group and contact names with each wxid`() {
+        val content = AnalysisExportContent(talker = "synthetic-chat@chatroom", groupName = "合成<群名>&",
+            participants = listOf(ExportIdentity("wxid_demo_a", "合成微信昵称甲", "demo_a", "合成群昵称甲"),
+                ExportIdentity("wxid_demo_b", "合成微信昵称乙")))
+        val html = AnalysisCardHtml.render(Mood("平静", 0.0, 0, "", ""), content = content)
+        val identity = collapsedFold(html, "meta-fold")
+        val objectStart = identity.indexOf("<dt>对象 <label")
+        val fieldStart = identity.indexOf("<dd class=\"wxid-fields\">")
+        val members = identity.substring(fieldStart).substringAfter("<dd class=\"wxid-fields\">").substringBefore("</dd>")
+        assertTrue(objectStart in 0 until fieldStart)
+        assertTrue(members.startsWith("<div class=\"group-head\"><span class=\"group-name\">合成&lt;群名&gt;&amp;</span>" +
+            "<span class=\"wxid-value group-room-id\">synthetic-chat@chatroom</span></div><div class=\"wxid-members\">"))
+        assertEquals(2, Regex("<div class=\"wxid-member\">").findAll(members).count())
+        assertEquals(1, Regex("class=\"wxid-group-name\"").findAll(members).count())
+        assertTrue(members.contains("<span class=\"wxid-group-name\">合成群昵称甲</span> · " +
+            "<span class=\"wxid-name\">合成微信昵称甲</span><span class=\"wxid-value\">wxid_demo_a</span>" +
+            "<span class=\"wxid-alias\">微信号：demo_a</span>"))
+        assertTrue(members.contains("<span class=\"wxid-name\">合成微信昵称乙</span>" +
+            "<span class=\"wxid-value\">wxid_demo_b</span></div>"))
+        assertTrue(html.contains(".wxid-toggle:checked ~ .wxid-fields{display:none}"))
+        assertTrue(identity.contains("微信 ID 与微信号已隐藏"))
+        assertFalse(Regex("http|xmlns=|url\\(|<script", RegexOption.IGNORE_CASE).containsMatchIn(html))
     }
 }

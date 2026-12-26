@@ -3,6 +3,7 @@ package dev.jev.wechatmood.hook
 /** Display/export identity only; analysis roles and prompt inputs keep their original labels. */
 internal data class ContactIdentity(val nickname: String = "", val remark: String = "", val alias: String = "") {
     val speakerName: String get() = nickname.ifBlank { remark }
+    val groupDisplayName: String get() = remark.ifBlank { nickname }
 
     /** Earlier observed/account-preferred nonblank columns win; later handles only fill gaps. */
     fun fillMissing(other: ContactIdentity): ContactIdentity = ContactIdentity(

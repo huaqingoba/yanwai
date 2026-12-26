@@ -90,9 +90,13 @@ internal object ChatAnalysisHistory {
                     }.getOrNull()
                     val identities = if (group) ReplyDatabaseHistory.contactIdentities(
                         AnalysisExportOrigin.groupUsernames(message), message.accountScope) else emptyMap()
+                    // Keep the heavier group-member reader on the export worker, never on a bubble bind.
+                    val groupName = if (group) ReplyDatabaseHistory.groupDisplayName(
+                        message.talker, message.accountScope).orEmpty() else ""
                     val origin = AnalysisExportOrigin.fromChat(message,
                         AnalysisOriginStash.get(message.key) ?: message.selectedImageDataUris,
-                        speakerName = identity?.speakerName.orEmpty(), alias = identity?.alias.orEmpty(), identities = identities)
+                        speakerName = identity?.speakerName.orEmpty(), alias = identity?.alias.orEmpty(), identities = identities,
+                        groupName = groupName)
                     AnalysisExportMediaStore.persist(context, origin).toJson()
                 })
         }.onFailure { MoodLog.e("CHAT_ANALYSIS_HISTORY_FAILED 无法保存聊天分析历史", it) }
